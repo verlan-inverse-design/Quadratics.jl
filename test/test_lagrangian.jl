@@ -742,6 +742,69 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "certificates: a direct refinement's residual along a stiff \
+          column, polished ($(B.name), $T)" for B in BACKENDS,
+                                               T in precisionTypes(B)
+    # A = D + uuᴴ with D of the order of δ, below ε: a stiff column over a
+    # diagonal that is all wall, a dual solve's corner (developer notes §1,
+    # "A stiff residual, polished"). A point of the working precision is
+    # off by ε‖x̃‖ along u, so that its residual r holds ε‖A‖‖x̃‖ there:
+    # nothing in rᴴA⁻¹r, which has it over the column's weight, and all of
+    # the bound ‖r‖²/λ_lower. The refinement's direct solve leaves as much
+    # of its own solution along u, ε‖A‖/δ of r and more than all of it, and
+    # the polish takes it out: the refined bounds are rᴴA⁻¹r and ‖A⁻¹r‖
+    # themselves, for the point of the plain solve and of the solve with
+    # the wall's span; at δ = ε^(7/4) by a second closing polish, which
+    # the displacement needs there, and without the allowance for the
+    # extended residuals' rounding, which at that stiffness can be the
+    # size of the bound. Against the parts in BigFloat, at a precision
+    # that holds 1/δ of the extended type's.
+    RealT = real(T)
+    ε = eps(RealT)
+    n = 12
+    slack = 1 + sqrt(ε)
+    for (exponent, rounds, units) in ((5 // 4, 0, 32), (7 // 4, 1, 0))
+        rng = Xoshiro(7)
+        δ = ε^exponent
+        u = normalize(rnd(rng, T, n))
+        d = δ .* (1 .+ rand(rng, RealT, n))
+        b = rnd(rng, T, n)
+        q = Quadratic{T}(n; b, D = d,
+                         lowRank = LowRank(u, zero(T), one(RealT)))
+        lower = δ / 2
+        # The least eigenvectors, for a span: A's but the stiff one.
+        span = setprecision(BigFloat, 2048) do
+            A = Diagonal(big.(d)) + big.(u) * big.(u)'
+            T.(hermitianEigen(JuliaBackend(), (A + A') / 2)[2][:, 1:3])
+        end
+        for wall in (nothing, span)
+            x = Array(solve(q; wall).x)
+            exact, zNorm, normwise, stiff = setprecision(BigFloat, 2048) do
+                A = Diagonal(big.(d)) + big.(u) * big.(u)'
+                r = big.(b) - A * big.(x)
+                z = A \ r
+                real(dot(r, z)), norm(z), real(dot(r, r)) / lower,
+                abs(dot(big.(u), r)) / norm(r)
+            end
+            # The instance: the residual lies along u, and the norm-wise
+            # bound is orders above what it bounds.
+            @test stiff > 0.99 && normwise > 1e6 * exact
+            correction, displacement, result =
+                Quadratics._refinedBounds(B.to(q), B.to(x), lower,
+                                          DirectSolve(T), rounds,
+                                          wall === nothing ? nothing :
+                                          B.to(wall); roundingUnits = units)
+            # Bounds, to the rounding of their own sums, and tight.
+            @test exact <= correction * slack &&
+                  zNorm <= displacement * slack
+            @test correction <= (1 + 1 // 100) * exact
+            @test displacement <= (1 + 1 // 100) * zNorm
+            @test result isa SolveResult
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "certificates: refined bounds rounded up into the working type" begin
     # Rounded to nearest, a bound a fraction of an ulp above a value of the
     # working type comes back as that value, below the bound (developer
@@ -1848,11 +1911,11 @@ end
 # λ_min(t), in BigFloat, from the t that makes the block's own matrix
 # singular). Without `everyBlock` A_λ is block diagonal: the wall's
 # direction v lies on block 2 alone, which the second family does not
-# touch, and no factor group is on every block, so that the wall's group
-# is one more; with it a group on every block spreads v over the blocks,
-# and the wall's group merges into it. Two wall sources, the first with a
-# share of v. Returns the Lagrangian with slot 1 assembled, and v on the
-# host.
+# touch, and the span's columns, equalities on every block, are the only
+# group there; with it a factor group on every block spreads v over the
+# blocks, and the span's columns stand beside it. Two wall sources, the
+# first with a share of v. Returns the Lagrangian with slot 1 assembled,
+# and v on the host.
 function wallLagrangian(rng, T, to; sign = 1, blockPath = :whole,
                         everyBlock = false, target = 1e3 * ε(T))
     RealT = real(T)
@@ -1890,15 +1953,6 @@ function wallLagrangian(rng, T, to; sign = 1, blockPath = :whole,
     addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
     assemble!(L, 1)
     return L, v
-end
-
-# The direction v turned by the angle θ toward a random direction beside it,
-# a unit vector: the wall's direction as a check's eigenvector names it, or
-# as the fields of an earlier point do.
-function turned(rng, v, θ)
-    other = rnd(rng, eltype(v), length(v))
-    other .-= v .* (dot(v, other) / dot(v, v))
-    return cos(θ) .* normalize(v) .+ sin(θ) .* normalize(other)
 end
 
 # What slot 1 of a Lagrangian at the wall gives with the wall's span named
@@ -1960,9 +2014,10 @@ end
     # loses that of the wall's 1/λ_min: the point, the fields and their
     # energies, the Hessian and its product, the slot's solve of the
     # caller's columns, λ_min's bracket and the refined certificates. On
-    # the whole path with the wall's group added (and a family that the
-    # wall does not reach, whose cross terms with the wall's stay at
-    # rounding), and by blocks with it merged into a group on every block.
+    # the whole path (with a family that the wall does not reach, whose
+    # cross terms with the wall's stay at rounding), and by blocks with a
+    # factor group on every block, the span's columns in the border
+    # beside it.
     rng = Xoshiro(342)
     RealT = real(T)
     tol = tolerance(T)
@@ -2016,12 +2071,12 @@ DEBUGGING &&
           turned from it ($(B.name), $T)" for B in BACKENDS,
                                               T in precisionTypes(B)
     # Inside the wall and beyond it (λ_min = ±10³ε‖A_λ‖), on both paths,
-    # with the wall's group added and merged: the span exact, turned by a
-    # check's accuracy and by a tenth of a radian, as the fields of an
-    # earlier point may be; with a second column that the wall does not
-    # need; and the two mixed among themselves, another basis of the same
-    # span. The elimination holds for any span, and S and the span's part
-    # of A⁻¹ are second order in what the span misses.
+    # without a factor group on every block and with one: the span exact,
+    # turned by a check's accuracy and by a tenth of a radian, as the
+    # fields of an earlier point may be; with a second column that the
+    # wall does not need; and the two mixed among themselves, another
+    # basis of the same span. The elimination holds for any span, and S
+    # and the span's part of A⁻¹ are second order in what the span misses.
     rng = Xoshiro(343)
     tol = tolerance(T)
     for blockPath in (:whole, :blocks), everyBlock in (false, true),
@@ -2068,13 +2123,13 @@ DEBUGGING &&
         @test kept isa Quadratics._WallSetup
         H = hessian(; wall)
         @test s.setup === kept &&
-              Quadratics._slotSetup(s, method, ws, copy(wall)) === kept
+              Quadratics._slotSetup(L, s, method, ws, copy(wall)) === kept
         @test isequal(hessian(; wall = copy(wall)), H)
         # Other columns, the same span or not, another method, or no span:
         # a setup of its own, the slot's left as it is. Another method's
         # gives the same numbers, another basis's the same to rounding.
-        @test Quadratics._slotSetup(s, method, ws, 2 .* wall) !== kept
-        @test Quadratics._slotSetup(s, method, ws, nothing) isa plain
+        @test Quadratics._slotSetup(L, s, method, ws, 2 .* wall) !== kept
+        @test Quadratics._slotSetup(L, s, method, ws, nothing) isa plain
         fresh = DirectSolve(T; smallDiagonal = 1.000001 * sqrt(eps(RealT)))
         @test isequal(hessian(; wall, method = fresh), H)
         R = exactly(() -> exactHessian(L, 1), T)
@@ -2166,8 +2221,8 @@ end
 DEBUGGING &&
 @testset "the wall's span on a slot: a singular A_λ stays singular" begin
     # A = diag(1, 0, 2, 3). With the span on another direction the
-    # complement holds the null direction, and A′ is singular; with the
-    # span on the null direction itself the span's part is zero. Either
+    # complement holds the null direction, and its system is singular; with
+    # the span on the null direction itself the span's part is zero. Either
     # way the solve is :singular, as without the span, and nothing is
     # divided by the zero.
     L = Lagrangian(Quadratic(4; b = ones(4), D = Diagonal([1.0, 0.0, 2.0,

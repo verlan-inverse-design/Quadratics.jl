@@ -86,12 +86,12 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
         projector = missing
     end
     projector === missing && (projector = _equalityProjector(q))
-    # With the wall's span: the setup of A′ and the span's Schur complement
-    # (src/solve/wall.jl).
+    # With the wall's span: the setup of q held to the span's complement
+    # and the span's Schur complement (src/solve/wall.jl).
     setup = wall === nothing ?
             _directSetup(method, q, setupWorkspace, plan; norms, keptGram) :
-            _wallSetup(method, q, _wallSpan(q, wall, plan), setupWorkspace,
-                       plan)
+            _wallSetup(method, q, wall, setupWorkspace, _planOf(q, plan);
+                       projector)
     stationary = x === nothing ? nothing :
                  _directSolve!(x, setup, method, q, nothing, workspace;
                                projector)

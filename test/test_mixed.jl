@@ -736,9 +736,9 @@ DEBUGGING &&
     # blocks, and Newton's iteration on the concave λ_min(t) in BigFloat.
     # Without the border the chunk is complex-linear, the wall a double
     # eigenvalue of the realification, and its span both of its columns (a
-    # direction and i times it); the wall's group is then one more beside
-    # the chunk's couplings, and with the border it merges into the
-    # border's. Against the realified matrix of the stored parts
+    # direction and i times it); the span's columns are then one more
+    # group beside the chunk's couplings, and with the border they lie in
+    # it. Against the realified matrix of the stored parts
     # (`denseMixed`): λ_min in the bracket, the point, the fields'
     # energies, the Hessian against the exact compression of its columns,
     # and the slot's solve of complex columns.

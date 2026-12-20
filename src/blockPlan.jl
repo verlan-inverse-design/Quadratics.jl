@@ -93,6 +93,26 @@ function blockPlan(q::Quadratic; path::Symbol = :auto,
     end
     border isa Symbol && border !== :auto && throw(ArgumentError(
         "border must be :auto or a vector of factor groups; got :$border"))
+    return _structurePlan(q, path, border)
+end
+
+# The block path's plan of a quadratic held to equalities which its border
+# can carry (the wall's span, src/solve/wall.jl): the chunks of its
+# structure without the equality groups, those in the border beside the
+# groups the structure offers; the whole path where that leaves no split.
+# The border's system holds equality columns as the whole quadratic's does,
+# its core's reciprocal zero there (`_borderSystem`).
+_heldPlan(q::Quadratic)::BlockPlan =
+    _structurePlan(q, :blocks, :auto; heldBorder = true)
+
+# The plan of `q`'s structure by `path` and `border`, as `blockPlan` makes
+# it once its arguments are checked. With `heldBorder`, for a quadratic
+# held to equalities on the block path (`_heldPlan`): its equality groups
+# go to the border, beside the groups the structure offers, and the chunks
+# without a border, which would hold them, are no option.
+function _structurePlan(q::Quadratic, path::Symbol,
+                        border::Union{Symbol, AbstractVector{<:Integer}};
+                        heldBorder::Bool = false)::BlockPlan
     layout = q.layout
     supports = q.lowRank === nothing ? Vector{Int}[] :
                [_supportBlocks(layout, group.support) for group in q.lowRank]
@@ -116,12 +136,18 @@ function blockPlan(q::Quadratic; path::Symbol = :auto,
     blocks = length(components) == 1 ? nothing :
              _blockChunks(q, components, supports)
     given = border isa AbstractVector && !isempty(border)
+    held = heldBorder ? findall(isEquality, something(q.lowRank, LowRank[])) :
+                        Int[]
+    isempty(held) || (blocks = nothing)
     bordered = border === :auto ?
                _borderedChunks(q, closures, supports,
-                               _borderCandidates(q, closures); merge) :
+                               sort!(union(_borderCandidates(q, closures),
+                                           held)); merge, keep = held) :
                given ? _borderedChunks(q, closures, supports,
                                        sort!(unique(collect(Int, border)));
                                        exact = true, merge) : nothing
+    # (Every equality group in the border, or the whole path.)
+    bordered === nothing || issubset(held, bordered[2]) || (bordered = nothing)
     # The options by their estimated cost (`_planCost`), the first of the
     # cheapest taken: the whole path first for :auto, so that it keeps a
     # tie; the chunks without a border unless a border is given and splits.
@@ -1540,14 +1566,16 @@ const _SHARED_GROUPS = 2
 # closures and the couplings join, each a chunk, and the blocks that neither
 # joins apart, for the border's system. A candidate whose closure lies in
 # one component joins nothing and stays with its chunk, unless the border is
-# the caller's (`exact`). Nothing where no group is left in the border, or
+# the caller's (`exact`) or the candidate is one to `keep` (an equality
+# group, which no chunk holds). Nothing where no group is left in the border, or
 # where it leaves no chunk, or fewer than two parts (the loose blocks
 # counting as one) for a border of the structure's. With `merge`, the small
 # components share chunks (`_mergedComponents`).
 function _borderedChunks(q::Quadratic, closures::Vector{Vector{Int}},
                          supports::Vector{Vector{Int}},
                          candidates::Vector{Int}; exact::Bool = false,
-                         merge::Bool = false)::Union{Nothing, Tuple}
+                         merge::Bool = false,
+                         keep::Vector{Int} = Int[])::Union{Nothing, Tuple}
     isempty(candidates) && return nothing
     inBorder = falses(length(closures))
     inBorder[candidates] .= true
@@ -1560,6 +1588,7 @@ function _borderedChunks(q::Quadratic, closures::Vector{Vector{Int}},
     end
     for g in candidates
         exact && break
+        g in keep && continue
         closure = closures[g]
         c = component[first(closure)]
         c > 0 && all(k -> component[k] == c, closure) && (inBorder[g] = false)

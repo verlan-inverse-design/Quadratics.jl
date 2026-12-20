@@ -35,9 +35,16 @@ function _equalityProjector(q::Quadratic
                             )::Union{Nothing, EqualityProjector}
     groups = _equalityGroups(q)
     isempty(groups) && return nothing
-    G = _stackedGram(q.layout, groups)
+    return _groupsProjector(q.layout, groups)
+end
+
+# The projector of the equality groups `groups` on `layout`: q's own
+# (`_equalityProjector`), or those a method adds (the wall's span,
+# src/solve/wall.jl).
+function _groupsProjector(layout::BlockLayout, groups)::EqualityProjector
+    G = _stackedGram(layout, groups)
     G = (G .+ G') ./ 2
-    return EqualityProjector(q.layout, groups, _groupColumns(groups), G,
+    return EqualityProjector(layout, groups, _groupColumns(groups), G,
                               factorLU(G), _stackedOffsets(groups))
 end
 
@@ -172,9 +179,81 @@ function _equalityError(X::AbstractMatrix, projector::EqualityProjector,
     return Float64(maximum(abs, errors; init = zero(real(eltype(errors)))))
 end
 
-# The eigenpair certificate ‖Aw − λw‖/‖A‖ of a unit vector w.
+# The eigenpair certificate ‖Aw − λw‖/‖A‖ of a unit vector w; with the
+# projector of q's equalities, of a unit direction of S, the residual
+# projected onto S's directions.
 _eigenResidual(q::Quadratic, w, λ, normA)::Float64 =
     normA > 0 ? Float64(norm(applyA(q, w) .- λ .* w) / normA) : 0.0
+_eigenResidual(q::Quadratic, w, λ, normA, ::Nothing)::Float64 =
+    _eigenResidual(q, w, λ, normA)
+function _eigenResidual(q::Quadratic, w, λ, normA,
+                        projector::EqualityProjector)::Float64
+    normA > 0 || return 0.0
+    e = _asMatrix(applyA(q, w) .- λ .* w)
+    return Float64(norm(_ontoEqualities!(e, projector, false)) / normA)
+end
+
+# A unit vector on the directions of S, in place: projected and normalized
+# again; as it is without a projector.
+_onDirections(w::AbstractVector, ::Nothing)::AbstractVector = w
+function _onDirections(w::AbstractVector,
+                       projector::EqualityProjector)::AbstractVector
+    _ontoEqualities!(_asMatrix(w), projector, false)
+    w ./= norm(w)
+    return w
+end
+
+# Conjugate residuals on M·y = r from zero, column by column, in r's element
+# type on the host: `times(X)` is M·X for a Hermitian M, and for the columns
+# of a subspace that M keeps where the caller projects inside it. The steps
+# go on while each brings ‖r‖_F to half or less, at most `steps` of them,
+# one product apiece and one more. Returns y, or nothing where the steps do
+# not bring ‖r‖_F to half of what it was.
+#
+# What it is for: a solve through the structure in the working precision
+# leaves ε‖A‖ of its solution's length as residual along a direction that
+# is stiff against the rest of A (a column's weight ‖u‖²|c| far above the
+# other parts': the solution's component there is small, and rounds at ε of
+# its length), and a refinement through the same structure gains nothing
+# there, its right-hand side cancelling along that direction. In a Krylov
+# space of r each such direction is an isolated eigenvalue, which one step
+# removes (developer notes §6, "A stiff direction beside the span"). The
+# caller sets the precision of an extended type (`_extended`).
+function _conjugateResiduals(times, r::Matrix,
+                             steps::Integer)::Union{Nothing, Matrix}
+    RE = real(eltype(r))
+    columnDots(X, V)::Vector = [real(dot(view(X, :, k), view(V, :, k)))
+                                for k in axes(X, 2)]
+    ratio(a, b)::Real = iszero(b) || !isfinite(a / b) ? zero(RE) : a / b
+    y = zeros(eltype(r), size(r))
+    ρ, p = copy(r), copy(r)
+    Bρ = times(ρ)
+    Bp = copy(Bρ)
+    ρBρ = columnDots(ρ, Bρ)
+    initial = previous = sum(abs2, ρ)
+    for step in 1:steps
+        α = ratio.(ρBρ, columnDots(Bp, Bp))
+        y .+= p .* transpose(α)
+        ρ .-= Bp .* transpose(α)
+        current = sum(abs2, ρ)
+        progress = 4 * current <= previous
+        previous = current
+        (progress && step < steps) || break
+        Bρ = times(ρ)
+        next = columnDots(ρ, Bρ)
+        β = ratio.(next, ρBρ)
+        ρBρ = next
+        p .= ρ .+ p .* transpose(β)
+        Bp .= Bρ .+ Bp .* transpose(β)
+    end
+    return 4 * previous <= initial ? y : nothing
+end
+
+# The most steps of conjugate residuals that a polish takes
+# (`_conjugateResiduals`): one for each level of stiffness in A, of which a
+# quadratic has few (an objective's column above its constraints'
+# multipliers).
+const _STIFF_POLISH_STEPS = 6
 
 # Column norms and column inner products, one scalar per column on the host.
 _columnNorms(X::AbstractMatrix)::Vector{<:Real} =

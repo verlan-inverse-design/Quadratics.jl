@@ -68,10 +68,11 @@ whose factored term goes by the plan's chunks), sparing a plan of their own.
 
 `wall`, a vector or an n × K matrix, names the wall's span, the near-null
 space of A, such as the span of the wall sources' fields at a nearby point,
-for [`DirectSolve`](@ref) to eliminate: it solves on A′ = ΠAΠ + sZZᴴ,
-Z an orthonormal basis of its columns and Π = I − ZZᴴ, whose block on Z's
-complement keeps A's conditioning but the wall's, and takes the span by its
-K × K Schur complement, formed and diagonalized in the extended precision;
+for [`DirectSolve`](@ref) to eliminate: it solves A held to the span's
+complement, Zᴴx = 0 for an orthonormal basis Z of its columns, as it holds
+equalities, a system that keeps A's conditioning but the wall's, and takes
+the span by its K × K Schur complement, formed and diagonalized in the
+extended precision;
 its counts, `negativeCount` and the status, add the Schur complement's
 inertia, certified, to the complement's (developer notes §6, "The wall's
 span eliminated"). Near the wall the solution is then accurate to the
@@ -79,8 +80,10 @@ rounding of A where the structured path alone can lose it, for any span
 that leaves no near-null direction in its complement: the elimination is
 exact, so the columns need not be the wall's own (nor orthonormal, but
 independent), and its refinement steps correct the complement's part alone.
-It is refused with rule parts and with equalities, and the iterative
-methods ignore it.
+A quadratic held to equalities takes the span on S: the columns are
+projected onto S's directions, where one that the equalities' columns span
+is refused. It is refused with rule parts, and the iterative methods ignore
+it.
 """
 function solve(q::Quadratic; method::SolveMethod = DirectSolve(eltype(q)),
                workspace::Workspace = Workspace(),
@@ -257,9 +260,10 @@ ignore it. `wall` names the wall's span for the direct methods to
 eliminate, as for [`solve`](@ref): each count below μ is the count of the
 complement's block below μ and the inertia of the span's Schur complement
 at μ, certified (Haynsworth), so that a bracket resolves λ_min at the wall
-where the structured counts alone cannot; `DirectEigen` bisects from the
-span's Rayleigh quotients and its vector is the eigenvector the Schur
-complement gives.
+where the structured counts alone cannot; `DirectEigen` searches on those
+counts from the span's Rayleigh–Ritz value, and its vector is the
+eigenvector that the Schur complement gives, or the one its search found
+outside the span.
 """
 function definiteCheck(q::Quadratic;
                        method::EigenMethod = _defaultEigenMethod(q),
@@ -437,9 +441,9 @@ end
 # `systems` from an earlier direct call at the same quadratic when given
 # (`_ShiftedSystems(systems, method, workspace)`, the chunked setup of a
 # block plan, whose chunks' systems the chunks' checks start from, or with
-# the wall's span the span and A′'s structure of a setup that eliminated
-# it, `_WallStart`); built here when nothing, with what a caller keeps,
-# `norms` and `keptGram`, when given.
+# the wall's span the span and the held quadratic's structure of a setup
+# that eliminated it, `_WallStart`); built here when nothing, with what a
+# caller keeps, `norms` and `keptGram`, when given.
 function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                                rng::AbstractRNG, workspace::Workspace,
                                systems;

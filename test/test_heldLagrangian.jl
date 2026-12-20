@@ -142,6 +142,20 @@ function slotPointOnS(L, k)
     return x₀ .+ Z * (restricted \ (Z' * (b .- A * x₀)))
 end
 
+# The reference on S of a slot's quadratic as it is assembled:
+# `slotReference` with the assembled quadratic's dense matrix in place of
+# the terms' exact sum (the system of `slotPointOnS`), the terms as they
+# are. The assembly rounds the sum at ε of its entries, which moves the
+# point and the dual by κε: at a wall, where κε is far above ε, what a
+# slot's operations are held to is the quadratic they are given.
+function assembledReference(L, k)
+    W = eltype(L.objective) <: Complex ? Complex{BigFloat} : BigFloat
+    Q̂ = Matrix{W}(denseHomogeneous(quadratic(L, k))[1])
+    _, terms = denseProgram(L, big.(multipliers(L, k)))
+    return programOnS(Q̂, terms, denseEqualities(L.objective),
+                      storedSources(L)...)
+end
+
 # How far the columns of V are off S's directions: the largest cosine
 # |fᴴv|/(‖f‖‖v‖) between an equality's column and a column of V (0 for no
 # columns, and for a zero one).
@@ -279,15 +293,32 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     @test r.rawDual - D <= r.dualRounding + r.dualCorrection && D <= r.dual
     @test norm(big.(Array(x)) - xSlot) <= r.displacement
     @test abs(r.energy - ref.R) <= r.energyError + 1e3 * ε(T) * ref.R
-    # A slot held to equalities does not take the wall's span, which the
-    # elimination does not hold beside them (developer notes §6): refused
-    # by name, the slot as it was.
-    @test_throws "held to equalities" solve!(L, 1; wall = x,
-                                             method = DirectSolve(T))
-    @test_throws "held to equalities" hessian!(
-        zeros(RealT, length(m), length(m)), L, 1; wall = x,
-        method = DirectSolve(T))
-    @test certificates(L, 1).rawDual == c.rawDual
+    # A slot held to equalities takes the wall's span on S (developer
+    # notes §6, "The span on S"; refused until 2026-12-20): the elimination
+    # is exact for any span, here the slot's own point, whose part on S's
+    # directions it is, and the solve, the Hessian and the check with it
+    # are those on S. (The battery at the wall is below.)
+    span, direct = copy(x), DirectSolve(T)
+    walled, walledFields = solve!(L, 1; wall = span, method = direct)
+    xw, Ŷw = moments(L, 1)
+    @test walled.status === walledFields.status === :converged &&
+          walled.negativeCount == 0 &&
+          L.evalSlots[1].setup isa Quadratics._WallSetup
+    @test relativeError(xw, ref.x) <= 1e3 * condition * ε(T) &&
+          relativeError(Ŷw, ref.Ŷ) <= 1e3 * condition * ε(T)
+    @test walled.equalityError <= 100 * ε(T) * pointTerms &&
+          offDirections(F, Ŷw) <= 100 * ε(T)
+    H = hessian!(zeros(RealT, layout, layout), L, 1; wall = span,
+                 method = direct)
+    HScale = maximum(abs(ref.H[i, j]) for i in ref.active, j in ref.active)
+    @test maximum(abs(H[i, j] - ref.H[i, j])
+                  for i in ref.active, j in ref.active) <=
+          1e3 * condition * ε(T) * HScale
+    bracket = definiteCheck!(L, 1; method = DirectEigen(T),
+                             wall = span).bracket
+    @test bracket[1] <= λ <= bracket[2] && definiteness(L, 1) === :verified
+    @test offDirections(F, reshape(Array(wallDirection(L, 1)), :, 1)) <=
+          100 * ε(T)
 end
 
 DEBUGGING &&
@@ -433,6 +464,187 @@ DEBUGGING &&
                       penalized(m .- step(i) .+ step(j)) +
                       penalized(m .- step(i) .- step(j))) / 4h^2
             @test abs(second - ref.H[i, j]) <= 1e-25 * (1 + abs(ref.H[i, j]))
+        end
+    end
+end
+
+# =============================================================================
+# With the wall's span
+# =============================================================================
+
+# A Lagrangian held to equalities whose slot is at the wall of A_λ on S:
+# `wallLagrangian`'s program (test_lagrangian.jl: a diagonal and a factor
+# group on each of six blocks of four, binary families on blocks 2 and 5)
+# with its objective held to `count` equalities on every block, random
+# columns with random offsets, the first family's multiplier −t lowering
+# block 2's diagonal until the least eigenvalue of A_λ on S's directions is
+# sign·target times the largest (Newton's iteration on the concave
+# λ_min(t) of the restriction, in BigFloat). Two wall sources, the first
+# with a share of the wall's direction v. Returns the Lagrangian with slot
+# 1 assembled, and v, a unit direction of S, on the host.
+function heldWallLagrangian(rng, T, to; sign = 1, target = 1e3 * ε(T),
+                            count = 2)
+    RealT = real(T)
+    n, sizes = 24, fill(4, 6)
+    groups = [LowRank(rnd(rng, T, 4, 1), [zero(T)],
+                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
+              for k in 1:6]
+    held = Equalities(rnd(rng, T, n, count), rnd(rng, T, count))
+    objective = Quadratic(n; b = rnd(rng, T, n),
+                          D = Diagonal(RealT.(1 .+ 9 .* rand(rng, n))),
+                          lowRank = [groups; held], blockSizes = sizes)
+    t, v = exactly(T) do
+        on(k) = Diagonal([i in 4k-3:4k for i in 1:n])
+        A₀ = exactSystem(objective)[1] + on(5) / 2
+        F = denseEqualities(objective)[2:end, :]
+        Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, count+1:n]
+        restricted(t) = (M = Z' * (A₀ - t * on(2)) * Z; (M + M') / 2)
+        t = hermitianEigenvalues(JuliaBackend(),
+                                 Hermitian(A₀[5:8, 5:8]))[1]
+        vector = nothing
+        for _ in 1:200
+            values, vectors = hermitianEigen(JuliaBackend(), restricted(t))
+            vector = Z * vectors[:, 1]
+            gap = values[1] - sign * target * values[end]
+            abs(gap) <= target * values[end] / 1e8 && break
+            t += gap / sum(abs2, vector[5:8])
+        end
+        t, vector
+    end
+    # In T's precision: a BigFloat computed at a higher one is rounded by a
+    # sum, not by T's constructor.
+    v = T.(v) .+ zero(T)
+    families = (binaryFamily(T, 4; into = [2]), binaryFamily(T, 4; into = [5]))
+    L = Lagrangian(to(objective), families;
+                   multipliers = [RealT(-t) + zero(RealT), RealT(1 // 2)],
+                   wallCapacity = 2)
+    addWallSource!(L, to(v .+ T(3 // 10) .* rnd(rng, T, n)); μ = 0.7)
+    addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
+    assemble!(L, 1)
+    return L, v
+end
+
+# What slot 1 of a held Lagrangian at the wall gives with the wall's span
+# named (`wall`, or nothing), against its assembled quadratic's program
+# reduced to S in BigFloat (`assembledReference`), each error relative to
+# the exact value: whether the check's bracket holds λ_min of A_λ on S's
+# directions; the errors of the point, of the fields and of their energies
+# ŵₖᴴŷₖ; of the gradient, of the Hessian on the scale of its diagonal and
+# of its product; of the Hessian's columns; and, for the slot's solve of
+# those columns as it has them, of the solutions and of their energies
+# gⱼᴴzⱼ.
+function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
+                            check = DirectEigen(T))
+    RealT = real(T)
+    n, layout = L.objective.n, length(multipliers(L, 1))
+    assemble!(L, 1)
+    checked = definiteCheck!(L, 1; method = check, wall)
+    stationary, fields = solve!(L, 1; method, wall)
+    x, Ŷ = moments(L, 1)
+    g = gradient!(zeros(RealT, layout), L, 1)
+    H = hessian!(zeros(RealT, layout, layout), L, 1; method, wall)
+    report = hessianReport(L, 1)
+    u = RealT.(1:layout) ./ layout
+    Hu = hessianTimes!(zeros(RealT, layout), L, 1, u; method, wall)
+    ref = exactly(() -> assembledReference(L, 1), T)
+    active, K = ref.active, length(wallSources(L)[2])
+    G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
+    solved = solve!(similar(G), L, 1, G; method, wall)
+    exact = exactly(T) do
+        energy(X, Z) = real.(vec(sum(conj.(X) .* Z; dims = 1)))
+        Ŵ, _ = storedSources(L)
+        Gb = big.(Array(G))
+        Z = ref.inverse * Gb
+        (; energies = energy(Ŵ, ref.Ŷ), found = energy(Ŵ, big.(Array(Ŷ))),
+         Z, gz = energy(Gb, Z), gzFound = energy(Gb, big.(Array(solved.x))),
+         H = [ref.H[i, j] for i in active, j in active],
+         columns = reduce(hcat, [ref.bodies[i][:, k]
+                                 for k in 1:1+K for i in active]))
+    end
+    relative(found, reference) =
+        Float64(maximum(abs.(found .- reference) ./ abs.(reference)))
+    scale = sqrt.(abs.(diag(exact.H)))
+    Hu₀ = exact.H * big.(u[active])
+    return (; checked, stationary, fields, solved, report, H, x, Ŷ, ref,
+            λmin = ref.values[1], normA = ref.values[end],
+            holds = checked.bracket[1] <= ref.values[1] <= checked.bracket[2],
+            xError = relativeError(x, ref.x),
+            fieldError = relativeError(Ŷ, ref.Ŷ),
+            energyError = relative(exact.found, exact.energies),
+            gradientError = Float64(maximum(
+                abs(g[i] - ref.g[i]) / (abs(ref.g[i]) + 1) for i in active)),
+            hessianError = Float64(maximum(
+                abs.(big.(H[active, active]) .- exact.H) ./
+                (scale .* scale'))),
+            productError = Float64(norm(big.(Hu[active]) .- Hu₀) /
+                                   norm(Hu₀)),
+            columnError = relativeError(G, exact.columns),
+            solveError = max(relativeError(solved.x, exact.Z),
+                             relative(exact.gzFound, exact.gz)))
+end
+
+DEBUGGING &&
+@testset "a slot on S at the wall: the solves, the checks, the Hessian \
+          and the refined certificates with the span named, against the \
+          program reduced to S ($(B.name), $T)" for B in BACKENDS,
+                                                    T in precisionTypes(B)
+    # A_λ on S's directions at the wall, λ_min = ±10³ε of its norm, and the
+    # wall's span named (developer notes §6, "The span on S"): every
+    # operation of the slot keeps the precision of its type, where the
+    # plain solve on S loses that of the wall's 1/λ_min (the point and the
+    # fields to 10⁻⁷ and worse, with a cancellation factor of 10¹⁰ in the
+    # Hessian). The spans: the wall's direction on S; that turned by 10⁻⁶
+    # and by a tenth of a radian toward directions that are none of S's,
+    # which the span drops; with a third of an equality's column added;
+    # and the coarse one beside a column that the wall does not need.
+    rng = Xoshiro(8205)
+    tol = tolerance(T)
+    for sign in (1, -1)
+        L, v = heldWallLagrangian(rng, T, B.to; sign)
+        F = denseEqualities(L.objective)[2:end, :]
+        coarse = turned(rng, v, 0.1)
+        beside = normalize(rnd(rng, T, length(v)))
+        for span in (v, turned(rng, v, 1e-6), coarse,
+                     v .+ (T.(F[:, 1]) .+ zero(T)) ./ 3, [coarse beside])
+            wall = B.to(span)
+            r = heldWallSlotErrors(L, T, B.to, wall)
+            # The wall of A_λ on S, on its side.
+            @test 0 < sign * r.λmin <= 2e3 * ε(T) * r.normA
+            @test r.holds &&
+                  definiteness(L, 1) === (sign > 0 ? :verified : :violated)
+            @test r.checked.bracket[2] - r.checked.bracket[1] <=
+                  10 * ε(T) * r.normA
+            @test r.stationary.negativeCount == (sign > 0 ? 0 : 1) &&
+                  r.stationary.status === r.fields.status ===
+                  (sign > 0 ? :converged : :notConcave)
+            @test L.evalSlots[1].setup isa Quadratics._WallSetup
+            @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
+            @test r.xError <= tol && r.fieldError <= tol &&
+                  r.energyError <= tol
+            @test r.gradientError <= tol && r.columnError <= tol
+            @test r.report.form === :energy && r.report.status === :converged
+            @test r.hessianError <= tol * r.report.cancellation
+            @test r.H == r.H' && r.productError <= tol * r.report.cancellation
+            @test r.solved.status === :converged && r.solved.residual <= tol &&
+                  r.solveError <= tol
+            # The point on S and the fields on its directions, at the size
+            # of their terms, the point's the wall's 1/λ_min.
+            pointTerms = Float64(maximum(abs.(F)' * abs.(r.ref.x) .+
+                                         abs.(r.ref.φ)))
+            @test r.stationary.equalityError <= 100 * ε(T) * pointTerms &&
+                  offDirections(F, r.Ŷ) <= 100 * ε(T)
+            # The refined certificates take the span for their solve:
+            # inside the wall the dual within its bounds, and the
+            # displacement a bound on the distance to the slot's own
+            # maximizer on S.
+            c = certificates(L, 1; refine = true, wall)
+            @test c.certified == (sign > 0)
+            @test abs(c.energy - r.ref.R) <=
+                  c.energyError + tol * abs(r.ref.R)
+            sign > 0 || continue
+            @test c.refined && r.ref.D <= c.dual &&
+                  c.rawDual - r.ref.D <= c.dualRounding + c.dualCorrection
+            @test norm(big.(Array(r.x)) - r.ref.x) <= c.displacement
         end
     end
 end

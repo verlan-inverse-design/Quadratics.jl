@@ -2199,38 +2199,41 @@ end
 
 # The wall's span for the direct methods (src/solve/wall.jl; developer notes
 # §6, "The wall's span eliminated"): Z, an orthonormal basis of the columns
-# a caller names (n × K, on the quadratic's device), W = AZ and
-# ΠW = W − Z(ZᴴW), ZᴴAZ from the parts in the extended precision (K × K, on
-# the host), A′'s value s along the span, above every shift a direct method
-# takes, and the block M of its group's core on Z (K × K, on the host), the
-# bound ‖A‖ ≤ normA, the quadratic on the host, for the extended
-# precision's products, and a copy of the caller's columns, which a later
-# call's are compared with where a setup is kept (`_sameSpan`). For the
-# counts, what the stored W leaves of A′ between the span and its
-# complement (`_wallParts`): sZ, a lower bound on A′'s eigenvalues along
-# the span, and coupling², a bound on the squared norm of its block between
-# the two.
-struct _WallSpan{TZ<:AbstractMatrix, TG<:AbstractMatrix, TM<:AbstractMatrix,
-                 RealT<:Real, TQ, TC<:AbstractMatrix}
+# a caller names (n × K, on the quadratic's device), on S's directions for
+# a quadratic held to equalities; ΠW, AZ projected onto the span's
+# complement (on S), the right-hand sides of the span's fields there; and,
+# on the host in the extended precision, for its products: `basis`, the
+# span's columns as the Schur complement takes them (Z, and P_F Z with
+# equalities, exactly on S's directions), ZᴴAZ of those columns (K × K),
+# the projector onto the complement of the held quadratic's equality
+# columns, q's own and the stored Z (`complement`), and Ax₀ for x₀ the
+# point of least norm on S (`origin`; nothing without equalities' offsets).
+# Besides: the bound ‖A‖ ≤ normA, the quadratic on the host, the projector
+# of q's own equalities in the working precision (`equalities`; nothing
+# without any), and a copy of the caller's columns, which a later call's
+# are compared with where a setup is kept (`_sameSpan`).
+struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
+                 RealT<:Real, TQ, TP<:EqualityProjector, TE, TO,
+                 TC<:AbstractMatrix}
     Z::TZ
-    W::TZ
     ΠW::TZ
+    basis::TB
     ZAZ::TG
-    M::TM
-    s::RealT
-    sZ::RealT
-    coupling²::RealT
     normA::RealT
     host::TQ
+    complement::TP
+    equalities::TE
+    origin::TO
     columns::TC
 end
 
-# A′'s structure at the shifts of the counts with the wall's span
-# (src/solve/wall.jl): the quadratic A′ and the method, and either the
-# shifted systems of the whole quadratic or a block plan's parts (the plan,
-# the chunks' quadratics and shifted systems, the scales, the border and its
-# workspace), with the whole quadratic's systems made where a shift cannot
-# be composed; d_max of A′ (A's where A has a pointwise part).
+# The complement's structure at the shifts of the counts with the wall's
+# span (src/solve/wall.jl): the quadratic held to the span's complement
+# (`_wallQuadratic`) and the method, and either the shifted systems of the
+# whole quadratic or a block plan's parts (the plan, the chunks' quadratics
+# and shifted systems, the scales, the border and its workspace), with the
+# whole quadratic's systems made where a shift cannot be composed; and
+# d_max, which is A's.
 struct _WallShifts{TQ, TM, RealT<:Real}
     quadratic::TQ
     method::TM
@@ -2241,13 +2244,14 @@ struct _WallShifts{TQ, TM, RealT<:Real}
 end
 
 # A direct solve's setup with the wall's span eliminated (src/solve/wall.jl):
-# the setup of A′, A with the span's factor group (`inner`, of `quadratic`),
-# the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K on the device, with
-# VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on the span,
-# diagonalized; not a number where A′ is singular), what V reads of the
-# offsets' part of solve(q)'s right-hand side, −VᴴΣ_g U_gC_gβ_g (K, on the
-# host; `_offsetsMeasure`), the shifts for the counts, and the count of
-# negative eigenvalues and the status from them.
+# the setup of the quadratic held to the span's complement (`inner`, of
+# `quadratic`), the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K on the
+# device, with VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on the
+# span, diagonalized; not a number where the complement's system is
+# singular), what V reads of the offsets' part of solve(q)'s right-hand
+# side, −VᴴΣ_g U_gC_gβ_g (K, on the host; `_offsetsMeasure`), the shifts for
+# the counts, and the count of negative eigenvalues and the status from
+# them.
 struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
                   TO<:AbstractVector, TW}
     inner::TI
@@ -2268,7 +2272,7 @@ end
 # eigenvalues lies below its shift, that of the count's vector Ṽu, u S̃'s
 # eigenvector of its least eigenvalue (`_wallReadings`); otherwise that of
 # `iterate`, a unit column off the span, after one step of inverse
-# iteration on A′ at the count's shift (`_complementStep!`, which `steps`
+# iteration on B at the count's shift (`_complementStep!`, which `steps`
 # counts); nothing where the count gave neither. `reach` is how near its
 # shift the count can decide an eigenvalue, by its own bound (zero where it
 # formed none, or one that says nothing of that eigenvalue): from a shift
@@ -2282,8 +2286,8 @@ end
 
 # What a direct definite check with the wall's span starts from where an
 # evaluation slot's solve kept a setup with the same span (`_setupCheckStart`,
-# src/solve/wall.jl): the span and A′'s structure at the shifts for the
-# check's method, sharing what the setup's own holds at every shift.
+# src/solve/wall.jl): the span and the complement's structure at the shifts
+# for the check's method, sharing what the setup's own holds at every shift.
 struct _WallStart{TS<:_WallSpan, TW<:_WallShifts}
     span::TS
     shifts::TW

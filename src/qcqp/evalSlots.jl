@@ -101,11 +101,12 @@ point; the direct solve ignores it. `wall` names the wall's span for the
 direct solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
 on the Lagrangian's device that span A_λ's near-null space, such as the
 slot's fields at an earlier point with its wall direction; the iterative
-solves ignore it. A slot whose quadratic the elimination does not hold
-refuses it: one held to equalities and one with rule parts. On a mixed
-layout the span is on the realified rows, as the slot's vectors are, and a
-wall on complex coordinates takes both of its realified columns (a
-direction and i times it: the realification's eigenvalue is double).
+solves ignore it. A slot with rule parts, which the elimination does not
+hold, refuses it; a slot held to equalities takes it on S, the columns'
+parts on S's directions. On a mixed layout the span is on the realified
+rows, as the slot's vectors are, and a wall on complex coordinates takes
+both of its realified columns (a direction and i times it: the
+realification's eigenvalue is double).
 
 The direct solve follows the Lagrangian's block plan ([`blockPlan`](@ref)`(L)`)
 and keeps its setup with the evaluation slot while it is solved (the
@@ -133,8 +134,8 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     if method isa DirectSolve
         Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
                          (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
-        # (A setup with the span takes no kept Gram matrix: A′'s groups are
-        # not the slot's.)
+        # (A setup with the span takes no kept Gram matrix: the held
+        # quadratic's groups are not the slot's.)
         stationary, fields, setup =
             _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, s.setupWorkspace;
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
@@ -403,8 +404,14 @@ again in that precision, at most `refineRounds` times and while the bound
 falls (0: never). A direct `refineMethod` takes the wall's span, `wall`, as
 the slot's solve does (`solve!(L, evalSlot)`): at the wall its solve
 without the span leaves a residual that sets the refined bound, far above
-the correction it bounds. It runs on the host, for quadratics without rule
-parts. The value of the evaluation slot's quadratic at any other point is
+the correction it bounds. Where a direct solve's residual sets a bound
+all the same, A_λ has a direction that is stiff against the rest, and the
+residual's parts along it are solved by a polish instead, a few steps of
+conjugate residuals in the working precision before that solve and after
+it, the last repeated at most `refineRounds` times while the residual left
+sets a bound (developer notes §1, "A stiff residual, polished"). It runs
+on the host, for quadratics without rule parts. The value of the
+evaluation slot's quadratic at any other point is
 `evaluate(quadratic(L, evalSlot), x)`.
 """
 function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
@@ -634,8 +641,8 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
     q = _structural(s)
     _checkEqualities(q, method, "hessian!")
     Hm, report = method isa DirectSolve && q.rules === nothing ?
-                 _energyHessian(_slotSetup(s, method, ws, span), q, G, m, K,
-                                ws) :
+                 _energyHessian(_slotSetup(L, s, method, ws, span), q, G, m,
+                                K, ws) :
                  method isa DirectSolve ?
                  _solvedHessian(q, G, m, K, method, ws;
                                 norms = _keptNorms(L, q)) :
@@ -698,8 +705,8 @@ function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
     _checkEqualities(q, method, "hessianTimes!")
     if method isa DirectSolve && q.rules === nothing
         try
-            _splitSolve!(Z, _slotSetup(s, method, ws, span), q, Ĝ.body, ws;
-                         overwrite = true)
+            _splitSolve!(Z, _slotSetup(L, s, method, ws, span), q, Ĝ.body,
+                         ws; overwrite = true)
         catch err
             err isa SingularException || rethrow()
             fill!(Z, NaN)            # A_λ is singular: so is the solve's Z
@@ -1394,14 +1401,33 @@ end
 # gradients, the residual left is solved again with r₂ in the extended type,
 # the iteration's vectors with it, so that the products round at that type,
 # and z̃ takes the correction: at most `rounds` times, while the residual
-# sets the bound and the bound falls. Returns (a², that displacement), each
-# the smallest found and no larger than the plain bound from the extended
-# residual, ‖r‖²/λ_lower and ‖r‖/λ_lower, and the last solve's
-# `SolveResult` with the iterations and products of all. On the host, for a
-# quadratic without rule parts, whose products the extended type reaches
-# exactly. `wall`, the wall's span (checked), goes to the solves, which a
-# direct method then makes with the span eliminated (src/solve/wall.jl): at
-# the wall its solve without the span has a residual that sets the bound.
+# sets the bound and the bound falls. Where the method is direct and its
+# residual sets a bound, the correction's or the displacement's, the
+# cause is a direction of A that is stiff against the rest: a point of the
+# working precision is off by ε‖x̃‖ along a stiff column, so that r holds
+# ε‖A‖‖x̃‖ there, harmless in rᴴA⁻¹r, which has it over that column's
+# weight, and all of a bound that has it over λ_lower; and the solve
+# through the structure, whose right-hand side cancels along that
+# direction, returns ε‖r‖/d of it, d the scale of the rest. So r's stiff
+# parts are solved first, by a polish (conjugate residuals on Ay = r,
+# `_conjugateResiduals`), the structure solves what the polish leaves, and
+# a second polish takes out what that solve leaves along the stiff
+# directions; where r has no such part, the first solve's residual is
+# polished. The polish iterates in the working precision, a correction
+# needing no more, and the residuals between the stages are the extended
+# type's; a polish leaves ε of its own correction along the stiff
+# directions, so the closing one is repeated, at most `rounds` times and
+# while the residual left sets a bound (‖r₂‖²/λ_lower above γ, or
+# ‖r₂‖/λ_lower above ‖z̃‖). Each candidate z̃ certifies, and each bound is
+# the smallest found (developer notes §1, "A stiff residual, polished").
+# Returns (a², that displacement), each no larger than the plain bound
+# from the extended residual, ‖r‖²/λ_lower and ‖r‖/λ_lower, and the last
+# solve's `SolveResult` with the iterations and products of all. On the
+# host, for a quadratic without rule parts, whose products the extended
+# type reaches exactly. `wall`, the wall's span (checked), goes to the
+# solves, which a direct method then makes with the span eliminated
+# (src/solve/wall.jl): at the wall its solve without the span has a residual
+# that sets the bound.
 #
 # The extended residuals round too, r by about ε_E(‖A‖‖x̃‖ + ‖b‖) in the
 # extended type's ε_E, which A⁻¹ amplifies by up to 1/λ_min: at a wall that
@@ -1454,7 +1480,8 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
         return r, RE(lower), norm(r), projector, offValue, norm(δ), ϱ, unit
     end
     # What a solution z of Az = r certifies: a², the displacement, whether
-    # its own residual sets a², and that residual.
+    # its own residual sets a², that residual, and whether it sets the
+    # displacement.
     certified(z)::Tuple = _extended(T) do
         _ontoEqualities!(z, projector, false)
         r₂, heavyScale = _refinedErrors(host, heavy, z, r)
@@ -1464,13 +1491,53 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
         β = left / sqrt(λ)
         γ = max(real(dot(r, z)), zero(RE)) + ϱ * norm(z)
         a = (β + sqrt(β^2 + 4γ)) / 2
-        return a^2, norm(z) + left / λ, norm(r₂)^2 / λ > γ, r₂
+        return a^2, norm(z) + left / λ, norm(r₂)^2 / λ > γ, r₂,
+               norm(r₂) > λ * norm(z)
     end
     # The smaller of two bounds, the first where the second is not a number.
     smaller(a, b) = b < a ? b : a
     result = solve(host, T.(r); method, wall)
     z = reshape(TE.(Array(result.x)), :, 1)
-    correction, distance, limited, r₂ = certified(z)
+    correction, distance, limited, r₂, far = certified(z)
+    if (limited || far) && method isa DirectSolve
+        # The stiff parts by the polish, the rest by the structure. The
+        # polish iterates in the working precision, and the residuals
+        # between the stages are the extended type's (`certified`). Every
+        # candidate certifies, and each bound is the smallest found.
+        function polish(ρ::Matrix)::Union{Nothing, Matrix}
+            times(X::Matrix)::Matrix =
+                _ontoEqualities!(applyA!(similar(X), host, X), working, false)
+            return _conjugateResiduals(times, T.(ρ), _STIFF_POLISH_STEPS)
+        end
+        wide(y)::Matrix = reshape(TE.(Array(y)), :, 1)
+        plus(a::Matrix, y)::Matrix = _extended(() -> a .+ wide(y), T)
+        # A candidate's residual and whether it sets one of the candidate's
+        # bounds; the bounds take the candidate's where they are smaller.
+        function left!(candidate::Matrix)::Tuple
+            found, apart, sets, residual, far = certified(candidate)
+            correction = smaller(correction, found)
+            distance = smaller(distance, apart)
+            return residual, sets || far
+        end
+        y = polish(r)
+        if y !== nothing
+            z = wide(y)
+            step = solve(host, T.(first(left!(z))); method, wall)
+            result = _withCounts(step, result.iterations, result.products)
+            z = plus(z, step.x)
+            r₂, _ = left!(z)
+        end
+        # The closing polish, of the last solve's residual (the first
+        # solve's where r itself has no stiff part), and `rounds` more at
+        # most, while the residual left sets a bound.
+        sets = true
+        for _ in 0:rounds
+            y = sets ? polish(r₂) : nothing
+            y === nothing && break
+            z = plus(z, y)
+            r₂, sets = left!(z)
+        end
+    end
     extended = method isa ConjugateGradient && TE !== T
     for _ in 1:(extended ? rounds : 0)
         limited || break
@@ -1888,7 +1955,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
         return solve!(Z, q, G; method, workspace = ws, deflation,
                       plan = s.blockPlan, wall)
-    setup = _slotSetup(s, method, ws, wall)
+    setup = _slotSetup(L, s, method, ws, wall)
     try
         setup isa _WallSetup ?
             _splitSolve!(Z, setup, q, G, ws; correction) :
@@ -1917,8 +1984,10 @@ end
 # where one is named (checked, `_slotWall`): the one its solve kept, when
 # the options it factors and partitions with are the same (the status counts
 # aside) and so is the span (`_sameSpan`), and otherwise a new one in the
-# workspace, without the counts of the status.
-function _slotSetup(s::_EvalSlot, method::DirectSolve, workspace::Workspace,
+# workspace, without the counts of the status (with the span, on S by the
+# slot's projector where the slot is held to equalities).
+function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
+                    workspace::Workspace,
                     wall::Union{Nothing, AbstractMatrix} = nothing
                     )::Union{_DirectSetup, _ChunkedSetup, _WallSetup}
     kept = s.setup
@@ -1926,9 +1995,8 @@ function _slotSetup(s::_EvalSlot, method::DirectSolve, workspace::Workspace,
         _sameSpan(kept, wall) && return kept
     q = _structural(s)
     wall === nothing ||
-        return _wallSetup(_withoutStatusCounts(method), q,
-                          _wallSpan(q, wall, s.blockPlan), workspace,
-                          s.blockPlan)
+        return _wallSetup(_withoutStatusCounts(method), q, wall, workspace,
+                          s.blockPlan; projector = _slotProjector(L, s))
     return _directSetup(_withoutStatusCounts(method), q, workspace,
                         s.blockPlan; keptGram = _slotGram(s))
 end
@@ -1936,22 +2004,22 @@ end
 # The wall's span that a direct method takes on evaluation slot `evalSlot`
 # (the keyword `wall` of the slot's solves, checks and Hessians), checked as
 # a quadratic's (`_checkWall`): nothing without one, and for the other
-# methods, which ignore it. A slot whose quadratic the elimination does not
-# hold refuses it by name: one with rule parts and one held to equalities
-# (developer notes §6, "The wall's span eliminated"). A mixed slot's span is
-# on its rows, the realified ones, as its vectors are, and goes to its
-# realification, which the slot's solves run on.
+# methods, which ignore it. A slot whose quadratic has rule parts, which
+# the elimination does not hold, refuses it by name (developer notes §6,
+# "The wall's span eliminated"); a slot held to equalities takes the span
+# on S ("The span on S"). A mixed slot's span is on its rows, the realified
+# ones, as its vectors are, and goes to its realification, which the slot's
+# solves run on.
 function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
                    operation::String)::Union{Nothing, AbstractMatrix}
     (wall === nothing ||
      !(method isa Union{DirectSolve, DirectEigen, InertiaCount})) &&
         return nothing
     q = _evalSlot(L, evalSlot).quadratic
-    reason = q.rules !== nothing ? "its quadratic has rule parts" :
-             _hasEqualities(q) ? "it is held to equalities" : nothing
-    reason === nothing || throw(ArgumentError(
+    q.rules === nothing || throw(ArgumentError(
         "$operation: evaluation slot $evalSlot does not take the wall's " *
-        "span (wall): $reason, which the elimination does not hold"))
+        "span (wall): its quadratic has rule parts, which the elimination " *
+        "does not hold"))
     return _checkWall(q, wall, operation)
 end
 

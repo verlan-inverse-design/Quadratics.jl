@@ -428,9 +428,11 @@ fieldsOnS(ref, W) = (ref.K \ [big.(W); zeros(eltype(ref.K), ref.m,
 # takes the negative coordinate out of S's directions: A is then indefinite
 # and its restriction to them positive definite. Without the pin the
 # equalities do not read coordinate 2, so that it is a direction of S, and
-# one of negative curvature. Returns (held, plain).
+# one of negative curvature. Without `wide` the equality on every block is
+# one on blocks 2 and 3 instead, so that no equality group is on every
+# block. Returns (held, plain).
 function definiteOnS(rng, T; structure = :none, offsets = true,
-                     pinned = true)
+                     pinned = true, wide = true)
     RealT = real(T)
     sizes, n = [3, 2, 4], 9
     d = RealT.(2 .+ rand(rng, n))
@@ -446,7 +448,8 @@ function definiteOnS(rng, T; structure = :none, offsets = true,
     columns(rows, k) = (F = rnd(rng, T, rows, k);
                         pinned || (F[2, :] .= 0); F)
     equalities = [Equalities(columns(5, 2), offset(2); support = [1, 2]),
-                  Equalities(columns(n, 1), offset(1))]
+                  wide ? Equalities(columns(n, 1), offset(1)) :
+                         Equalities(columns(6, 1), offset(1); support = [2, 3])]
     pinned && push!(equalities, Equalities(T[0, 1, 0], only(offset(1));
                                            support = [1]))
     return Quadratic{T}(n; parts..., lowRank = [soft; equalities]),
@@ -671,6 +674,131 @@ end
     @test maximum(abs, Array(equalityErrors(q, result.x))) <= 1e3 * ε(T)
     check = definiteCheck(q; method = DirectEigen(T))
     @test abs(check.λ - ref.values[1]) <= 1e3 * ε(T) * normBound(q)
+    # With a span named, the same on S (the elimination is exact for any
+    # span): its columns are the realification's vectors, as the
+    # quadratic's are.
+    wall = B.to(rnd(rng, T, 8))
+    walled = solve(q; wall)
+    @test walled.status === :converged && walled.negativeCount == 0 &&
+          relativeError(walled.x, onS(ref)) <= 1e3 * ref.condition * ε(T)
+    check = definiteCheck(q; method = DirectEigen(T), wall)
+    @test check.bracket[1] <= ref.values[1] <= check.bracket[2] &&
+          check.bracket[2] - check.bracket[1] <= 1e3 * ε(T) * normBound(q)
+end
+
+# -----------------------------------------------------------------------------
+# With the wall's span: the direct methods at the wall of A on S
+# -----------------------------------------------------------------------------
+
+# `definiteOnS`'s quadratic, pinned, with its diagonal shifted so that the
+# least eigenvalue of A on S's directions is `target`: a shift of the
+# diagonal moves the restriction's spectrum by itself, and its rounding
+# moves the least eigenvalue by ε of the diagonal's size. A on S at the
+# wall, inside it or beyond, on the host.
+function wallOnS(rng, T; target, options...)
+    RealT = real(T)
+    held, _ = definiteOnS(rng, T; options...)
+    λ = exactly(() -> heldReference(held).values[1], T)
+    shift = RealT(target - λ) + zero(RealT)
+    return Quadratic{T}(held.n; c = held.c, b = held.b,
+                        D = held.D.diag .+ shift, lowRank = held.lowRank,
+                        couplings = held.couplings,
+                        blockSizes = held.layout.sizes)
+end
+
+@testset "equalities: the wall's span on S against the saddle-point \
+          reference ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # A on S's directions at the wall, λ_min = ±10⁴ε below a second
+    # eigenvalue of 0.03 to 0.6, and the wall's span named (developer
+    # notes §6, "The span on S"): the point, the fields and λ_min's bracket
+    # keep the precision of their type, where the plain solve on S loses
+    # the wall's 1/λ_min. The spans: the restriction's eigenvector; that
+    # turned by 10⁻⁶ toward a direction that is none of S's, as a check's
+    # vector or the fields of a nearby point name it; with a third of an
+    # equality's column added, which S's directions do not hold and the
+    # span drops; and coarse, a tenth of a radian off, beside a column that
+    # the wall does not need. With an equality group on every block, which
+    # the span's columns join, and without one (`wide`), where they are a
+    # group of their own, with its closure beside couplings.
+    rng = Xoshiro(8114)
+    RealT = real(T)
+    tol = tolerance(T)
+    for structure in (:none, :pairs, :chain), offsets in (true, false),
+        wide in (true, false), sign in (1, -1)
+
+        held = B.to(wallOnS(rng, T; target = sign * 1e4 * ε(T), structure,
+                            offsets, wide))
+        ref = exactly(() -> heldReference(held), T)
+        (; A, F, φ, Z, n, m) = ref
+        λ, scale = ref.values[1], normBound(held)
+        @test sign * λ > 0 && abs(λ) < 2e4 * ε(T) && ref.values[2] > 0.01
+        v = T.(ref.vectors[:, 1]) .+ zero(T)
+        along = T.(F[:, 1]) .+ zero(T)
+        x, W = onS(ref), rnd(rng, T, n, 2)
+        Y = fieldsOnS(ref, W)
+        terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
+        fieldTerms = Float64(maximum(abs.(F)' * abs.(Y)))
+        negative = sign > 0 ? 0 : 1
+        coarse = turned(rng, v, 0.1)
+        for span in (v, turned(rng, v, 1e-6), v .+ along ./ 3,
+                     [coarse normalize(rnd(rng, T, n))])
+            wall = B.to(span)
+            result = solve(held; wall)
+            fields = solve(held, B.to(W); wall)
+            @test result.status === fields.status ===
+                  (sign > 0 ? :converged : :notConcave) &&
+                  result.negativeCount == negative
+            @test B.name == "CPU" ||
+                  (result.x isa B.array && fields.x isa B.array)
+            @test relativeError(result.x, x) <= tol &&
+                  relativeError(fields.x, Y) <= tol
+            @test result.residual <= 100 * ε(T) &&
+                  fields.residual <= 100 * ε(T)
+            # The equalities hold at the point, and the fields lie on S's
+            # directions, at the size of their terms (the point's are the
+            # wall's 1/λ_min).
+            @test result.equalityError <= 100 * ε(T) * terms &&
+                  maximum(abs, F' * big.(Array(result.x)) .+ φ) <=
+                  100 * ε(T) * terms
+            @test fields.equalityError <= 100 * ε(T) * fieldTerms &&
+                  maximum(abs, F' * big.(Array(fields.x))) <=
+                  100 * ε(T) * fieldTerms
+            # Into the caller's arrays from one setup.
+            x!, Y! = similar(result.x), similar(fields.x)
+            both = solve!(x!, Y!, held, B.to(W); wall)
+            @test both[1].status === result.status &&
+                  relativeError(x!, x) <= tol && relativeError(Y!, Y) <= tol
+
+            # The check: λ_min of the restriction in a bracket of its
+            # type's resolution, the count below zero, and the eigenvector,
+            # a unit direction of S.
+            check = definiteCheck(held; method = DirectEigen(T), wall)
+            @test check.status === :converged && check.λ isa RealT &&
+                  check.bracket[1] <= λ <= check.bracket[2]
+            @test check.bracket[2] - check.bracket[1] <= 10 * ε(T) * scale
+            @test check.negativeCount == negative
+            @test B.name == "CPU" || check.w isa B.array
+            w = big.(Array(check.w))
+            onColumns = Float64(maximum(abs.(F)' * abs.(w)))
+            @test within(Float64(norm(w)), 1.0; rtol = 10 * ε(T))
+            @test maximum(abs, F' * w) <= 100 * ε(T) * onColumns &&
+                  check.details.equalityError <= 100 * ε(T) * onColumns
+            @test norm(Z' * (A * w .- check.λ .* w)) <= 1e3 * ε(T) * scale &&
+                  check.residual <= 1e3 * ε(T)
+            @test abs(1 - abs(dot(w, ref.vectors[:, 1]))) <= tol
+            counted = definiteCheck(held; method = InertiaCount(T), wall)
+            @test counted.status === (sign > 0 ? :definite : :notConcave) &&
+                  counted.negativeCount == negative
+        end
+        # A column that the equalities' columns span names no direction of
+        # S; columns that agree on S's directions are one direction there;
+        # and S has n − m directions: refused.
+        @test_throws "names no direction of S" solve(held; wall = B.to(along))
+        @test_throws "not independent" definiteCheck(
+            held; method = InertiaCount(T), wall = B.to([v v .+ along]))
+        @test_throws DimensionMismatch solve(
+            held; wall = B.to(rnd(rng, T, n, n - m + 1)))
+    end
 end
 
 # -----------------------------------------------------------------------------

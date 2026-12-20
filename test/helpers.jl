@@ -608,6 +608,16 @@ function programOnS(Q̂, terms, F̂, Ŵ, μ)
             condition, scale, n, count, active = first.(terms))
 end
 
+# The direction v turned by the angle θ toward a random direction beside it,
+# a unit vector: the wall's direction as a check's eigenvector names it, or
+# as the fields of an earlier point do (the spans of the batteries on the
+# keyword `wall`).
+function turned(rng, v, θ)
+    other = rnd(rng, eltype(v), length(v))
+    other .-= v .* (dot(v, other) / dot(v, v))
+    return cos(θ) .* normalize(v) .+ sin(θ) .* normalize(other)
+end
+
 # The stored wall sources of a Lagrangian in BigFloat: the unit directions
 # and the magnitudes.
 storedSources(L) = (big.(Array(wallSources(L)[1])), big.(wallSources(L)[2]))

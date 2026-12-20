@@ -454,9 +454,10 @@ end
     # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least
     # eigenvector (rounded), γ so that Av = τv: λ_min = τ, the wall at
     # 10⁻¹³‖A‖ above or below zero. With the wall's span named (`wall`), the
-    # solves, counts and checks run on A′ = ΠAΠ + sZZᴴ and the span's Schur
-    # complement (developer notes §6, "The wall's span eliminated"): the
-    # fields' energies against BigFloat, λ_min in DirectEigen's bracket, the
+    # solves, counts and checks run on A held to the span's complement, the
+    # span's columns as equalities, and on the span's Schur complement
+    # (developer notes §6, "The wall's span eliminated"): the fields'
+    # energies against BigFloat, λ_min in DirectEigen's bracket, the
     # verdicts of InertiaCount and of the solve's count, on the whole path
     # and by blocks, from the exact span and one rotated by 10⁻⁸, on the CPU
     # and on the devices (JLArrays, and a GPU in a run that has one).
