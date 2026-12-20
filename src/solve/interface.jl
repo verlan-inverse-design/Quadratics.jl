@@ -457,7 +457,7 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                              "warmStart")
     systems isa _ChunkedSetup &&
         return _chunkedCheck(method, q, systems.plan, rng, workspace, systems)
-    systems isa _WallStart && return _wallCheck(method, q, systems)
+    systems isa _WallStart && return _wallCheck(method, q, systems, rng)
     # The direct methods follow the plan: by chunks, or through the shifted
     # systems of the whole quadratic; beyond their range, on the quadratic
     # rescaled by powers of two, the eigenvalues scaled back

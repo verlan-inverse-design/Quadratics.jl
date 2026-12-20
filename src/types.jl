@@ -2261,6 +2261,25 @@ struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
     status::Symbol
 end
 
+# What a check with the wall's span reads of a count beside its value
+# (`_wallCount`, src/solve/wall.jl), and the iterate that its counts step.
+# `quotient` is a Rayleigh quotient that bounds λ_min above, a shift for
+# the check's search: where the count certified that none of B's
+# eigenvalues lies below its shift, that of the count's vector Ṽu, u S̃'s
+# eigenvector of its least eigenvalue (`_wallReadings`); otherwise that of
+# `iterate`, a unit column off the span, after one step of inverse
+# iteration on A′ at the count's shift (`_complementStep!`, which `steps`
+# counts); nothing where the count gave neither. `reach` is how near its
+# shift the count can decide an eigenvalue, by its own bound (zero where it
+# formed none, or one that says nothing of that eigenvalue): from a shift
+# whose count is undecided, the search steps by it and stops within it.
+mutable struct _WallProbe{RealT<:Real}
+    quotient::Union{Nothing, RealT}
+    reach::RealT
+    iterate::Union{Nothing, AbstractMatrix}
+    steps::Int
+end
+
 # What a direct definite check with the wall's span starts from where an
 # evaluation slot's solve kept a setup with the same span (`_setupCheckStart`,
 # src/solve/wall.jl): the span and A′'s structure at the shifts for the

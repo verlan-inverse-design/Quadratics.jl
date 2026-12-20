@@ -295,12 +295,14 @@ end
 # The counts and the check
 # =============================================================================
 
-# A direct definite check with the span eliminated: DirectEigen bisects on
-# the counts of `_wallCount` from the span's Rayleigh quotient, and its
+# A direct definite check with the span eliminated: DirectEigen searches on
+# the counts of `_wallCount` from the span's Rayleigh–Ritz value, and its
 # vector is Ṽu, u S̃(λ)'s eigenvector of its eigenvalue nearest zero, the
-# eigenvector of A where S(λ)u = 0 (`_wallSchur`); InertiaCount counts at
-# ±window. `plan` is q's: A′ takes a plan of its own by its path. (`rng`:
-# the check draws nothing.)
+# eigenvector of A where S(λ)u = 0 (`_wallSchur`), or the complement's
+# iterate where λ's vector lies outside the span (`_wallVector`);
+# InertiaCount counts at ±window. `plan` is q's: A′ takes a plan of its own
+# by its path. `rng` draws the start of the complement's iterate
+# (DirectEigen).
 function _wallCheck(method::Union{DirectEigen, InertiaCount},
                     q::Quadratic, wall::AbstractMatrix, rng::AbstractRNG,
                     workspace::Workspace,
@@ -310,68 +312,175 @@ function _wallCheck(method::Union{DirectEigen, InertiaCount},
     shifts = _wallShifts(nothing, quadratic, method,
                          _subWorkspace(workspace, :wallShifts),
                          _wallPlan(quadratic, plan))
-    return _wallCheck(method, q, _WallStart(span, shifts))
+    return _wallCheck(method, q, _WallStart(span, shifts), rng)
 end
 
 # The check from a span and A′'s structure at the shifts (`_WallStart`):
 # those made above, or a kept setup's (`_setupCheckStart`), whose results
 # are those of the check made afresh, bit for bit.
+#
+# DirectEigen's search is bisection's on the certified counts, accelerated
+# as the plain check's is (`_acceleratedBisection`; developer notes §6, "The
+# walled check's search"). Every count gives a Rayleigh quotient ρ that
+# bounds λ_min above (`_WallProbe`): below B's spectrum that of its vector
+# Ṽu, and otherwise that of an iterate of inverse iteration on A′, which
+# finds an eigenvector outside the span. The least of them is the next
+# shift while it lies inside the bracket; where ρ has settled, within the
+# resolution of its count's shift, counts close on it from both sides, and
+# likewise on a shift whose count is undecided where no quotient is a shift
+# to take. The search starts at the span's Rayleigh–Ritz value and takes 0
+# next where the bracket holds it: the sign of λ_min, as bisection takes it
+# first, and where A is definite a shift below B's spectrum. The
+# certificate is bisection's: a certified count of none at the bracket's
+# lower end and of at least one at its upper end, the bracket closing on
+# the shifts whose counts are undecided (`_nextShift`), no nearer than
+# those counts reach. `iterations` is the number of counts taken.
 function _wallCheck(method::Union{DirectEigen, InertiaCount},
-                    q::Quadratic{T}, start::_WallStart)::EigenResult where {T}
+                    q::Quadratic{T}, start::_WallStart,
+                    rng::AbstractRNG)::EigenResult where {T}
     RealT = real(T)
     (; span, shifts) = start
-    # The counts, and for each shift whose count the extended precision's
-    # rounding alone left undecided, the bound that did (`_wallCount`).
-    widths = Dict{RealT, RealT}()
-    function below(σ)::_Count
-        width = Ref(zero(RealT))
-        count = _wallCount(shifts, span, σ, width)
-        width[] > 0 && (widths[σ] = width[])
-        return count
-    end
     if method isa InertiaCount
         window = RealT(method.singularTolerance) * shifts.dMax
-        above = below(window)
-        counts, (status, bracket, negativeCount) =
+        above = _wallCount(shifts, span, window)
+        taken, (status, ends, negativeCount) =
             _noneBelow(above) ? (1, (:definite, (window, RealT(Inf)), 0)) :
-            (2, _windowVerdict(above, below(-window), window))
-        return EigenResult(nothing, nothing, NaN, status, counts, 0,
+            (2, _windowVerdict(above, _wallCount(shifts, span, -window),
+                               window))
+        return EigenResult(nothing, nothing, NaN, status, taken, 0,
                            negativeCount, _wallError(shifts),
-                           _wallRank(shifts), bracket)
+                           _wallRank(shifts), ends)
     end
     tolerance = RealT(method.tolerance)
-    # Resolved to the tolerance, or to what the counts themselves resolve:
-    # the bisection closes on the shifts they cannot decide (`_nextShift`),
-    # and beside one that the extended precision's rounding left undecided
-    # no further than twice its bound, within which the eigenvalue lies.
+    resolution(x...)::Real = tolerance * max(maximum(abs, x), shifts.dMax)
+    # The bracket, with no end until a count sets it; the counts, kept by
+    # shift, and the reaches of the undecided ones; and the least quotient
+    # (`_wallCount`'s probe).
+    bracket = _CountBracket{RealT}(RealT(-Inf), RealT(Inf), RealT[])
+    probe = _WallProbe{RealT}(nothing, zero(RealT),
+                              _complementStart(q, span, rng), 0)
+    counted = Dict{RealT, _Count}()
+    reaches = Dict{RealT, RealT}()
+    best = Ref(RealT(Inf))
+    taken = Ref(0)
+    decided(count::_Count)::Bool = _noneBelow(count) || _someBelow(count)
+    function take!(σ)::_Count
+        count = counted[σ] = _wallCount(shifts, span, σ, probe)
+        taken[] += 1
+        _record!(bracket, σ, count)
+        decided(count) || (reaches[σ] = probe.reach)
+        # The least quotient above the bracket's lower end (one at or
+        # below it has served: rounding can put a quotient below λ_min).
+        best[] > bracket.lo || (best[] = RealT(Inf))
+        ρ = probe.quotient
+        ρ !== nothing && bracket.lo < ρ < best[] && (best[] = ρ)
+        return count
+    end
+    # Resolved to the tolerance. Where counts are undecided, each part of
+    # the bracket beside their shifts is (`_nextShift`), to what the counts
+    # themselves resolve where that is wider: the extent of the undecided
+    # shifts, no count between them decided, and twice the reach of the
+    # one beside the part.
     resolved(lo, hi)::Bool =
-        hi - lo <= max(tolerance * max(abs(lo), abs(hi), shifts.dMax),
-                       2 * max(get(widths, lo, zero(RealT)),
-                               get(widths, hi, zero(RealT))))
-    # λ_min ≤ the least eigenvalue of ZᴴAZ (Rayleigh–Ritz), and the lower end
-    # widened below it until a count finds none.
+        hi - lo <= max(resolution(lo, hi),
+                       maximum(bracket.uncertain; init = RealT(-Inf)) -
+                       minimum(bracket.uncertain; init = RealT(Inf))) +
+                   2 * max(get(reaches, lo, zero(RealT)),
+                           get(reaches, hi, zero(RealT)))
+    # Whether ρ can be the next shift: inside the bracket, below every
+    # shift whose count was undecided.
+    usable(ρ)::Bool =
+        bracket.lo < ρ < minimum(bracket.uncertain; init = bracket.hi)
+    # Counts outward from x on each side until one is decided, the steps
+    # doubling: with none below x and some above it, the bracket is
+    # resolved. The first step is 0.45 of the resolution, or twice the
+    # reach of the last count (at x, or beside it) where that is longer:
+    # nearer than its reach a count is undecided by its own bound, and a
+    # side whose end lies within that step is closed already.
+    function close!(x)::Nothing
+        δ, reach = RealT(0.45) * resolution(x), 2 * probe.reach
+        for direction in (-1, 1)
+            offset = direction * max(δ, reach)
+            while bracket.lo < x + offset < bracket.hi &&
+                  taken[] < method.maxBisections
+                decided(take!(x + offset)) && break
+                offset *= 2
+            end
+        end
+        return nothing
+    end
+    # The count at σ, a quotient where `quotient`, and what follows from
+    # it. With none below a quotient, which bounds λ_min above, λ_min lies
+    # within rounding of it, and the counts close on it; they close on the
+    # count's own quotient ρ where it has settled, within 0.45 of the
+    # resolution of σ; and on σ where its count is the first undecided and
+    # no quotient is a shift to take. A settled quotient with eigenvalues
+    # below it was another eigenvalue's, of A or of B: the complement's
+    # iterate, which holds that eigenvalue's vector and would keep it,
+    # starts again.
+    function step!(σ, quotient::Bool)::Nothing
+        count = take!(σ)
+        quotient && _noneBelow(count) && return close!(σ)
+        ρ = probe.quotient
+        if ρ !== nothing && abs(ρ - σ) <= RealT(0.45) * resolution(ρ)
+            close!(ρ)
+            bracket.hi < ρ && (probe.iterate = _complementStart(q, span, rng))
+            return nothing
+        end
+        # (The bracket's first undecided shift: beside others, bisection
+        # of the parts beside them closes on what the counts leave.)
+        (decided(count) || usable(best[]) || bracket.uncertain != [σ]) ||
+            close!(σ)
+        return nothing
+    end
+    # From the least eigenvalue of ZᴴAZ, which bounds λ_min above
+    # (Rayleigh–Ritz). Then the ends that no count has set yet: upward
+    # from it, the steps doubling; downward 0 first where the bracket holds
+    # it, and −‖A‖'s bound, where a count certifies none, doubling likewise.
     top = RealT(minimum(hermitianEigenvalues(JuliaBackend(), T.(span.ZAZ))))
     step = max(tolerance * shifts.dMax, floatmin(RealT))
-    lo = _widen(top, -step, σ -> !_noneBelow(below(σ)))
-    hi = _widen(top, step, σ -> !_someBelow(below(σ)))
-    bracket = _CountBracket{RealT}(lo, hi, RealT[])
-    bisections = 0
-    while bisections < method.maxBisections
-        σ = _nextShift(bracket, resolved)
-        σ === nothing && break
-        _record!(bracket, σ, below(σ))
-        bisections += 1
+    far = max(span.normA, step)
+    step!(top, true)
+    isfinite(bracket.hi) ||
+        _widen(top + step, step, σ -> !_someBelow(take!(σ)))
+    if !isfinite(bracket.lo)
+        bracket.hi > 0 && step!(zero(RealT), false)
+        isfinite(bracket.lo) ||
+            _widen(-far, -far, σ -> !_noneBelow(take!(σ)))
+    end
+    # The least quotient is the next shift while the quotients' steps at
+    # least halve, as a converging iteration's do, and the bisection point
+    # otherwise: beside an eigenvalue of B just above it, a pole of S,
+    # Newton's steps double. (`last`: the last quotient's shift and its
+    # step's length, NaN and ∞ after a bisection point.)
+    last = Ref((RealT(NaN), RealT(Inf)))
+    while taken[] < method.maxBisections
+        point = _nextShift(bracket, resolved)
+        point === nothing && break
+        ρ, (from, reach) = best[], last[]
+        if usable(ρ) && !(abs(ρ - from) > reach / 2)
+            last[] = (ρ, isnan(from) ? RealT(Inf) : abs(ρ - from))
+            step!(ρ, true)
+        else
+            last[] = (RealT(NaN), RealT(Inf))
+            step!(point, false)
+        end
     end
     lo, hi = bracket.lo, bracket.hi
     status = _nextShift(bracket, resolved) === nothing ? :converged :
                                                        :maxIterations
     λ = (lo + hi) / 2
-    negativeCount = _negativeCount(below(zero(RealT)), lo)
-    w = _wallVector(shifts, span, λ)
-    Aw = applyA!(similar(w), q, w)
-    residual = Float64(norm(Aw .- λ .* w) / span.normA)
-    return EigenResult(λ, w, residual, status, bisections, 1, negativeCount,
-                       _wallError(shifts), _wallRank(shifts), (lo, hi))
+    # With a certified count of none at lo ≥ 0 no eigenvalue is negative;
+    # otherwise the count at 0, which the search has taken where it began
+    # above 0.
+    atZero = lo >= 0 ? nothing :
+             get(() -> _wallCount(shifts, span, zero(RealT)), counted,
+                 zero(RealT))
+    negativeCount = atZero === nothing ? 0 : _negativeCount(atZero, lo)
+    w, residual, products = _wallVector(shifts, span, q, λ, probe)
+    return EigenResult(λ, w, residual, status, taken[], products,
+                       negativeCount, _wallError(shifts), _wallRank(shifts),
+                       (lo, hi))
 end
 
 # The number of A's eigenvalues below μ (`_Count`). With δ the direct
@@ -396,14 +505,15 @@ end
 # eigenvalue of S̃ undecided, Y is corrected, any correction keeping the
 # identity above (`_wallRefined`; developer notes §6, "The wall's span
 # eliminated" and "A stiff direction beside the span"), and S̃ formed
-# again. `width`, where given, takes the bound, ‖r‖²/δ and the allowance,
-# of a count that the extended precision's rounding alone leaves undecided
-# (‖r‖²/δ within the allowance): an eigenvalue of A then lies within that
-# bound of μ, S̃'s eigenvalues moving with μ at least as fast as μ.
+# again. `probe`, where given (`_WallProbe`), takes a Rayleigh quotient, of
+# the count's vector where none of B's lies below ν and of its iterate,
+# stepped, otherwise (`_complementStep!`), and the count's reach
+# (`_wallReadings`).
 function _wallCount(shifts::_WallShifts, span::_WallSpan, μ::Real,
-                    width::Union{Nothing, Base.RefValue} = nothing)::_Count
+                    probe::Union{Nothing, _WallProbe} = nothing)::_Count
     RealT = typeof(span.s)
     n, K = size(span.Z)
+    probe === nothing || (probe.quotient = nothing; probe.reach = 0)
     ν = μ + _wallOffset(shifts, μ)
     ν < span.sZ || return _Count(n, 0, n)
     above, solve = _wallShifted(shifts, ν, true)
@@ -418,6 +528,8 @@ function _wallCount(shifts::_WallShifts, span::_WallSpan, μ::Real,
     Y₀ = solve(span.ΠW)
     Y₀ === nothing &&
         return _boundedCount(above.value, below.low, above.high + K)
+    (probe === nothing || none) ||
+        (probe.quotient = _complementStep!(probe, solve, RealT(ν)))
     schur = _wallSchur(span, Y₀, μ)
     (none || (above.low == above.high == below.low == below.high && δ > 0)) ||
         return _boundedCount(above.value + count(<(0), schur.λ), below.low,
@@ -434,14 +546,84 @@ function _wallCount(shifts::_WallShifts, span::_WallSpan, μ::Real,
     settled(schur::NamedTuple)::Bool =
         (c = counted(schur); c.low == c.high) ||
         schur.ρ² / δ <= schur.allowance
-    settled(schur) && return counted(schur)
-    corrected = _wallRefined(span, solve, Y₀, schur, μ, settled)
-    schur = something(corrected, schur)
-    result = counted(schur)
-    (width === nothing || result.low == result.high ||
-     schur.ρ² / δ > schur.allowance) ||
-        (width[] = _upperBound(RealT, schur.ρ² / δ + schur.allowance))
-    return result
+    settled(schur) ||
+        (schur = something(_wallRefined(span, solve, Y₀, schur, μ, settled),
+                           schur))
+    probe === nothing && return counted(schur)
+    quotient, probe.reach = _wallReadings(schur, RealT(μ), RealT(δ))
+    none && (probe.quotient = quotient)
+    return counted(schur)
+end
+
+# What a search reads of a count's parts at μ (`_wallSchur`), beside the
+# count: a quotient and a reach.
+#
+# The quotient is the Rayleigh quotient of A at Ṽu, u S̃'s eigenvector of
+# its least eigenvalue θ: μ + θ/‖Ṽu‖², S̃ being Ṽᴴ(A − μ)Ṽ. It bounds λ_min
+# above whatever Ṽ, and is Newton's step for the least eigenvalue of S(μ),
+# S′ = −VᴴV. Below B's spectrum that eigenvalue is concave and falling in
+# μ, its root λ_min: the quotient of a shift above λ_min lies between the
+# two, so that the quotients fall to λ_min monotonically, at second order.
+# With eigenvalues of B below the shift it may be the root of another
+# eigenvalue of A, and the counts take none (`_wallCount`).
+#
+# The reach is how near μ the count decides an eigenvalue: S̃'s eigenvalue
+# nearest zero is undecided within e = ‖r‖²/δ + the allowance, and moves
+# with μ at the rate ‖Ṽu‖² of its own eigenvector, so that a count nearer
+# than e/‖Ṽu‖² to an eigenvalue of A leaves it undecided. The allowance is
+# a bound for all of S̃, on the scale ‖Ṽ‖_F²: beside a pole of S, where
+# another direction of Ṽ grows without bound, it says nothing of this
+# eigenvalue, and the reach is zero wherever ‖Ṽ‖_F² exceeds
+# `_WALL_REACH_SCALE`·K‖Ṽu‖².
+function _wallReadings(schur::NamedTuple, μ::RealT,
+                       δ::RealT)::Tuple{RealT, RealT} where {RealT<:Real}
+    return _extended(RealT) do
+        values, vectors = hermitianEigen(JuliaBackend(), schur.S)
+        rate(k) = sum(abs2, schur.V * view(vectors, :, k))
+        nearest = rate(argmin(abs.(values)))
+        scale = _WALL_REACH_SCALE * length(values) * nearest
+        bound = schur.ρ² / δ + schur.allowance
+        RealT(μ + values[1] / rate(1)),
+        sum(abs2, schur.V) <= scale ? _upperBound(RealT, bound / nearest) :
+                                      zero(RealT)
+    end
+end
+
+# How far ‖Ṽ‖_F² may exceed K times the rate ‖Ṽu‖² of S̃'s eigenvalue
+# nearest zero for a count's reach to stand (`_wallReadings`): 1 for a span
+# that is the wall's own, a few where its columns hold other directions.
+const _WALL_REACH_SCALE = 4
+
+# One step of inverse iteration on A′ at ν for the probe's iterate w, a
+# unit column off the span: y = (A′ − ν)⁻¹w, normalized, replaces it, and
+# the step returns its Rayleigh quotient, ν + Re(yᴴw)/‖y‖², read from the
+# solve as `_acceleratedBisection` reads its own. A′'s eigenvalues below s
+# are B's, to η (`_wallCount`), and none lies below λ_min: where λ_min's
+# vector lies outside the span, B holds its eigenvalue, S̃ says nothing of
+# it, and these quotients are what a search's shifts can follow. Nothing
+# where the probe holds no iterate or the solve fails.
+function _complementStep!(probe::_WallProbe{RealT}, solve,
+                          ν::RealT)::Union{Nothing, RealT} where {RealT}
+    w = probe.iterate
+    w === nothing && return nothing
+    y = solve(w)
+    y === nothing && return nothing
+    yNorm = RealT(norm(y))
+    (isfinite(yNorm) && yNorm > 0) || return nothing
+    y ./= yNorm
+    probe.iterate = y
+    probe.steps += 1
+    return ν + RealT(real(only(_columnDots(y, w)))) / yNorm
+end
+
+# The start of the complement's iterate: a random unit column off the span,
+# on q's device; nothing where the span leaves no complement.
+function _complementStart(q::Quadratic{T}, span::_WallSpan,
+                          rng::AbstractRNG
+                          )::Union{Nothing, AbstractMatrix} where {T}
+    size(span.Z, 2) < q.n || return nothing
+    w = _offSpan!(_randomBlock(rng, _prototype(q), T, q.n, 1), span.Z)
+    return w ./ norm(w)
 end
 
 # The offset δ of a count's shift ν = μ + δ: the direct methods' resolution
@@ -493,38 +675,38 @@ end
 # working precision, on the device) and `schur` its parts. A round is one
 # step of refinement through the structure, Y + B_ν⁺r kept in the extended
 # precision, which squares the solve's error where the structure resolves
-# r, and is kept where it brings ‖r‖ down; where it brings ‖r‖² down by
-# less than ε, r has parts that the structure does not resolve, those along
-# A's stiff directions, which conjugate residuals in the extended precision
-# remove (`_wallPolish`), and another round refines what they leave. Ends
-# once `settled(parts)` holds, a refinement contracts as one does, the
-# polish finds nothing to remove, or after `_WALL_ROUNDS` rounds. Returns
-# the parts of the last Y, or nothing where the first refinement's solve
-# fails (A′ − ν singular).
+# r, and then, unless that settles it, the polish of what the step leaves
+# along A's stiff directions, which the structure does not resolve and
+# every solve through it puts back (`_wallPolish`); the round is kept where
+# it brings ‖r‖ down. Ends once `settled(parts)` holds, a round brings
+# ‖r‖ down no further, or after `_WALL_ROUNDS` rounds. Returns the parts of
+# the last Y kept, or nothing where the first refinement's solve fails
+# (A′ − ν singular).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
-    RealT = typeof(span.s)
     Y = Y₀
     for round in 1:_WALL_ROUNDS
-        before = schur.ρ²
         ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)))
         ΔY === nothing && return round == 1 ? nothing : schur
         candidate = _extendedSum(Y₀, Y, ΔY)
         refined = _wallSchur(span, candidate, μ)
-        refined.ρ² < before && ((Y, schur) = (candidate, refined))
-        (settled(schur) || schur.ρ² <= eps(RealT) * before) && break
-        polished = _wallPolish(span, Y, schur.r, μ)
-        polished === nothing && break
-        Y = polished
-        schur = _wallSchur(span, Y, μ)
+        if !settled(refined)
+            polished = _wallPolish(span, candidate, refined.r, μ)
+            polished === nothing ||
+                ((candidate, refined) =
+                     (polished, _wallSchur(span, polished, μ)))
+        end
+        refined.ρ² < schur.ρ² || break
+        Y, schur = candidate, refined
         settled(schur) && break
     end
     return schur
 end
 
-# The most rounds of `_wallRefined`: a refinement and the polish of its
-# residual's stiff parts, each round squaring what the last left.
+# The most rounds of `_wallRefined`: the first leaves the square of the
+# working precision's solve, the second what the extended precision
+# resolves, and the third is for a solve that contracts slowly.
 const _WALL_ROUNDS = 3
 
 # Y with the parts of its residual r = P⊥(A − μ)Ṽ (`_wallSchur`) along A's
@@ -586,18 +768,32 @@ end
 # column above its constraints' multipliers).
 const _WALL_POLISH_STEPS = 6
 
-# The eigenvector of λ (on q's device, of unit norm): Ṽu, u S̃(λ)'s
-# eigenvector of its eigenvalue nearest zero (`_wallSchur`); from Z alone
-# where A′ − λ does not solve.
-function _wallVector(shifts::_WallShifts, span::_WallSpan,
-                     λ::Real)::AbstractVector
-    (; Z) = span
-    Y = last(_wallShifted(shifts, λ + _wallOffset(shifts, λ), true))(span.ΠW)
+# The eigenvector of λ (on q's device, of unit norm), its residual
+# ‖Aw − λw‖/‖A‖ and the products with A that the residuals took: Ṽu, u
+# S̃(λ)'s eigenvector of its eigenvalue nearest zero (`_wallSchur`), from Z
+# alone where A′ − λ does not solve; or, where the search stepped the
+# complement's iterate and it leaves the smaller residual, that iterate
+# after one more step at λ (`_complementStep!`): the eigenvector where it
+# lies outside the span, which Ṽ does not reach (decoupled from the span, Ṽ
+# is Z).
+function _wallVector(shifts::_WallShifts, span::_WallSpan, q::Quadratic,
+                     λ::RealT, probe::_WallProbe{RealT}
+                     )::Tuple{AbstractVector, Float64, Int} where {RealT}
+    (; Z, normA) = span
+    ν = λ + _wallOffset(shifts, λ)
+    solve = last(_wallShifted(shifts, ν, true))
+    Y = solve(span.ΠW)
     Y === nothing && (Y = zero(Z))
     (; S, V) = _wallSchur(span, Y, λ)
     values, vectors = hermitianEigen(JuliaBackend(), S)
     w = eltype(Z).(V * vectors[:, argmin(abs.(values))])
-    return _onDeviceOf(Z, w ./ norm(w))
+    w = _onDeviceOf(Z, w ./ norm(w))
+    residual = _eigenResidual(q, w, λ, normA)
+    (probe.steps > 0 && _complementStep!(probe, solve, ν) !== nothing) ||
+        return w, residual, 1
+    y = vec(probe.iterate)
+    other = _eigenResidual(q, y, λ, normA)
+    return other < residual ? (y, other, 2) : (w, residual, 2)
 end
 
 # =============================================================================

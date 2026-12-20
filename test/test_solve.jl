@@ -660,6 +660,10 @@ end
                 @test check.bracket[2] - check.bracket[1] <= 1e-6 * λmin
                 @test check.negativeCount == 0
                 @test Quadratics._definitenessLabel(check) === :verified
+                # (The search's counts: from 0, below B's spectrum, the
+                # quotients fall to λ_min; bisection from the Rayleigh–Ritz
+                # value, at 10¹⁰ for the turned span, took 80.)
+                @test check.iterations <= 8
                 count = definiteCheck(q; method = InertiaCount(T), wall = Z,
                                       plan)
                 @test count.status === :definite
@@ -669,6 +673,51 @@ end
                 point = solve(q; wall = Z, plan)
                 @test point.status === :converged
                 @test relativeError(point.x, x) <= 1e-14
+            end
+        end
+    end
+    # The least eigenvector outside the span (2026-12-20; developer notes
+    # §6, "The walled check's search"): a span that names the second
+    # eigenvector, alone or with a millionth of the least one. B then holds
+    # λ_min, or lies 10⁻¹¹ above it, and the span's Schur complement says
+    # nothing of it, or has a pole beside its root: the complement's
+    # iterate finds it, in a fraction of bisection's fifty counts, and the
+    # check returns its vector, which Ṽ alone does not reach (until then
+    # the span's own, at a residual of |λ₂ − λ₁|/‖A‖). λ_min at ±10⁻⁸, on
+    # the whole path and by blocks, on the CPU and on the devices.
+    let rng = Xoshiro(89), n = 12, sizes = fill(4, 3)
+        d = 1 .+ 9 .* rand(rng, n)
+        U = randn(rng, T, n, 2)
+        outside(shift) = Quadratic(n; D = Diagonal(d .+ shift),
+                                   blockSizes = sizes,
+                                   lowRank = [LowRank(U, zeros(T, 2),
+                                                      Diagonal(T[1, -3]))])
+        setprecision(BigFloat, 256) do
+            least = minimum(hermitianEigenvalues(JuliaBackend(),
+                                                 exactOf(outside(0))))
+            for τ in (1e-8, -1e-8)
+                q = outside(τ - Float64(least))
+                values, vectors = hermitianEigen(JuliaBackend(), exactOf(q))
+                λmin = values[1]
+                v₁, v₂ = T.(vectors[:, 1]), T.(vectors[:, 2])
+                for (Z, counts, residual) in ((v₂, 16, 1e-14),
+                                              (v₂ .+ 1e-6 .* v₁, 35, 1e-9)),
+                    path in (:whole, :blocks)
+                    check = definiteCheck(q; method = DirectEigen(T),
+                                          wall = Z, plan = blockPlan(q; path))
+                    @test check.status === :converged
+                    @test check.bracket[1] <= λmin <= check.bracket[2]
+                    @test check.negativeCount == (τ > 0 ? 0 : 1)
+                    @test check.iterations <= counts
+                    @test check.residual <= residual
+                    @test abs(dot(normalize(v₁), check.w)) >= 1 - 1e-12
+                end
+                for B in BACKENDS[2:end]
+                    check = definiteCheck(B.to(q); method = DirectEigen(T),
+                                          wall = B.to(v₂))
+                    @test check.w isa B.array && check.residual <= 1e-14
+                    @test check.bracket[1] <= λmin <= check.bracket[2]
+                end
             end
         end
     end
