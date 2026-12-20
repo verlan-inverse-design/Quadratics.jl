@@ -70,14 +70,17 @@ whose factored term goes by the plan's chunks), sparing a plan of their own.
 space of A, such as the span of the wall sources' fields at a nearby point,
 for [`DirectSolve`](@ref) to eliminate: it solves on A′ = ΠAΠ + sZZᴴ,
 Z an orthonormal basis of its columns and Π = I − ZZᴴ, whose block on Z's
-complement keeps A's conditioning but the wall's, and takes the span by the
-K × K Schur complement, ZᴴAZ formed from the parts in the extended
-precision; its counts, `negativeCount` and the status, add the Schur
-complement's inertia, certified, to the complement's (developer notes §6,
-"The wall's span eliminated"). Near the wall the solution is then accurate
-to the rounding of A where the structured path alone can lose it. Its
-columns need not be orthonormal, but must be independent; it is refused
-with rule parts and with equalities, and the iterative methods ignore it.
+complement keeps A's conditioning but the wall's, and takes the span by its
+K × K Schur complement, formed and diagonalized in the extended precision;
+its counts, `negativeCount` and the status, add the Schur complement's
+inertia, certified, to the complement's (developer notes §6, "The wall's
+span eliminated"). Near the wall the solution is then accurate to the
+rounding of A where the structured path alone can lose it, for any span
+that leaves no near-null direction in its complement: the elimination is
+exact, so the columns need not be the wall's own (nor orthonormal, but
+independent), and its refinement steps correct the complement's part alone.
+It is refused with rule parts and with equalities, and the iterative
+methods ignore it.
 """
 function solve(q::Quadratic; method::SolveMethod = DirectSolve(eltype(q)),
                workspace::Workspace = Workspace(),
@@ -432,10 +435,11 @@ end
 
 # definiteCheck and definiteCheck!, with their checks, for a direct method on
 # `systems` from an earlier direct call at the same quadratic when given
-# (`_ShiftedSystems(systems, method, workspace)`, or the chunked setup of a
-# block plan, whose chunks' systems the chunks' checks start from); built
-# here when nothing, with what a caller keeps, `norms` and `keptGram`, when
-# given.
+# (`_ShiftedSystems(systems, method, workspace)`, the chunked setup of a
+# block plan, whose chunks' systems the chunks' checks start from, or with
+# the wall's span the span and A′'s structure of a setup that eliminated
+# it, `_WallStart`); built here when nothing, with what a caller keeps,
+# `norms` and `keptGram`, when given.
 function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                                rng::AbstractRNG, workspace::Workspace,
                                systems;
@@ -453,6 +457,7 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                              "warmStart")
     systems isa _ChunkedSetup &&
         return _chunkedCheck(method, q, systems.plan, rng, workspace, systems)
+    systems isa _WallStart && return _wallCheck(method, q, systems)
     # The direct methods follow the plan: by chunks, or through the shifted
     # systems of the whole quadratic; beyond their range, on the quadratic
     # rescaled by powers of two, the eigenvalues scaled back

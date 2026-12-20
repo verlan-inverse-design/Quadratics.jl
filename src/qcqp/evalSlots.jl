@@ -79,7 +79,7 @@ end
 
 """
     solve!(L, evalSlot; workspace = 1, method = L.solveMethod,
-           deflation = nothing)
+           deflation = nothing, wall = nothing)
 
 Solve the evaluation slot's assembled quadratic into its moment factor: x⊛
 into x, and with wall sources the fields of the unit sources, Ŷ = A_λ⁻¹Ŵ,
@@ -97,35 +97,50 @@ Conjugate gradients' unit direction is kept as the evaluation slot's wall
 direction, a candidate wall source. A solve never sets `:verified`.
 `deflation` is passed to the iterative solves, as in [`solve`](@ref): the
 directions the iteration deflates, such as the slot's fields at an earlier
-point; the direct solve ignores it.
+point; the direct solve ignores it. `wall` names the wall's span for the
+direct solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
+on the Lagrangian's device that span A_λ's near-null space, such as the
+slot's fields at an earlier point with its wall direction; the iterative
+solves ignore it. A slot whose quadratic the elimination does not hold
+refuses it: one held to equalities and one with rule parts. On a mixed
+layout the span is on the realified rows, as the slot's vectors are, and a
+wall on complex coordinates takes both of its realified columns (a
+direction and i times it: the realification's eigenvalue is double).
 
 The direct solve follows the Lagrangian's block plan ([`blockPlan`](@ref)`(L)`)
 and keeps its setup with the evaluation slot while it is solved (the
 compression, the factorization of the pointwise part, the partition and the
-bordered system, each chunk's on the block path), in storage the slot owns,
-so that [`hessian!`](@ref), [`hessianTimes!`](@ref), the solve for a
-caller's right-hand sides (`solve!(Z, L, evalSlot, G)`) and the direct
-definite checks build none of it again; their results are those of a fresh
-setup.
+bordered system, each chunk's on the block path; with `wall`, those of the
+quadratic with the span eliminated, and the span's Schur complement), in
+storage the slot owns, so that [`hessian!`](@ref), [`hessianTimes!`](@ref),
+the solve for a caller's right-hand sides (`solve!(Z, L, evalSlot, G)`) and
+the direct definite checks build none of it again where they name the same
+span (the same columns) or, as the solve, none; their results are those of
+a fresh setup.
 """
 function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
-                deflation::Union{Nothing, AbstractVecOrMat} = nothing
+                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
+                wall::Union{Nothing, AbstractVecOrMat} = nothing
                 )::Tuple{SolveResult, Union{Nothing, SolveResult}}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "solve!")
     K = length(L.μ)
     q = _structural(s)
+    span = _slotWall(L, evalSlot, method, wall, "solve!")
     s.setup = nothing                  # until the solve has succeeded
     if method isa DirectSolve
         Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
                          (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
+        # (A setup with the span takes no kept Gram matrix: A′'s groups are
+        # not the slot's.)
         stationary, fields, setup =
             _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, s.setupWorkspace;
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
-                                keptGram = _slotGram(s),
-                                projector = _slotProjector(L, s))
+                                keptGram = span === nothing ? _slotGram(s) :
+                                                              nothing,
+                                projector = _slotProjector(L, s), wall = span)
         s.setup = setup
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
@@ -173,7 +188,7 @@ end
 
 """
     solve!(Z, L, evalSlot, G; workspace = 1, method = L.solveMethod,
-           deflation = nothing)
+           deflation = nothing, wall = nothing)
 
 Solve A_λ Z = G at an evaluation slot, for right-hand sides of the caller's
 (`G` and `Z` n × N, or vectors for one right-hand side, on the Lagrangian's
@@ -181,23 +196,27 @@ device): the Hessian's columns of [`hessianColumns!`](@ref), for instance,
 whose solves are the moment factor's derivatives in the multipliers.
 
 A direct method on a quadratic without rule parts solves with the slot's
-setup, the one its own solve kept when there is one (then nothing is
-compressed, partitioned or factored again but the bordered matrix), by the
-bordered system of the energy split with one step of refinement of the
-split, as [`hessianTimes!`](@ref) does: the products gᴴz with columns along
-the factored directions keep their accuracy (developer notes §10). The
-status is `:converged`, or `:singular` where the solution is not finite, and
-the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one product
-per column. An iterative method, and any method with rule parts or with `Z`
-or `G` on another device, is `solve!(Z, q, G)` on the slot's quadratic, with
-a setup of its own and the directions `deflation` deflated (as in
-[`solve`](@ref)). Returns the `SolveResult`; `G` is not changed. Needs the
-evaluation slot assembled.
+setup, the one its own solve kept when there is one with the same span
+(`wall`, as in `solve!(L, evalSlot)`: the same columns, or none for a solve
+without one; then nothing is compressed, partitioned or factored again but
+the bordered matrix), by the bordered system of the energy split with one
+step of refinement of the split, as [`hessianTimes!`](@ref) does: the
+products gᴴz with columns along the factored directions keep their accuracy
+(developer notes §10). With `wall` the split is that of the quadratic with
+the span eliminated, and the span's part comes from its Schur complement.
+The status is `:converged`, or `:singular` where the solution is not finite,
+and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
+product per column. An iterative method, and any method with rule parts or
+with `Z` or `G` on another device, is `solve!(Z, q, G)` on the slot's
+quadratic, with a setup of its own and the directions `deflation` deflated
+(as in [`solve`](@ref)). Returns the `SolveResult`; `G` is not changed.
+Needs the evaluation slot assembled.
 """
 function solve!(Z::AbstractMatrix, L::Lagrangian{T}, evalSlot::Integer,
                 G::AbstractMatrix; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
-                deflation::Union{Nothing, AbstractVecOrMat} = nothing
+                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
+                wall::Union{Nothing, AbstractVecOrMat} = nothing
                 )::SolveResult where {T}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -206,7 +225,8 @@ function solve!(Z::AbstractMatrix, L::Lagrangian{T}, evalSlot::Integer,
         "G and Z have sizes $(size(G)) and $(size(Z)); both are $n × N"))
     Base.mightalias(Z, G) && throw(ArgumentError("Z must not alias G"))
     _needStage(L, evalSlot, :assembled, "solve!")
-    return _slotSolve!(Z, L, s, G, method, ws, deflation)
+    span = _slotWall(L, evalSlot, method, wall, "solve!")
+    return _slotSolve!(Z, L, s, G, method, ws, deflation, span)
 end
 
 # One right-hand side, as vectors: the same solve on n × 1 views.
@@ -219,7 +239,7 @@ end
 """
     definiteCheck!(L, evalSlot; workspace = 1, method = L.eigenMethod,
                    warmStart = :auto, startPerturbation = 0.05,
-                   rng = Xoshiro(0))
+                   rng = Xoshiro(0), wall = nothing)
 
 The definite check of the evaluation slot's assembled quadratic, the only
 operation that sets the labels `:verified` and `:singular`. Returns the
@@ -283,30 +303,41 @@ a lower end that does not reach above zero under a positive λ leaves the
 slot `:unverified`, as for `TwoPathDavidson`, never `:singular`.
 
 The direct methods follow the Lagrangian's block plan, as the slot's solve
-does. On a solved evaluation slot they start from the setup its direct solve
-kept (the compression, the pairs' eigendecompositions, and where they hold
-at every shift the factorization of the pointwise part, each chunk's on the
-block path), when they compress with the same `coreTolerance`; their results
-are those of a fresh start, bit for bit.
+does. `wall` names the wall's span for them to eliminate, as in
+[`definiteCheck`](@ref) and as the slot's solve takes it (the iterative
+methods ignore it, and the slots that refuse it there refuse it here): the
+counts are then those of the complement and of the span's Schur complement,
+which resolve λ_min at the wall where the structured counts alone cannot.
+On a solved evaluation slot the direct methods start from the setup its
+direct solve kept (the compression, the pairs' eigendecompositions, and
+where they hold at every shift the factorization of the pointwise part, each
+chunk's on the block path; with `wall`, the span and those of the quadratic
+with the span eliminated), when they compress with the same `coreTolerance`
+and name the solve's span (the same columns, or none as the solve); their
+results are those of a fresh start, bit for bit.
 """
 function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                         workspace::Integer = 1,
                         method::EigenMethod = L.eigenMethod,
                         warmStart = :auto,
                         startPerturbation::Real = 0.05,
-                        rng::AbstractRNG = Xoshiro(0))::EigenResult
+                        rng::AbstractRNG = Xoshiro(0),
+                        wall::Union{Nothing, AbstractVecOrMat} = nothing
+                        )::EigenResult
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "definiteCheck!")
+    span = _slotWall(L, evalSlot, method, wall, "definiteCheck!")
     # The caller's start is checked and read before the eigenvector is
     # written into the wall direction, which it may be.
     warmStart === :auto && (warmStart = _automaticStart(
         L, s, method, ws, rng, startPerturbation))
     # Without a kept setup the direct methods take the slot's block plan, as
     # its solve does, so that a fresh start gives what the kept setup gives,
-    # from the Gram matrix the slot keeps.
-    systems = _keptSystems(s, method, ws)
-    keptGram = systems === nothing &&
+    # from the Gram matrix the slot keeps (none with the span, whose
+    # quadratic has other groups).
+    systems = _keptSystems(s, method, ws, span)
+    keptGram = systems === nothing && span === nothing &&
                method isa Union{DirectEigen, InertiaCount} ?
                _slotGram(s) : nothing
     # Held to equalities, the iterative checks run on the slot's restricted
@@ -315,7 +346,8 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     q = _structural(s)
     result = _definiteCheckInto!(s.wall, q, method, warmStart, rng, ws,
                                  systems; plan = s.blockPlan,
-                                 norms = _keptNorms(L, q), keptGram)
+                                 norms = _keptNorms(L, q), keptGram,
+                                 wall = span)
     s.hasWall = result.w !== nothing
     s.hasLastWall |= s.hasWall
     s.hasWall && _keepRuleVector!(s, result)
@@ -329,7 +361,7 @@ end
 """
     certificates(L, evalSlot; workspace = 1, roundingUnits = 32,
                  refine = false, refineMethod = L.solveMethod,
-                 refineRounds = 3)
+                 refineRounds = 3, wall = nothing)
 
 The [`DualCertificates`](@ref) of a solved evaluation slot: the bound D(λ)
 certifies, the raw dual q_λ(x̃) and the correction for the solve's residual
@@ -348,7 +380,14 @@ which nothing checks.
 `roundingUnits` sets the allowance for rounding that `dual` includes,
 `roundingUnits`·ε·`dualScale` (32 by default: eight times the rms rounding of
 the package's pairwise sums at their worst measured length, developer notes
-§9). With `refine = true` the dual's correction and the point's
+§9), and the one that the refined correction, displacement and energy take
+for the rounding of their own residuals, `roundingUnits`·ε_E(2‖A_λ‖‖x̃‖ + ‖r‖)
+in the ε_E of twice the working precision, which matters at a wall alone;
+a core block more than `roundingUnits` times heavier than the rest of A_λ
+(a stiff column) enters neither that norm nor the residuals' rounding, its
+terms being taken in a wider type (developer notes §1, "The extended
+residual's own rounding"). With `refine = true` the
+dual's correction and the point's
 displacement are certified again from the residual in twice the working
 precision (Double64 for Float64, BigFloat at twice its precision for
 BigFloat) and one more solve with `refineMethod`,
@@ -361,7 +400,10 @@ rounding sets the floor of the correction (developer notes §1, "Before
 reporting a dual value"). Where that solve's own residual sets the bound
 and `refineMethod` is conjugate gradients, the residual left is solved
 again in that precision, at most `refineRounds` times and while the bound
-falls (0: never). It runs on the host, for quadratics without rule
+falls (0: never). A direct `refineMethod` takes the wall's span, `wall`, as
+the slot's solve does (`solve!(L, evalSlot)`): at the wall its solve
+without the span leaves a residual that sets the refined bound, far above
+the correction it bounds. It runs on the host, for quadratics without rule
 parts. The value of the evaluation slot's quadratic at any other point is
 `evaluate(quadratic(L, evalSlot), x)`.
 """
@@ -369,7 +411,8 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
                       workspace::Integer = 1, roundingUnits::Real = 32,
                       refine::Bool = false,
                       refineMethod::SolveMethod = L.solveMethod,
-                      refineRounds::Integer = 3
+                      refineRounds::Integer = 3,
+                      wall::Union{Nothing, AbstractVecOrMat} = nothing
                       )::DualCertificates where {T, RealT}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -381,14 +424,17 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
     refineRounds >= 0 || throw(ArgumentError(
         "refineRounds is at least 0; got $refineRounds"))
     _needStage(L, evalSlot, :solved, "certificates")
+    span = refine ? _slotWall(L, evalSlot, refineMethod, wall,
+                              "certificates") : nothing
     F, K = length(L.families), length(L.μ)
     Y = _scaledFields(L, s, ws)
     rawDual = RealT(evaluate(s.quadratic, s.x))
     bounds = _residualBounds(L, s, Y, ws, refine ? refineMethod : nothing,
-                             refineRounds)
+                             refineRounds, span; roundingUnits)
     energy, energyError = refine && K > 0 && s.check !== nothing &&
                           s.check.bracket[1] > 0 ?
-                          _refinedEnergy(L, s, s.check.bracket[1]) :
+                          _refinedEnergy(L, s, s.check.bracket[1];
+                                         roundingUnits) :
                           (_energy(L, s), bounds.energyError)
     shor = RealT(pair(L.objective, s.x, K == 0 ? nothing : Y))
     g = _gradient!(zeros(RealT, _layoutLength(L)), L, s, Y, ws)
@@ -506,7 +552,8 @@ end
 
 """
     hessian!(H, L, evalSlot; workspace = 1, method = L.solveMethod,
-             tolerance = nothing, eigenMethod = L.eigenMethod)
+             tolerance = nothing, eigenMethod = L.eigenMethod,
+             wall = nothing)
 
 The Hessian of the penalized dual D̆ with respect to the M + M_ν global
 multipliers, into `H` (square, on the host, in the layout of
@@ -528,6 +575,14 @@ gᵢᴴA_λ⁻¹gⱼ = xᵢᴴA_λxⱼ is summed part by part of A_λ = D + UΛU
 Gram matrices, which no residual, refinement or map back from the factor
 basis follows. Its terms cannot cancel where D and Λ are positive definite,
 and where they can, the largest cancellation factor goes into the report.
+With `wall`, the wall's span as the slot's solve takes it (`solve!(L,
+evalSlot)`), the split is that of the quadratic with the span eliminated,
+on the columns' parts off the span, and the span adds a fourth Gram matrix,
+that of the columns measured along it, weighted by the inverse of its K × K
+Schur complement: the energies that grow as 1/λ_min at the wall come from
+the matrix that resolves it (developer notes §10, "With the wall's span").
+The setup is the one the slot's solve kept where the method and the span
+are the solve's, and otherwise one made for the call.
 With rule parts a direct method takes the solve-based form instead (form
 `:solve`): Z = A_λ⁻¹G by one coupled solve and H = 2 Re Σₖ GₖᴴZₖ (developer
 notes §11).
@@ -539,12 +594,13 @@ quadrature brackets it (developer notes §10). H is formed as
 H − Ĥ ⪰ 0 misses by the energy of Z's errors, and each column stops once the
 Gauss–Radau bound on that energy meets its share of `tolerance` (default
 `method.tolerance`): |H_ij − Ĥ_ij| ≤ tolerance·√(H_ii H_jj). The bound needs
-a lower bound on the smallest eigenvalue of the preconditioned A_λ, which an
-inertia count with the options of a direct `eigenMethod` (`DirectEigen` or
-`InertiaCount`) certifies; without one (an iterative `eigenMethod`, no
-preconditioner, or A_λ not certified positive definite) the columns stop on
-their residuals, as in `solve!`, and the report's bounds are infinite. A
-direct method ignores `tolerance` and `eigenMethod`.
+a lower bound on the smallest eigenvalue of the preconditioned A_λ (of A_λ
+itself where the iteration takes no preconditioner), which inertia counts
+with the options of a direct `eigenMethod` (`DirectEigen` or `InertiaCount`)
+certify; without one (an iterative `eigenMethod`, or A_λ not certified
+positive definite) the columns stop on their residuals, as in `solve!`, and
+the report's bounds are infinite. A direct method ignores `tolerance` and
+`eigenMethod`, and conjugate gradients ignore `wall`.
 
 H is symmetrized; it is positive semidefinite where A_λ ≻ 0, and singular
 where a representative is parallel to a store (when the folded vector is
@@ -556,7 +612,8 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
                   evalSlot::Integer; workspace::Integer = 1,
                   method::SolveMethod = L.solveMethod,
                   tolerance::Union{Nothing, Real} = nothing,
-                  eigenMethod::EigenMethod = L.eigenMethod
+                  eigenMethod::EigenMethod = L.eigenMethod,
+                  wall::Union{Nothing, AbstractVecOrMat} = nothing
                   )::AbstractMatrix where {T, RealT}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -566,6 +623,7 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
         "H has size $(size(H)); the Hessian is $layout × $layout"))
     tolerance === nothing || _checkNonnegative(; tolerance)
     _needStage(L, evalSlot, :solved, "hessian!")
+    span = _slotWall(L, evalSlot, method, wall, "hessian!")
     terms = _activeTerms(L)
     m = length(terms)
     indices = [index for (_, _, index) in terms]
@@ -576,7 +634,8 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
     q = _structural(s)
     _checkEqualities(q, method, "hessian!")
     Hm, report = method isa DirectSolve && q.rules === nothing ?
-                 _energyHessian(_slotSetup(s, method, ws), q, G, m, K, ws) :
+                 _energyHessian(_slotSetup(s, method, ws, span), q, G, m, K,
+                                ws) :
                  method isa DirectSolve ?
                  _solvedHessian(q, G, m, K, method, ws;
                                 norms = _keptNorms(L, q)) :
@@ -592,7 +651,8 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
 end
 
 """
-    hessianTimes!(Hv, L, evalSlot, v; workspace = 1, method = L.solveMethod)
+    hessianTimes!(Hv, L, evalSlot, v; workspace = 1, method = L.solveMethod,
+                  wall = nothing)
 
 The product of the Hessian of [`hessian!`](@ref) with the vector `v` (M + M_ν
 entries, on the host), matrix-free, for many global multipliers: Σⱼ vⱼĝ_{j,k}
@@ -603,14 +663,18 @@ with 1 + K columns gives the zₖ = A_λ⁻¹Σⱼ vⱼĝ_{j,k}, and
 (Hv)ᵢ = 2 Re Σₖ ĝ_{i,k}ᴴzₖ. A direct method solves by the bordered system of
 the energy split with one step of refinement of the split, which keeps the
 products ĝ_{i,k}ᴴzₖ accurate for columns along the factored directions
-(developer notes §10); an iterative method, and a direct one with rule
-parts (developer notes §11), by `solve!`. Entries of inactive multipliers are
-ignored in `v` and zero in `Hv`. Needs the evaluation slot solved.
+(developer notes §10), and with `wall`, the wall's span as the slot's solve
+takes it, by that of the quadratic with the span eliminated and the span's
+Schur complement, as [`hessian!`](@ref); an iterative method, which ignores
+`wall`, and a direct one with rule parts (developer notes §11), by `solve!`.
+Entries of inactive multipliers are ignored in `v` and zero in `Hv`. Needs
+the evaluation slot solved.
 """
 function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
                        evalSlot::Integer, v::AbstractVector{<:Real};
                        workspace::Integer = 1,
-                       method::SolveMethod = L.solveMethod
+                       method::SolveMethod = L.solveMethod,
+                       wall::Union{Nothing, AbstractVecOrMat} = nothing
                        )::AbstractVector where {T}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -620,6 +684,7 @@ function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
         "v and Hv have lengths $(length(v)) and $(length(Hv)); the layout " *
         "has $layout multipliers"))
     _needStage(L, evalSlot, :solved, "hessianTimes!")
+    span = _slotWall(L, evalSlot, method, wall, "hessianTimes!")
     # Q(v) in the workspace's structure for it, then Σⱼ vⱼĝ_{j,k} for every k
     # at once and one solve.
     Q = _termSum!(_termStructure!(L.scratch, L, workspace), L, v)
@@ -633,7 +698,7 @@ function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
     _checkEqualities(q, method, "hessianTimes!")
     if method isa DirectSolve && q.rules === nothing
         try
-            _splitSolve!(Z, _slotSetup(s, method, ws), q, Ĝ.body, ws;
+            _splitSolve!(Z, _slotSetup(s, method, ws, span), q, Ĝ.body, ws;
                          overwrite = true)
         catch err
             err isa SingularException || rethrow()
@@ -1196,10 +1261,13 @@ _startBlockSize(method::ShiftInvertDavidson)::Int =
 # with λ_lower that of A on S's directions: the residuals are projected
 # onto them, since their part along F is the multipliers' Fη and no error,
 # and each bound takes what the point and the fields being off S leaves
-# uncertain (`_offEqualities!`; developer notes §10, "Equalities").
+# uncertain (`_offEqualities!`; developer notes §10, "Equalities"). `wall`:
+# the wall's span for the refinement's direct solve (checked, `_slotWall`).
 function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
                          Y::AbstractMatrix, workspace::Workspace,
-                         refineMethod, refineRounds::Integer
+                         refineMethod, refineRounds::Integer,
+                         wall::Union{Nothing, AbstractMatrix} = nothing;
+                         roundingUnits::Real = 32
                          )::NamedTuple where {T, RealT}
     F, K = length(L.families), length(L.μ)
     lower = s.check === nothing ? RealT(NaN) : RealT(s.check.bracket[1])
@@ -1228,7 +1296,8 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
     if refined && !iszero(errorNorms[1])
         correction, distance, refinement =
             _refinedBounds(s.quadratic, s.x, lower, refineMethod,
-                           refineRounds)
+                           refineRounds, wall;
+                           normA = _slotNormBound(L, s), roundingUnits)
         dualCorrection = min(dualCorrection, _upperBound(RealT, correction))
         displacement = min(displacement, _upperBound(RealT, distance))
     end
@@ -1330,7 +1399,27 @@ end
 # residual, ‖r‖²/λ_lower and ‖r‖/λ_lower, and the last solve's
 # `SolveResult` with the iterations and products of all. On the host, for a
 # quadratic without rule parts, whose products the extended type reaches
-# exactly.
+# exactly. `wall`, the wall's span (checked), goes to the solves, which a
+# direct method then makes with the span eliminated (src/solve/wall.jl): at
+# the wall its solve without the span has a residual that sets the bound.
+#
+# The extended residuals round too, r by about ε_E(‖A‖‖x̃‖ + ‖b‖) in the
+# extended type's ε_E, which A⁻¹ amplifies by up to 1/λ_min: at a wall that
+# is the order of a tight bound's slack, and the bound of the residual as
+# computed can fall below the distance it bounds (developer notes §1, "The
+# extended residual's own rounding"). The bounds therefore take the
+# allowances ϱ = u ε_E(2‖A‖‖x̃‖ + ‖r‖) for r's rounding and
+# ϱ₂ = u ε_E(‖A‖‖z̃‖ + ‖r‖) for r₂'s, u = `roundingUnits` (the certificates'
+# allowance in units of rounding; 0: none) and ‖A‖ = `normA` (normBound(q)
+# where the caller keeps none): a² ≤ γ + aβ with
+# γ = max(Re(rᴴz̃), 0) + ϱ‖z̃‖ and β = (‖r₂‖ + ϱ + ϱ₂)/√λ_lower, the
+# displacement ‖z̃‖ + (‖r₂‖ + ϱ + ϱ₂)/λ_lower, and the plain bounds from
+# ‖r‖ + ϱ. A core block far heavier than the rest of A (`_heavyBlocks`: a
+# stiff column) would set that allowance through ‖A‖ whatever cancels in
+# its term: the residuals take such blocks' terms apart, in a wider type
+# (`_refinedErrors`), and the allowances the norm of the rest with those
+# terms' own scale, ‖A_rest‖‖x̃‖ + Σ_J ‖U_J‖_F‖c_J‖ in place of ‖A‖‖x̃‖
+# (without equalities).
 #
 # With equalities the same on S, the projector formed in the extended type
 # (`_projectorIn`): r is the projected residual at x̃_S, the nearest point of
@@ -1338,45 +1427,54 @@ end
 # adds, |q(x̃_S) − q(x̃)| for the dual (computed in that type from the step
 # δ = x̃_S − x̃ as 2Re(gᴴδ) − δᴴAδ, g = b − Ax̃) and ‖δ‖ for the distance.
 function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
-                        method::SolveMethod, rounds::Integer
-                        )::Tuple where {T}
+                        method::SolveMethod, rounds::Integer,
+                        wall::Union{Nothing, AbstractMatrix} = nothing;
+                        normA::Union{Nothing, Real} = nothing,
+                        roundingUnits::Real = 32)::Tuple where {T}
     host = adapt(Array, q)
+    wall === nothing || (wall = Array(wall))
     TE = _extendedType(T)
     RE = real(TE)
     working = _equalityProjector(host)
-    r, λ, ρ, projector, offValue, offDistance = _extended(T) do
-        g = _solveErrors!(zeros(TE, q.n, 1), host,
-                          reshape(TE.(Array(x)), :, 1), nothing)
+    heavy = working === nothing ? _heavyBlocks(host, roundingUnits) : nothing
+    normA = heavy !== nothing ? heavy.normA :
+            normA === nothing ? normBound(host) : normA
+    r, λ, ρ, projector, offValue, offDistance, ϱ, unit = _extended(T) do
+        xE = reshape(TE.(Array(x)), :, 1)
+        g, heavyScale = _refinedErrors(host, heavy, xE, nothing)
+        unit = RE(roundingUnits) * eps(RE)
+        ϱ = unit * (2 * (RE(normA) * norm(xE) + heavyScale[1]) + norm(g))
         working === nothing &&
-            return g, RE(lower), norm(g), nothing, zero(RE), zero(RE)
+            return g, RE(lower), norm(g), nothing, zero(RE), zero(RE), ϱ, unit
         projector = _projectorIn(TE, working)
-        δ, _ = _stepsOntoEqualities(reshape(TE.(Array(x)), :, 1), projector,
-                                    true)
+        δ, _ = _stepsOntoEqualities(xE, projector, true)
         Aδ = applyA!(zeros(TE, q.n, 1), host, δ)
         offValue = abs(2 * real(dot(g, δ)) - real(dot(δ, Aδ)))
         r = _ontoEqualities!(g .- Aδ, projector, false)
-        return r, RE(lower), norm(r), projector, offValue, norm(δ)
+        return r, RE(lower), norm(r), projector, offValue, norm(δ), ϱ, unit
     end
     # What a solution z of Az = r certifies: a², the displacement, whether
     # its own residual sets a², and that residual.
     certified(z)::Tuple = _extended(T) do
         _ontoEqualities!(z, projector, false)
-        r₂ = _ontoEqualities!(_solveErrors!(zeros(TE, q.n, 1), host, z, r),
-                              projector, false)
-        β = norm(r₂) / sqrt(λ)
-        γ = max(real(dot(r, z)), zero(RE))
+        r₂, heavyScale = _refinedErrors(host, heavy, z, r)
+        _ontoEqualities!(r₂, projector, false)
+        left = norm(r₂) + ϱ +
+               unit * (RE(normA) * norm(z) + heavyScale[1] + ρ)
+        β = left / sqrt(λ)
+        γ = max(real(dot(r, z)), zero(RE)) + ϱ * norm(z)
         a = (β + sqrt(β^2 + 4γ)) / 2
-        return a^2, norm(z) + norm(r₂) / λ, β^2 > γ, r₂
+        return a^2, norm(z) + left / λ, norm(r₂)^2 / λ > γ, r₂
     end
     # The smaller of two bounds, the first where the second is not a number.
     smaller(a, b) = b < a ? b : a
-    result = solve(host, T.(r); method)
+    result = solve(host, T.(r); method, wall)
     z = reshape(TE.(Array(result.x)), :, 1)
     correction, distance, limited, r₂ = certified(z)
     extended = method isa ConjugateGradient && TE !== T
     for _ in 1:(extended ? rounds : 0)
         limited || break
-        step = solve(host, r₂; method)
+        step = solve(host, r₂; method, wall)
         result = _withCounts(step, result.iterations, result.products)
         zNext = z .+ reshape(TE.(Array(step.x)), :, 1)
         correctionNext, distanceNext, limited, r₂Next = certified(zNext)
@@ -1385,8 +1483,8 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
         distance = smaller(distance, distanceNext)
     end
     correction, distance = _extended(T) do
-        return smaller(ρ^2 / λ, correction) + offValue,
-               smaller(ρ / λ, distance) + offDistance
+        return smaller((ρ + ϱ)^2 / λ, correction) + offValue,
+               smaller((ρ + ϱ) / λ, distance) + offDistance
     end
     return correction, distance, result
 end
@@ -1402,38 +1500,184 @@ end
 # residuals"); from extended residuals it does not. On the host. With
 # equalities the fields are projected onto S's directions in the extended
 # type, and their residuals with them: the terms are then the values on S
-# of the quadratics whose maxima there are the fields' energies.
-function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot,
-                        lower::Real)::Tuple where {T, RealT}
+# of the quadratics whose maxima there are the fields' energies. The
+# residuals are the refined bounds' (`_refinedErrors`, heavy core blocks
+# apart), and their own rounding, ϱₖ = u ε_E(‖A‖‖ŷₖ‖ + ‖ŵₖ‖) with
+# u = `roundingUnits`, enters the bound as they do theirs: (‖rₖ‖ + ϱₖ)²/λ_lower
+# and the form's own term ϱₖ‖ŷₖ‖ for the second order,
+# (‖rₖ‖ + ϱₖ)/λ_lower for the first.
+function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot, lower::Real;
+                        roundingUnits::Real = 32)::Tuple where {T, RealT}
     K = length(L.μ)
     host = adapt(Array, s.quadratic)
     TE = _extendedType(T)
+    RE = real(TE)
     working = _equalityProjector(host)
+    heavy = working === nothing ? _heavyBlocks(host, roundingUnits) : nothing
+    normA = heavy === nothing ? _slotNormBound(L, s) : heavy.normA
     energy, bound = _extended(T) do
         projector = working === nothing ? nothing : _projectorIn(TE, working)
         Ŷ = _ontoEqualities!(TE.(Array(view(s.Ŷ, :, 1:K))), projector, false)
         Ŵ = TE.(Array(view(L.Ŵ, :, 1:K)))
-        R = _ontoEqualities!(_solveErrors!(zeros(TE, length(s.x), K), host,
-                                           Ŷ, Ŵ), projector, false)
-        λ = real(TE)(lower)
-        energy, bound = zero(real(TE)), zero(real(TE))
+        R, heavyScales = _refinedErrors(host, heavy, Ŷ, Ŵ)
+        _ontoEqualities!(R, projector, false)
+        λ, unit = RE(lower), RE(roundingUnits) * eps(RE)
+        energy, bound = zero(RE), zero(RE)
         for k in 1:K
-            μ², ρ = real(TE)(L.μ[k])^2, norm(view(R, :, k))
+            μ², ρ = RE(L.μ[k])^2, norm(view(R, :, k))
+            yNorm = norm(view(Ŷ, :, k))
+            ϱ = unit * (RE(normA) * yNorm + heavyScales[k] +
+                        norm(view(Ŵ, :, k)))
             first = real(dot(view(Ŵ, :, k), view(Ŷ, :, k)))
             # The form whose bound is smaller: ‖rₖ‖²/λ_lower for the
             # second order, ‖ŵₖ‖‖rₖ‖/λ_lower = ‖rₖ‖/λ_lower for the first.
             if ρ < 1
                 energy += μ² * (first +
                                 real(dot(view(Ŷ, :, k), view(R, :, k))))
-                bound += μ² * ρ^2 / λ
+                bound += μ² * ((ρ + ϱ)^2 / λ + ϱ * yNorm)
             else
                 energy += μ² * first
-                bound += μ² * ρ / λ
+                bound += μ² * (ρ + ϱ) / λ
             end
         end
         return energy, bound
     end
     return RealT(energy), _upperBound(RealT, bound)
+end
+
+# The errors W − AX of a refinement, or b − … for W = nothing, as
+# `_solveErrors!` forms them, in X's type on the host, with the terms of the
+# heavy blocks (`_heavyBlocks`; none for `heavy` = nothing) taken apart: the
+# rest's by `_solveErrors!`, theirs by `_addHeavyTerms!`. Returns the errors
+# and, column by column, the scale of the heavy terms' rounding (zeros
+# without them).
+function _refinedErrors(host::Quadratic, heavy::Union{Nothing, NamedTuple},
+                        X::Matrix, W)::Tuple{Matrix, Vector}
+    E = zeros(eltype(X), size(X))
+    heavy === nothing &&
+        return _solveErrors!(E, host, X, W), zeros(real(eltype(X)), size(X, 2))
+    _solveErrors!(E, heavy.rest, X, W)
+    return E, _addHeavyTerms!(E, host.layout, heavy, X, W === nothing)
+end
+
+# The core blocks of q's factor groups that outweigh the rest of A, for the
+# refinement's residuals (developer notes §1, "The extended residual's own
+# rounding"). A term U C (Uᴴx + β) rounds at the size of what it sums, ε_E
+# times |U||C|(|Uᴴ||x| + |β|), whatever cancels in it: a block of a core far
+# heavier than the rest of A sets the rounding of a residual it hardly
+# enters (a stiff column that x is nearly orthogonal to, as at a wall's
+# corner), and A⁻¹ amplifies that by up to 1/λ_min. The blocks are the
+# connected components of each core's nonzero pattern, weighed by
+# ‖U_J‖²_F‖C_J‖_F, a bound on their terms' norms; in descending order, the
+# heavy ones are those down to the last whose weight is above `units` times
+# all that is lighter with the pointwise part (`_pointwiseNorm`): the blocks
+# whose own rounding, at one unit, is above the allowance of the rest
+# (`units` = the certificates' `roundingUnits`; none for 0, the arithmetic
+# without allowances). Returns nothing where there is none, or the
+# quadratic `rest` with those blocks of its cores zero, its norm bound
+# `normA`, and each heavy block as a group of its own (`group`: its columns,
+# offsets and core on its group's support) with `frobenius` = ‖U_J‖_F. On
+# the host, for a quadratic without rule parts, equalities or a mixed
+# layout.
+function _heavyBlocks(q::Quadratic{T},
+                      units::Real)::Union{Nothing, NamedTuple} where {T}
+    RealT = real(T)
+    (units > 0 && q.lowRank !== nothing && q.rules === nothing &&
+     !isMixed(q) && !_hasEqualities(q)) || return nothing
+    blocks = NamedTuple[]
+    for (g, group) in enumerate(q.lowRank)
+        C = Array(group.C)
+        squares = RealT.(_columnNorms(group.U)) .^ 2
+        for columns in _coreBlocks(C)
+            weight = sum(view(squares, columns)) *
+                     RealT(norm(view(C, columns, columns)))
+            weight > 0 && push!(blocks, (; g, columns, weight,
+                                         frobenius = sqrt(sum(view(
+                                             squares, columns)))))
+        end
+    end
+    sort!(blocks; by = block -> block.weight, rev = true)
+    lighter = _pointwiseNorm(q)
+    count = 0
+    for m in length(blocks):-1:1
+        blocks[m].weight > units * lighter && (count = m; break)
+        lighter += blocks[m].weight
+    end
+    count == 0 && return nothing
+    heavy = blocks[1:count]
+    groups = map(enumerate(q.lowRank)) do (g, group)
+        C = copy(Array(group.C))
+        for block in heavy
+            block.g == g && (C[block.columns, block.columns] .= 0)
+        end
+        LowRank{T}(_GivenParts(), group.U, group.β, C, group.support,
+                   group.hard)
+    end
+    rest = Quadratic{T}(q, q.c, q.b, q.D, groups, q.couplings, q.offsets,
+                        q.rules)
+    apart = map(heavy) do block
+        group = q.lowRank[block.g]
+        (; group = LowRank{T}(_GivenParts(), group.U[:, block.columns],
+                              group.β[block.columns],
+                              Array(group.C)[block.columns, block.columns],
+                              group.support, false),
+         block.frobenius)
+    end
+    return (; rest, normA = normBound(rest), blocks = apart)
+end
+
+# The connected components of a core's nonzero pattern, each as its
+# ascending indices: the sets of columns that the core couples.
+function _coreBlocks(C::AbstractMatrix)::Vector{Vector{Int}}
+    r = size(C, 1)
+    component = zeros(Int, r)
+    blocks = Vector{Int}[]
+    for start in 1:r
+        component[start] == 0 || continue
+        push!(blocks, [start])
+        component[start] = length(blocks)
+        queue = [start]
+        while !isempty(queue)
+            i = pop!(queue)
+            for j in 1:r
+                (component[j] == 0 &&
+                 !(iszero(C[i, j]) && iszero(C[j, i]))) || continue
+                component[j] = length(blocks)
+                push!(blocks[end], j)
+                push!(queue, j)
+            end
+        end
+        sort!(blocks[end])
+    end
+    return blocks
+end
+
+# The heavy blocks' terms of a refinement's errors, −Σ_J U_J C_J (U_JᴴX + β_J)
+# (the offsets with `offsets`: the errors of solve(q); without, those of
+# W − AX), into E, which holds the rest's (`_refinedErrors`). The
+# measurements and their products with the cores are taken in BigFloat at
+# twice the precision of E's type and 64 bits more, where a product of two
+# of its numbers is exact, so that what cancels in them leaves the rounding
+# of their values; the products with U_J are E's type's, and round at
+# ‖U_J‖_F‖c_J‖, whose sum over the blocks is returned for each column of X.
+function _addHeavyTerms!(E::Matrix, layout::BlockLayout, heavy::NamedTuple,
+                         X::Matrix, offsets::Bool)::Vector
+    TE = eltype(E)
+    scales = zeros(real(TE), size(X, 2))
+    for block in heavy.blocks
+        (; U, β, C, support) = block.group
+        c = setprecision(BigFloat, 2 * precision(real(TE)) + 64) do
+            wideU = big.(U)
+            wide = LowRank{eltype(wideU)}(_GivenParts(), wideU, big.(β),
+                                          big.(C), support, false)
+            ζ = _measure(layout, wide, big.(X))
+            offsets && (ζ .+= wide.β)
+            TE.(wide.C * ζ)
+        end
+        _addFactorProduct!(E, layout, block.group, c, -1)
+        scales .+= block.frobenius .* norm.(eachcol(c))
+    end
+    return scales
 end
 
 # Twice the working precision, where the package has it: Float64 for Float16
@@ -1580,7 +1824,10 @@ _keptNormBound(L::Lagrangian, q::Quadratic;
 function _slotNormBound(L::Lagrangian, s::_EvalSlot)::Real
     q = _structural(s)
     if _isChunked(s.blockPlan)
-        s.setup isa _ChunkedSetup && return _setupNormA(s.setup)
+        # (A setup with the wall's span holds the same bound,
+        # `_wallSpan`.)
+        s.setup isa Union{_ChunkedSetup, _WallSetup} &&
+            return _setupNormA(s.setup)
         return last(_chunkQuadratics(q, s.blockPlan)).normA
     end
     _keepsGram(q) || return _keptNormBound(L, q; plan = s.blockPlan)
@@ -1615,12 +1862,16 @@ function _gradient!(g::AbstractVector, L::Lagrangian, s::_EvalSlot,
 end
 
 # The solve of `solve!(Z, L, evalSlot, G)` at the slot s, its arguments
-# checked: with the slot's setup for a direct method, held to equalities by
-# products on its restricted quadratic (`_slotRestricted`), with solve!'s
-# checks, and else `solve!(Z, q, G)`.
+# checked: with the slot's setup for a direct method (with the wall's span
+# `wall`, checked, `_slotWall`), held to equalities by products on its
+# restricted quadratic (`_slotRestricted`), with solve!'s checks, and else
+# `solve!(Z, q, G)`. For a refinement's `correction`, G the errors of
+# solutions, a setup with the span solves the complement's part alone
+# (`_setupCorrection!`, src/solve/wall.jl).
 function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      G::AbstractMatrix, method::SolveMethod, ws::Workspace,
-                     deflation)::SolveResult
+                     deflation, wall = nothing;
+                     correction::Bool = false)::SolveResult
     T = eltype(s.quadratic)
     q = _structural(s)
     restricted = _sameDevice(Z, s.x) && _sameDevice(G, s.x) ?
@@ -1636,10 +1887,12 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
     (method isa DirectSolve && q.rules === nothing &&
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
         return solve!(Z, q, G; method, workspace = ws, deflation,
-                      plan = s.blockPlan)
-    setup = _slotSetup(s, method, ws)
+                      plan = s.blockPlan, wall)
+    setup = _slotSetup(s, method, ws, wall)
     try
-        _splitSolve!(Z, setup, q, G, ws)
+        setup isa _WallSetup ?
+            _splitSolve!(Z, setup, q, G, ws; correction) :
+            _splitSolve!(Z, setup, q, G, ws)
     catch err
         err isa SingularException || rethrow()
         fill!(Z, NaN)                # A_λ is singular: so is the solve's Z
@@ -1660,16 +1913,46 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
 end
 
 # The setup of a direct solve with `method` of the solved evaluation slot's
-# quadratic, by the slot's block plan: the one its solve kept, when the
-# options it factors and partitions with are the same (the status counts
-# aside), and otherwise a new one in the workspace, without the counts of
-# the status.
-function _slotSetup(s::_EvalSlot, method::DirectSolve, workspace::Workspace
-                    )::Union{_DirectSetup, _ChunkedSetup}
+# quadratic, by the slot's block plan, with the wall's span `wall` eliminated
+# where one is named (checked, `_slotWall`): the one its solve kept, when
+# the options it factors and partitions with are the same (the status counts
+# aside) and so is the span (`_sameSpan`), and otherwise a new one in the
+# workspace, without the counts of the status.
+function _slotSetup(s::_EvalSlot, method::DirectSolve, workspace::Workspace,
+                    wall::Union{Nothing, AbstractMatrix} = nothing
+                    )::Union{_DirectSetup, _ChunkedSetup, _WallSetup}
     kept = s.setup
-    kept !== nothing && _sameSetup(_setupMethod(kept), method) && return kept
-    return _directSetup(_withoutStatusCounts(method), _structural(s),
-                        workspace, s.blockPlan; keptGram = _slotGram(s))
+    kept !== nothing && _sameSetup(_setupMethod(kept), method) &&
+        _sameSpan(kept, wall) && return kept
+    q = _structural(s)
+    wall === nothing ||
+        return _wallSetup(_withoutStatusCounts(method), q,
+                          _wallSpan(q, wall, s.blockPlan), workspace,
+                          s.blockPlan)
+    return _directSetup(_withoutStatusCounts(method), q, workspace,
+                        s.blockPlan; keptGram = _slotGram(s))
+end
+
+# The wall's span that a direct method takes on evaluation slot `evalSlot`
+# (the keyword `wall` of the slot's solves, checks and Hessians), checked as
+# a quadratic's (`_checkWall`): nothing without one, and for the other
+# methods, which ignore it. A slot whose quadratic the elimination does not
+# hold refuses it by name: one with rule parts and one held to equalities
+# (developer notes §6, "The wall's span eliminated"). A mixed slot's span is
+# on its rows, the realified ones, as its vectors are, and goes to its
+# realification, which the slot's solves run on.
+function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
+                   operation::String)::Union{Nothing, AbstractMatrix}
+    (wall === nothing ||
+     !(method isa Union{DirectSolve, DirectEigen, InertiaCount})) &&
+        return nothing
+    q = _evalSlot(L, evalSlot).quadratic
+    reason = q.rules !== nothing ? "its quadratic has rule parts" :
+             _hasEqualities(q) ? "it is held to equalities" : nothing
+    reason === nothing || throw(ArgumentError(
+        "$operation: evaluation slot $evalSlot does not take the wall's " *
+        "span (wall): $reason, which the elimination does not hold"))
+    return _checkWall(q, wall, operation)
 end
 
 # The quadratic an evaluation slot's solves, checks and setups run on: its
@@ -1788,12 +2071,16 @@ _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.ruleIterations == b.ruleIterations &&
     a.ruleSchurLimit == b.ruleSchurLimit
 
-# What a direct definite check of the solved evaluation slot starts from:
-# its kept setup's (`_setupCheckStart`), or nothing.
+# What a direct definite check of the solved evaluation slot starts from,
+# with the wall's span `wall` where it names one (checked, `_slotWall`): its
+# kept setup's (`_setupCheckStart`) where that setup's span is the check's
+# (`_sameSpan`), or nothing.
 function _keptSystems(s::_EvalSlot, method::EigenMethod,
-                      workspace::Workspace)::Any
+                      workspace::Workspace,
+                      wall::Union{Nothing, AbstractMatrix} = nothing)::Any
     (s.stage === :solved && s.setup !== nothing) || return nothing
     method isa Union{DirectEigen, InertiaCount} || return nothing
+    _sameSpan(s.setup, wall) || return nothing
     return _setupCheckStart(s.setup, method, workspace)
 end
 
@@ -1801,8 +2088,9 @@ end
 # report: the largest cancellation factor over the terms, each term's
 # Σ|energies| over |Σ energies| in its diagonal entry, summed over the blocks
 # (with W = D_S̄⁻¹ of one sign, |W| is W and its sums are those of the Gram
-# matrices) and on the block path over the chunks (`_energySums`).
-function _energyHessian(setup::Union{_DirectSetup, _ChunkedSetup},
+# matrices), on the block path over the chunks, and with the wall's span
+# over the complement's split and the span's term (`_energySums`).
+function _energyHessian(setup::Union{_DirectSetup, _ChunkedSetup, _WallSetup},
                         q::Quadratic{T}, G::AbstractMatrix, m::Integer,
                         K::Integer, workspace::Workspace
                         )::Tuple{Matrix, HessianReport} where {T}

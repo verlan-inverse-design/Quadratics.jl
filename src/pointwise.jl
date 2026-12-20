@@ -804,6 +804,39 @@ function _groupClosure(layout::BlockLayout, support, blockOf, pairFirst,
                              _indexSet(like, stacked(phaseIm)))
 end
 
+# The structure with the closure of one more factor group, on the blocks
+# `support`, after the closures it holds: that of the same couplings and of
+# its groups with the new one last, as `_pointwiseStructure` builds it, the
+# maps that `_groupClosure` reads recovered from the stored pairs, sparse
+# part and phases. For a quadratic that gains a group beside its couplings:
+# the wall's, on every block (`_wallQuadratic`, src/solve/wall.jl). `like`
+# is a device array for the index sets, on the structure's device.
+function _withGroupClosure(structure::PointwiseStructure{TI},
+                           layout::BlockLayout, support::Vector{Int},
+                           like)::PointwiseStructure{TI} where {TI}
+    n = _dimension(layout)
+    (; pairs, sparse, phases) = structure
+    host(indices)::Vector{Int} = Vector{Int}(_onHost(indices))
+    pairFirst, pairSecond = host(pairs.first), host(pairs.second)
+    pairOf = zeros(Int, n)
+    pairOf[pairFirst] .= eachindex(pairFirst)
+    pairOf[pairSecond] .= eachindex(pairFirst)
+    blockOf = Vector{Int}(undef, n)
+    foreach(k -> (blockOf[blockRange(layout, k)] .= k), _allBlocks(layout))
+    sparseOf = zeros(Int, n)
+    sparse === nothing ||
+        (sparseOf[sparse.coordinates] .= eachindex(sparse.coordinates))
+    phaseRows = phases === nothing ? nothing :
+                (re = host(phases.re), im = host(phases.im),
+                 rePairs = host(phases.rePairs))
+    closure = _groupClosure(layout, support, blockOf, pairFirst, pairSecond,
+                            pairOf, sparse, sparseOf, like;
+                            phases = phaseRows)
+    return PointwiseStructure{TI}(structure.largest, structure.coupled, pairs,
+                                  sparse, [structure.closures; closure],
+                                  phases)
+end
+
 # The entries (rows, columns, a list per coupling) that form the components
 # with phase-normalized pairs: each coupling's but those that join the pairs
 # (`phases.excluded`), and a last list, the real pairs they become.

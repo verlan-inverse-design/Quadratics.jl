@@ -339,18 +339,20 @@ _blockColumns(Z::AbstractMatrix, order::Vector{Int}, a::Integer
 # by the bordered system with the options of a direct `eigenMethod`. The
 # candidate is 7/8 of an estimate of λ_min (`_preconditionedEstimate`), at
 # most 3/4, so that |dᵢ − μmᵢ| ≥ |dᵢ|/4 keeps the bordered system as small as
-# A's own; after a count that fails, a quarter of it, four times. 0 when no
-# bound is found: without a preconditioner, with an iterative eigenMethod,
-# or where A is not certified positive definite.
+# A's own; after a count that fails, a quarter of it, four times. Without a
+# preconditioner M = I, and the bound is one on λ_min(A) itself
+# (`_spectrumFloor`). 0 when no bound is found: with rule parts, with an
+# iterative eigenMethod, or where A is not certified positive definite.
 function _preconditionedBound(q::Quadratic{T}, setup::_CGSetup,
                               eigenMethod::EigenMethod,
                               workspace::Workspace)::real(T) where {T}
     RealT = real(T)
     (; normA, factor, Minv) = setup
     # With rule parts the preconditioner is not diagonal: no certified node.
-    (Minv === nothing || q.rules !== nothing ||
+    (q.rules !== nothing ||
      !(eigenMethod isa Union{DirectEigen, InertiaCount})) && return zero(RealT)
     work = _subWorkspace(workspace, :preconditionedBound)
+    Minv === nothing && return _spectrumFloor(q, eigenMethod, work)
     compressed = factor === nothing ?
                  _compress(q, eigenMethod.coreTolerance; bracket = false) :
                  _compress(q, eigenMethod.coreTolerance, factor, normA,
@@ -370,6 +372,42 @@ function _preconditionedBound(q::Quadratic{T}, setup::_CGSetup,
         μ /= 4
     end
     return zero(RealT)
+end
+
+# A certified lower bound on λ_min(A), the node where conjugate gradients
+# take no preconditioner (M = I; developer notes §10), by counts of A − σ
+# with the options of the direct `eigenMethod`. From h, the upper end of the
+# direct methods' first bracket of λ_min (`_bracket`): h/2 where a count
+# certifies no eigenvalue below it; else down by sixteens to a shift so
+# certified, then up twice by the root of what is left, so that the bound
+# is within a factor two of the lowest shift not certified. 0 where the
+# count at 0 does not certify A positive semidefinite, where h is not
+# positive, and where no shift down to ε·h/2⁸ is certified. The counts
+# certify every candidate; the steps set the node's tightness and the
+# number of counts alone (at most a quarter of the precision's bits, and
+# six).
+function _spectrumFloor(q::Quadratic{T},
+                        eigenMethod::Union{DirectEigen, InertiaCount},
+                        workspace::Workspace)::real(T) where {T}
+    RealT = real(T)
+    systems = _ShiftedSystems(q, eigenMethod, workspace)
+    none(σ)::Bool = _noneBelow(_countBelow(systems, σ))
+    h = RealT(last(_bracket(systems)))
+    (isfinite(systems.normA) && isfinite(h) && h > 0 &&
+     none(zero(RealT))) || return zero(RealT)
+    lo = h / 2
+    none(lo) && return lo
+    for step in 1:cld(precision(RealT), 4) + 2
+        lo /= 16
+        none(lo) && break
+        step == cld(precision(RealT), 4) + 2 && return zero(RealT)
+    end
+    hi = 16 * lo
+    for _ in 1:2
+        middle = sqrt(lo * hi)
+        none(middle) ? (lo = middle) : (hi = middle)
+    end
+    return lo
 end
 
 # An estimate of λ_min(N) for N = M^(−1/2)AM^(−1/2) = J + ŨΛŨᴴ, from the

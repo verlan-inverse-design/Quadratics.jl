@@ -667,6 +667,81 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "certificates: a heavy core block's terms of the refinement's \
+          residuals in a wider type ($(B.name), $T)" for B in BACKENDS,
+                                                         T in precisionTypes(B)
+    # A = I − (1 − δ)vvᴴ + U₂C₂U₂ᴴ/δ + wwᴴ: a near-null direction v beside a
+    # stiff pair of columns with a dense core, orthogonal to v, and a light
+    # column (developer notes §1, "The extended residual's own rounding").
+    # The stiff pair's term rounds at ε_E‖A‖‖x̃‖ whatever cancels in it, far
+    # above the rest's; taken apart in a wider type, the residual is that of
+    # the rest's rounding, and the refined bounds hold with an allowance
+    # that the stiff pair does not enter. Against the parts in BigFloat.
+    RealT = real(T)
+    ε = eps(RealT)
+    rng = Xoshiro(6)
+    n = 12
+    v = normalize(rnd(rng, T, n))
+    U₂ = rnd(rng, T, n, 2)
+    U₂ .-= v .* (v' * U₂)
+    δ = sqrt(ε)
+    C = zeros(RealT, 4, 4)
+    C[1, 1] = -(1 - δ)
+    C[2:3, 2:3] .= RealT[2 1; 1 2] ./ δ
+    C[4, 4] = 1
+    U = hcat(v, U₂, rnd(rng, T, n) ./ 4)
+    b = rnd(rng, T, n)
+    q = Quadratic{T}(n; b, D = ones(RealT, n), lowRank = LowRank(U, C))
+    x = Array(solve(q).x)
+    # The heavy block is the stiff pair, the rest of the order of one; none
+    # without an allowance, and none where no block outweighs the rest.
+    heavy = Quadratics._heavyBlocks(q, 32)
+    @test length(heavy.blocks) == 1 && heavy.normA <= 4 &&
+          size(only(heavy.blocks).group.U, 2) == 2
+    @test only(heavy.blocks).group.U == U[:, 2:3] &&
+          only(heavy.blocks).group.C == C[2:3, 2:3]
+    @test Quadratics._heavyBlocks(q, 0) === nothing
+    light = Quadratic{T}(n; b, D = ones(RealT, n),
+                         lowRank = LowRank(U, Matrix(Diagonal(RealT[
+                             -(1 - δ), 2, 2, 1]))))
+    @test Quadratics._heavyBlocks(light, 32) === nothing
+    @test Quadratics._coreBlocks(C) == [[1], [2, 3], [4]]
+    # The residual b − Ax̃ in the extended type: with the block apart its
+    # error is the rounding of the rest's terms, where Float64's extended
+    # type leaves the whole residual's 10⁸ times above it. (BigFloat's sums
+    # of Double64's products are exact, and nothing shows there.)
+    TE = Quadratics._extendedType(T)
+    xE = reshape(TE.(x), :, 1)
+    plain, apart, εE = Quadratics._extended(T) do
+        first(Quadratics._refinedErrors(q, nothing, xE, nothing)),
+        first(Quadratics._refinedErrors(q, heavy, xE, nothing)), eps(real(TE))
+    end
+    plainError, apartError, restScale, exact, zNorm =
+        setprecision(BigFloat, 2048) do
+            A = I + big.(U) * big.(C) * big.(U)'
+            r = big.(b) - A * big.(x)
+            z = A \ r
+            norm(big.(vec(plain)) - r), norm(big.(vec(apart)) - r),
+            εE * heavy.normA * norm(big.(x)), real(dot(r, z)), norm(z)
+        end
+    @test apartError <= 32 * restScale
+    real(TE) === Double64 && @test plainError > 1e6 * apartError
+    # The refined bounds, by a direct solve and by conjugate gradients with
+    # its rounds: bounds, to the rounding of their own sums, and the
+    # correction tight, which an allowance with the stiff pair's norm,
+    # 64ε_E‖A‖‖x̃‖/λ_lower on the distance, would not leave it.
+    lower = δ / 2
+    slack = 1 + sqrt(ε)
+    for (method, rounds) in ((DirectSolve(T), 0),
+                             (ConjugateGradient(T; tolerance = 100ε), 3))
+        correction, displacement, _ =
+            Quadratics._refinedBounds(B.to(q), B.to(x), lower, method, rounds)
+        @test exact <= correction * slack && zNorm <= displacement * slack
+        @test correction <= (1 + 1 // 100) * exact
+    end
+end
+
+DEBUGGING &&
 @testset "certificates: refined bounds rounded up into the working type" begin
     # Rounded to nearest, a bound a fraction of an ulp above a value of the
     # working type comes back as that value, below the bound (developer
@@ -1766,20 +1841,373 @@ DEBUGGING &&
     @test factors[1] < factors[2] < factors[3]
 end
 
+# A Lagrangian whose slot is at the wall: a diagonal and a factor group on
+# each of six blocks of four, with binary families on blocks 2 and 5, the
+# first one's multiplier −t lowering block 2's diagonal until
+# λ_min(A_λ) = sign·target·‖A_λ‖ (Newton's iteration on the concave
+# λ_min(t), in BigFloat, from the t that makes the block's own matrix
+# singular). Without `everyBlock` A_λ is block diagonal: the wall's
+# direction v lies on block 2 alone, which the second family does not
+# touch, and no factor group is on every block, so that the wall's group
+# is one more; with it a group on every block spreads v over the blocks,
+# and the wall's group merges into it. Two wall sources, the first with a
+# share of v. Returns the Lagrangian with slot 1 assembled, and v on the
+# host.
+function wallLagrangian(rng, T, to; sign = 1, blockPath = :whole,
+                        everyBlock = false, target = 1e3 * ε(T))
+    RealT = real(T)
+    n, sizes = 24, fill(4, 6)
+    groups = [LowRank(rnd(rng, T, 4, 1), [zero(T)],
+                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
+              for k in 1:6]
+    everyBlock && push!(groups, LowRank(rnd(rng, T, n, 1) ./ 4, [zero(T)],
+                                        ones(T, 1, 1)))
+    objective = Quadratic(n; b = rnd(rng, T, n),
+                          D = Diagonal(RealT.(1 .+ 9 .* rand(rng, n))),
+                          lowRank = groups, blockSizes = sizes)
+    t, v = exactly(T) do
+        on(k) = Diagonal([i in 4k-3:4k for i in 1:n])
+        A₀ = exactSystem(objective)[1] + on(5) / 2
+        t = hermitianEigenvalues(JuliaBackend(),
+                                 Hermitian(A₀[5:8, 5:8]))[1]
+        vectors = nothing
+        for _ in 1:200
+            values, vectors = hermitianEigen(JuliaBackend(), A₀ - t * on(2))
+            gap = values[1] - sign * target * values[end]
+            abs(gap) <= target * values[end] / 1e8 && break
+            t += gap / sum(abs2, vectors[5:8, 1])
+        end
+        t, vectors[:, 1]
+    end
+    # In T's precision: a BigFloat computed at a higher one is rounded by a
+    # sum, not by T's constructor.
+    v = T.(v) .+ zero(T)
+    families = (binaryFamily(T, 4; into = [2]), binaryFamily(T, 4; into = [5]))
+    L = Lagrangian(to(objective), families;
+                   multipliers = [RealT(-t) + zero(RealT), RealT(1 // 2)],
+                   wallCapacity = 2, blockPath)
+    addWallSource!(L, to(v .+ T(3 // 10) .* rnd(rng, T, n)); μ = 0.7)
+    addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
+    assemble!(L, 1)
+    return L, v
+end
+
+# The direction v turned by the angle θ toward a random direction beside it,
+# a unit vector: the wall's direction as a check's eigenvector names it, or
+# as the fields of an earlier point do.
+function turned(rng, v, θ)
+    other = rnd(rng, eltype(v), length(v))
+    other .-= v .* (dot(v, other) / dot(v, v))
+    return cos(θ) .* normalize(v) .+ sin(θ) .* normalize(other)
+end
+
+# What slot 1 of a Lagrangian at the wall gives with the wall's span named
+# (`wall`, or nothing), on the scale of the exact values in BigFloat from the
+# stored parts: whether the check's bracket holds λ_min, the errors of the
+# point, of the fields and of their energies ŵₖᴴŷₖ, the Hessian's against
+# the exact compression of its columns and its product's, and those of the
+# energies gⱼᴴzⱼ of the slot's solve of the Hessian's columns.
+function wallSlotErrors(L, T, to, wall; method = DirectSolve(T),
+                        check = DirectEigen(T))
+    RealT = real(T)
+    F, n = length(L.families), L.objective.n
+    active = findall(activeMultipliers(L))
+    assemble!(L, 1)
+    checked = definiteCheck!(L, 1; method = check, wall)
+    stationary, fields = solve!(L, 1; method, wall)
+    x, Ŷ = moments(L, 1)
+    H = hessian!(zeros(RealT, 2F, 2F), L, 1; method, wall)
+    report = hessianReport(L, 1)
+    u = RealT.(1:2F) ./ F
+    Hu = hessianTimes!(zeros(RealT, 2F), L, 1, u; method, wall)
+    K = length(wallSources(L)[2])
+    G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
+    solved = solve!(similar(G), L, 1, G; method, wall)
+    exact = exactly(T) do
+        A, b = exactSystem(quadratic(L, 1))
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        Ŵ, _ = storedSources(L)
+        factored = lu(A)
+        Y, Gb = factored \ Ŵ, big.(Array(G))
+        energy(X, Z) = real.(vec(sum(conj.(X) .* Z; dims = 1)))
+        (; λmin = values[1], normA = values[end], x = factored \ b, Y,
+         R = exactHessian(L, 1; A = factored), energies = energy(Ŵ, Y),
+         found = energy(Ŵ, big.(Array(Ŷ))), gz = energy(Gb, factored \ Gb),
+         gzFound = energy(Gb, big.(Array(solved.x))))
+    end
+    relative(found, reference) =
+        Float64(maximum(abs.(found .- reference) ./ abs.(reference)))
+    Ru = exact.R[active, active] * big.(u[active])
+    return (; checked, stationary, fields, solved, report, H, x, Ŷ,
+            exact.λmin, exact.normA,
+            holds = checked.bracket[1] <= exact.λmin <= checked.bracket[2],
+            xError = relativeError(x, exact.x),
+            fieldError = relativeError(Ŷ, exact.Y),
+            energyError = relative(exact.found, exact.energies),
+            hessianError = scaledHessianError(H, exact.R, active),
+            productError = Float64(norm(big.(Hu[active]) .- Ru) / norm(Ru)),
+            solveError = relative(exact.gzFound, exact.gz))
+end
+
+@testset "the wall's span on a slot: solves, checks, the Hessian and the \
+          refined certificates with the span eliminated, against BigFloat \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # A slot at the wall, λ_min(A_λ) = 10³ε‖A_λ‖, and its span named as a
+    # check's eigenvector would (the wall's direction turned by 10⁻⁶): with
+    # `wall` every operation of the slot runs on the elimination (developer
+    # notes §6, "The wall's span eliminated", and §10, "With the wall's
+    # span") and keeps the precision of its type, where the plain structure
+    # loses that of the wall's 1/λ_min: the point, the fields and their
+    # energies, the Hessian and its product, the slot's solve of the
+    # caller's columns, λ_min's bracket and the refined certificates. On
+    # the whole path with the wall's group added (and a family that the
+    # wall does not reach, whose cross terms with the wall's stay at
+    # rounding), and by blocks with it merged into a group on every block.
+    rng = Xoshiro(342)
+    RealT = real(T)
+    tol = tolerance(T)
+    for (blockPath, everyBlock) in ((:whole, false), (:blocks, true))
+        L, v = wallLagrangian(rng, T, B.to; blockPath, everyBlock)
+        wall = B.to(turned(rng, v, 1e-6))
+        r = wallSlotErrors(L, T, B.to, wall)
+        @test r.holds && definiteness(L, 1) === :verified
+        @test r.checked.bracket[2] - r.checked.bracket[1] <=
+              10 * ε(T) * r.normA
+        @test r.stationary.status === r.fields.status === :converged &&
+              r.stationary.negativeCount == 0
+        @test L.evalSlots[1].setup isa Quadratics._WallSetup
+        @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
+        @test r.xError <= tol && r.fieldError <= tol && r.energyError <= tol
+        @test r.report.form === :energy && r.report.status === :converged
+        @test r.hessianError <= tol * r.report.cancellation
+        @test r.H == r.H' && r.productError <= tol * r.report.cancellation
+        @test r.solved.status === :converged && r.solved.residual <= tol &&
+              r.solveError <= tol
+        # The certificates' refinement solves with the span too. Its
+        # correction is then the residual's energy rᴴA⁻¹r, r = b − Ax̃, to
+        # a factor of two, and its displacement the distance to the exact
+        # point to a part in a hundred before the allowance for the
+        # extended residual's own rounding, which makes it a bound
+        # (developer notes §1, "The extended residual's own rounding").
+        c = certificates(L, 1; refine = true, wall)
+        tight = certificates(L, 1; refine = true, wall, roundingUnits = 0)
+        D, correction, distance, energy = exactly(T) do
+            Q, _ = denseHomogeneous(quadratic(L, 1))
+            A, b = -Q[2:end, 2:end], Q[2:end, 1]
+            xe, xb = A \ b, big.(Array(r.x))
+            e = b - A * xb
+            Ŵ, μ = storedSources(L)
+            real(Q[1, 1]) + real(dot(b, xe)), real(dot(e, A \ e)),
+            norm(xb - xe),
+            sum(μ[k]^2 * real(dot(Ŵ[:, k], A \ Ŵ[:, k])) for k in 1:2)
+        end
+        @test c.certified && c.refined
+        @test c.rawDual - D <= c.dualRounding && D <= c.dual
+        @test correction <= c.dualCorrection <= 2 * correction + tol * abs(D)
+        @test distance <= c.displacement
+        @test abs(tight.displacement - distance) <= distance / 100 &&
+              tight.displacement <= c.displacement
+        @test abs(c.energy - energy) <= c.energyError + tol * energy
+    end
+end
+
+DEBUGGING &&
+@testset "the wall's span on a slot: both sides of the wall, and spans \
+          turned from it ($(B.name), $T)" for B in BACKENDS,
+                                              T in precisionTypes(B)
+    # Inside the wall and beyond it (λ_min = ±10³ε‖A_λ‖), on both paths,
+    # with the wall's group added and merged: the span exact, turned by a
+    # check's accuracy and by a tenth of a radian, as the fields of an
+    # earlier point may be; with a second column that the wall does not
+    # need; and the two mixed among themselves, another basis of the same
+    # span. The elimination holds for any span, and S and the span's part
+    # of A⁻¹ are second order in what the span misses.
+    rng = Xoshiro(343)
+    tol = tolerance(T)
+    for blockPath in (:whole, :blocks), everyBlock in (false, true),
+        sign in (1, -1)
+
+        L, v = wallLagrangian(rng, T, B.to; sign, blockPath, everyBlock)
+        coarse = turned(rng, v, 0.1)
+        beside = normalize(rnd(rng, T, length(v)))
+        for span in (v, turned(rng, v, 1e-8), coarse, [coarse beside],
+                     [coarse .+ beside coarse .- 2 .* beside])
+            r = wallSlotErrors(L, T, B.to, B.to(span))
+            @test r.holds &&
+                  definiteness(L, 1) === (sign > 0 ? :verified : :violated)
+            @test r.stationary.negativeCount == (sign > 0 ? 0 : 1)
+            @test r.xError <= tol && r.fieldError <= tol &&
+                  r.energyError <= tol
+            @test r.hessianError <= tol * r.report.cancellation &&
+                  r.productError <= tol * r.report.cancellation
+            @test r.solved.status === :converged && r.solveError <= tol
+        end
+    end
+end
+
+DEBUGGING &&
+@testset "the wall's span on a slot: the kept setup, by its method and its \
+          span ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(344)
+    RealT = real(T)
+    tol = tolerance(T)
+    for blockPath in (:whole, :blocks)
+        L, v = wallLagrangian(rng, T, B.to; blockPath)
+        F = length(L.families)
+        active = findall(activeMultipliers(L))
+        wall = B.to(reshape(turned(rng, v, 1e-6), :, 1))
+        s, ws, method = L.evalSlots[1], L.workspaces[1], L.solveMethod
+        hessian(; options...) = hessian!(zeros(RealT, 2F, 2F), L, 1;
+                                         options...)
+        plain = Union{Quadratics._DirectSetup, Quadratics._ChunkedSetup}
+        # A solve with the span keeps its setup, which the Hessian, its
+        # product and the slot's solve of right-hand sides read where they
+        # name the same columns, in whatever array.
+        solve!(L, 1; wall)
+        kept = s.setup
+        @test kept isa Quadratics._WallSetup
+        H = hessian(; wall)
+        @test s.setup === kept &&
+              Quadratics._slotSetup(s, method, ws, copy(wall)) === kept
+        @test isequal(hessian(; wall = copy(wall)), H)
+        # Other columns, the same span or not, another method, or no span:
+        # a setup of its own, the slot's left as it is. Another method's
+        # gives the same numbers, another basis's the same to rounding.
+        @test Quadratics._slotSetup(s, method, ws, 2 .* wall) !== kept
+        @test Quadratics._slotSetup(s, method, ws, nothing) isa plain
+        fresh = DirectSolve(T; smallDiagonal = 1.000001 * sqrt(eps(RealT)))
+        @test isequal(hessian(; wall, method = fresh), H)
+        R = exactly(() -> exactHessian(L, 1), T)
+        cancellation = hessianReport(L, 1).cancellation
+        @test scaledHessianError(hessian(; wall = 2 .* wall), R, active) <=
+              tol * cancellation
+        @test s.setup === kept
+        # The direct checks with the span start from the kept setup, those
+        # without it from none of it: each the fresh call's, bit for bit.
+        q, plan = copy(quadratic(L, 1)), blockPlan(L)
+        for check in (InertiaCount(T), DirectEigen(T)),
+            span in (wall, nothing)
+
+            found = definiteCheck!(L, 1; method = check, wall = span)
+            alone = definiteCheck(q; method = check, wall = span, plan)
+            @test all(isequal(getfield(found, name), getfield(alone, name))
+                      for name in fieldnames(EigenResult) if name !== :w)
+        end
+        @test s.setup === kept && isequal(hessian(; wall), H)
+        # A solve without the span replaces the setup by the plain one;
+        # the Hessian with the span then builds its own, and holds the
+        # exact compression of the columns it is given.
+        solve!(L, 1)
+        @test s.setup isa plain
+        spanned = hessian(; wall)
+        @test s.setup isa plain
+        @test scaledHessianError(spanned,
+                                 exactly(() -> exactHessian(L, 1), T),
+                                 active) <=
+              tol * hessianReport(L, 1).cancellation
+        # The iterative methods ignore the span.
+        cg = ConjugateGradient(T)
+        solve!(L, 1; method = cg, wall)
+        x = copy(Array(moments(L, 1)[1]))
+        solve!(L, 1; method = cg)
+        @test isequal(Array(moments(L, 1)[1]), x) && s.setup === nothing
+        # What is refused: dependent columns, the wrong rows, and a complex
+        # span on a real slot; the slot stays usable.
+        @test_throws ArgumentError solve!(L, 1; wall = B.to([v v]))
+        @test_throws DimensionMismatch definiteCheck!(
+            L, 1; wall = B.to(v[1:end-1]))
+        T <: Real && @test_throws ArgumentError hessian(;
+            wall = B.to(complex.(v)))
+        @test solve!(L, 1; wall)[1].status === :converged
+    end
+end
+
+DEBUGGING &&
+@testset "the wall's span on a slot: recombined fields refined through \
+          the kept setup ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A recombination of the sources that cancels the fields' parts along
+    # the wall to δ of them leaves the new field with the rounding of the
+    # two it was formed from, about ε/δ of it, and a residual that calls
+    # for its refinement (`recombineWallSources!`). The correction goes
+    # through the setup that the slot's solve kept, the complement's part
+    # alone: the residual's part along the span is its own rounding, and
+    # the span's term would put εκ(A) of the field back along the wall,
+    # 10⁻⁷ to 10⁻⁵ of it here (developer notes §6, "Refinement leaves the
+    # span alone"). Against BigFloat: the field and its energy within
+    # their conditioning, ε/δ.
+    rng = Xoshiro(345)
+    δ = real(T)(1 // 10^6)
+    for (blockPath, everyBlock) in ((:whole, false), (:blocks, true))
+        L, v = wallLagrangian(rng, T, B.to; blockPath, everyBlock)
+        solve!(L, 1; wall = B.to(turned(rng, v, 1e-6)))
+        s = L.evalSlots[1]
+        kept = s.setup
+        Ŵ, μ = wallSources(L)
+        a = [dot(v, Array(Ŵ)[:, k]) for k in 1:2]
+        Quadratics.recombineWallSources!(
+            L, T[1 a[2]/μ[1]; 0 -a[1]*(1 - δ)/μ[2]])
+        @test kept isa Quadratics._WallSetup && s.setup === kept
+        @test s.fields.status === :recombined && s.fields.products > 2
+        _, Ŷ = moments(L, 1)
+        @test B.name == "CPU" || Ŷ isa B.array
+        fieldError, energyError = exactly(T) do
+            A, _ = exactSystem(quadratic(L, 1))
+            w = big.(Array(wallSources(L)[1])[:, 2])
+            y = lu(A) \ w
+            e = big.(Array(Ŷ)[:, 2]) .- y
+            Float64(norm(e) / norm(y)),
+            Float64(abs(real(dot(w, e))) / abs(real(dot(w, y))))
+        end
+        @test fieldError <= 10 * ε(T) / δ
+        @test energyError <= 10 * ε(T) / δ
+    end
+end
+
+DEBUGGING &&
+@testset "the wall's span on a slot: a singular A_λ stays singular" begin
+    # A = diag(1, 0, 2, 3). With the span on another direction the
+    # complement holds the null direction, and A′ is singular; with the
+    # span on the null direction itself the span's part is zero. Either
+    # way the solve is :singular, as without the span, and nothing is
+    # divided by the zero.
+    L = Lagrangian(Quadratic(4; b = ones(4), D = Diagonal([1.0, 0.0, 2.0,
+                                                          3.0])),
+                   [binaryFamily(Float64, 4; weights = zeros(4))];
+                   multipliers = [1.0], wallCapacity = 1)
+    addWallSource!(L, [0.5, 0.5, 0.5, 0.5]; μ = 0.1)
+    assemble!(L, 1)
+    @test solve!(L, 1)[1].status === :singular
+    for wall in ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0])
+        assemble!(L, 1)
+        stationary, fields = solve!(L, 1; wall)
+        @test stationary.status === :singular &&
+              fields.status === :singular
+        @test all(isnan, moments(L, 1)[1])
+        H = hessian!(zeros(2, 2), L, 1; wall)
+        @test isnan(H[1, 1]) && hessianReport(L, 1).status === :singular
+        @test definiteness(L, 1) !== :verified
+        check = definiteCheck!(L, 1; wall)
+        @test check.bracket[1] <= 0 <= check.bracket[2] &&
+              definiteness(L, 1) !== :verified
+    end
+end
+
 DEBUGGING &&
 @testset "the preconditioned bound: a lower bound on λ_min(M⁻¹A), \
           certified by inertia ($T)" for T in (Float64, ComplexF64, Double64)
     # Against λ_min(M⁻¹A) from the preconditioner applied to the identity:
     # D ≻ 0 under a positive core (λ_min = 1, the bound capped at 3/4); an
     # indefinite core that brings λ_min to about 0.1; a negative and a zero
-    # diagonal entry lifted by the factored part; pairs coupled pointwise
+    # diagonal entry lifted by the factored part, with |D| where it is asked
+    # for (:diagonal) and with none, the default's choice there (:auto,
+    # M = I: the bound is then one on λ_min(A)); pairs coupled pointwise
     # (the preconditioner from the factorization); and a core that makes A
     # indefinite (no bound).
     rng = Xoshiro(340)
     RealT = real(T)
     n = 12
-    method = ConjugateGradient(T)
-    function check(q, expected)
+    function check(q, expected; preconditioner = :auto)
+        method = ConjugateGradient(T; preconditioner)
         workspace = Workspace()
         setup = Quadratics._cgSetup(method, q, workspace)
         μ = Quadratics._preconditionedBound(q, setup, DirectEigen(T),
@@ -1817,14 +2245,18 @@ DEBUGGING &&
     r[1] = -s[1]^2 / (1 + sum(s[2:end] .^ 2 ./ r[2:end])) * (1 - 1e-2)
     negative = Quadratic{T}(n; D = Diagonal(RealT.(r)),
                             lowRank = LowRank(T.(s), zero(T)))
-    check(negative, :bound)
     r = 0.5 .+ rand(rng, n)
     r[2] = 0
     zeroEntry = Quadratic{T}(n; D = Diagonal(RealT.(r)),
                              lowRank = LowRank(hcat(T.(s ./ 2^10),
                                                     rnd(rng, T, n)),
                                                zeros(T, 2), core([1, 1])))
-    check(zeroEntry, :bound)
+    for q in (negative, zeroEntry), preconditioner in (:auto, :diagonal)
+        @test (Quadratics._cgSetup(ConjugateGradient(T; preconditioner), q,
+                                   Workspace()).Minv === nothing) ==
+              (preconditioner === :auto)
+        check(q, :bound; preconditioner)
+    end
     ξ = 0.9 .* sqrt.(d[1:6] .* d[7:12]) .* sign.(randn(rng, 6))
     pairs = Quadratic{T}(n; D = Diagonal(RealT.(d)),
                          couplings = PointwiseCoupling(1, 2, T.(ξ)),
@@ -1836,16 +2268,18 @@ DEBUGGING &&
                                lowRank = LowRank(U, zeros(T, 3),
                                                  core([-2, 1, 2])))
     check(notDefinite, :none)
-    # Without a direct eigen method or a preconditioner, no bound.
+    # Without a preconditioner the bound is one on λ_min(A), within a
+    # factor two of it by the counts' steps; none where A is indefinite.
+    @test check(positive, :bound; preconditioner = :none) >=
+          minimum(RealT.(d)) / 2
+    check(indefinite, :bound; preconditioner = :none)
+    check(notDefinite, :none; preconditioner = :none)
+    # Without a direct eigen method, no bound.
     workspace = Workspace()
-    setup = Quadratics._cgSetup(method, positive, workspace)
+    setup = Quadratics._cgSetup(ConjugateGradient(T), positive, workspace)
     @test Quadratics._preconditionedBound(positive, setup,
                                           PreconditionedLanczos(T),
                                           workspace) == 0
-    plain = ConjugateGradient(T; preconditioner = :none)
-    @test Quadratics._preconditionedBound(
-              positive, Quadratics._cgSetup(plain, positive, workspace),
-              DirectEigen(T), workspace) == 0
 end
 
 DEBUGGING &&

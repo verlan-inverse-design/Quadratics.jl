@@ -279,6 +279,15 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     @test r.rawDual - D <= r.dualRounding + r.dualCorrection && D <= r.dual
     @test norm(big.(Array(x)) - xSlot) <= r.displacement
     @test abs(r.energy - ref.R) <= r.energyError + 1e3 * ε(T) * ref.R
+    # A slot held to equalities does not take the wall's span, which the
+    # elimination does not hold beside them (developer notes §6): refused
+    # by name, the slot as it was.
+    @test_throws "held to equalities" solve!(L, 1; wall = x,
+                                             method = DirectSolve(T))
+    @test_throws "held to equalities" hessian!(
+        zeros(RealT, length(m), length(m)), L, 1; wall = x,
+        method = DirectSolve(T))
+    @test certificates(L, 1).rawDual == c.rawDual
 end
 
 DEBUGGING &&

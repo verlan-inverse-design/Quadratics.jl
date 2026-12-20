@@ -725,6 +725,95 @@ DEBUGGING &&
     end
 end
 
+DEBUGGING &&
+@testset "a mixed Lagrangian at the wall: the span on the realified rows \
+          ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
+    # A mixed slot takes the wall's span on its rows, the realified ones,
+    # and its direct methods eliminate it on the realification (developer
+    # notes §6, "The wall's span eliminated"). The wall is put on the
+    # complex chunk of blocks 1 and 2, at 10³ε‖A‖, by their families'
+    # multiplier t: A_λ = A₀ + tP on the realified rows, P those of the two
+    # blocks, and Newton's iteration on the concave λ_min(t) in BigFloat.
+    # Without the border the chunk is complex-linear, the wall a double
+    # eigenvalue of the realification, and its span both of its columns (a
+    # direction and i times it); the wall's group is then one more beside
+    # the chunk's couplings, and with the border it merges into the
+    # border's. Against the realified matrix of the stored parts
+    # (`denseMixed`): λ_min in the bracket, the point, the fields'
+    # energies, the Hessian against the exact compression of its columns,
+    # and the slot's solve of complex columns.
+    tol = tolerance(T)
+    for path in (:whole, :blocks), border in (false, true)
+        L = mixedChunkedLagrangian(Xoshiro(31), T, B.to; path, border)
+        W = rnd(Xoshiro(3), T, 26, 2)
+        foreach(k -> addWallSource!(L, B.to(W[:, k]); μ = T(1 // 5)), 1:2)
+        system(q) = (Q̂ = denseMixed(mixedDataOf(q))[1];
+                     (-Q̂[2:end, 2:end], Q̂[2:end, 1]))
+        m = multipliers(L, 1)
+        m[1:2] .= 0
+        setMultipliers!(L, 1, m)
+        assemble!(L, 1)
+        t = exactly(T) do
+            A₀, _ = system(quadratic(L, 1))
+            P = Diagonal([i <= 16 for i in 1:26])
+            t = -hermitianEigenvalues(JuliaBackend(), A₀)[end]
+            for _ in 1:200
+                values, vectors = hermitianEigen(JuliaBackend(), A₀ + t * P)
+                gap = values[1] - 1e3 * ε(T) * values[end]
+                abs(gap) <= ε(T) * values[end] && break
+                t -= gap / sum(abs2, vectors[1:16, 1])
+            end
+            t
+        end
+        m[1:2] .= T(t) + zero(T)
+        setMultipliers!(L, 1, m)
+        assemble!(L, 1)
+        A, b, values, vectors = exactly(T) do
+            A, b = system(quadratic(L, 1))
+            A, b, hermitianEigen(JuliaBackend(), A)...
+        end
+        K = count(<=(10 * values[1]), values)
+        @test K == (border ? 1 : 2) && values[1] > 0
+        wall = B.to(T.(vectors[:, 1:K]) .+ zero(T))
+        check = definiteCheck!(L, 1; wall)
+        @test check.bracket[1] <= values[1] <= check.bracket[2] &&
+              definiteness(L, 1) === :verified
+        stationary, fields = solve!(L, 1; wall)
+        @test stationary.status === fields.status === :converged
+        @test L.evalSlots[1].setup isa Quadratics._WallSetup
+        x, Ŷ = moments(L, 1)
+        @test B.name == "CPU" || x isa B.array
+        H = hessian!(zeros(T, 8, 8), L, 1; wall)
+        report = hessianReport(L, 1)
+        active = findall(activeMultipliers(L))
+        G = hessianColumns!(B.to(zeros(T, 26, length(active) * 3)), L, 1)
+        C = B.to(rnd(Xoshiro(4), complex(T), 26, 2))
+        solved = solve!(B.to(zeros(complex(T), 26, 2)), L, 1, C; wall)
+        @test solved.status === :converged
+        errors = exactly(T) do
+            factored = lu(A)
+            Ŵ, _ = storedSources(L)
+            Y, Gb = factored \ Ŵ, big.(Array(G))
+            energy(X) = real.(vec(sum(Ŵ .* X; dims = 1)))
+            Zb = factored \ Gb
+            blocks = [(0:2) .* length(active) .+ j for j in eachindex(active)]
+            R = [2 * sum(dot(Gb[:, blocks[i][k]], Zb[:, blocks[j][k]])
+                         for k in 1:3) for i in eachindex(active),
+                 j in eachindex(active)]
+            scale = sqrt.(abs.(diag(R)))
+            (; x = relativeError(x, factored \ b),
+             energy = Float64(maximum(abs.(energy(big.(Array(Ŷ))) .-
+                                           energy(Y)) ./ abs.(energy(Y)))),
+             hessian = Float64(maximum(abs.(big.(H[active, active]) .- R) ./
+                                       (scale .* scale'))),
+             columns = relativeError(solved.x, factored \ big.(Array(C))))
+        end
+        @test errors.x <= tol && errors.energy <= tol
+        @test errors.hessian <= tol * report.cancellation
+        @test errors.columns <= tol
+    end
+end
+
 # =============================================================================
 # Phase-normalized pairs
 # =============================================================================

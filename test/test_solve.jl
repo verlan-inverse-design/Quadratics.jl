@@ -496,7 +496,11 @@ end
             other = randn(rng, T, n)
             other .-= v .* (dot(v, other) / dot(v, v))
             rotated = cos(θ) .* normalize(v) .+ sin(θ) .* normalize(other)
-            for Z in (v, rotated), path in (:whole, :blocks)
+            # (The span's columns need not be orthonormal, nor of one
+            # scale: v at 10⁻⁸ of its length beside a column a thousandth
+            # of a radian from it.)
+            skewed = [1e-8 .* v  v .+ 1e-3 .* other]
+            for Z in (v, rotated, skewed), path in (:whole, :blocks)
                 plan = blockPlan(q; path)
                 r = solve(q, sources; wall = Z, plan)
                 @test r.status === (sign > 0 ? :converged : :notConcave)
@@ -527,18 +531,67 @@ end
             end
         end
         # Without its span the call is the call without the keyword, bit for
-        # bit; a span of dependent columns, with the wrong rows, or complex
-        # for a real quadratic, is refused.
+        # bit; a span of dependent columns or with a zero one, with the
+        # wrong rows, or complex for a real quadratic, is refused.
         q = Quadratic(n; D = Diagonal(d), lowRank = locals, blockSizes = sizes)
         sources = randn(rng, T, n, 2)
         @test solve(q, sources; wall = nothing).x == solve(q, sources).x
         @test_throws ArgumentError solve(q, sources; wall = [v v])
+        @test_throws ArgumentError solve(q, sources; wall = [v zero(v)])
         @test_throws DimensionMismatch solve(q, sources; wall = v[1:end-1])
         T <: Real &&
             @test_throws ArgumentError solve(q, sources; wall = complex.(v))
         # The iterative methods ignore it.
         @test solve(q, sources; method = ConjugateGradient(T), wall = v).x ==
               solve(q, sources; method = ConjugateGradient(T)).x
+    end
+    # Beside couplings and without a group on every block the span's group
+    # is one more than the pointwise structure holds closures for: it takes
+    # the group's (`_withGroupClosure`; until 2026-12-20 the block path
+    # threw there and the whole path lost the group, `:singular` for a span
+    # turned from the wall). Pairs between blocks 1 and 2 and between 3 and
+    # 4, groups on block 1 and on blocks 3 and 4, the wall 10⁻¹²‖A‖ inside
+    # by a shift of the diagonal; the span exact and turned by a tenth of a
+    # radian, on the whole path and by blocks.
+    let rng = Xoshiro(77), n = 14
+        couplings = [PointwiseCoupling(1, 2, rnd(rng, T, 4)),
+                     PointwiseCoupling(3, 4, [1, 3], [2, 1], rnd(rng, T, 2))]
+        M = rnd(rng, T, 2, 2)
+        groups = [LowRank(rnd(rng, T, 4, 2), rnd(rng, T, 2),
+                          Hermitian(M * M'); support = [1]),
+                  LowRank(rnd(rng, T, 6, 1), rnd(rng, T, 1), ones(1, 1);
+                          support = [3, 4])]
+        d, b = rand(rng, n), rnd(rng, T, n)
+        coupled(shift) = Quadratic{T}(n; b, D = Diagonal(shift .+ d),
+                                      lowRank = groups, couplings,
+                                      blockSizes = [4, 4, 3, 3])
+        setprecision(BigFloat, 256) do
+            values = hermitianEigenvalues(JuliaBackend(), exactOf(coupled(0)))
+            q = coupled(Float64(1e-12 * (values[end] - values[1]) -
+                                values[1]))
+            A = exactOf(q)
+            values, vectors = hermitianEigen(JuliaBackend(), A)
+            v = T.(vectors[:, 1])
+            sources = rnd(rng, T, n, 2)
+            fields = A \ big.(sources)
+            energy = [dot(big.(sources[:, k]), fields[:, k]) for k in 1:2]
+            energyError(X) = maximum(abs(dot(big.(sources[:, k]),
+                                             big.(X[:, k])) - energy[k]) /
+                                     abs(energy[k]) for k in 1:2)
+            other = rnd(rng, T, n)
+            other .-= v .* (dot(v, other) / dot(v, v))
+            coarse = cos(0.1) .* normalize(v) .+ sin(0.1) .* normalize(other)
+            for Z in (v, coarse), path in (:whole, :blocks)
+                plan = blockPlan(q; path)
+                r = solve(q, sources; wall = Z, plan)
+                @test r.status === :converged && r.negativeCount == 0
+                @test energyError(r.x) <= 1e-10
+                check = definiteCheck(q; method = DirectEigen(T), wall = Z,
+                                      plan)
+                @test check.bracket[1] <= values[1] <= check.bracket[2]
+                @test Quadratics._definitenessLabel(check) === :verified
+            end
+        end
     end
     # The stiff cases of the testset above (counts certified where the
     # bordered systems' ...) on the dense path, which leaves them undecided:
@@ -560,6 +613,64 @@ end
         @test check.bracket[1] <= λmin <= check.bracket[2]
         @test Quadratics._definitenessLabel(check) ===
               (λmin > 0 ? :verified : :violated)
+    end
+    # A stiff column in the span's complement (2026-12-20; developer notes
+    # §6, "A stiff direction beside the span"): an objective's column with
+    # its offset, (uᴴx + β)² at a weight of c‖u‖² = 10¹⁴, beside D of order
+    # one on three blocks and the wall, λ_min = 10⁻⁷, far below
+    # ε‖A‖ = 2 × 10⁻²: the counts' residual along u would leave every count
+    # near λ_min undecided, the span's Schur complement would take the
+    # solve's rounding along u, 10⁵ for λ_min, and the right-hand side of
+    # solve(q) holds c·β·u, 10¹⁷ beside a b of order one. The spans: the
+    # wall's eigenvector, it turned by a tenth of a radian, and three random
+    # columns, neither invariant nor orthogonal to u; on the whole path and
+    # by blocks.
+    let rng = Xoshiro(83), n = 12, sizes = fill(4, 3)
+        d = 1 .+ 9 .* rand(rng, n)
+        u, b = randn(rng, T, n), randn(rng, T, n)
+        c = 1e14 / real(dot(u, u))
+        stiff(γ, v) = Quadratic(n; b, D = Diagonal(d), blockSizes = sizes,
+                                lowRank = [LowRank([u v], T[1e3, 0],
+                                                   Diagonal(T[c, -γ]))])
+        setprecision(BigFloat, 512) do
+            values, vectors = hermitianEigen(JuliaBackend(),
+                                             exactOf(stiff(0, zero(u))))
+            v = T.(vectors[:, 1])
+            q = stiff((Float64(values[1]) - 1e-7) / real(dot(v, v)), v)
+            A, linear = exactSystem(q)
+            λmin = minimum(hermitianEigenvalues(JuliaBackend(), A))
+            @test 0.9e-7 < λmin < 1.1e-7
+            sources = [v randn(rng, T, n, 2)]
+            fields = A \ big.(sources)
+            energy = [dot(big.(sources[:, k]), fields[:, k]) for k in 1:3]
+            energyError(X) = maximum(abs(dot(big.(sources[:, k]),
+                                              big.(X[:, k])) - energy[k]) /
+                                     abs(energy[k]) for k in 1:3)
+            x = A \ linear                  # the stationary point
+            other = randn(rng, T, n)
+            other .-= v .* (dot(v, other) / dot(v, v))
+            coarse = cos(0.1) .* normalize(v) .+ sin(0.1) .* normalize(other)
+            for Z in (v, coarse, randn(rng, T, n, 3)),
+                path in (:whole, :blocks)
+                plan = blockPlan(q; path)
+                check = definiteCheck(q; method = DirectEigen(T), wall = Z,
+                                      plan)
+                @test check.status === :converged
+                @test check.bracket[1] <= λmin <= check.bracket[2]
+                @test check.bracket[2] - check.bracket[1] <= 1e-6 * λmin
+                @test check.negativeCount == 0
+                @test Quadratics._definitenessLabel(check) === :verified
+                count = definiteCheck(q; method = InertiaCount(T), wall = Z,
+                                      plan)
+                @test count.status === :definite
+                r = solve(q, sources; wall = Z, plan)
+                @test r.status === :converged && r.negativeCount == 0
+                @test energyError(r.x) <= 1e-12
+                point = solve(q; wall = Z, plan)
+                @test point.status === :converged
+                @test relativeError(point.x, x) <= 1e-14
+            end
+        end
     end
 end
 

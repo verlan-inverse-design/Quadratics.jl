@@ -433,11 +433,13 @@ end
 # One step of iterative refinement of the fields `stale` of the slot s, whose
 # errors E = Ŵ − A_λŶ and normwise residuals are given: A_λΔ = E[:, stale]
 # solved with the Lagrangian's method (the direct solve with the slot's kept
-# setup), and each field moved by its Δ where that lowers its residual,
-# computed afresh. The columns are gathered and scattered by products with a
-# selection matrix, the choice by a row of flags: no scalar indexing on a
-# device. Returns the residuals after it and the solve's result, its
-# products counting the second evaluation of the errors.
+# setup; where its solve named the wall's span, through that setup as a
+# refinement's correction, the complement's part alone: `_setupCorrection!`
+# of src/solve/wall.jl), and each field moved by its Δ where that lowers its
+# residual, computed afresh. The columns are gathered and scattered by
+# products with a selection matrix, the choice by a row of flags: no scalar
+# indexing on a device. Returns the residuals after it and the solve's
+# result, its products counting the second evaluation of the errors.
 function _refineFields!(L::Lagrangian{T}, s::_EvalSlot, errors::AbstractMatrix,
                         residuals::AbstractVector, stale::AbstractVector,
                         workspace::Workspace)::Tuple where {T}
@@ -447,7 +449,8 @@ function _refineFields!(L::Lagrangian{T}, s::_EvalSlot, errors::AbstractMatrix,
     columns = _indexSet(L.Ŵ, stale)
     G = errors[:, columns]
     Δ = similar(G)
-    result = _slotSolve!(Δ, L, s, G, L.solveMethod, workspace, nothing)
+    result = _slotSolve!(Δ, L, s, G, L.solveMethod, workspace, nothing,
+                         _setupSpan(s.setup); correction = true)
     candidate = copyto!(similar(Ŷ), Ŷ)
     view(candidate, :, columns) .+= Δ
     _ontoEqualities!(_solveErrors!(errors, s.quadratic, candidate, Ŵ),

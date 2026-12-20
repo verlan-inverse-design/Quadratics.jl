@@ -41,18 +41,21 @@ end
 # with `plan` its whole quadratic's. `norms`, `keptGram` and `projector`
 # (that of q's equalities): what the caller keeps (`_ShiftedSystems`,
 # `_directSolves!`), or nothing (missing for a projector formed here).
+# `wall`: the wall's span, checked (`_checkWall`), for a setup with the span
+# eliminated (src/solve/wall.jl), which takes none of the three.
 function _solveKeepingSetup!(x::AbstractVector, Y, q::Quadratic, W,
                              method::DirectSolve, workspace::Workspace,
                              setupWorkspace::Workspace;
                              plan::BlockPlan = blockPlan(q; path = :whole),
                              norms = nothing, keptGram = nothing,
-                             projector = missing)::Tuple
+                             projector = missing, wall = nothing)::Tuple
     _checkRules(q, "solve!")
     _checkSolution(q, x, nothing, "x")
     Y === nothing || _checkSolution(q, Y, W, "Y")
     _checkUnaliased(q, W, (Y === nothing ? (x,) : (x, Y))...)
     return _directSolves!(x, Y, q, W, method, workspace, setupWorkspace,
-                          plan; rescale = false, norms, keptGram, projector)
+                          plan; rescale = false, norms, keptGram, projector,
+                          wall)
 end
 
 # The direct solves of one call from one setup, built in `setupWorkspace`:
@@ -210,7 +213,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
         correction = _scratch(workspace, :correction, E,
                               _setupEltype(setup, E), size(E)...)
         try                                         # A·correction = E
-            _setupSolve!(correction, setup, q, E, false, workspace)
+            _setupCorrection!(correction, setup, q, E, workspace)
         catch err
             err isa SingularException || rethrow()
             break                                   # keep the solution we have
@@ -275,6 +278,13 @@ _setupSolve!(::AbstractMatrix,
              ::Quadratic, ::AbstractMatrix, ::Bool,
              ::Workspace)::AbstractMatrix =
     throw(SingularException(0))
+# A refinement's correction, the solve AΔ = E for the errors E of the
+# solutions: the setup's solve of E; a setup with the wall's span has its
+# own (src/solve/wall.jl).
+_setupCorrection!(Δ::AbstractMatrix, setup::Union{_DirectSetup, _ChunkedSetup},
+                  q::Quadratic, E::AbstractMatrix,
+                  workspace::Workspace)::AbstractMatrix =
+    _setupSolve!(Δ, setup, q, E, false, workspace)
 
 # What a Lagrangian's evaluation slot reads of the setup its solve kept
 # (src/qcqp/evalSlots.jl): the method it was made with; the backward error
