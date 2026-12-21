@@ -363,6 +363,15 @@ _checkPreconditioner(kind::Symbol; auto::Bool = false)::Bool =
         "preconditioner must be " * (auto ? ":auto, " : "") *
         ":none or :diagonal; got :$kind"))
 
+# How a preconditioner meets a quadratic's equalities (`heldPreconditioner`
+# of `ConjugateGradient`): as it is, held to their directions, or projected
+# onto them.
+_checkHeldPreconditioner(kind::Symbol)::Bool =
+    kind in (:asIs, :restricted, :projected) ||
+    throw(ArgumentError(
+        "heldPreconditioner must be :asIs, :restricted or :projected; " *
+        "got :$kind"))
+
 # The checks of an output of solve!: the solution's shape (x⊛ for
 # W = nothing: a vector of length n; otherwise the shape of W) and element
 # type.
@@ -526,7 +535,7 @@ end
 _withSolution(r::SolveResult, X)::SolveResult =
     SolveResult(X, r.status, r.residual, r.iterations, r.products,
                 r.direction, r.negativeCount, r.factorizationError,
-                r.coreRank, r.equalityError, r.reformations)
+                r.coreRank, r.equalityError, r.reformations, r.details)
 _withEigenvector(r::EigenResult, w)::EigenResult =
     EigenResult(r.λ, w, r.residual, r.status, r.iterations, r.products,
                 r.negativeCount, r.factorizationError, r.coreRank, r.bracket,
@@ -539,7 +548,7 @@ _withCounts(r::SolveResult, iterations::Integer,
     SolveResult(r.x, r.status, r.residual, r.iterations + iterations,
                 r.products + products, r.direction, r.negativeCount,
                 r.factorizationError, r.coreRank, r.equalityError,
-                r.reformations)
+                r.reformations, r.details)
 _withCounts(r::EigenResult, iterations::Integer,
             products::Integer)::EigenResult =
     EigenResult(r.λ, r.w, r.residual, r.status, r.iterations + iterations,

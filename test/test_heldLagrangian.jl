@@ -156,6 +156,12 @@ function assembledReference(L, k)
                       storedSources(L)...)
 end
 
+# How conjugate gradients' preconditioner meets the equalities in the
+# testsets by products (`heldPreconditioner`): as it is and held to S's
+# directions, and projected onto them in the debugging tier.
+const HELD_FORMS = DEBUGGING ? (:asIs, :restricted, :projected) :
+                               (:asIs, :restricted)
+
 # How far the columns of V are off S's directions: the largest cosine
 # |fᴴv|/(‖f‖‖v‖) between an equality's column and a column of V (0 for no
 # columns, and for a zero one).
@@ -1067,13 +1073,19 @@ end
 # By products
 # =============================================================================
 
+# With conjugate gradients' preconditioner as it is and held to S's
+# directions (`heldPreconditioner`; its battery is test_equalities.jl's):
+# every claim below is the solve's own, whatever preconditions it.
 @testset "a slot on S by products: conjugate gradients, the split \
           certificate, the certificates and the Hessian \
-          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+          ($(B.name), $T, preconditioner :$form)" for B in BACKENDS,
+                                                      T in precisionTypes(B),
+                                                      form in HELD_FORMS
     rng = Xoshiro(8209)
     RealT = real(T)
     n = 7
-    cg, lanczos = ConjugateGradient(T), SplitLanczos(T)
+    cg = ConjugateGradient(T; heldPreconditioner = form)
+    lanczos = SplitLanczos(T)
     tolerance = cg.tolerance
     L, objective = heldLevelOne(rng, T, B.to; n, wallCapacity = 2,
                                 solveMethod = cg, eigenMethod = lanczos)
@@ -1089,6 +1101,10 @@ end
     @test stationary.status === :converged && fields.status === :converged
     @test relativeError(x, ref.x) <= 1e3 * condition * tolerance &&
           relativeError(Ŷ, ref.Ŷ) <= 1e3 * condition * tolerance
+    # The form the preconditioner took, in both solves' details.
+    @test all(form === :asIs ? isempty(result.details) :
+              result.details.heldPreconditioner === form
+              for result in (stationary, fields))
     # On S, as the direct solves leave them.
     pointTerms = Float64(maximum(abs.(F)' * abs.(ref.x) .+ abs.(φ)))
     @test stationary.equalityError <= 100 * ε(T) * pointTerms &&

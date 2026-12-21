@@ -2236,22 +2236,27 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
                             multipliers::Integer, method::ConjugateGradient,
                             tolerance::Real, eigenMethod::EigenMethod,
                             workspace::Workspace;
-                            restricted::Union{Nothing, _Restricted} = nothing
+                            restricted::Union{Nothing, _Restricted} = nothing,
+                            held::Union{Nothing, _Restricted} = nothing
                             )::Tuple{Matrix, HessianReport} where {T}
     RealT = real(T)
     if _hasEqualities(q)
         # On S: the same on the restricted quadratic (the slot's, where it
         # keeps one), the columns on S's directions (src/solve/
         # restricted.jl), whose energies are those of the constrained
-        # inverse.
+        # inverse; `held` for a preconditioner held to those directions.
         restricted === nothing && (restricted = _restricted(q))
         _ontoEqualities!(G, restricted.projector, false)
         return _quadratureHessian(restricted.quadratic, G, m, K, indices,
                                   multipliers, method, tolerance,
-                                  eigenMethod, workspace)
+                                  eigenMethod, workspace;
+                                  _heldKeyword(method, restricted)...)
     end
-    # (Its own iteration: the quadrature deflates nothing, §7.)
-    setup = _cgSetup(method, q, workspace; deflate = false)
+    # (Its own iteration: the quadrature deflates nothing, §7. The node is
+    # that of the preconditioner as it is, which bounds the held one's
+    # spectrum too: on the directions the two have one quadratic form, and
+    # on the equalities' span the held pencil's eigenvalue is 1.)
+    setup = _cgSetup(method, q, workspace; deflate = false, held)
     μ = _preconditionedBound(q, setup, eigenMethod, workspace)
     Z = workspaceArray(workspace, (:lagrangian, :hessianZ), G, T, size(G)...)
     groups = [mod1(j, m) for j in axes(G, 2)]

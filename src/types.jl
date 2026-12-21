@@ -1342,17 +1342,21 @@ struct ConjugateGradient <: SolveMethod
     pointwise::PointwiseFactorization
     stiffness::Float64
     coreTolerance::Float64
+    heldPreconditioner::Symbol
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
                                curvatureTolerance::Real,
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
-                               stiffness::Real, coreTolerance::Real
+                               stiffness::Real, coreTolerance::Real,
+                               heldPreconditioner::Symbol
                                )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
                           stiffness, coreTolerance)
         _checkPreconditioner(preconditioner; auto = true)
+        _checkHeldPreconditioner(heldPreconditioner)
         return new(tolerance, maxIterations, curvatureTolerance,
-                   preconditioner, pointwise, stiffness, coreTolerance)
+                   preconditioner, pointwise, stiffness, coreTolerance,
+                   heldPreconditioner)
     end
 end
 
@@ -1395,6 +1399,11 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   (developer notes §6, "B formed again"): at such an order a failed
   certificate flags that something may be going wrong. 0 for the iterative
   methods.
+- `details`: what a method reports of its own work beside these fields, a
+  NamedTuple, empty for most. Conjugate gradients on a quadratic held to
+  equalities with a preconditioner held to their directions
+  (`heldPreconditioner` of [`ConjugateGradient`](@ref)) name the form it
+  took, `details.heldPreconditioner`.
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
@@ -1414,6 +1423,7 @@ struct SolveResult{TX, TD}
     coreRank::Union{Int, Nothing}
     equalityError::Float64
     reformations::Int
+    details::NamedTuple
 end
 
 """
@@ -1913,15 +1923,21 @@ end
 # (src/solve/restricted.jl): the restricted quadratic, an ordinary one whose
 # operator is A on S's directions and σ on the equalities' span; the
 # projector onto the directions; σ; normBound of the quadratic itself, the
-# scale of the certificates taken back to it; and the products with the
-# pointwise part that forming it took (one per equality). A Lagrangian's
-# evaluation slot keeps the one of its assembled quadratic (`_EvalSlot`).
-struct _Restricted{TQ<:Quadratic, TP<:EqualityProjector, RealT<:Real}
+# scale of the certificates taken back to it; the products with the
+# pointwise part that forming it took (one per equality); and, for a
+# preconditioner held to the directions (`_HeldPreconditioner`), the
+# equalities' columns F on every row (n × m, on the quadratic's device)
+# with G⁻¹ = (FᴴF)⁻¹ (on the host). A Lagrangian's evaluation slot keeps
+# the one of its assembled quadratic (`_EvalSlot`).
+struct _Restricted{TQ<:Quadratic, TP<:EqualityProjector, RealT<:Real,
+                   TF<:AbstractMatrix, TG<:AbstractMatrix}
     quadratic::TQ
     projector::TP
     σ::RealT
     normA::RealT
     products::Int
+    F::TF
+    gramInverse::TG
 end
 
 # Internal: the direct methods' compressed structure and bordered systems.
@@ -2332,15 +2348,40 @@ end
 # preconditioner T⁻ᴴ|D_T|⁻¹T⁻¹; nothing otherwise), the inverse entries of
 # the diagonal preconditioner (nothing without one), each rule block's rows
 # and preconditioner (nothing without rules or a preconditioner), the
-# deflation space (nothing when there is nothing to deflate) and the products
-# the setup took.
-struct _CGSetup{RealT<:Real, F, M, R, S}
+# deflation space (nothing when there is nothing to deflate), the products
+# the setup took, and, on the restricted quadratic of one held to
+# equalities, that preconditioner held to their directions (nothing where
+# it is applied as it is).
+struct _CGSetup{RealT<:Real, F, M, R, S, H}
     normA::RealT
     factor::F
     Minv::M
     rules::R
     deflation::S
     setupProducts::Int
+    held::H
+end
+
+# A preconditioner M held to the directions of a quadratic's equalities
+# (src/solve/restricted.jl; developer notes §7, "The preconditioner held to
+# the directions"), for the iterations on its restricted quadratic:
+#
+#     M_S⁻¹ = P_M M⁻¹ P_Mᴴ + F (G⁻¹/σ) Fᴴ,   P_M = I − V Fᴴ,
+#
+# with F the equalities' columns (n × m), G = FᴴF and σ the restricted
+# operator's value on their span. M⁻¹ is the preconditioner as it is given,
+# applied and never read, so that any one serves. `form` names V (n × m,
+# FᴴV = I): `:restricted`, V = M⁻¹F (FᴴM⁻¹F)⁻¹, for which P_M is the
+# projector onto the directions that is orthogonal in M's inner product
+# and P_M M⁻¹ P_Mᴴ the inverse of M on the directions; `:projected`,
+# V = F G⁻¹, for which P_M = P and it is P M⁻¹ P. `spanCore` is G⁻¹/σ. All
+# on the quadratic's device.
+struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
+                           TS<:AbstractMatrix}
+    form::Symbol
+    F::TF
+    V::TV
+    spanCore::TS
 end
 
 # Internal: preconditioned Lanczos.

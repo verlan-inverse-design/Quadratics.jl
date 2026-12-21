@@ -10,13 +10,16 @@
 # (A block plan is the direct methods', which conjugate gradients take only
 # for ‖A‖, normBound's factored term by its chunks, `_cgSetup`. A quadratic
 # held to equalities is solved through its restricted quadratic,
-# src/solve/restricted.jl.)
+# src/solve/restricted.jl, which comes back here as `held` with that
+# quadratic for q where the method holds its preconditioner to the
+# equalities' directions.)
 function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  workspace::Workspace; deflation = nothing,
-                 plan = nothing)::SolveResult
+                 plan = nothing,
+                 held::Union{Nothing, _Restricted} = nothing)::SolveResult
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation)
-    return _cgSolve!(X, _cgSetup(method, q, workspace; deflation, plan),
+    return _cgSolve!(X, _cgSetup(method, q, workspace; deflation, plan, held),
                      method, q, W, workspace)
 end
 
@@ -24,11 +27,12 @@ end
 # factorization, with couplings) and the deflation space, and run one after
 # the other.
 function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
-                     workspace::Workspace; deflation = nothing, plan = nothing
+                     workspace::Workspace; deflation = nothing, plan = nothing,
+                     held::Union{Nothing, _Restricted} = nothing
                      )::Tuple{SolveResult, SolveResult}
     _hasEqualities(q) &&
         return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation)
-    setup = _cgSetup(method, q, workspace; deflation, plan)
+    setup = _cgSetup(method, q, workspace; deflation, plan, held)
     return _cgSolve!(x, setup, method, q, nothing, workspace),
            _cgSolve!(Y, setup, method, q, W, workspace)
 end
@@ -37,11 +41,15 @@ end
 # with couplings T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization at 0, and the deflation
 # space: the stiff columns and the caller's directions (`deflation`), or
 # nothing. ‖A‖ is normBound(q), by `plan` where a caller holds q's (an
-# evaluation slot's), which spares planning q again.
+# evaluation slot's), which spares planning q again. With `held`, q is the
+# restricted quadratic of one held to equalities, and the preconditioner is
+# held to their directions as the method says (`heldPreconditioner`;
+# `_heldPreconditioner`, src/solve/restricted.jl), where there is one.
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   workspace::Workspace; deflate::Bool = true,
                   deflation = nothing,
-                  plan::Union{Nothing, BlockPlan} = nothing
+                  plan::Union{Nothing, BlockPlan} = nothing,
+                  held::Union{Nothing, _Restricted} = nothing
                   )::_CGSetup where {T}
     RealT = real(T)
     normA = isMixed(q) || plan === nothing ? normBound(q) :
@@ -66,7 +74,16 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
     space, setupProducts = deflate ?
                            _deflationSpace(method, q, normA, deflation) :
                            (nothing, 0)
-    return _CGSetup(normA, factor, Minv, rules, space, setupProducts)
+    bare = _CGSetup(normA, factor, Minv, rules, space, setupProducts,
+                    nothing)
+    (held === nothing || method.heldPreconditioner === :asIs ||
+     (Minv === nothing && rules === nothing)) && return bare
+    # M⁻¹ as it is, applied to the equalities' columns and never read.
+    bare!(Z, E)::AbstractMatrix = _precondition!(Z, E, bare, q, workspace)
+    return _CGSetup(normA, factor, Minv, rules, space, setupProducts,
+                    _heldPreconditioner(method.heldPreconditioner, held,
+                                        bare!,
+                                        _preconditionedEltype(bare, held.F)))
 end
 
 # Whether the pointwise part is positive definite, where |D| is the
@@ -102,7 +119,8 @@ function _cgSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
     # Certificates from the true errors, not the recurrence.
     return _cgResult(Xout, X, q, Wmatrix, setup.normA, rhsNorms, run.status,
                      run.iterations, setup.setupProducts + run.products,
-                     run.direction, setup.factor, workspace)
+                     run.direction, setup.factor, workspace,
+                     _cgDetails(setup))
 end
 
 # The result of a conjugate-gradient solve (`_cgSolve!`,
@@ -112,8 +130,8 @@ end
 function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
                    q::Quadratic{T}, Wmatrix, normA::Real, rhsNorms,
                    status::Symbol, iterations::Integer, products::Integer,
-                   direction, factor, workspace::Workspace
-                   )::SolveResult where {T}
+                   direction, factor, workspace::Workspace,
+                   details::NamedTuple = (;))::SolveResult where {T}
     errors = _solveErrors!(_scratch(workspace, :errors, X,
                                     promote_type(T, eltype(X)), size(X)...),
                            q, X, Wmatrix)
@@ -123,8 +141,14 @@ function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
     return SolveResult(Xout, status, Float64(maximum(residuals)), iterations,
                        products, direction, nothing,
                        factor === nothing ? 0.0 : factor.backwardError,
-                       nothing, 0.0)
+                       nothing, 0.0, 0, details)
 end
+
+# What a conjugate-gradient solve reports beside its fields (`details` of
+# its result): the form its preconditioner took where it is held to the
+# directions of a quadratic's equalities, and nothing otherwise.
+_cgDetails(setup::_CGSetup)::NamedTuple =
+    setup.held === nothing ? (;) : (; heldPreconditioner = setup.held.form)
 
 # Whether a right-hand side is finite, from its columns' norms: where a norm
 # is not, the entries decide (a finite right-hand side whose squares overflow
@@ -349,7 +373,8 @@ function _deflatedCGSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
 
     # Certificates from the true errors of x_p + y, not the recurrence.
     return _cgResult(Xout, X, q, Wmatrix, normA, rhsNorms, status,
-                     iterations, products, direction, factor, workspace)
+                     iterations, products, direction, factor, workspace,
+                     _cgDetails(setup))
 end
 
 # The space conjugate gradients deflate (`_deflatedCGSolve!`; developer
@@ -584,10 +609,25 @@ end
 # one, |D|⁻¹E, or with couplings T⁻ᴴ|D_T|⁻¹T⁻¹E, the inner factor in the
 # workspace. Its arrays there keep `capacity` columns, of which E's are used,
 # so that a caller whose block of columns shrinks (the quadrature's) keeps
-# one of each.
+# one of each. On the restricted quadratic of one held to equalities, M
+# held to their directions where the setup holds it (`_preconditionHeld!`,
+# src/solve/restricted.jl), around M⁻¹ as it is.
 function _precondition!(Z::AbstractMatrix, E::AbstractMatrix,
                         setup::_CGSetup, q::Quadratic, workspace::Workspace;
                         capacity::Integer = size(E, 2))::AbstractMatrix
+    setup.held === nothing &&
+        return _preconditionBare!(Z, E, setup, q, workspace; capacity)
+    bare!(Z, E)::AbstractMatrix =
+        _preconditionBare!(Z, E, setup, q, workspace; capacity)
+    return _preconditionHeld!(Z, E, setup.held, bare!, workspace; capacity)
+end
+
+# M⁻¹E for the preconditioner as it is given (`_precondition!`): the
+# package rows', and each rule block's own.
+function _preconditionBare!(Z::AbstractMatrix, E::AbstractMatrix,
+                            setup::_CGSetup, q::Quadratic,
+                            workspace::Workspace;
+                            capacity::Integer = size(E, 2))::AbstractMatrix
     _preconditionPackage!(Z, E, setup, q, workspace; capacity)
     setup.rules === nothing || _preconditionRules!(Z, E, setup.rules)
     return Z
@@ -613,12 +653,13 @@ function _preconditionPackage!(Z::AbstractMatrix, E::AbstractMatrix,
 end
 
 # The element type of M⁻¹E: Minv is real and keeps E's, and the factor basis
-# may promote it.
+# may promote it; held to equalities' directions, with their columns'.
 function _preconditionedEltype(setup::_CGSetup, E::AbstractArray)::Type
-    (; factor, Minv) = setup
-    Minv === nothing && return eltype(E)
-    factor === nothing && return promote_type(eltype(Minv), eltype(E))
-    return _transformEltype(factor, _transformEltype(factor, E))
+    (; factor, Minv, held) = setup
+    bare = Minv === nothing ? eltype(E) :
+           factor === nothing ? promote_type(eltype(Minv), eltype(E)) :
+           _transformEltype(factor, _transformEltype(factor, E))
+    return held === nothing ? bare : promote_type(bare, eltype(held.V))
 end
 
 # =============================================================================

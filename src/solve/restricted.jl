@@ -36,9 +36,18 @@
 #   g + Ξx₀ along z, the restriction Pg).
 #
 # The constant is not kept: values are q's, at the point taken back to S.
+#
+# A preconditioner M of the iteration is held as A is (developer notes §7,
+# "The preconditioner held to the directions"; `_heldPreconditioner` below):
+# M_S = PMP + σΠ, whose inverse is that of M on the directions and 1/σ on
+# the equalities' span, so that the preconditioned operator is the identity
+# on the span and σ is in no iterate. It is formed from applications of M⁻¹
+# alone, whatever M is.
 
 # The restricted quadratic of q, held to equalities (see above), with its
-# projector, σ = normBound(q) (1 for a zero operator) and normBound(q).
+# projector, σ = normBound(q) (1 for a zero operator), normBound(q), and
+# the equalities' columns F on every row with G⁻¹, for a preconditioner
+# held to the directions.
 #
 # Per factor group it takes one transfer each way (FᴴU_g to the host, the
 # coefficients G⁻¹FᴴU_g back), and skips what is exactly zero: the rows of
@@ -50,8 +59,13 @@
 # +0), leaves them as they are. Except on the host in complex arithmetic:
 # there faer's products turn +0 into −0 when they subtract a zero product
 # (measured on 2026-12-16), so every subtraction is made.
+#
+# `σ` gives the operator's value on the equalities' span in normBound's
+# place, for the tests: any σ ≥ ‖A‖ gives the same solutions, and a
+# preconditioner held to the directions the same iterations.
 function _restricted(q::Quadratic{T},
-                     projector::EqualityProjector = _equalityProjector(q)
+                     projector::EqualityProjector = _equalityProjector(q);
+                     σ::Union{Nothing, Real} = nothing
                      )::_Restricted where {T}
     RealT = real(T)
     n, layout = q.n, q.layout
@@ -68,7 +82,7 @@ function _restricted(q::Quadratic{T},
     x₀ = _subtractEqualities!(_zerosLike(like, T, n, 1), projector,
                               reshape(Ginv * φ, :, 1))
     normA = RealT(normBound(q))
-    σ = normA
+    σ = σ === nothing ? normA : RealT(σ)
     (isfinite(σ) && σ > 0) || (σ = one(RealT))
 
     # The factor groups: the columns onto the directions, the offsets
@@ -126,7 +140,7 @@ function _restricted(q::Quadratic{T},
         D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
         lowRank = groups, couplings = q.couplings,
         blockSizes = layout.sizes)
-    return _Restricted(restricted, projector, σ, normA, m)
+    return _Restricted(restricted, projector, σ, normA, m, F, Ginv)
 end
 
 # The diagonal of q as a function of z = x − x₀, to give a new quadratic:
@@ -162,7 +176,8 @@ function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
     Wmatrix = _columns(q, W)
     inner = _solve!(method, restricted.quadratic, X,
                     _onDirections(restricted, Wmatrix), workspace;
-                    deflation = _onDirections(restricted, deflation))
+                    deflation = _onDirections(restricted, deflation),
+                    _heldKeyword(method, restricted)...)
     return _heldResult(inner, q, restricted, X, Wmatrix, workspace,
                        restricted.products)
 end
@@ -178,7 +193,8 @@ function _heldSolveBoth!(method::SolveMethod, q::Quadratic,
     point, fields = _solveBoth!(
         method, restricted.quadratic, x, Y,
         _onDirections(restricted, Wmatrix), workspace;
-        deflation = _onDirections(restricted, deflation))
+        deflation = _onDirections(restricted, deflation),
+        _heldKeyword(method, restricted)...)
     return _heldResult(point, q, restricted, x, nothing, workspace,
                        restricted.products),
            _heldResult(fields, q, restricted, Y, Wmatrix, workspace, 0)
@@ -286,5 +302,91 @@ function _heldResult(inner::SolveResult, q::Quadratic{T}, restricted,
                        direction, inner.negativeCount,
                        inner.factorizationError, inner.coreRank,
                        finite ? _equalityError(X, projector, offsets) : Inf,
-                       inner.reformations)
+                       inner.reformations, inner.details)
+end
+
+# =============================================================================
+# The preconditioner held to the directions
+# =============================================================================
+
+# The restricted quadratic as the keyword of a method whose preconditioner
+# is held to the directions (`heldPreconditioner` of `ConjugateGradient`):
+# none for a method that applies its preconditioner as it is, or has none.
+_heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
+_heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
+    method.heldPreconditioner === :asIs ? (;) : (; held = restricted)
+
+# The preconditioner M of `bare!` held to the directions of the equalities
+# of `restricted` (`_HeldPreconditioner`; developer notes §7): the form
+# asked for (`:restricted` or `:projected`), or `:projected` where the
+# set-up of `:restricted` fails. `bare!(Z, E)` writes M⁻¹E into Z for a
+# block E of columns on the quadratic's device and returns Z, of element
+# type TZ for E of the quadratic's: it is all that is asked of M, a
+# Hermitian positive definite preconditioner made for the quadratic without
+# its equalities.
+#
+# For `:restricted`, V = M⁻¹F (FᴴM⁻¹F)⁻¹: m applications of M⁻¹ and the
+# m × m Gram matrix G̃ = FᴴM⁻¹F, inverted on the host through the
+# eigenvalues of its scaling to a unit diagonal (so that the equalities'
+# own scales are in no test). A G̃ that is not positive definite to
+# rounding (an M that is not, or columns dependent to rounding once M⁻¹
+# has scaled them) gives no such V, and the projected form is taken. Since
+# P_M = I − VFᴴ projects onto the directions exactly when FᴴV = I, V is
+# corrected once by the FᴴV it has, so that what the inverse of a G̃ of
+# large condition leaves in P_M is the rounding of two thin products.
+function _heldPreconditioner(form::Symbol, restricted::_Restricted, bare!,
+                             ::Type{TZ})::_HeldPreconditioner where {TZ}
+    (; F, gramInverse, σ) = restricted
+    T, m = eltype(F), size(F, 2)
+    RealT = real(T)
+    onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
+    spanCore = onDevice(gramInverse ./ σ)
+    projected()::_HeldPreconditioner =
+        _HeldPreconditioner(:projected, F,
+                            multiply(F, onDevice(gramInverse)), spanCore)
+    form === :projected && return projected()
+    MF = bare!(similar(F, TZ), F)
+    gram = Array(multiply(F', MF))
+    gram = (gram .+ gram') ./ 2
+    lengths = real.(diag(gram))
+    (all(isfinite, gram) && all(>(0), lengths)) || return projected()
+    scaling = inv.(sqrt.(lengths))
+    values, vectors = hermitianEigen(gram .* scaling .* scaling')
+    least, largest = extrema(values)
+    least > _dependenceThreshold(RealT) * largest || return projected()
+    inverse = vectors * Diagonal(inv.(values)) * vectors'
+    V = multiply(MF, onDevice(inverse .* scaling .* scaling'))
+    FV = Array(multiply(F', V))
+    # FᴴV = I but for the rounding of G̃'s inverse: where it is far from
+    # that, the inverse resolved nothing.
+    (all(isfinite, FV) && opnorm(FV - I, 1) < 1 / 2) || return projected()
+    V = multiply(V, onDevice(solveLU(FV, Matrix{eltype(FV)}(I, m, m))))
+    return _HeldPreconditioner(:restricted, F, V, spanCore)
+end
+
+# Z = M_S⁻¹E for the held preconditioner (`_HeldPreconditioner`), with
+# `bare!` applying M⁻¹ as in `_heldPreconditioner`:
+#
+#     Z = P_M M⁻¹ P_Mᴴ E + F (G⁻¹/σ) FᴴE,    P_M = I − V Fᴴ,
+#
+# Hermitian and positive definite for a positive definite M⁻¹ whatever the
+# rounding of V (which enters it squared: developer notes §7), six thin
+# products with n × m matrices beside M⁻¹'s own work, all on the device.
+# The block P_MᴴE lives in the workspace, which keeps `capacity` columns of
+# it (as `_precondition!`).
+function _preconditionHeld!(Z::AbstractMatrix, E::AbstractMatrix,
+                            held::_HeldPreconditioner, bare!,
+                            workspace::Workspace;
+                            capacity::Integer = size(E, 2))::AbstractMatrix
+    (; F, V, spanCore) = held
+    inner = _scratch(workspace, :heldPreconditionerInner, E,
+                     promote_type(eltype(F), eltype(E)), size(E, 1),
+                     max(capacity, size(E, 2)))
+    size(inner, 2) == size(E, 2) || (inner = view(inner, :, axes(E, 2)))
+    onSpan = multiply(spanCore, multiply(F', E))          # (G⁻¹/σ) FᴴE
+    inner .= E
+    multiply!(inner, F, multiply(V', E), -1, true)        # P_MᴴE
+    bare!(Z, inner)
+    multiply!(Z, V, multiply(F', Z), -1, true)            # P_M M⁻¹ P_MᴴE
+    return multiply!(Z, F, onSpan, true, true)
 end

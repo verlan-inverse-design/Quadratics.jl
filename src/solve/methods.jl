@@ -121,7 +121,7 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance)
+                      stiffness, coreTolerance, heldPreconditioner)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -175,6 +175,23 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   `Inf` deflates nothing.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.
+- `heldPreconditioner = :asIs`: on a quadratic held to equalities
+  ([`Equalities`](@ref), or the complement of a wall's span), how the
+  preconditioner meets them (developer notes §7, "The preconditioner held
+  to the directions"). The iteration runs on the restricted quadratic,
+  whose operator is A on the equalities' directions and σ ≥ ‖A‖ on their
+  span. `:asIs` applies the preconditioner M⁻¹ to it as it is.
+  `:restricted` holds M as the operator is held, (PMP)⁺ + Π/σ with P the
+  projector onto the directions and Π = I − P: the inverse of M on the
+  directions, from one application of M⁻¹ per equality at the set-up and
+  thin products after it, whatever M is, so that neither the span nor σ
+  enters the iteration. `:projected` applies PM⁻¹P + Π/σ, which keeps the
+  two apart as well and needs no set-up, but inverts the compression of
+  M⁻¹ and not of M. Where the set-up of `:restricted` meets columns that
+  are dependent to rounding it takes `:projected`; the result's
+  `details.heldPreconditioner` names the form taken. Without equalities,
+  and where there is no preconditioner to hold (`:none`, or `:auto` on a
+  pointwise part that is not positive definite), it does nothing.
 
 Without deflated columns, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
@@ -186,9 +203,11 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   preconditioner = :auto,
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
-                  coreTolerance = 100 * eps(real(T)))::ConjugateGradient =
+                  coreTolerance = 100 * eps(real(T)),
+                  heldPreconditioner = :asIs)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
-                      preconditioner, pointwise, stiffness, coreTolerance)
+                      preconditioner, pointwise, stiffness, coreTolerance,
+                      heldPreconditioner)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
@@ -425,6 +444,16 @@ SolveResult(x, status::Symbol, residual::Real, iterations::Integer,
             equalityError::Real)::SolveResult =
     SolveResult(x, status, residual, iterations, products, direction,
                 negativeCount, factorizationError, coreRank, equalityError, 0)
+
+# The result of a solve that reports nothing beside its fields: the details
+# empty.
+SolveResult(x, status::Symbol, residual::Real, iterations::Integer,
+            products::Integer, direction, negativeCount,
+            factorizationError::Real, coreRank, equalityError::Real,
+            reformations::Integer)::SolveResult =
+    SolveResult(x, status, residual, iterations, products, direction,
+                negativeCount, factorizationError, coreRank, equalityError,
+                reformations, NamedTuple())
 
 function Base.show(io::IO, result::SolveResult)::Nothing
     print(io, "SolveResult(status = :", result.status, ", residual = ",
