@@ -1514,10 +1514,10 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
         # A candidate's residual and whether it sets one of the candidate's
         # bounds; the bounds take the candidate's where they are smaller.
         function left!(candidate::Matrix)::Tuple
-            found, apart, sets, residual, far = certified(candidate)
+            found, apart, limits, residual, reaches = certified(candidate)
             correction = smaller(correction, found)
             distance = smaller(distance, apart)
-            return residual, sets || far
+            return residual, limits || reaches
         end
         y = polish(r)
         if y !== nothing
