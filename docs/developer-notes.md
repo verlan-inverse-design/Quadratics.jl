@@ -3450,6 +3450,15 @@ Read the certificates at the inner optimum: consolidation and re-centring change
 - **The step far from the wall** is the program's: its inner solve caps a Newton step at a fraction of the step to the wall estimated on the span of the point, its fields and their derivatives (the wall-control study's verdicts H1 and H2, `wallControl-78999db.txt`; "Products for a dual program", below), rather than damping by the barrier's self-concordant region.
 - **Rules known by products** take the model as it is built: `recentreWalls!` refuses only a slot labelled `:violated` and Ritz values at or below zero, so `TwoPathDavidson`'s `:unverified` slots are re-centred, and certification stays with the checks that bound $\lambda_{\min}$ below (`filteredCertificate`, the split certificate); since 2026-12-13 such a Lagrangian's default check, `CertifiedDavidson`, runs one after `TwoPathDavidson`'s search (§11, "Defaults by structure").
 
+**The open questions, pinned** (2026-12-21, Sean's decision; the plan's §6.3 and W15; subSetSum-playground's notes §8, "The barrier model's questions"). The model's five open questions (packing's drift, which pack to freeze, matching for the indicators, the cluster test's resolution, ranking the memory) stay open, and the study with them, until a program makes them bite; until then be on the lookout for good trial problems. A first pass ran the round's programs through subSetSum-playground's dual solve, the model read at every definite check (72 solves, 9123 checks): the indicators' matching holds, the face count equal to the dense face in all 58 solves off the corner, and nothing else was reached: no pack formed, no source was replaced, the memory never passed its reserve, and the dual solve does not call the cluster test (`observeStep!`). Held below their faces with no growth, models mostly do not converge, and their compaction still finds nothing to pack. What would make a question bite:
+
+- packing (its drift, which pack to freeze): a model full of sources that no constraint pairs, walls in separate blocks or regions (a block-separable program, local constraints on a short-range operator), at a value away from zero: the allowance `gapTolerance`·|D| has no floor, so a program whose value is 0 packs and truncates nothing (subSetSum-playground's notes §8, "Sources beyond the face");
+- ranking the memory: more wall directions met over a run than the memory holds less its reserve, a large face or a long run with turnover;
+- matching for the indicators: a program without strict complementarity, or a bottom spectrum without a gap (on the corner, the only one met, the count is the sources the model holds);
+- the cluster test: a program run by this package's own loop, or one that calls `observeStep!` at its acceptances.
+
+subSetSum-playground's `experiments/barrierQuestions.jl` and `experiments/barrierReal.jl` observe any program its dual solve runs, and are where to try one.
+
 ### Products for a dual program (2026-12-07)
 
 A dual program's own step rules read more than the gradient and the Hessian.
