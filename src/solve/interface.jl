@@ -82,8 +82,19 @@ exact, so the columns need not be the wall's own (nor orthonormal, but
 independent), and its refinement steps correct the complement's part alone.
 A quadratic held to equalities takes the span on S: the columns are
 projected onto S's directions, where one that the equalities' columns span
-is refused. It is refused with rule parts, and the iterative methods ignore
-it.
+is refused. It is refused with rule parts.
+
+[`ConjugateGradient`](@ref) takes the span too, and eliminates it as the
+direct solve does, its complement by products (developer notes §7, "The
+wall's span by products"): the iteration runs on A held to the span's
+complement, whose spectrum lies above the wall's whatever the span's
+accuracy, and the span's part comes from the same Schur complement, from
+one solve of the span's fields on the complement, K columns more. Its
+result's `details.wall` holds the span's rank, the Schur complement's
+eigenvalues θ, that solve's status, residual, iterations and products
+(`spanSolve`), and what it left of the span's coupling to its complement
+(`coupling`). A negative θ is a negative curvature of A, with its
+direction: the status is then `:negativeCurvature`.
 """
 function solve(q::Quadratic; method::SolveMethod = DirectSolve(eltype(q)),
                workspace::Workspace = Workspace(),
@@ -389,16 +400,17 @@ function _checkSolution(q::Quadratic, X::AbstractVecOrMat, W,
 end
 
 # The wall's span as the keyword a method takes (`_checkWall`): the direct
-# methods' (DirectSolve, DirectEigen, InertiaCount) and the check on the
-# wall's complement's (`WallComplement`), and none for the others, which
-# ignore it.
+# methods' (DirectSolve, DirectEigen, InertiaCount), conjugate gradients'
+# and the check on the wall's complement's (`WallComplement`), which
+# eliminate it, and none for the others, which ignore it.
 _wallKeyword(q::Quadratic, method, wall, operation::String)::NamedTuple =
     wall === nothing || !_takesWall(method) ? (;) :
     (; wall = _checkWall(q, wall, operation))
 
 # Whether a method takes the wall's span (`wall`).
 _takesWall(method)::Bool =
-    method isa Union{DirectSolve, DirectEigen, InertiaCount, WallComplement}
+    method isa Union{DirectSolve, DirectEigen, InertiaCount,
+                     ConjugateGradient, WallComplement}
 
 # A deflation space for solve and solve! (`deflation`): nothing, or n rows,
 # on the quadratic's device (copied there, with a warning, from elsewhere),

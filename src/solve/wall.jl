@@ -39,18 +39,27 @@
 # the border's (`_chunkScales`, at most twice normBound(q)), which spares
 # the Gram matrix of all of q's columns. `projector` is that of q's own
 # equalities (nothing without any), which a caller that holds it passes.
-function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix, plan::BlockPlan,
-                   projector = _equalityProjector(q))::_WallSpan where {T}
+# Without `gram`, ZᴴAZ is left out (K × 0): a check's search starts from
+# it, and the solves by products read nothing of it. `normA` gives the
+# bound in the plan's place (the iterative methods', `_cgNorm`), and then
+# no plan is read.
+function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
+                   plan::Union{Nothing, BlockPlan},
+                   projector = _equalityProjector(q); gram::Bool = true,
+                   normA::Union{Nothing, Real} = nothing
+                   )::_WallSpan where {T}
     RealT = real(T)
     Z = _wallBasis(q, wall, projector)
     ΠW = _ontoEqualities!(_offSpan!(applyA!(similar(Z), q, Z), Z), projector,
                           false)
     host = adapt(Array, q)
-    normA = RealT(_isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
+    normA = RealT(normA !== nothing ? normA :
+                  _isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
                                      normBound(q))
     basis, origin, complement = _spanOnHost(host, Array(Z))
-    return _WallSpan(Z, ΠW, basis, _spanGram(host, basis), normA, host,
-                     complement, projector, origin, copy(wall))
+    ZAZ = gram ? _spanGram(host, basis) : basis[1:0, 1:0]
+    return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, complement, projector,
+                     origin, copy(wall))
 end
 
 # A held to the span's complement: q with Z's columns as equalities on
@@ -185,13 +194,23 @@ function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
     schur = _wallRefined(span, solve, XW, _wallSchur(span, XW, zero(RealT)),
                          zero(RealT), settled)
     schur === nothing && return singular()
+    return _wallDiagonalized(span, schur, eltype(XW))
+end
+
+# The span's part of A⁻¹ from the parts of `_wallSchur` at μ = 0, in the
+# element type TX on the span's device: S̃ = QΘQᴴ in the extended precision,
+# V = ṼQ, Θ's diagonal and V's measure of the offsets (`_offsetsMeasure`,
+# taken from V before it is rounded).
+function _wallDiagonalized(span::_WallSpan, schur::NamedTuple,
+                           ::Type{TX})::Tuple where {TX}
+    RealT = real(eltype(span.Z))
     (; S, V) = schur
     θ, VQ, offsets = _extended(RealT) do
         values, vectors = hermitianEigen(JuliaBackend(), S)
         VQ = V * vectors
         values, VQ, _offsetsMeasure(span, VQ)
     end
-    return _onDeviceOf(Z, eltype(XW).(VQ)), RealT.(θ), eltype(XW).(offsets)
+    return _onDeviceOf(span.Z, TX.(VQ)), RealT.(θ), TX.(offsets)
 end
 
 # What V (n × K, in the extended precision on the host) reads of the
@@ -281,7 +300,7 @@ end
 # setup where the two compress alike (`_wallShifts`), else nothing. Its
 # Hessian reads it through `_energySums` and `_splitSolve!` (below, "The
 # span in a Lagrangian's Hessian").
-_setupMethod(setup::_WallSetup)::DirectSolve = _setupMethod(setup.inner)
+_setupMethod(setup::_WallSetup)::SolveMethod = _setupMethod(setup.inner)
 _setupZeroShiftError(setup::_WallSetup)::Float64 =
     _setupZeroShiftError(setup.inner)
 _sameSpan(setup::_WallSetup, wall)::Bool =
@@ -989,6 +1008,177 @@ function _wallRank(shifts::_WallShifts)::Int
                eachindex(systems); init = 0) +
            length(border.compressed.Λhost)
 end
+
+# =============================================================================
+# The span eliminated by products
+# =============================================================================
+#
+# Conjugate gradients with the wall's span named (`wall`; developer notes
+# §7, "The wall's span by products"): the elimination above, the
+# complement's part by products. The quadratic held to the span's
+# complement (`_wallQuadratic`) is solved through its restricted quadratic
+# (src/solve/restricted.jl), so that the iteration runs on B, whose
+# spectrum lies above the wall's whatever the span's accuracy, with the
+# method's preconditioner held to the complement where it asks for that
+# (`heldPreconditioner`). The span's part is the direct methods': Ṽ = Z − X_W
+# from one solve of the span's fields on the complement, X_W = B⁺ΠAZ, and
+# S̃ = ṼᴴAṼ formed and diagonalized in the extended precision on the host
+# (`_wallSchur`), which keeps the wall's eigenvalues at their own precision
+# whatever basis of the span the caller named.
+#
+# Nothing is refined. X_W is solved to the method's tolerance, and what its
+# residual r = P⊥AṼ leaves is of that order: S(0) = S̃ − rᴴB⁺r, so Θ is off
+# by the second order, and a solution is off by B⁺r times its coefficients
+# on the span, the relative error of any solve on the complement at that
+# tolerance. The tolerance is the caller's lever, and ‖r‖_F is reported
+# (`details.wall.coupling`).
+
+# The setup of conjugate gradients with the span of `wall`'s columns
+# eliminated: a `_WallSetup` whose complement is solved by products
+# (`_ComplementProducts`). ‖A‖ is the bound the method takes without a span
+# (`_cgNorm`, by `plan` where a caller holds q's); `projector` is that of
+# q's own equalities, from a caller that holds it; and `deflation`, the
+# caller's directions, checked, is deflated by the solves on the
+# complement. Where the span's own solve is not finite, Θ is not a number,
+# which the solves read as a singular A.
+function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
+                    wall::AbstractMatrix, workspace::Workspace,
+                    plan::Union{Nothing, BlockPlan};
+                    projector = _equalityProjector(q),
+                    deflation = nothing)::_WallSetup where {T}
+    RealT = real(T)
+    span = _wallSpan(q, wall, nothing, projector; gram = false,
+                     normA = _cgNorm(q, plan))
+    quadratic = _wallQuadratic(q, span)
+    restricted = _restricted(quadratic)
+    (; Z, ΠW) = span
+    K = size(Z, 2)
+    XW = similar(ΠW)
+    solved = _heldSolve!(method, quadratic, XW, ΠW, workspace; deflation,
+                         restricted)
+    schur = all(isfinite, _columnNorms(XW)) ?
+            _wallSchur(span, XW, zero(RealT)) : nothing
+    V, θ, offsets = schur === nothing ?
+                    (Z, fill(RealT(NaN), K), zeros(T, K)) :
+                    _wallDiagonalized(span, schur, T)
+    # Its products with A: AZ, the span's solve, and AṼ on the host.
+    inner = _ComplementProducts(
+        method, restricted, deflation,
+        (; solved.status, solved.residual, solved.iterations,
+         solved.products), solved.direction,
+        schur === nothing ? Inf : Float64(sqrt(schur.ρ²)),
+        schur === nothing ? 0.0 : Float64(schur.allowance),
+        K + solved.products + (schur === nothing ? 0 : K))
+    return _WallSetup(inner, quadratic, span, V, θ, offsets, nothing,
+                      nothing, solved.status)
+end
+
+# solve(q; wall) (`W === nothing`) or solve(q, W; wall) by conjugate
+# gradients through a setup with the span (`_wallSetup`), into Xout:
+#
+#     x = X_R + VΘ⁻¹VᴴR,        X_R = B⁺ΠR,
+#
+# X_R by `method` on the held quadratic (`_heldSolve!`; the setup's own
+# method unless a caller solves to another tolerance), the span's
+# coefficients read from R as the direct solve reads them (`_spanMeasure`,
+# with the measure of the groups' offsets for solve(q)), and q's own
+# certificates of x from its true errors, on S where q is held to
+# equalities of its own. The status is the first of: `:singular` for a Θ
+# with a zero or an entry that is not a number (x is then NaN); what the
+# complement's solve says where it did not converge, and then the span's
+# own solve, with their directions; `:negativeCurvature` where Θ has an
+# entry below the rounding of its extended precision, with that column of
+# V for the direction (vᴴAv = θ < 0, whatever the solves left); and
+# `:unresolvedCurvature` for an entry within that rounding. With
+# `countSetup`, the set-up's products are counted: for the first solve
+# through a setup. For a refinement's `correction`, W the errors of
+# solutions, the complement's part alone, as the direct setup's
+# (`_setupCorrection!`): the held quadratic's own solve and result.
+function _wallSolve!(Xout::AbstractVecOrMat,
+                     setup::_WallSetup{<:_ComplementProducts},
+                     q::Quadratic{T}, W, workspace::Workspace;
+                     method::ConjugateGradient = setup.inner.method,
+                     deflation = setup.inner.deflation,
+                     countSetup::Bool = false,
+                     correction::Bool = false)::SolveResult where {T}
+    (; inner, quadratic, span, V, θ) = setup
+    (; restricted) = inner
+    correction &&
+        return _heldSolve!(method, quadratic, Xout, W, workspace; deflation,
+                           restricted)
+    X = _asMatrix(Xout)
+    Wmatrix = _columns(q, W)
+    offsets = W === nothing
+    products = countSetup ? inner.products : 0
+    found = (; rank = length(θ), θ = copy(θ), inner.coupling,
+             inner.spanSolve)
+    if !all(x -> isfinite(x) && !iszero(x), θ)
+        fill!(X, NaN)
+        return SolveResult(Xout, :singular, Inf, 0, products, nothing,
+                           nothing, 0.0, nothing,
+                           span.equalities === nothing ? 0.0 : Inf, 0,
+                           (; wall = found))
+    end
+    complement = _heldSolve!(method, quadratic, Xout, W, workspace;
+                             deflation, restricted)
+    # The span's part, its coefficients from the right-hand side.
+    rhs = offsets ? _asMatrix(_explicitLinear!(
+              _scratch(workspace, :wallRhs, _prototype(q), T, q.n), q)) :
+          Wmatrix
+    c = _spanMeasure(setup, rhs)
+    offsets && (c .+= setup.offsets)
+    X .+= multiply(V, _onDeviceOf(X, c ./ θ))
+    projector = span.equalities
+    _ontoEqualities!(X, projector, offsets)
+    # q's certificates at x, as the solves without a span state them.
+    rhsNorms = offsets ?
+        [norm(_stationaryRightHandSide!(
+            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q))] :
+        _columnNorms(Wmatrix)
+    E = _ontoEqualities!(
+        _solveErrors!(_scratch(workspace, :wallErrors, X,
+                               promote_type(T, eltype(X)), size(X)...),
+                      q, X, Wmatrix), projector, false)
+    residuals = _residuals(E, X, span.normA, rhsNorms)
+    finite = all(isfinite, residuals)
+    status, direction = _wallVerdict(setup, complement)
+    status === :converged && !finite && (status = :singular)
+    return SolveResult(Xout, status,
+                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
+                       complement.iterations,
+                       complement.products + size(X, 2) + products,
+                       direction, nothing, complement.factorizationError,
+                       nothing,
+                       finite ? _equalityError(X, projector, offsets) :
+                       projector === nothing ? 0.0 : Inf,
+                       0, merge(complement.details, (; wall = found)))
+end
+
+# The status of a solve by products through a setup with the span, and its
+# direction of negative curvature or nothing (`_wallSolve!`), from the
+# result of its solve on the complement.
+function _wallVerdict(setup::_WallSetup{<:_ComplementProducts},
+                      complement::SolveResult)::Tuple
+    (; inner, V, θ) = setup
+    complement.status === :converged ||
+        return complement.status, complement.direction
+    inner.spanSolve.status === :converged ||
+        return inner.spanSolve.status, inner.direction
+    least, k = findmin(θ)
+    least > inner.allowance && return :converged, nothing
+    least >= -inner.allowance && return :unresolvedCurvature, nothing
+    v = V[:, k]
+    return :negativeCurvature, v ./ norm(v)
+end
+
+# What a Lagrangian's evaluation slot reads of a setup by products, as of
+# a direct one: the method of the complement's solves; no backward error of
+# a factorization at 0 (conjugate gradients keep none); and nothing for a
+# direct check to start from (`_setupCheckStart`).
+_setupMethod(inner::_ComplementProducts)::SolveMethod = inner.method
+_setupZeroShiftError(::_WallSetup{<:_ComplementProducts})::Float64 = 0.0
+_setupCheckStart(::_WallSetup{<:_ComplementProducts}, method,
+                 workspace::Workspace)::Nothing = nothing
 
 # =============================================================================
 # Helpers

@@ -160,7 +160,10 @@ end
 #
 # The columns come in groups of equal size, `groups[j]` that of column j, and
 # column j stops once (group size)·b_j ≤ tolerance·Σ ℓ over its group, so
-# that each group's summed energy is bracketed to the relative tolerance. A
+# that each group's summed energy is bracketed to the relative tolerance;
+# with `base`, each group's energy that a caller has from elsewhere (the
+# wall's span's part, src/solve/wall.jl) is counted in that sum, so that
+# the tolerance is relative to the whole. A
 # column without a bound (μ = 0, or γ − α no longer positive, which rounding
 # alone can make so) stops when its recurrence residual reaches
 # method.tolerance relative to its right-hand side, as in solve! (or is not
@@ -185,8 +188,9 @@ function _quadratureSolve!(Z::AbstractMatrix, setup::_CGSetup,
                            method::ConjugateGradient, q::Quadratic{T},
                            G::AbstractMatrix, μ::Real,
                            groups::AbstractVector{<:Integer}, tolerance::Real,
-                           workspace::Workspace;
-                           errors::Bool = true)::NamedTuple where {T}
+                           workspace::Workspace; errors::Bool = true,
+                           base::Union{Nothing, AbstractVector} = nothing
+                           )::NamedTuple where {T}
     RealT = real(T)
     μ = RealT(μ)
     c = size(G, 2)
@@ -268,7 +272,8 @@ function _quadratureSolve!(Z::AbstractMatrix, setup::_CGSetup,
         end
         # Each group's Gauss rule, and the positions of the columns that have
         # met their share of it.
-        groupLower = zeros(RealT, maximum(groups))
+        groupLower = base === nothing ? zeros(RealT, maximum(groups)) :
+                                        RealT.(base)
         for j in 1:c
             groupLower[groups[j]] += lower[j]
         end

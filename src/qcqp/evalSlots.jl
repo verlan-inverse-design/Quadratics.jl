@@ -98,10 +98,11 @@ direction, a candidate wall source. A solve never sets `:verified`.
 `deflation` is passed to the iterative solves, as in [`solve`](@ref): the
 directions the iteration deflates, such as the slot's fields at an earlier
 point; the direct solve ignores it. `wall` names the wall's span for the
-direct solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
+solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
 on the Lagrangian's device that span A_λ's near-null space, such as the
-slot's fields at an earlier point with its wall direction; the iterative
-solves ignore it. A slot with rule parts, which the elimination does not
+slot's fields at an earlier point with its wall direction; conjugate
+gradients solve its complement by products. A slot with rule parts, which
+the elimination does not
 hold, refuses it; a slot held to equalities takes it on S, the columns'
 parts on S's directions. On a mixed layout the span is on the realified
 rows, as the slot's vectors are, and a wall on complex coordinates takes
@@ -117,7 +118,13 @@ storage the slot owns, so that [`hessian!`](@ref), [`hessianTimes!`](@ref),
 the solve for a caller's right-hand sides (`solve!(Z, L, evalSlot, G)`) and
 the direct definite checks build none of it again where they name the same
 span (the same columns) or, as the solve, none; their results are those of
-a fresh setup.
+a fresh setup. Conjugate gradients with `wall` keep theirs too (the span's
+basis, the quadratic held to its complement with its restricted quadratic,
+and the span's Schur complement): the slot's later solves, Hessian and
+products by conjugate gradients of the same options, to a tolerance no
+tighter, go through it where they name the same span, and so does the
+check on the wall's complement ([`WallComplement`](@ref)), which then
+makes no solve of the span of its own.
 """
 function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
@@ -142,6 +149,19 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                                 keptGram = span === nothing ? _slotGram(s) :
                                                               nothing,
                                 projector = _slotProjector(L, s), wall = span)
+        s.setup = setup
+    elseif span !== nothing
+        # By products with the wall's span eliminated (src/solve/wall.jl):
+        # one setup for both solves, kept as a direct solve's is.
+        deflation = _checkDeflation(q, deflation, "solve!")
+        setup = _wallSetup(method, q, span, s.setupWorkspace,
+                           isMixed(q) ? nothing : s.blockPlan;
+                           projector = _slotProjector(L, s), deflation)
+        stationary = _wallSolve!(s.x, setup, q, nothing, ws;
+                                 countSetup = true)
+        fields = K == 0 ? nothing :
+                 _wallSolve!(view(s.Ŷ, :, 1:K), setup, q,
+                             view(L.Ŵ, :, 1:K), ws)
         s.setup = setup
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
@@ -404,10 +424,14 @@ rounding sets the floor of the correction (developer notes §1, "Before
 reporting a dual value"). Where that solve's own residual sets the bound
 and `refineMethod` is conjugate gradients, the residual left is solved
 again in that precision, at most `refineRounds` times and while the bound
-falls (0: never). A direct `refineMethod` takes the wall's span, `wall`, as
-the slot's solve does (`solve!(L, evalSlot)`): at the wall its solve
+falls (0: never). `refineMethod` takes the wall's span, `wall`, as the
+slot's solve does (`solve!(L, evalSlot)`): at the wall a direct solve
 without the span leaves a residual that sets the refined bound, far above
-the correction it bounds. Where a direct solve's residual sets a bound
+the correction it bounds, and conjugate gradients solve with the span
+eliminated, through the setup that the slot's solve kept where it serves
+(a slot on the host whose solve named the same span; otherwise each of
+the refinement's solves makes its own). Where a direct solve's residual
+sets a bound
 all the same, A_λ has a direction that is stiff against the rest, and the
 residual's parts along it are solved by a polish instead, a few steps of
 conjugate residuals in the working precision before that solve and after
@@ -610,7 +634,11 @@ with the options of a direct `eigenMethod` (`DirectEigen` or `InertiaCount`)
 certify; without one (an iterative `eigenMethod`, or A_λ not certified
 positive definite) the columns stop on their residuals, as in `solve!`, and
 the report's bounds are infinite. A direct method ignores `tolerance` and
-`eigenMethod`, and conjugate gradients ignore `wall`.
+`eigenMethod`. With `wall`, conjugate gradients bracket the energies on the
+span's complement, by the same quadrature on A_λ held to it, and add the
+span's, exact from its Schur complement's eigenvalues; the tolerance is
+relative to the whole entries, so that at the wall, where the span's part
+is nearly all of them, the complement's columns stop early.
 
 H is symmetrized; it is positive semidefinite where A_λ ≻ 0, and singular
 where a representative is parallel to a store (when the folded vector is
@@ -649,6 +677,11 @@ function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
                  method isa DirectSolve ?
                  _solvedHessian(q, G, m, K, method, ws;
                                 norms = _keptNorms(L, q)) :
+                 span !== nothing ?
+                 _quadratureHessian(_slotSetup(L, s, method, ws, span), q,
+                                    G, m, K, indices, layout, method,
+                                    something(tolerance, method.tolerance),
+                                    eigenMethod, ws) :
                  _quadratureHessian(q, G, m, K, indices, layout, method,
                                     something(tolerance, method.tolerance),
                                     eigenMethod, ws;
@@ -675,8 +708,10 @@ the energy split with one step of refinement of the split, which keeps the
 products ĝ_{i,k}ᴴzₖ accurate for columns along the factored directions
 (developer notes §10), and with `wall`, the wall's span as the slot's solve
 takes it, by that of the quadratic with the span eliminated and the span's
-Schur complement, as [`hessian!`](@ref); an iterative method, which ignores
-`wall`, and a direct one with rule parts (developer notes §11), by `solve!`.
+Schur complement, as [`hessian!`](@ref); conjugate gradients with `wall`,
+by the span's elimination with its complement by products, as the slot's
+solve; and an iterative method without it, or a direct one with rule parts
+(developer notes §11), by `solve!`.
 Entries of inactive multipliers are ignored in `v` and zero in `Hv`. Needs
 the evaluation slot solved.
 """
@@ -716,6 +751,9 @@ function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
         end
     elseif method isa DirectSolve        # with the rules' kept norms
         _solve!(method, q, Z, Ĝ.body, ws; norms = _keptNorms(L, q))
+    elseif span !== nothing              # by products, the span eliminated
+        _wallSolve!(Z, _slotSetup(L, s, method, ws, span), q, Ĝ.body, ws;
+                    method)
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         _heldSolve!(method, q, Z, Ĝ.body, ws; restricted)
     else
@@ -1307,7 +1345,8 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
         correction, distance, refinement =
             _refinedBounds(s.quadratic, s.x, lower, refineMethod,
                            refineRounds, wall;
-                           normA = _slotNormBound(L, s), roundingUnits)
+                           normA = _slotNormBound(L, s), roundingUnits,
+                           setup = _refinementSetup(s, refineMethod, wall))
         dualCorrection = min(dualCorrection, _upperBound(RealT, correction))
         displacement = min(displacement, _upperBound(RealT, distance))
     end
@@ -1430,7 +1469,10 @@ end
 # type reaches exactly. `wall`, the wall's span (checked), goes to the
 # solves, which a direct method then makes with the span eliminated
 # (src/solve/wall.jl): at the wall its solve without the span has a residual
-# that sets the bound.
+# that sets the bound. Conjugate gradients eliminate it too, by products,
+# and through `setup` where the caller holds a setup with that span on the
+# host (a slot's kept one, `_refinementSetup`), which spares each solve
+# the span's own, K columns.
 #
 # The extended residuals round too, r by about ε_E(‖A‖‖x̃‖ + ‖b‖) in the
 # extended type's ε_E, which A⁻¹ amplifies by up to 1/λ_min: at a wall that
@@ -1459,7 +1501,9 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
                         method::SolveMethod, rounds::Integer,
                         wall::Union{Nothing, AbstractMatrix} = nothing;
                         normA::Union{Nothing, Real} = nothing,
-                        roundingUnits::Real = 32)::Tuple where {T}
+                        roundingUnits::Real = 32,
+                        setup::Union{Nothing, _WallSetup} = nothing
+                        )::Tuple where {T}
     host = adapt(Array, q)
     wall === nothing || (wall = Array(wall))
     TE = _extendedType(T)
@@ -1499,7 +1543,14 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
     end
     # The smaller of two bounds, the first where the second is not a number.
     smaller(a, b) = b < a ? b : a
-    result = solve(host, T.(r); method, wall)
+    # A⁻¹R by the method, with the span: through the caller's setup where
+    # there is one, and by a solve of its own otherwise.
+    function solved(R::Matrix)::SolveResult
+        setup === nothing && return solve(host, R; method, wall)
+        X = similar(R, promote_type(T, eltype(R)), size(R))
+        return _wallSolve!(X, setup, host, R, Workspace(); method)
+    end
+    result = solved(T.(r))
     z = reshape(TE.(Array(result.x)), :, 1)
     correction, distance, limited, r₂, far = certified(z)
     if (limited || far) && method isa DirectSolve
@@ -1525,7 +1576,7 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
         y = polish(r)
         if y !== nothing
             z = wide(y)
-            step = solve(host, T.(first(left!(z))); method, wall)
+            step = solved(T.(first(left!(z))))
             result = _withCounts(step, result.iterations, result.products)
             z = plus(z, step.x)
             r₂, _ = left!(z)
@@ -1544,7 +1595,7 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
     extended = method isa ConjugateGradient && TE !== T
     for _ in 1:(extended ? rounds : 0)
         limited || break
-        step = solve(host, r₂; method, wall)
+        step = solved(r₂)
         result = _withCounts(step, result.iterations, result.products)
         zNext = z .+ reshape(TE.(Array(step.x)), :, 1)
         correctionNext, distanceNext, limited, r₂Next = certified(zNext)
@@ -1944,6 +1995,18 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      correction::Bool = false)::SolveResult
     T = eltype(s.quadratic)
     q = _structural(s)
+    if wall !== nothing && method isa ConjugateGradient &&
+       _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+        # By products with the span: through the setup the slot's solve
+        # kept, or one made here, whose products the result then counts.
+        _checkSolution(q, Z, G, "Y")
+        _checkUnaliased(q, G, Z)
+        setup = _slotSetup(L, s, method, ws, wall)
+        return _wallSolve!(Z, setup, q, G, ws; method, correction,
+                           countSetup = setup !== s.setup,
+                           deflation = _checkDeflation(q, deflation,
+                                                       "solve!"))
+    end
     restricted = _sameDevice(Z, s.x) && _sameDevice(G, s.x) ?
                  _slotRestricted(L, s, method) : nothing
     if restricted !== nothing
@@ -2004,8 +2067,43 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
                         s.blockPlan; keptGram = _slotGram(s))
 end
 
-# The wall's span that a direct method or the check on the wall's
-# complement (`WallComplement`) takes on evaluation slot `evalSlot` (the
+# The setup of conjugate gradients with the wall's span `wall` (checked,
+# `_slotWall`) eliminated, of the solved slot's quadratic: the one its
+# solve kept, where that was made with the same span by a method of the
+# same options and to a tolerance at least as tight (`_sameSetup`), and
+# otherwise a new one in the workspace, on S by the slot's projector where
+# the slot is held to equalities.
+function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
+                    workspace::Workspace, wall::AbstractMatrix)::_WallSetup
+    kept = s.setup
+    kept isa _WallSetup && _sameSetup(_setupMethod(kept), method) &&
+        _sameSpan(kept, wall) && return kept
+    q = _structural(s)
+    return _wallSetup(method, q, wall, workspace,
+                      isMixed(q) ? nothing : s.blockPlan;
+                      projector = _slotProjector(L, s))
+end
+
+# The setup with the wall's span that the solved slot kept, for the solves
+# of its certificates' refinement by conjugate gradients with that span
+# (`wall`, checked; `_refinedBounds`), which run on the host: the kept
+# setup where the slot's arrays are the host's, its quadratic is not mixed
+# (a mixed slot's setup is its realification's), and the setup serves the
+# method and the span as it would the slot's own solves (`_slotSetup`).
+# Nothing otherwise: the refinement's solves then make their own.
+function _refinementSetup(s::_EvalSlot, method,
+                          wall)::Union{Nothing, _WallSetup}
+    (method isa ConjugateGradient && wall !== nothing &&
+     s.realification === nothing && s.x isa Array) || return nothing
+    kept = s.setup
+    return kept isa _WallSetup{<:_ComplementProducts} &&
+           _sameSetup(_setupMethod(kept), method) &&
+           _sameSpan(kept, wall) ? kept : nothing
+end
+
+# The wall's span that a direct method, conjugate gradients or the check
+# on the wall's complement (`WallComplement`) takes on evaluation slot
+# `evalSlot` (the
 # keyword `wall` of the slot's solves, checks and Hessians), checked as a
 # quadratic's (`_checkWall`): nothing without one, and for the other
 # methods, which ignore it. A slot whose quadratic has rule parts, which
@@ -2141,17 +2239,34 @@ _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.ruleTolerance == b.ruleTolerance &&
     a.ruleIterations == b.ruleIterations &&
     a.ruleSchurLimit == b.ruleSchurLimit
+# (A setup of conjugate gradients with the span, kept by a method `a`,
+# serves a method `b` of the same preconditioner and deflation whose
+# tolerance is no tighter: the span's own solve is as accurate as b asks.)
+_sameSetup(a::ConjugateGradient, b::ConjugateGradient)::Bool =
+    a.tolerance <= b.tolerance &&
+    a.preconditioner === b.preconditioner &&
+    a.pointwise == b.pointwise &&
+    a.stiffness == b.stiffness &&
+    a.coreTolerance == b.coreTolerance &&
+    a.heldPreconditioner === b.heldPreconditioner
+_sameSetup(a::SolveMethod, b::SolveMethod)::Bool = false
 
 # What a direct definite check of the solved evaluation slot starts from,
 # with the wall's span `wall` where it names one (checked, `_slotWall`): its
 # kept setup's (`_setupCheckStart`) where that setup's span is the check's
-# (`_sameSpan`), or nothing.
+# (`_sameSpan`), or nothing. For the check on the wall's complement, the
+# setup itself where the slot's solve by conjugate gradients eliminated
+# that span, whose corrected span the check shares
+# (`_wallComplementCheck`).
 function _keptSystems(s::_EvalSlot, method::EigenMethod,
                       workspace::Workspace,
                       wall::Union{Nothing, AbstractMatrix} = nothing)::Any
     (s.stage === :solved && s.setup !== nothing) || return nothing
-    method isa Union{DirectEigen, InertiaCount} || return nothing
     _sameSpan(s.setup, wall) || return nothing
+    method isa WallComplement &&
+        return s.setup isa _WallSetup{<:_ComplementProducts} ? s.setup :
+                                                               nothing
+    method isa Union{DirectEigen, InertiaCount} || return nothing
     return _setupCheckStart(s.setup, method, workspace)
 end
 
@@ -2237,7 +2352,8 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
                             tolerance::Real, eigenMethod::EigenMethod,
                             workspace::Workspace;
                             restricted::Union{Nothing, _Restricted} = nothing,
-                            held::Union{Nothing, _Restricted} = nothing
+                            held::Union{Nothing, _Restricted} = nothing,
+                            base::Union{Nothing, AbstractVector} = nothing
                             )::Tuple{Matrix, HessianReport} where {T}
     RealT = real(T)
     if _hasEqualities(q)
@@ -2249,7 +2365,7 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
         _ontoEqualities!(G, restricted.projector, false)
         return _quadratureHessian(restricted.quadratic, G, m, K, indices,
                                   multipliers, method, tolerance,
-                                  eigenMethod, workspace;
+                                  eigenMethod, workspace; base,
                                   _heldKeyword(method, restricted)...)
     end
     # (Its own iteration: the quadrature deflates nothing, §7. The node is
@@ -2261,7 +2377,7 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
     Z = workspaceArray(workspace, (:lagrangian, :hessianZ), G, T, size(G)...)
     groups = [mod1(j, m) for j in axes(G, 2)]
     result = _quadratureSolve!(Z, setup, method, q, G, μ, groups, tolerance,
-                               workspace)
+                               workspace; base)
     if result.status in (:negativeCurvature, :unresolvedCurvature)
         return fill(RealT(NaN), m, m),
                HessianReport(:quadrature, result.status, NaN, NaN, NaN,
@@ -2296,6 +2412,63 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
                              Float64(maximum(i -> relative(β[i], i), 1:m;
                                              init = zero(RealT))),
                              bounds, Float64(μ), result.iterations)
+end
+
+# The same through a setup of conjugate gradients with the wall's span
+# (`_wallSetup`, src/solve/wall.jl): with A⁻¹ = B⁺ + VΘ⁻¹Vᴴ the energies
+# split,
+#
+#     GᴴA⁻¹G = (ΠG)ᴴB⁺(ΠG) + (VᴴG)ᴴΘ⁻¹(VᴴG),
+#
+# the complement's by the quadrature on the held quadratic, whose spectrum
+# lies above the wall's, and the span's from its eigenvalues, exactly. The
+# span's term is each index's `base` in the quadrature's stop, so that the
+# tolerance is relative to the whole entry: at the wall, where the span's
+# term is nearly all of it, the complement's columns stop early. The
+# bounds are the complement's (the span's term carries none), and the
+# report's errorBound is relative to the whole entries; its node,
+# residual, cancellation and iterations are the complement's. A span whose
+# Θ is not positive gives no energies: a Hessian of NaN, with the status
+# `:negativeCurvature` for a negative entry and `:singular` for a zero or
+# one that is not a number. G is overwritten.
+function _quadratureHessian(setup::_WallSetup{<:_ComplementProducts},
+                            q::Quadratic{T}, G::AbstractMatrix, m::Integer,
+                            K::Integer, indices::AbstractVector{<:Integer},
+                            multipliers::Integer, method::ConjugateGradient,
+                            tolerance::Real, eigenMethod::EigenMethod,
+                            workspace::Workspace
+                            )::Tuple{Matrix, HessianReport} where {T}
+    RealT = real(T)
+    (; inner, quadratic, θ) = setup
+    proper = all(x -> isfinite(x) && !iszero(x), θ)
+    if !proper || any(<(0), θ)
+        return fill(RealT(NaN), m, m),
+               HessianReport(:quadrature,
+                             proper ? :negativeCurvature : :singular, NaN,
+                             NaN, NaN, fill(NaN, multipliers), 0.0, 0)
+    end
+    c = _spanMeasure(setup, G)
+    spanEnergies = vec(sum(abs2.(c) ./ θ; dims = 1))
+    base = [sum(view(spanEnergies, i:m:size(G, 2))) for i in 1:m]
+    Hm, report = _quadratureHessian(quadratic, G, m, K, indices, multipliers,
+                                    method, tolerance, eigenMethod,
+                                    workspace; restricted = inner.restricted,
+                                    base)
+    report.status in (:negativeCurvature, :unresolvedCurvature) &&
+        return Hm, report
+    for k in 0:K
+        ck = view(c, :, k*m+1:(k+1)*m)
+        Hm .+= 2 .* real.(ck' * (ck ./ θ))
+    end
+    β = report.bounds[indices]
+    relative(x, i) = iszero(x) ? zero(RealT) :
+                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
+    return Hm, HessianReport(report.form, report.status, report.cancellation,
+                             report.residual,
+                             Float64(maximum(i -> relative(β[i], i), 1:m;
+                                             init = zero(RealT))),
+                             report.bounds, report.eigenvalueBound,
+                             report.iterations)
 end
 
 # The largest condition of the inner products that form H's diagonal from

@@ -2290,15 +2290,43 @@ struct _WallShifts{TQ, TM, RealT<:Real}
     workspace::Workspace
 end
 
-# A direct solve's setup with the wall's span eliminated (src/solve/wall.jl):
-# the setup of the quadratic held to the span's complement (`inner`, of
-# `quadratic`), the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K on the
-# device, with VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on the
-# span, diagonalized; not a number where the complement's system is
+# The complement's solves by products, for a setup with the wall's span
+# (`_WallSetup`'s `inner` where the method is conjugate gradients;
+# src/solve/wall.jl, "The span eliminated by products"): the method; the
+# restricted quadratic of the quadratic held to the span's complement
+# (src/solve/restricted.jl), which the iterations run on; the caller's
+# directions for them to deflate (nothing for none); and of the span's own
+# solve, X_W = B⁺ΠAZ: its status, residual, iterations and products
+# (`spanSolve`), its direction of negative curvature (nothing without
+# one), and what it leaves of the span's coupling to its complement,
+# ‖P⊥AṼ‖_F for Ṽ = Z − X_W (`coupling`). `allowance` is the rounding of the
+# span's Schur complement in the extended precision, below which the sign
+# of one of its eigenvalues is not resolved, and `products` counts the
+# products with A that the set-up took, the host's in the extended
+# precision among them.
+struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV}
+    method::TM
+    restricted::TR
+    deflation::TD
+    spanSolve::NamedTuple{(:status, :residual, :iterations, :products),
+                          Tuple{Symbol, Float64, Int, Int}}
+    direction::TV
+    coupling::Float64
+    allowance::Float64
+    products::Int
+end
+
+# A solve's setup with the wall's span eliminated (src/solve/wall.jl): the
+# setup of the quadratic held to the span's complement (`inner`, of
+# `quadratic`: a direct method's, or conjugate gradients' solves there,
+# `_ComplementProducts`), the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K
+# on the device, with VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on
+# the span, diagonalized; not a number where the complement's system is
 # singular), what V reads of the offsets' part of solve(q)'s right-hand
-# side, −VᴴΣ_g U_gC_gβ_g (K, on the host; `_offsetsMeasure`), the shifts for
-# the counts, and the count of negative eigenvalues and the status from
-# them.
+# side, −VᴴΣ_g U_gC_gβ_g (K, on the host; `_offsetsMeasure`), and for a
+# direct method the shifts for the counts, and the count of negative
+# eigenvalues and the status from them (by products: nothing, nothing and
+# the status of the span's solve).
 struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
                   TO<:AbstractVector, TW}
     inner::TI

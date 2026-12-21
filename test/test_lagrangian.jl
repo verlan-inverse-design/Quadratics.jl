@@ -2160,12 +2160,16 @@ DEBUGGING &&
                                  exactly(() -> exactHessian(L, 1), T),
                                  active) <=
               tol * hessianReport(L, 1).cancellation
-        # The iterative methods ignore the span.
+        # Conjugate gradients eliminate the span too, and keep a setup of
+        # their own kind, which a direct method's call does not read (the
+        # testset by products, below); without a span they keep none.
         cg = ConjugateGradient(T)
         solve!(L, 1; method = cg, wall)
-        x = copy(Array(moments(L, 1)[1]))
+        @test s.setup isa
+              Quadratics._WallSetup{<:Quadratics._ComplementProducts}
+        @test Quadratics._slotSetup(L, s, method, ws, wall) !== s.setup
         solve!(L, 1; method = cg)
-        @test isequal(Array(moments(L, 1)[1]), x) && s.setup === nothing
+        @test s.setup === nothing
         # What is refused: dependent columns, the wrong rows, and a complex
         # span on a real slot; the slot stays usable.
         @test_throws ArgumentError solve!(L, 1; wall = B.to([v v]))
@@ -2281,24 +2285,140 @@ DEBUGGING &&
                                rng = Xoshiro(5))
         @test alone.bracket == inner.bracket && alone.λ == inner.λ
     end
-    # A slot held to equalities of its own: the inner check on its
-    # restricted quadratic, bit for bit, with the reason.
+    # A slot held to equalities of its own takes the span on S: the bound
+    # is one on λ_min of A_λ on S's directions, here from a span that is
+    # no wall's.
     n = 24
+    F = rnd(rng, T, n, 1)
     objective = Quadratic(n; b = rnd(rng, T, n),
                           D = Diagonal(real(T).(1 .+ rand(rng, n))),
-                          lowRank = [Quadratics.Equalities(
-                              rnd(rng, T, n, 1))],
+                          lowRank = [Quadratics.Equalities(F)],
                           blockSizes = fill(4, 6))
     held = Lagrangian(B.to(objective), [binaryFamily(T, 4; into = [2])];
                       multipliers = [real(T)(1 // 2)])
     assemble!(held, 1)
+    λS, normA = exactly(T) do
+        A = exactSystem(quadratic(held, 1))[1]
+        Z = (qr(big.(F)).Q * Matrix{eltype(A)}(I, n, n))[:, 2:n]
+        restricted = Z' * A * Z
+        hermitianEigenvalues(JuliaBackend(),
+                             (restricted .+ restricted') ./ 2)[1],
+        Float64(opnorm(ComplexF64.(A)))
+    end
     wall = B.to(rnd(rng, T, n, 1))
     check = definiteCheck!(held, 1; method, wall, warmStart = nothing,
                            rng = Xoshiro(6))
-    inner = definiteCheck!(held, 1; method = lanczos, warmStart = nothing,
-                           rng = Xoshiro(6))
-    @test check.details.wallComplement.fallback === :equalities
-    @test check.bracket == inner.bracket && check.λ == inner.λ
+    @test check.details.wallComplement.fallback === :none
+    @test 0 < check.bracket[1] <= λS <=
+          check.bracket[2] + 100 * ε(T) * normA
+    @test definiteness(held, 1) === :verified
+end
+
+@testset "the wall's span on a slot by products: conjugate gradients, the \
+          Hessian's quadrature and the check that shares the solve's \
+          setup ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # With `wall`, conjugate gradients solve a slot as the direct methods
+    # do, the span eliminated and its complement by products (developer
+    # notes §7, "The wall's span by products", and §10, "With the wall's
+    # span"): the point, the fields, the Hessian by quadrature (the
+    # complement's energies bracketed, the span's from its eigenvalues),
+    # its product and the slot's solve of a caller's columns, on a slot
+    # 10⁻⁸‖A_λ‖ inside the wall, to the tolerance times the condition
+    # number of A_λ on the complement, where the wall's 1/λ_min is 10⁸.
+    rng = Xoshiro(348)
+    RealT = real(T)
+    method, check = ConjugateGradient(T), WallComplement(T)
+    L, v = wallLagrangian(rng, T, B.to; target = 1e-8)
+    wall = B.to(turned(rng, v, 1e-4))
+    condition = exactly(T) do
+        values = exactEigen(quadratic(L, 1))[1]
+        Float64(values[end] / values[2])
+    end
+    allowed = 1e3 * condition * method.tolerance
+    r = wallSlotErrors(L, T, B.to, wall; method, check)
+    slot = L.evalSlots[1]
+    @test r.stationary.status === r.fields.status === :converged
+    @test slot.setup isa Quadratics._WallSetup{<:Quadratics._ComplementProducts}
+    @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
+    @test r.xError <= allowed && r.fieldError <= allowed &&
+          r.energyError <= allowed
+    @test r.report.form === :quadrature && r.report.status === :converged &&
+          r.report.errorBound <= method.tolerance
+    @test r.hessianError <= allowed * r.report.cancellation
+    @test r.H == r.H' && r.productError <= allowed * r.report.cancellation
+    @test r.solved.status === :converged &&
+          r.solved.residual <= 10 * method.tolerance &&
+          r.solveError <= allowed
+    # The check made before the solve made its own solve of the span; made
+    # after it, it takes the kept setup's, to the same bound. (Its upper
+    # end is a Ritz value of the working precision's products: above
+    # λ_min to their rounding.)
+    before = r.checked.details.wallComplement
+    @test r.checked.bracket[1] <= r.λmin <=
+          r.checked.bracket[2] + 100 * ε(T) * r.normA
+    @test !before.shared && before.solve.products > 0
+    after = definiteCheck!(L, 1; method = check, wall)
+    shared = after.details.wallComplement
+    @test shared.shared && shared.solve.products == 0 &&
+          shared.fallback === :none
+    @test after.bracket[1] <= r.λmin <= after.bracket[2] +
+                                         100 * ε(T) * r.normA
+    @test after.bracket[1] >= (1 - 1e-3) * r.λmin &&
+          definiteness(L, 1) === :verified
+    @test after.products < r.checked.products
+    # The slot's later solves go through the kept setup while they name
+    # its span, and through one of their own for another.
+    n = L.objective.n
+    G = B.to(rnd(rng, T, n, 2))
+    exactZ = exactly(T) do
+        exactSystem(quadratic(L, 1))[1] \ big.(Array(G))
+    end
+    kept = slot.setup
+    Z = solve!(similar(G), L, 1, G; method, wall)
+    other = solve!(similar(G), L, 1, G; method,
+                   wall = B.to(turned(rng, v, 1e-3)))
+    @test slot.setup === kept && Z.status === other.status === :converged
+    @test relativeError(Z.x, exactZ) <= allowed &&
+          relativeError(other.x, exactZ) <= allowed
+    @test Z.products < other.products
+    # The certificates' refinement by conjugate gradients solves with the
+    # span too, and on the host through the kept setup where the slot is
+    # there and names its span (the span's own solve spared): its
+    # correction is the residual's energy rᴴA⁻¹r, r = b − Ax̃, to a factor
+    # of two, and its displacement bounds the distance to the exact point.
+    c = certificates(L, 1; refine = true, refineMethod = method, wall)
+    elsewhere = certificates(L, 1; refine = true, refineMethod = method,
+                             wall = B.to(turned(rng, v, 1e-3)))
+    D, correction, distance = exactly(T) do
+        Q, _ = denseHomogeneous(quadratic(L, 1))
+        A, b = -Q[2:end, 2:end], Q[2:end, 1]
+        xe, xb = A \ b, big.(Array(r.x))
+        e = b - A * xb
+        real(Q[1, 1]) + real(dot(b, xe)), real(dot(e, A \ e)),
+        norm(xb - xe)
+    end
+    for found in (c, elsewhere)
+        @test found.certified && found.refined &&
+              found.refinement.status === :converged &&
+              found.refinement.details.wall.rank == 1
+        @test found.rawDual - D <= found.dualRounding && D <= found.dual
+        @test correction <= found.dualCorrection <=
+              2 * correction + tolerance(T) * abs(D)
+        @test distance <= found.displacement
+    end
+    @test slot.setup === kept
+    @test B.name != "CPU" ||
+          c.refinement.products < elsewhere.refinement.products
+
+    # Beyond the wall the solve says so, and the slot keeps its direction.
+    L, v = wallLagrangian(rng, T, B.to; sign = -1, target = 1e-8)
+    stationary, fields = solve!(L, 1; method,
+                                wall = B.to(turned(rng, v, 1e-4)))
+    @test stationary.status === :negativeCurvature &&
+          definiteness(L, 1) === :violated
+    A = exactSystem(quadratic(L, 1))[1]
+    d = big.(Array(wallDirection(L, 1)))
+    @test real(d' * A * d) < 0
 end
 
 DEBUGGING &&

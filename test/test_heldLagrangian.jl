@@ -1226,7 +1226,16 @@ end
     @test L.evalSlots[1].restricted === kept
     @test isequal(Array(moments(L, 1)[1]), Array(x₁)) &&
           isequal(Array(moments(L, 1)[2]), Array(Y₁))
-    @test all(sameStructure(getfield(again[k], name),
+    # (The two certificates are sums over the solutions' columns, and the
+    # slot's fields are a view of its storage: where bounds checks are
+    # forced, as `Pkg.test()` forces them, Julia sums a view's columns and
+    # a matrix's in other orders, a last bit apart on some data. Found on
+    # 2026-12-21; without the flag they are the same to the bit.)
+    sums = (:residual, :equalityError)
+    @test all(name in sums ?
+              within(getfield(again[k], name), getfield(alone[k], name);
+                     rtol = 4 * eps(Float64)) :
+              sameStructure(getfield(again[k], name),
                             getfield(alone[k], name))
               for k in 1:2, name in fieldnames(SolveResult) if name !== :x)
     checked = definiteCheck!(L, 1; warmStart = nothing)

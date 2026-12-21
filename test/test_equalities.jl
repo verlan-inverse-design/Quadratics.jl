@@ -802,6 +802,80 @@ end
 end
 
 # -----------------------------------------------------------------------------
+# With the wall's span, by products
+# -----------------------------------------------------------------------------
+
+@testset "equalities: the wall's span on S by products \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Conjugate gradients and the check on the wall's complement with the
+    # span named, on A at the wall of S, λ_min = ±10⁻⁷ there (developer
+    # notes §7, "The wall's span by products" and "The check on the wall's
+    # complement"): the span's columns are taken on S's directions, and
+    # the complement is the directions of S that they are orthogonal to.
+    # The point and the fields against the saddle-point reference, to the
+    # tolerance times the condition number of A on that complement, where
+    # the wall's 1/λ_min is 10⁷; the check's bracket around λ_min of A on
+    # S; and beyond the wall the solve's verdict, with a direction of S.
+    rng = Xoshiro(8115)
+    RealT = real(T)
+    method, check = ConjugateGradient(T), WallComplement(T)
+    for structure in (:none, :pairs), wide in (true, false), sign in (1, -1)
+        held = B.to(wallOnS(rng, T; target = sign * 1e-7, structure, wide))
+        ref = exactly(() -> heldReference(held), T)
+        (; A, F, φ, n) = ref
+        λ, scale = ref.values[1], normBound(held)
+        @test sign * λ > 0 && ref.values[2] > 0.01
+        allowed = 1e3 * Float64(ref.values[end] / ref.values[2]) *
+                  method.tolerance
+        v = T.(ref.vectors[:, 1]) .+ zero(T)
+        wall = B.to(turned(rng, v, 1e-4))
+        W = rnd(rng, T, n, 2)
+        result = solve(held; method, wall)
+        fields = solve(held, B.to(W); method, wall)
+        @test B.name == "CPU" ||
+              (result.x isa B.array && fields.x isa B.array)
+        @test result.details.wall.rank == 1 &&
+              sign * only(fields.details.wall.θ) > 0
+        if sign > 0
+            x, Y = onS(ref), fieldsOnS(ref, W)
+            @test result.status === fields.status === :converged
+            @test relativeError(result.x, x) <= allowed &&
+                  relativeError(fields.x, Y) <= allowed
+            @test result.residual <= 10 * method.tolerance &&
+                  fields.residual <= 10 * method.tolerance
+            # On S, at the size of the equalities' terms.
+            terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
+            fieldTerms = Float64(maximum(abs.(F)' * abs.(Y)))
+            @test result.equalityError <= 100 * ε(T) * terms &&
+                  fields.equalityError <= 100 * ε(T) * fieldTerms
+        else
+            @test result.status === fields.status === :negativeCurvature
+            d = big.(Array(fields.direction))
+            @test within(Float64(norm(d)), 1.0; rtol = 100 * ε(T)) &&
+                  real(d' * A * d) < 0 &&
+                  maximum(abs, F' * d) <=
+                  100 * ε(T) * Float64(maximum(abs.(F)' * abs.(d)))
+        end
+
+        # The check: λ_min of A on S in its bracket, the vector a unit
+        # direction of S.
+        checked = definiteCheck(held; method = check, wall, rng = Xoshiro(1))
+        found = checked.details.wallComplement
+        @test found.fallback === :none && found.rank == 1
+        @test checked.bracket[1] <= λ <=
+              checked.bracket[2] + 100 * ε(T) * scale
+        @test sign > 0 ? checked.bracket[1] >= (1 - 1e-3) * λ :
+                         checked.bracket[2] < 0
+        @test B.name == "CPU" || checked.w isa B.array
+        w = big.(Array(checked.w))
+        onColumns = Float64(maximum(abs.(F)' * abs.(w)))
+        @test within(Float64(norm(w)), 1.0; rtol = 100 * ε(T)) &&
+              maximum(abs, F' * w) <= 100 * ε(T) * onColumns &&
+              checked.details.equalityError <= 100 * ε(T) * onColumns
+    end
+end
+
+# -----------------------------------------------------------------------------
 # By products: the restricted quadratic, and the iterative methods on it
 # -----------------------------------------------------------------------------
 

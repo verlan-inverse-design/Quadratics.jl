@@ -542,9 +542,6 @@ end
         @test_throws DimensionMismatch solve(q, sources; wall = v[1:end-1])
         T <: Real &&
             @test_throws ArgumentError solve(q, sources; wall = complex.(v))
-        # The iterative methods ignore it.
-        @test solve(q, sources; method = ConjugateGradient(T), wall = v).x ==
-              solve(q, sources; method = ConjugateGradient(T)).x
     end
     # Beside couplings and without a group on every block the span's group
     # is one more than the pointwise structure holds closures for: it takes
@@ -1813,8 +1810,10 @@ end
 # 3: D + UUᴴ with the bottom eigenvectors V of that (from the dense matrix
 # in Float64) moved to λs by a factor group on V, and V. λ_min is λs[1] to
 # the rounding of V, which the tests take from the exact reference.
-# `extra`: more groups (equalities).
-function plantedQuadratic(rng, T, n, λs; extra = [])
+# `extra`: more groups (equalities); `b` and `β`: a linear part, and
+# offsets of U's group, for the solves.
+function plantedQuadratic(rng, T, n, λs; extra = [], b = nothing,
+                          β = nothing)
     RealT = real(T)
     d = RealT.(0.5 .+ rand(rng, n))
     U = rnd(rng, T, n, 3) ./ RealT(sqrt(n))
@@ -1823,8 +1822,10 @@ function plantedQuadratic(rng, T, n, λs; extra = [])
     k = length(λs)
     V = T <: Real ? T.(real.(vectors[:, 1:k])) : T.(vectors[:, 1:k])
     core = Matrix(Diagonal(RealT.(λs .- values[1:k])))
-    q = Quadratic{T}(n; D = Diagonal(d),
-                     lowRank = [LowRank(U, Matrix{RealT}(I, 3, 3)),
+    identity = Matrix{RealT}(I, 3, 3)
+    q = Quadratic{T}(n; b, D = Diagonal(d),
+                     lowRank = [β === nothing ? LowRank(U, identity) :
+                                                LowRank(U, β, identity),
                                 LowRank(V, core), extra...])
     return q, V
 end
@@ -1917,19 +1918,134 @@ DEBUGGING &&
     @test result.details.wallComplement.ℓB < 0
     @test result.bracket[1] == -Inf && result.bracket[2] < 0
     @test result.bracket[2] + resolution >= λmin
-    # A quadratic held to equalities of its own: the inner check on A,
-    # bit for bit, with the reason.
-    held, _ = plantedQuadratic(
-        Xoshiro(931), T, n, λs;
-        extra = [Quadratics.Equalities(rnd(rng, T, n, 1))])
+    # A quadratic held to equalities of its own takes the span on S, the
+    # columns' parts on its directions: the bound is one on λ_min of A
+    # there, against the restriction's spectrum on a basis of S's
+    # directions, and the vector a unit direction of S. (The equalities'
+    # columns are orthogonal to the planted vectors, so that S's
+    # directions hold them and the wall is the restriction's too.)
+    _, V = plantedQuadratic(Xoshiro(931), T, n, λs)
+    F = rnd(rng, T, n, 2)
+    F .-= V * (V' * F)
+    held, V = plantedQuadratic(Xoshiro(931), T, n, λs;
+                               extra = [Quadratics.Equalities(F)])
+    λS = exactly(T) do
+        A = exactSystem(held)[1]
+        Z = (qr(big.(F)).Q * Matrix{eltype(A)}(I, n, n))[:, 3:n]
+        restricted = Z' * A * Z
+        hermitianEigenvalues(JuliaBackend(),
+                             (restricted .+ restricted') ./ 2)[1]
+    end
     held = B.to(held)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
     result = definiteCheck(held; method, wall, rng = Xoshiro(3))
-    inner = definiteCheck(held; method = lanczos, rng = Xoshiro(3))
-    @test result.details.wallComplement.fallback === :equalities
-    @test result.bracket == inner.bracket && result.λ == inner.λ
+    @test result.details.wallComplement.fallback === :none &&
+          result.details.wallComplement.rank == 2
+    @test result.bracket[1] <= λS <= result.bracket[2] + resolution
+    @test result.bracket[1] >= (1 - 1e-3) * λS
+    @test within(result.λ, Float64(λS); rtol = 1e-6)
+    w = big.(Array(result.w))
+    @test within(Float64(norm(w)), 1.0; rtol = 100ε(T)) &&
+          maximum(abs, big.(F)' * w) <= 100 * ε(T) * sqrt(n) &&
+          result.details.equalityError <= 100 * ε(T) * sqrt(n)
+    @test B.name == "CPU" || result.w isa B.array
+    # A span that is all of S's directions leaves no complement.
+    every = definiteCheck(held; method, wall = B.to(rnd(rng, T, n, n - 2)),
+                          rng = Xoshiro(3))
+    @test every.details.wallComplement.fallback === :span
     # The method's options are checked.
     @test_throws ArgumentError WallComplement(DirectEigen(T), nothing, 1)
     @test_throws ArgumentError WallComplement(SplitLanczos(T), nothing, -1)
+end
+
+DEBUGGING &&
+@testset "conjugate gradients with the wall's span: $(B.name), $T" for
+        B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # The span eliminated by products (developer notes §7, "The wall's
+    # span by products"): x = X_R + VΘ⁻¹VᴴR, the complement's part by
+    # conjugate gradients on A held to the span's complement, and the
+    # span's from its Schur complement in the extended precision. Two
+    # eigenvalues planted at 10⁻⁹ and 3 × 10⁻⁹ below a spectrum from 0.5
+    # up, the span their vectors turned by 10⁻³ and by a tenth, against
+    # the exact solutions from the stored parts: the errors are those of a
+    # solve on the complement, whose condition number is a few units,
+    # where the wall's 1/λ_min is 10⁹.
+    rng = Xoshiro(932)
+    n = 60
+    RealT = real(T)
+    λs = [1e-9, 3e-9]
+    q, V = plantedQuadratic(rng, T, n, λs; b = rnd(rng, T, n),
+                            β = rnd(rng, T, 3))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; A, x = A \ b, Y = A \ big.(W),
+         condition = Float64(values[end] / values[3]))
+    end
+    @test exact.condition < 10
+    q, Wd = B.to(q), B.to(W)
+    for form in (:asIs, :restricted), turn in (1e-3, 1e-1)
+        method = ConjugateGradient(T; heldPreconditioner = form)
+        allowed = 1e3 * exact.condition * method.tolerance
+        span = V .+ T.(turn .* rnd(rng, T, n, 2))
+        wall = B.to(span)
+        fields = solve(q, Wd; method, wall)
+        point = solve(q; method, wall)
+        @test fields.status === point.status === :converged
+        @test fields.residual <= 10 * method.tolerance &&
+              point.residual <= 10 * method.tolerance
+        @test B.name == "CPU" ||
+              (fields.x isa B.array && point.x isa B.array)
+        @test relativeError(fields.x, exact.Y) <= allowed &&
+              relativeError(point.x, exact.x) <= allowed
+        # What the solve reports of the span: its rank, its own solve, and
+        # Θ, the eigenvalues of the span's Schur complement (ZᴴA⁻¹Z)⁻¹ for
+        # an orthonormal basis Z of the span, at their own precision.
+        found = fields.details.wall
+        θ = exactly(T) do
+            Z = Matrix(qr(big.(span)).Q)[:, 1:2]
+            S = inv(Z' * (exact.A \ Z))
+            hermitianEigenvalues(JuliaBackend(), (S .+ S') ./ 2)
+        end
+        @test found.rank == 2 && found.spanSolve.status === :converged &&
+              found.coupling <= 10 * method.tolerance * normBound(q)
+        @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-10
+        @test (form === :asIs) == !haskey(fields.details, :heldPreconditioner)
+        # Both from one setup, whose products are counted once.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
+        both = solve!(x!, Y!, q, Wd; method, wall)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x!, exact.x) <= allowed &&
+              relativeError(Y!, exact.Y) <= allowed
+        @test both[2].products < fields.products
+        # A caller's directions are deflated on the complement.
+        deflated = solve(q, Wd; method, wall,
+                         deflation = B.to(rnd(rng, T, n, 2)))
+        @test deflated.status === :converged &&
+              relativeError(deflated.x, exact.Y) <= allowed
+    end
+    # Without the span the call is the call without the keyword, bit for
+    # bit, and a span of dependent columns is refused.
+    method = ConjugateGradient(T)
+    @test Array(solve(q, Wd; method, wall = nothing).x) ==
+          Array(solve(q, Wd; method).x)
+    @test_throws ArgumentError solve(q, Wd; method,
+                                     wall = B.to([V[:, 1] V[:, 1]]))
+    # Beyond the wall: Θ's negative entry is the solve's verdict, its
+    # column of V a direction of negative curvature, whatever the
+    # iteration on the complement met.
+    beyond, V = plantedQuadratic(rng, T, n, [-1e-6, 1e-9])
+    A = exactSystem(beyond)[1]
+    result = solve(B.to(beyond), Wd; method,
+                   wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature &&
+          minimum(result.details.wall.θ) < 0
+    @test B.name == "CPU" || result.direction isa B.array
+    d = big.(Array(result.direction))
+    @test within(Float64(norm(d)), 1.0; rtol = 100ε(T)) &&
+          real(d' * A * d) < 0
 end
 
 DEBUGGING &&

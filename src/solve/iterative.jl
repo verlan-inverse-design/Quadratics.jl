@@ -12,11 +12,17 @@
 # held to equalities is solved through its restricted quadratic,
 # src/solve/restricted.jl, which comes back here as `held` with that
 # quadratic for q where the method holds its preconditioner to the
-# equalities' directions.)
+# equalities' directions. With the wall's span, `wall`, checked: the span
+# eliminated and its complement solved by products, src/solve/wall.jl.)
 function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  workspace::Workspace; deflation = nothing,
                  plan = nothing,
-                 held::Union{Nothing, _Restricted} = nothing)::SolveResult
+                 held::Union{Nothing, _Restricted} = nothing,
+                 wall = nothing)::SolveResult
+    wall === nothing ||
+        return _wallSolve!(X, _wallSetup(method, q, wall, workspace, plan;
+                                         deflation),
+                           q, W, workspace; countSetup = true)
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation)
     return _cgSolve!(X, _cgSetup(method, q, workspace; deflation, plan, held),
@@ -28,8 +34,15 @@ end
 # the other.
 function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      workspace::Workspace; deflation = nothing, plan = nothing,
-                     held::Union{Nothing, _Restricted} = nothing
-                     )::Tuple{SolveResult, SolveResult}
+                     held::Union{Nothing, _Restricted} = nothing,
+                     wall = nothing)::Tuple{SolveResult, SolveResult}
+    if wall !== nothing
+        # One setup with the span for both (src/solve/wall.jl).
+        setup = _wallSetup(method, q, wall, workspace, plan; deflation)
+        return _wallSolve!(x, setup, q, nothing, workspace;
+                           countSetup = true),
+               _wallSolve!(Y, setup, q, W, workspace)
+    end
     _hasEqualities(q) &&
         return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation)
     setup = _cgSetup(method, q, workspace; deflation, plan, held)
@@ -52,8 +65,7 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   held::Union{Nothing, _Restricted} = nothing
                   )::_CGSetup where {T}
     RealT = real(T)
-    normA = isMixed(q) || plan === nothing ? normBound(q) :
-            _normBound(q, _pointwiseNorm(q); plan = _planOf(q, plan))
+    normA = _cgNorm(q, plan)
     # |D| (with couplings, from the factorization at 0) for :diagonal, and
     # for :auto where the pointwise part is positive definite, the case it
     # is made for (`_positivePointwise`); none for :none, and for :auto
@@ -85,6 +97,13 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                                         bare!,
                                         _preconditionedEltype(bare, held.F)))
 end
+
+# ‖A‖'s bound for conjugate gradients: normBound(q), by `plan` where a
+# caller holds q's (its factored term by the plan's chunks; a mixed
+# quadratic's plan is its realification's business).
+_cgNorm(q::Quadratic, plan::Union{Nothing, BlockPlan})::Real =
+    isMixed(q) || plan === nothing ? normBound(q) :
+    _normBound(q, _pointwiseNorm(q); plan = _planOf(q, plan))
 
 # Whether the pointwise part is positive definite, where |D| is the
 # preconditioner of A = D + (rank r) that converges in r + 1 steps: every

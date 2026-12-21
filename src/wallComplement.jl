@@ -57,12 +57,17 @@ solve's status, residual, iterations and products, the inner check's
 products, the vector of its upper end (`complementVector`, a start for the
 next check of a nearby operator), and `fallback`, `:none` where the bound
 was formed. Where it is not formed, the result is the inner check's on A
-itself, with `fallback` saying why: `:equalities` for a quadratic held to
-equalities of its own (the span on S is not built here), `:norm` without
-a finite positive ‖A‖, `:span` for a span of n directions, `:complement`
-where the complement's check certifies neither sign of B, or `:basis`
-where ZᴴṼ is not invertible. Without `wall`, the inner check on A, bit for
-bit.
+itself, with `fallback` saying why: `:norm` without a finite positive ‖A‖,
+`:span` for a span of every direction, `:complement` where the complement's
+check certifies neither sign of B, or `:basis` where ZᴴṼ is not invertible.
+Without `wall`, the inner check on A, bit for bit.
+
+A quadratic held to equalities of its own takes the span on S, as the
+direct methods do: the columns' parts on S's directions, B the quadratic
+on the directions of S that they are orthogonal to, and the bound one on
+λ_min of A on S's directions. On a Lagrangian's slot whose solve by
+conjugate gradients eliminated the same span, the check takes that
+solve's Ṽ and makes no solve of its own (`shared` in the details).
 """
 WallComplement(T::Type{<:Number} = Float64;
                inner = PreconditionedLanczos(T; signCounts = false),
@@ -80,27 +85,39 @@ _definiteCheck(method::WallComplement, q::Quadratic, warmStart, rng,
 
 # definiteCheck by a WallComplement with the wall's span `wall` (n × r on
 # q's device, as `_checkWall` gives it; nothing: the inner check on A), as
-# its docstring says. `restricted`: q's restricted quadratic where the
-# caller keeps it, for the inner check on A of a quadratic held to
-# equalities.
+# its docstring says. `kept` is what a caller keeps of q, or nothing: its
+# restricted quadratic, for the inner check on A of a quadratic held to
+# equalities; or a setup of conjugate gradients with this span
+# (`_wallSetup`, src/solve/wall.jl), whose basis, held quadratic and
+# corrected span Ṽ the check then takes, with no solve of its own.
+#
+# On a quadratic held to equalities of its own everything is read on S:
+# the span's columns on its directions (`_wallBasis`), B the quadratic on
+# the directions of S that they are orthogonal to, H projected onto those,
+# and the bound one on λ_min of A on S's directions, as every check of a
+# held quadratic gives it.
 function _wallComplementCheck(method::WallComplement, q::Quadratic{T},
                               warmStart, rng::AbstractRNG,
                               workspace::Workspace, wall,
-                              restricted = nothing)::EigenResult where {T}
+                              kept = nothing)::EigenResult where {T}
+    shared = kept isa _WallSetup ? kept : nothing
+    restricted = kept isa _Restricted ? kept : nothing
     wall === nothing && return _definiteCheck(method, q, warmStart, rng,
                                               workspace, restricted)
     RealT = real(T)
     normA = RealT(normBound(q))
-    reason = _hasEqualities(q) ? :equalities :
-             !(isfinite(normA) && normA > 0) ? :norm :
-             size(wall, 2) >= q.n ? :span : :none
+    reason = !(isfinite(normA) && normA > 0) ? :norm :
+             size(wall, 2) >= q.n - equalityCount(q) ? :span : :none
     reason === :none || return _wallComplementFallback(
         method, q, warmStart, rng, workspace, restricted, reason)
     unit = RealT(method.roundingUnits) * eps(RealT) * normA
-    Z = _wallBasis(q, wall)
+    projector = shared === nothing ? _equalityProjector(q) :
+                                     shared.span.equalities
+    Z = shared === nothing ? _wallBasis(q, wall, projector) : shared.span.Z
     r = size(Z, 2)
-    held = _heldToSpan(q, Z)
-    onComplement = _restricted(held)
+    held = shared === nothing ? _heldToSpan(q, Z) : shared.quadratic
+    onComplement = shared === nothing ? _restricted(held) :
+                                        shared.inner.restricted
     # The complement's check: B's bracket (ℓ_B, θ_B) and the vector of θ_B,
     # on the complement.
     complement = _heldCheck(method.inner, held, warmStart, rng,
@@ -111,7 +128,8 @@ function _wallComplementCheck(method::WallComplement, q::Quadratic{T},
     solve = (; status = :none, residual = 0.0, iterations = 0,
              products = 0)
     found = (; rank = r, ℓB, θB, θV = RealT(NaN), solve,
-             complementProducts = complement.products)
+             complementProducts = complement.products,
+             shared = shared !== nothing)
     if !(ℓB > 0)
         # B is A on the complement: a negative upper end there is one of A,
         # whose vector the complement's check gave; with neither sign of B
@@ -120,28 +138,39 @@ function _wallComplementCheck(method::WallComplement, q::Quadratic{T},
             method, q, warmStart, rng, workspace, restricted, :complement,
             products, iterations)
         return _complementEnd(q, complement, normA, products, iterations,
-                              RealT(-Inf), found)
+                              RealT(-Inf), found, projector)
     end
-    # The span corrected by the complement's solves, Ṽ = Z − B⁻¹ΠAZ, or
-    # as it is.
-    AZ = applyA(q, Z)
-    products += r
-    V, AV = Z, AZ
-    if method.solver !== nothing
-        X = similar(AZ)
-        solved = _heldSolve!(method.solver, held, X, AZ,
-                             _subWorkspace(workspace, :wallComplementSolve);
-                             restricted = onComplement)
-        # The restricted quadratic's setup is counted once, with the check.
-        solveProducts = solved.products - onComplement.products
-        solve = (; solved.status, solved.residual, solved.iterations,
-                 products = solveProducts)
-        products += solveProducts + r
-        iterations += solved.iterations
-        V = Z .- X
+    # The span corrected by the complement's solves, Ṽ = Z − B⁻¹ΠAZ: a
+    # kept setup's (whose solve is counted where it was made), the check's
+    # own, or the span as it is.
+    if shared !== nothing
+        V = shared.V
         AV = applyA(q, V)
+        products += r
+        solve = merge(shared.inner.spanSolve, (; iterations = 0,
+                                               products = 0))
+    else
+        AZ = applyA(q, Z)
+        products += r
+        V, AV = Z, AZ
+        if method.solver !== nothing
+            X = similar(AZ)
+            solved = _heldSolve!(method.solver, held, X, AZ,
+                                 _subWorkspace(workspace,
+                                               :wallComplementSolve);
+                                 restricted = onComplement)
+            # The restricted quadratic's setup is counted once, with the
+            # check.
+            solveProducts = solved.products - onComplement.products
+            solve = (; solved.status, solved.residual, solved.iterations,
+                     products = solveProducts)
+            products += solveProducts + r
+            iterations += solved.iterations
+            V = Z .- X
+            AV = applyA(q, V)
+        end
     end
-    blocks = _spanBlocks(Z, V, AV, unit, normA)
+    blocks = _spanBlocks(Z, V, AV, unit, normA, projector)
     blocks === nothing && return _wallComplementFallback(
         method, q, warmStart, rng, workspace, restricted, :basis, products,
         iterations)
@@ -149,11 +178,14 @@ function _wallComplementCheck(method::WallComplement, q::Quadratic{T},
     ℓ = _obliqueBound(blocks, ℓB)
     found = merge(found, (; θV, solve))
     θB < θV && return _complementEnd(q, complement, normA, products,
-                                     iterations, ℓ, found)
+                                     iterations, ℓ, found, projector)
     w = blocks.w
-    residual = Float64(norm(blocks.Aw .- θV .* w) / normA)
-    details = (; wallComplement = merge(found, (; fallback = :none,
-                                         complementVector = complement.w)))
+    residual = Float64(norm(_ontoEqualities!(blocks.Aw .- θV .* w, projector,
+                                             false)) / normA)
+    details = merge(_heldDetails(w, projector),
+                    (; wallComplement = merge(found, (; fallback = :none,
+                                              complementVector =
+                                                  complement.w))))
     return EigenResult(θV, vec(w), residual, complement.status, iterations,
                        products, nothing, complement.factorizationError,
                        complement.coreRank, (ℓ, θV), details)
@@ -164,22 +196,31 @@ end
 # =============================================================================
 
 # The result where the complement's check gives the upper end: λ = θ_B with
-# its vector, the complement's, and its residual for A (one product), the
-# bracket (ℓ, θ_B).
+# its vector, the complement's, and its residual for A (one product; on S's
+# directions with `projector`, that of q's own equalities), the bracket
+# (ℓ, θ_B).
 function _complementEnd(q::Quadratic, complement::EigenResult, normA::Real,
                         products::Integer, iterations::Integer, ℓ::Real,
-                        found::NamedTuple)::EigenResult
+                        found::NamedTuple, projector = nothing)::EigenResult
     w = complement.w
     θB = found.θB
     residual = w === nothing ? Inf :
-               Float64(norm(applyA(q, w) .- θB .* w) / normA)
+               _eigenResidual(q, w, θB, normA, projector)
     w === nothing || (products += 1)
-    details = (; wallComplement = merge(found, (; fallback = :none,
-                                         complementVector = w)))
+    details = merge(w === nothing ? (;) : _heldDetails(w, projector),
+                    (; wallComplement = merge(found, (; fallback = :none,
+                                              complementVector = w))))
     return EigenResult(θB, w, residual, complement.status, iterations,
                        products, nothing, complement.factorizationError,
                        complement.coreRank, (ℓ, θB), details)
 end
+
+# What a check's result says of its vector w on a quadratic held to
+# equalities (their projector; nothing without any): ‖Fᴴw‖∞, as the checks
+# of a held quadratic report it (`_heldCheck`).
+_heldDetails(w, ::Nothing)::NamedTuple = (;)
+_heldDetails(w, projector::EqualityProjector)::NamedTuple =
+    (; equalityError = _equalityError(reshape(w, :, 1), projector, false))
 
 # The inner check on A itself where the bound is not formed, with the work
 # done before (`products`, `iterations`) counted, and `fallback` in
@@ -200,7 +241,10 @@ function _wallComplementFallback(method::WallComplement, q::Quadratic,
 end
 
 # The r × r blocks of the bound from the span's basis Z, Ṽ and AṼ (on the
-# device): S = ṼᴴAṼ, G = ṼᴴṼ, and with E = Π(AṼ) and P = ΠṼ the parts of
+# device): S = ṼᴴAṼ, G = ṼᴴṼ, and with E = Π(AṼ) and P = ΠṼ (with
+# `projector`, that of the quadratic's own equalities, Π the projector onto
+# the directions of S that Z's columns are orthogonal to, Ṽ lying on S's
+# directions already) the parts of
 # HᴴH = EᴴE − μ(EᴴP + PᴴE) + μ²PᴴP, on the host; the bottom Ritz value θ_V
 # of A on Ṽ's span, from (S, G), with its unit vector w = Ṽc/‖Ṽc‖ and Aw;
 # and the allowances for the products' rounding, `unit` per unit column
@@ -209,9 +253,9 @@ end
 # not invertible (its least singular value below 1/2: the decomposition
 # x = Ṽa + y, Zᴴy = 0, would not reach every x) or G is not positive.
 function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
-                     AV::AbstractMatrix, unit::RealT,
-                     normA::RealT)::Union{Nothing,
-                                          NamedTuple} where {RealT <: Real}
+                     AV::AbstractMatrix, unit::RealT, normA::RealT,
+                     projector = nothing
+                     )::Union{Nothing, NamedTuple} where {RealT <: Real}
     hermitian(M)::AbstractMatrix = (M + M') / 2
     ZV = Array(multiply(Z', V))
     singular = sqrt(max(first(hermitianEigen(hermitian(ZV' * ZV))[1]),
@@ -219,7 +263,8 @@ function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
     singular >= 1 / 2 || return nothing
     S = hermitian(Array(multiply(V', AV)))
     G = hermitian(Array(multiply(V', V)))
-    E = AV .- multiply(Z, multiply(Z', AV))
+    E = _ontoEqualities!(AV .- multiply(Z, multiply(Z', AV)), projector,
+                         false)
     P = V .- multiply(Z, _onDeviceOf(Z, ZV))
     EE = hermitian(Array(multiply(E', E)))
     EP = Array(multiply(E', P))
