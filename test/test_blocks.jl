@@ -346,14 +346,17 @@ DEBUGGING &&
         q = Quadratic{T}(7; D = Diagonal(d), lowRank = LowRank(U, C),
                          blockSizes = [3, 4])
         # The same parts on one block give the same bound, bit for bit; it
-        # is max|dᵢ| + ‖U|C|Uᴴ‖ (|C| from C's eigendecomposition), a bound
-        # on ‖A‖ and at most the bound of before, ‖D‖ + ‖C‖‖U‖².
+        # is max|dᵢ| + ‖U|C|Uᴴ‖, a bound on ‖A‖ and here below the bound of
+        # before, ‖D‖ + ‖C‖‖U‖². |C| is the core's polar factor on its
+        # columns scaled to unit norm, N⁻¹|NCN|N⁻¹ (developer notes §2,
+        # "The norm bound"), which is |C| itself for a definite core.
         @test normBound(q) ==
               normBound(Quadratic{T}(7; D = Diagonal(d),
                                      lowRank = LowRank(U, C)))
-        λ, V = eigen(Hermitian(C))
-        @test normBound(q) ≈ maximum(abs, d) +
-                             opnorm(U * V * Diagonal(abs.(λ)) * V' * U')
+        ν = norm.(eachcol(U))
+        λ, V = eigen(Hermitian(ν .* C .* ν'))
+        polar = (V * Diagonal(abs.(λ)) * V') ./ (ν .* ν')
+        @test normBound(q) ≈ maximum(abs, d) + opnorm(U * polar * U')
                              rtol = 1e-13
         @test opnorm(Diagonal(d) + U * C * U') <= normBound(q) * (1 + 1e-13)
         @test normBound(q) <=
@@ -365,6 +368,44 @@ DEBUGGING &&
     q = Quadratic(3; lowRank = [LowRank(1e3 .* e(1), 0.0, 1e-6),
                                 LowRank(e(2), 0.0, 1.0)])
     @test normBound(q) ≈ 1 rtol = 1e-15
+end
+
+DEBUGGING &&
+@testset "normBound: a core of both signs on columns of different sizes: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # A product family's group, ½(uaᴴ + auᴴ): its norm is
+    # ½(‖u‖‖a‖ + |uᴴa|) however the two columns are scaled against each
+    # other, and so is the bound, the core's polar factor being taken on
+    # columns of unit norm (developer notes §2, "The norm bound"). With the
+    # polar factor of the core as stored, ½I, the bound was at least half
+    # the longer column's square: 10¹² times the norm at the ends here.
+    rng = Xoshiro(82)
+    RT = real(T)
+    n = 9
+    u, a = rnd(rng, T, n), rnd(rng, T, n)
+    product = (norm(u) * norm(a) + abs(dot(u, a))) / 2
+    for t in RT.((1e-6, 1e-3, 1, 1e3, 1e6))
+        q = B.to(Quadratic{T}(n; lowRank = LowRank(hcat(t .* u, a ./ t),
+                                                   T[0 1; 1 0] ./ 2)))
+        A = -denseHomogeneous(q)[1][2:end, 2:end]
+        @test holdsSpectrum(q, A)
+        @test within(normBound(q), product; rtol = tolerance(T))
+    end
+    # Cores of both signs on columns six orders apart, with a diagonal and
+    # without: a bound on the norm, and within a small factor of it.
+    for trial in 1:12
+        r = rand(rng, 2:4)
+        sizes = RT(10) .^ RT.(6 .* rand(rng, r) .- 3)
+        M = rnd(rng, T, r, r)
+        U = rnd(rng, T, n, r) .* transpose(sizes)
+        d = isodd(trial) ? rnd(rng, RT, n) : zeros(RT, n)
+        q = B.to(Quadratic{T}(n; D = Diagonal(d),
+                              lowRank = LowRank(U, Matrix(Hermitian(M + M')))))
+        A = -denseHomogeneous(q)[1][2:end, 2:end]
+        exact = maximum(abs, hermitianEigen(JuliaBackend(), A)[1])
+        @test holdsSpectrum(q, A)
+        @test exact * (1 - 100 * eps(RT)) <= normBound(q) < 4 * exact
+    end
 end
 
 DEBUGGING &&

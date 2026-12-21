@@ -936,9 +936,12 @@ end
 An upper bound on the spectral norm of A from its structure,
 `‖D + Ξ‖ + ‖U|C|Uᴴ‖`, plus the rule parts' bounds: the pointwise part by
 row sums, maxᵢ (|dᵢ| + Σ |ξ| over the couplings at i), which is max|dᵢ|
-without couplings; the factor groups by ‖U|C|Uᴴ‖ = λ_max(S UᴴU S), with U
+without couplings; the factor groups by ‖U|C|Uᴴ‖ = λ_max(S UᴴU Sᴴ), with U
 the stacked columns and S the block-diagonal |C_g|^½, from the Gram matrix
-UᴴU and the cores on the host (equal to ‖UCUᴴ‖ for definite cores); and for
+UᴴU and the cores on the host (equal to ‖UCUᴴ‖ for definite cores; a core
+with eigenvalues of both signs is taken on its columns scaled to unit norm,
+so that the bound is the same however a group's columns are scaled against
+its core); and for
 each rule part [`ruleNormBound`](@ref), plus max|ξ|·‖Lⱼ‖ for each coupling
 on its port j. The solvers use it as the scale ‖A‖ of their tolerances and
 residuals.
@@ -1042,9 +1045,9 @@ function _couplingRadii(q::Quadratic{T})::AbstractVector{real(T)} where {T}
     return radii
 end
 
-# The extreme eigenvalues of the factored part Σ_g U_gC_gU_gᴴ = (US)J(US)ᴴ,
+# The extreme eigenvalues of the factored part Σ_g U_gC_gU_gᴴ = (USᴴ)J(USᴴ)ᴴ,
 # with zero between them: those of K = XᴴJX for the balanced Gram matrix
-# S UᴴU S = XXᴴ (`_balancedGram`; X = WΛ^{1/2} from its eigendecomposition
+# S UᴴU Sᴴ = XXᴴ (`_balancedGram`; X = WΛ^{1/2} from its eigendecomposition
 # on the host), which has the part's nonzero eigenvalues, widened by the
 # rounding of the two decompositions, of order rε‖U|C|Uᴴ‖ (‖J‖ ≤ 1; the
 # unbalanced Gram matrix's took rε‖C‖₂‖U‖₂² until 2026-12-12, developer
@@ -2333,12 +2336,14 @@ function _wholeFactoredNorm(q::Quadratic{T})::real(T) where {T}
                                 _stackedGram(q.layout, q.lowRank)))
 end
 
-# ‖U|C|Uᴴ‖ = λ_max(S UᴴU S) of factor groups (anything with fields U and C),
-# from the Gram matrix of their stacked U, S the block-diagonal |C_g|^½
-# (`_balancedGram`; developer notes §2, "The norm bound"): a bound on ‖UCUᴴ‖
-# (−|C| ⪯ C ⪯ |C|) that equals it for a definite core and exceeds it only by
-# what the core's signs cancel, where ‖C‖‖U‖² paired the largest core value
-# with the longest column whatever their own product. Zero for no columns,
+# ‖U|C|Uᴴ‖ = λ_max(S UᴴU Sᴴ) of factor groups (anything with fields U and
+# C), from the Gram matrix of their stacked U, S the block-diagonal |C_g|^½,
+# an indefinite core's on columns of unit norm (`_balancedGram`; developer
+# notes §2, "The norm bound"): a bound on ‖UCUᴴ‖ (−|C| ⪯ C ⪯ |C|) that
+# equals it for a definite core and exceeds it only by what the core's signs
+# cancel between columns of unit norm, where ‖C‖‖U‖² paired the largest core
+# value with the longest column whatever their own product. Zero for no
+# columns,
 # and infinite for a core that is not finite (which the direct methods then
 # refuse, on every backend, where the backends' eigensolvers fail each its
 # own way). normBound(q), the compression's ‖A‖ and its d_max without a
@@ -2353,15 +2358,20 @@ function _factoredScale(groups, gram::AbstractMatrix)::Real
     return RealT(_gramNorm²(M))
 end
 
-# The stacked groups' Gram matrix balanced by their cores, S UᴴU S with S the
-# block-diagonal |C_g|^½, and each core as S_g J_g S_g: J_g the signs of a
-# diagonal core, and otherwise V sign(Λ) Vᴴ from C_g = VΛVᴴ, Hermitian and
-# of norm at most one, so that UCUᴴ = (US) J (US)ᴴ. A diagonal core scales
-# its rows and columns by |cᵢ|^½, the diagonal itself being |cᵢ|·gᵢᵢ, so that
-# orthonormal columns under a diagonal core (an objective stored by its
-# eigendecomposition) give its |cᵢ| exactly; any other core by its
-# eigendecomposition. Returns (M, [J_g]), or nothing for a core that is not
-# finite.
+# The stacked groups' Gram matrix balanced by their cores, S UᴴU Sᴴ with S
+# block diagonal, S_g = |C_g|^½, and each core as S_gᴴ J_g S_g: J_g the signs
+# of a diagonal core, and otherwise V sign(Λ) Vᴴ from C_g = VΛVᴴ, Hermitian
+# and of norm at most one, so that UCUᴴ = (USᴴ) J (USᴴ)ᴴ. A diagonal core
+# scales its rows and columns by |cᵢ|^½, the diagonal itself being |cᵢ|·gᵢᵢ,
+# so that orthonormal columns under a diagonal core (an objective stored by
+# its eigendecomposition) give its |cᵢ| exactly; any other core by its
+# eigendecomposition. A core with eigenvalues of both signs is taken on
+# columns of unit norm, U_gC_gU_gᴴ = (U_gN⁻¹)(NC_gN)(U_gN⁻¹)ᴴ with N the
+# columns' norms: S_g = |NC_gN|^½N⁻¹ and J_g the signs of NC_gN, so that
+# the bound does not change when a column is scaled against the core
+# (developer notes §2, "The norm bound"); a diagonal core's term does not
+# either, and a definite core's is the norm itself. Returns (M, [J_g]), or
+# nothing for a core that is not finite.
 function _balancedGram(groups,
                        gram::AbstractMatrix)::Union{Nothing, Tuple}
     M = copy(gram)
@@ -2394,12 +2404,36 @@ function _balanceByCore!(M::AbstractMatrix, signs::Vector{Matrix},
         push!(signs, Matrix{eltype(C)}(Diagonal(sign.(c))))
     else
         λ, V = hermitianEigen(C)
-        S = V * Diagonal(sqrt.(abs.(λ))) * V'
-        M[columns, :] .= S * M[columns, :]
-        M[:, columns] .= M[:, columns] * S
+        if first(λ) < 0 < last(λ)
+            # Eigenvalues of both signs: |C| changes with the scaling of
+            # the columns against the core, which leaves U C Uᴴ as it is,
+            # so the columns are scaled to unit norm first, by N.
+            ν = _columnNorms(gram, columns)
+            NCN = ν .* C .* transpose(ν)
+            all(isfinite, NCN) || return false
+            λ, V = hermitianEigen((NCN + NCN') / 2)
+            S = (V * Diagonal(sqrt.(abs.(λ))) * V') ./ transpose(ν)
+            M[columns, :] .= S * M[columns, :]
+            M[:, columns] .= M[:, columns] * S'
+        else
+            S = V * Diagonal(sqrt.(abs.(λ))) * V'
+            M[columns, :] .= S * M[columns, :]
+            M[:, columns] .= M[:, columns] * S
+        end
         push!(signs, V * Diagonal(sign.(λ)) * V')
     end
     return true
+end
+
+# The norms of the columns `columns` of a stacked U, from the diagonal of its
+# Gram matrix on the host; one for a zero column, which stays as it is.
+function _columnNorms(gram::AbstractMatrix, columns)::Vector
+    RealT = real(eltype(gram))
+    function columnNorm(ν²)::RealT
+        ν = sqrt(max(RealT(real(ν²)), zero(RealT)))
+        return ν > 0 ? ν : one(RealT)
+    end
+    return [columnNorm(gram[column, column]) for column in columns]
 end
 
 # ‖C‖₂ = max_g ‖C_g‖₂ of factor groups (anything with a field C), on the
