@@ -1733,6 +1733,83 @@ function exactComplementBottom(q, Q)
 end
 
 DEBUGGING &&
+@testset "the split certificate with Lanczos's vector first: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # `lanczosFirst`: a first round of Lanczos's vector alone before the
+    # seeded cluster, and that start's augmentations after it (developer
+    # notes §7). Three eigenvalues at the bottom on the span of Qr, 1 on its
+    # complement, and a warm start of the bottom two perturbed by 10⁻³.
+    rng = Xoshiro(920)
+    n = 50
+    RealT = real(T)
+    Qr = Matrix(qr(randn(rng, n, 3)).Q)[:, 1:3]
+    warmStart = B.to(T.(Qr[:, 1:2] .+ 1e-3 .* randn(rng, n, 2)))
+    first, seeded = SplitLanczos(T; lanczosFirst = true), SplitLanczos(T)
+    # Inside the wall: the second and third eigenvalues, within the
+    # cluster's ratio of the first, keep the warm start's directions in the
+    # seeded cluster, whose residuals, 10⁻³, are far from small against
+    # √(θ₁γ); it spends its augmentations, where Lanczos's vector alone is
+    # tight at its first round. The same bound, at a sixth of the products
+    # here.
+    λs = [1e-7, 1e-5, 1e-3]
+    q = B.to(faceQuadratic(T, Qr, λs))
+    plain = definiteCheck(q; method = seeded, warmStart, rng = Xoshiro(1))
+    result = definiteCheck(q; method = first, warmStart, rng = Xoshiro(1))
+    split = result.details.split
+    @test split.start === :lanczos && split.augmentations == 0
+    @test 4 * result.products < plain.products
+    # How the seeded cluster's search ended: loose by default, and not made
+    # with Lanczos's vector first.
+    @test plain.details.split.seeded === :loose && split.seeded === :none
+    @test (1 - first.tightness) * λs[1] <= result.bracket[1] <= λs[1]
+    @test within(result.bracket[1], plain.bracket[1]) rtol = 1e-6
+    @test within(result.bracket[2], λs[1]) rtol = 1e-6
+    @test B.name == "CPU" || (result.w isa B.array && split.Q isa B.array)
+    # At a wall's face, a pair below Lanczos's resolution of each other:
+    # the first round's bound is not tight, and the seeded cluster's, which
+    # holds the pair, is, at one lifted run more than the seeded start
+    # alone.
+    λs = [1e-9, 1.0001e-9, 0.3]
+    q = B.to(faceQuadratic(T, Qr, λs))
+    plain = definiteCheck(q; method = seeded, warmStart, rng = Xoshiro(1))
+    result = definiteCheck(q; method = first, warmStart, rng = Xoshiro(1))
+    split = result.details.split
+    @test split.start === :seeded === plain.details.split.start
+    @test split.seeded === :tight === plain.details.split.seeded
+    @test result.products > plain.products
+    @test λs[1] * (1 - 1e-3) <= result.bracket[1] <= λs[1]
+    @test within(result.bracket[2], λs[1]) rtol = 1e-6
+    # The start's augmentations resumed: the first round, then the rounds
+    # from its cluster widened by its lifted run's vector, with one stream
+    # of random draws, are the start's rounds uninterrupted, to the bit.
+    normA = normBound(q)
+    unit = RealT(first.roundingUnits) * ε(T) * normA
+    single = B.to(T.(Qr[:, 1:1] .+ 1e-6 .* randn(rng, n, 1)))
+    single ./= norm(single)
+    ws = Workspace()
+    whole = Quadratics._splitRounds(first, q, single, unit, normA,
+                                    Xoshiro(2), ws)
+    stream = Xoshiro(2)
+    once = Quadratics._splitRounds(first, q, single, unit, normA, stream,
+                                   ws; augmentations = 0)
+    @test !once.tight && whole.rounds >= 1
+    resumed = Quadratics._splitRounds(
+        first, q, Quadratics._resumedCluster(first, once), unit, normA,
+        stream, ws; rounds = 1)
+    @test resumed.ℓ == whole.ℓ && resumed.γ == whole.γ
+    @test resumed.rounds == whole.rounds && resumed.tight == whole.tight
+    @test once.products + resumed.products == whole.products
+    @test Quadratics._resumedCluster(SplitLanczos(T; augmentations = 0),
+                                     once) === nothing
+    # Without a warm start there is one start, and the switch changes
+    # nothing.
+    alone = definiteCheck(q; method = first, rng = Xoshiro(3))
+    @test alone.bracket ==
+          definiteCheck(q; method = seeded, rng = Xoshiro(3)).bracket
+    @test alone.details.split.seeded === :none
+end
+
+DEBUGGING &&
 @testset "the carried split: a certificate moved with its operator: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue

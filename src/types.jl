@@ -1499,9 +1499,11 @@ struct SplitLanczos <: EigenMethod
     augmentations::Int
     tightness::Float64
     roundingUnits::Float64
+    lanczosFirst::Bool
     function SplitLanczos(lanczos::PreconditionedLanczos, clusterRatio::Real,
                           augmentations::Integer, tightness::Real,
-                          roundingUnits::Real)::SplitLanczos
+                          roundingUnits::Real,
+                          lanczosFirst::Bool = false)::SplitLanczos
         clusterRatio >= 1 || throw(ArgumentError(
             "clusterRatio must be at least 1; got $clusterRatio"))
         0 <= tightness < 1 || throw(ArgumentError(
@@ -1509,7 +1511,7 @@ struct SplitLanczos <: EigenMethod
         augmentations >= 0 && roundingUnits >= 0 || throw(ArgumentError(
             "augmentations and roundingUnits must be nonnegative"))
         return new(lanczos, clusterRatio, augmentations, tightness,
-                   roundingUnits)
+                   roundingUnits, lanczosFirst)
     end
 end
 
