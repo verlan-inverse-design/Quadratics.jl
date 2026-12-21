@@ -11,15 +11,17 @@
 # solved!, binaryFamily, randomPortBlocks, denseRuleA, localFamily, …) come
 # from helpers.jl.
 
-using Quadratics: hessianReport
+using Quadratics: Equalities, hessianReport
 
 # The program on blocks (m, n₂): the objective (a positive diagonal, a
 # linear part, the group −|sᴴx + β|² across both blocks, a coupling of
 # block 2 to the rule's block, and a port part ϑ_obj on the rule's block),
 # two port families on block 1 and a binary family on block 2. The same
-# random draws for both forms.
+# random draws for both forms. With `equalities`, the objective is held to
+# that many, with offsets, on both blocks.
 function localProgram(seed, T; m = 6, n₂ = 4, rule = true,
-                      factorization = true, preconditioner = :spectral)
+                      factorization = true, preconditioner = :spectral,
+                      equalities = 0)
     rng = Xoshiro(seed)
     RealT = real(T)
     n = m + n₂
@@ -32,15 +34,18 @@ function localProgram(seed, T; m = 6, n₂ = 4, rule = true,
     common = (c = RealT(randn(rng)), b = rnd(rng, T, n),
               D = RealT.(2 .+ rand(rng, n)), couplings = coupling,
               blockSizes = [m, n₂])
+    held = equalities == 0 ? LowRank[] :
+           LowRank[Equalities(rnd(rng, T, n, equalities),
+                              rnd(rng, T, equalities) ./ 4)]
     objective = rule ?
-        Quadratic{T}(n; common..., lowRank = LowRank(s, β),
+        Quadratic{T}(n; common..., lowRank = [LowRank(s, β); held],
                      rules = RuleTerm(1, port, PortParameter(ϑobj))) :
         Quadratic{T}(n; common...,
-                     lowRank = [LowRank(s, β),
+                     lowRank = [LowRank(s, β);
                                 LowRank{T}(hcat(Matrix{T}(I, m, m),
                                                 Matrix(G₀')),
                                            zeros(T, 2m), portCore(ϑobj);
-                                           support = [1])])
+                                           support = [1]); held])
     families = [localFamily(rng, T, m, port, G₀; rule,
                             weights = 0.5 .+ rand(rng, m)),
                 localFamily(rng, T, m, port, G₀; rule,
@@ -52,8 +57,10 @@ end
 
 # The forms (the rule's, the factor group's) at the same multipliers: the
 # first family folded once, two wall sources, assembled but not solved.
+# `ruled`: the rule's form's Lagrangian options (its methods), the factor
+# group's keeping the defaults.
 function localLagrangians(seed, T, to = identity; forms = (true, false),
-                          kwargs...)
+                          ruled = (;), kwargs...)
     rng = Xoshiro(seed + 1)
     n = 10
     W = rnd(rng, T, n, 2)
@@ -61,7 +68,7 @@ function localLagrangians(seed, T, to = identity; forms = (true, false),
         objective, families = localProgram(seed, T; rule, kwargs...)
         L = Lagrangian(to(objective), families;
                        multipliers = [0.3, -0.2, 0.5], evalSlots = 2,
-                       wallCapacity = 2)
+                       wallCapacity = 2, (rule ? ruled : (;))...)
         compress!(L; families = [1])
         m = multipliers(L, 1)
         m[1:4] .= [0.25, -0.15, 0.6, 0.1]
@@ -136,6 +143,72 @@ end
     report = hessianReport(ruled, 1)
     @test report.form === :quadrature && report.status === :converged
     @test norm(Hcg - H) <= 1e-6 * norm(H)
+end
+
+@testset "rule Lagrangian: held to equalities, by products \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A program with rule parts whose objective is held to equalities
+    # (developer notes §7, "Equalities by products", beside rule parts): the
+    # slot's solves by conjugate gradients and its check by Lanczos run on
+    # its restricted quadratic, which keeps the rule terms, against the
+    # factor group's form of the same program, held to the same equalities
+    # and solved by the direct methods on the host.
+    byProducts = (; solveMethod = ConjugateGradient(T),
+                  eigenMethod = PreconditionedLanczos(T))
+    ruled, = localLagrangians(730, T, B.to; forms = (true,), equalities = 2,
+                              ruled = byProducts)
+    grouped, = localLagrangians(730, T; forms = (false,), equalities = 2)
+    c, cᵍ = solved!(ruled, 1), solved!(grouped, 1)
+    @test c.status === cᵍ.status === :converged
+    @test ruled.evalSlots[1].restricted !== nothing
+    # To the tolerance of the solves by products, on the scale of the
+    # operator's condition on S (on this instance, of eight directions,
+    # the two forms agree to rounding).
+    values = exactly(() -> heldReference(adapt(Array, quadratic(grouped, 1))
+                                         ).values, T)
+    condition = Float64(maximum(abs, values) / minimum(abs, values))
+    tolerance = 10 * condition * ConjugateGradient(T).tolerance
+    for name in (:rawDual, :energy, :penalizedDual, :gap, :pointErrors)
+        a, b = getfield(c, name), getfield(cᵍ, name)
+        @test abs(a - b) <= tolerance * max(1, abs(b))
+    end
+    x, Ŷ = moments(ruled, 1)
+    xᵍ, Ŷᵍ = moments(grouped, 1)
+    @test B.name == "CPU" || (x isa B.array && Ŷ isa B.array)
+    @test norm(Array(x) - xᵍ) <= tolerance * norm(xᵍ)
+    @test norm(Array(Ŷ) - Ŷᵍ) <= tolerance * norm(Ŷᵍ)
+    # The point on S and the fields on its directions.
+    @test c.stationary.equalityError <= 100 * ε(T) * (1 + norm(xᵍ)) &&
+          c.fields.equalityError <= 100 * ε(T) * (1 + norm(Ŷᵍ))
+    g, gᵍ = gradient!(zeros(real(T), 6), ruled, 1),
+            gradient!(zeros(real(T), 6), grouped, 1)
+    @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
+    # The Hessian on S, by quadrature on the restricted quadratic (no
+    # certified node with rule parts), and its products, against the
+    # factor group's energy split on S.
+    H = hessian!(zeros(real(T), 6, 6), ruled, 1; tolerance = 1e-10)
+    Hᵍ = hessian!(zeros(real(T), 6, 6), grouped, 1)
+    report = hessianReport(ruled, 1)
+    @test report.form === :quadrature && report.status === :converged
+    @test hessianReport(grouped, 1).form === :energy
+    @test norm(H - Hᵍ) <= 1e-6 * norm(Hᵍ)
+    v = randn(Xoshiro(731), real(T), 6)
+    Hv = hessianTimes!(zeros(real(T), 6), ruled, 1, v)
+    expected = Hᵍ * ifelse.(activeMultipliers(ruled), v, zero(real(T)))
+    @test norm(Hv - expected) <= tolerance * norm(Hᵍ) * norm(v)
+    # The check, on S, to the direct methods' eigenvalue and label.
+    check, checkᵍ = definiteCheck!(ruled, 1), definiteCheck!(grouped, 1)
+    scale = normBound(quadratic(grouped, 1))
+    @test check.status === :converged &&
+          abs(check.λ - checkᵍ.λ) <=
+          10 * PreconditionedLanczos(T).tolerance * scale
+    @test abs(checkᵍ.λ - values[1]) <= 1e3 * ε(T) * scale
+    @test definiteness(ruled, 1) === definiteness(grouped, 1)
+    # A method whose structure does not hold the columns beside rule parts
+    # refuses by name, at the Lagrangian already.
+    objective, families = localProgram(730, T; equalities = 2)
+    @test_throws "the Lanczos checks hold them, by products" Lagrangian(
+        objective, families; multipliers = [0.3, -0.2, 0.5])
 end
 
 # =============================================================================

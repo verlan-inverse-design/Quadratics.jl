@@ -2144,14 +2144,15 @@ _slotProjector(L::Lagrangian, s::_EvalSlot
 # and kept with the slot until it is assembled again or its quadratic is
 # reset (`assemble!`, `_invalidate!`), so that the slot's solves, checks,
 # Hessian and solves for a caller's right-hand sides share it; their results
-# are those of one formed for each. Nothing without equalities, with rule
-# parts (which no method holds equalities beside) and for another method.
+# are those of one formed for each (with rule parts too, which the
+# restricted quadratic keeps). Nothing without equalities and for another
+# method.
 function _slotRestricted(L::Lagrangian, s::_EvalSlot,
                          method)::Union{Nothing, _Restricted}
     method isa Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos,
                      CarriedSplit, WallComplement} || return nothing
     q = _structural(s)
-    (_hasEqualities(q) && q.rules === nothing) || return nothing
+    _hasEqualities(q) || return nothing
     s.restricted === nothing &&
         (s.restricted = _restricted(q, _slotProjector(L, s)))
     return s.restricted

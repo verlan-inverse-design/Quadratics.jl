@@ -389,36 +389,6 @@ end
 # The direct methods on S
 # =============================================================================
 
-# The reference of a quadratic held to equalities, in BigFloat from its
-# stored parts (`denseHomogeneous`, `denseEqualities`): the function's
-# constant c, linear part b and A (q(x) = c + 2Re(bᴴx) − xᴴAx, the factor
-# groups' offsets expanded), the equalities' F and φ, an orthonormal basis
-# Z of S's directions {v : Fᴴv = 0}, the eigenvalues of ZᴴAZ with their
-# vectors in the quadratic's coordinates, and the saddle-point matrix
-# K = [A F; Fᴴ 0], whose solves give the maximizer over S, K⁻¹[b; −φ], and
-# the fields of W, K⁻¹[W; 0], with its condition number in the 1-norm.
-function heldReference(q)
-    Q, _ = denseHomogeneous(q)
-    c, A, b = real(Q[1, 1]), -Q[2:end, 2:end], Q[2:end, 1]
-    F̂ = denseEqualities(q)
-    F, φ = F̂[2:end, :], conj.(F̂[1, :])
-    n, m = size(F)
-    Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, m+1:n]
-    restricted = Z' * A * Z
-    values, vectors = m < n ?
-        hermitianEigen(JuliaBackend(), (restricted .+ restricted') ./ 2) :
-        (BigFloat[], zeros(eltype(F), 0, 0))
-    K = [A F; F' zeros(eltype(F), m, m)]
-    condition = Float64(opnorm(K, 1) * opnorm(inv(K), 1))
-    return (; c, A, b, F, φ, Z, values, vectors = Z * vectors, K, condition,
-            n, m)
-end
-
-# The maximizer over S and the fields of W, by the saddle-point matrix.
-onS(ref) = (ref.K \ [ref.b; -ref.φ])[1:ref.n]
-fieldsOnS(ref, W) = (ref.K \ [big.(W); zeros(eltype(ref.K), ref.m,
-                                              size(W, 2))])[1:ref.n, :]
-
 # A quadratic on blocks of sizes [3, 2, 4] whose diagonal has one negative
 # entry, at coordinate 2, a positive factor group, and by `structure` no
 # couplings, couplings in pairs (the factorization of the pointwise part
@@ -641,7 +611,8 @@ end
     @test relativeError(solve(held).x, onS(ref)) <=
           1e3 * ref.condition * ε(T)
 
-    # With rule parts no method holds equalities.
+    # With rule parts the direct methods hold no equalities (the methods
+    # by products do: "equalities beside rule parts, by products").
     ruled = ruleQuadratic(rng, T)
     only = Quadratic{T}(ruled.n; blockSizes = ruled.layout.sizes,
                         lowRank = Equalities(rnd(rng, T, ruled.n)))
@@ -1601,4 +1572,95 @@ end
     @test check.status === :converged &&
           abs(check.λ - ref.values[1]) <=
           10 * PreconditionedLanczos(T).tolerance * normBound(q)
+end
+
+@testset "equalities beside rule parts, by products \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A quadratic with a rule part held to equalities (developer notes §7,
+    # "Equalities by products"): its restricted quadratic keeps the rule
+    # term as it is, and the correction group takes the rule's products
+    # with the equalities' columns beside the pointwise part's. On an
+    # operator rule and a port rule with the package's pairs and chains,
+    # with couplings on the rule's ports and without, held to two
+    # equalities on every block, with offsets and without, against the
+    # saddle-point system from the stored parts in BigFloat.
+    rng = Xoshiro(8127)
+    RealT = real(T)
+    tolerance = ConjugateGradient(T).tolerance
+    lanczos = PreconditionedLanczos(T)
+    shapes = ((kind = :operator, n₄ = 0, pairs = true, groups = true),
+              (kind = :ports, n₄ = 2, pairs = true, groups = true),
+              (kind = :operator, n₄ = 0, pairs = true, groups = true,
+               ruleCouplings = false))
+    for shape in shapes, offsets in (false, true)
+        extra(sizes) = [Equalities(rnd(rng, T, sum(sizes), 2),
+                                   offsets ? rnd(rng, T, 2) : zeros(T, 2))]
+        host = ruleQuadratic(rng, T; shape..., shift = 8.0, extra)
+        ref = exactly(() -> heldReference(host), T)
+        (; F, φ, n, condition, values) = ref
+        @test values[1] > 0
+        q = B.to(host)
+        x = onS(ref)
+        W = rnd(rng, T, n, 2)
+        Y = fieldsOnS(ref, W)
+        terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
+        counts = map((:asIs, :restricted)) do form
+            method = ConjugateGradient(T; heldPreconditioner = form)
+            result = solve(q; method)
+            @test result.status === :converged &&
+                  relativeError(result.x, x) <= 1e3 * condition * tolerance
+            @test B.name == "CPU" || result.x isa B.array
+            @test result.residual <= 10 * tolerance &&
+                  result.equalityError <= 100 * ε(T) * terms
+            form === :asIs ||
+                @test result.details.heldPreconditioner === :restricted
+            fields = solve(q, B.to(W); method)
+            @test fields.status === :converged &&
+                  relativeError(fields.x, Y) <= 1e3 * condition * tolerance
+            # Both from one setup.
+            x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 2))
+            both = solve!(x!, Y!, q, B.to(W); method)
+            @test both[1].status === both[2].status === :converged &&
+                  relativeError(x!, x) <= 1e3 * condition * tolerance &&
+                  relativeError(Y!, Y) <= 1e3 * condition * tolerance
+            result.iterations
+        end
+        # Held to the directions beside the rule's own preconditioner, the
+        # preconditioner costs no iteration.
+        @test counts[2] <= counts[1] + 1
+        # The check: λ_min of A on S, its vector a direction of S.
+        scale = normBound(q)
+        check = definiteCheck(q; method = lanczos)
+        @test check.status === :converged &&
+              abs(check.λ - values[1]) <= 10 * lanczos.tolerance * scale
+        @test check.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+              check.bracket[2] + 1e3 * ε(T) * scale
+        w = big.(Array(check.w))
+        @test maximum(abs, F' * w) <=
+              100 * ε(T) * maximum(abs.(F)' * abs.(w))
+        # Its congruence held to the directions; the split, a split carried
+        # from it, and the check on the wall's complement without a span,
+        # its inner check: the same quadratic.
+        held = definiteCheck(q; method = PreconditionedLanczos(
+            T; heldPreconditioner = :restricted))
+        @test held.details.heldPreconditioner === :restricted
+        split = definiteCheck(q; method = SplitLanczos(T))
+        carried = definiteCheck(q; method = CarriedSplit(SplitLanczos(T),
+                                                         split, zero(RealT)))
+        complement = definiteCheck(q; method = WallComplement(T))
+        for result in (held, split, carried, complement)
+            @test result.status === :converged &&
+                  result.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+                  result.bracket[2] + 1e3 * ε(T) * scale
+        end
+        @test values[1] - split.bracket[1] <= 1e3 * ε(T) * scale
+        # The direct methods, whose systems of rule parts do not hold the
+        # columns, refuse by name.
+        @test_throws "the Lanczos checks hold them" solve(
+            q; method = DirectSolve(T))
+        for method in (DirectEigen(T), InertiaCount(T))
+            @test_throws "the Lanczos checks hold them" definiteCheck(
+                q; method)
+        end
+    end
 end

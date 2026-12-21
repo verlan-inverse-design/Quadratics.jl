@@ -110,10 +110,13 @@ function _restricted(q::Quadratic{T},
         end
     end
 
-    # The pointwise part's difference and σΠ, as one group.
+    # The pointwise part's difference and σΠ, as one group; with rule
+    # parts, the difference of the pointwise part and the rule terms
+    # together, which the restricted quadratic keeps as they are too.
     BF = _zerosLike(like, T, n, m)
     q.D === nothing || (BF .= q.D.diag .* F)
     q.couplings === nothing || _applyCouplings!(BF, q, F)
+    q.rules === nothing || _applyRules!(BF, q, F)
     FBF = Array(multiply(F', BF))
     top = Ginv * ((FBF .+ FBF') ./ 2) * Ginv .+ σ .* Ginv
     core = [top (-σ) .* Ginv; (-σ) .* Ginv zeros(T, m, m)]
@@ -122,24 +125,35 @@ function _restricted(q::Quadratic{T},
     view(columns, :, m+1:2m) .= BF ./ σ
     push!(groups, LowRank(columns, onDevice((core .+ core') ./ 2)))
 
-    # The linear part, Pb − Πg − Ξx₀.
+    # The linear part, Pb − Πg − Ξx₀ (with rule parts R, g less Rx₀ and
+    # the last term (Ξ + R)x₀: a rule term has no offsets, as a coupling
+    # has none).
     b = _zerosLike(like, T, n, 1)
     q.b === nothing || (view(b, :, 1) .= q.b)
     _ontoEqualities!(b, projector, false)
+    ruled = shifted && q.rules !== nothing
     if q.offsets !== nothing || shifted
         g = _pointwiseErrors!(_zerosLike(like, T, n, 1), q, x₀)
+        ruled && _applyRules!(g, q, x₀, -1)
         _subtractEqualities!(
             b, projector, _gramSolve(projector, _equalityMeasure(projector,
                                                                  g)))
         shifted && q.couplings !== nothing &&
             _applyCouplings!(b, q, x₀, -1)
+        ruled && _applyRules!(b, q, x₀, -1)
     end
 
-    restricted = Quadratic{T}(
-        n; b = iszero(norm(b)) ? nothing : vec(b),
-        D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
-        lowRank = groups, couplings = q.couplings,
-        blockSizes = layout.sizes)
+    restricted = q.rules === nothing ?
+        Quadratic{T}(
+            n; b = iszero(norm(b)) ? nothing : vec(b),
+            D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
+            lowRank = groups, couplings = q.couplings,
+            blockSizes = layout.sizes) :
+        Quadratic{T}(
+            n; b = iszero(norm(b)) ? nothing : vec(b),
+            D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
+            lowRank = groups, couplings = q.couplings,
+            blockSizes = layout.sizes, labels = q.labels, rules = q.rules)
     return _Restricted(restricted, projector, σ, normA, m, F, Ginv, q)
 end
 

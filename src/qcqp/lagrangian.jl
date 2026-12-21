@@ -185,10 +185,18 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
         push!(into, placement)
         push!(firsts, families[f].representative)
     end
-    _hasEqualities(objective) && any(R -> R.rules !== nothing, firsts) &&
-        throw(ArgumentError(
-            "Lagrangian: no method holds equalities (Equalities) on a " *
-            "quadratic with rule parts, and a family has them"))
+    # Beside rule parts, a family's as the objective's, by the methods that
+    # hold equalities by products (developer notes §7, "Equalities by
+    # products").
+    if _hasEqualities(objective) && any(R -> R.rules !== nothing, firsts)
+        for method in (solveMethod, eigenMethod)
+            _holdsEqualitiesBesideRules(method) || throw(ArgumentError(
+                "Lagrangian: $(nameof(typeof(method))) does not hold " *
+                "equalities (Equalities) on a quadratic with rule parts, " *
+                "and a family has them; ConjugateGradient and the " *
+                "Lanczos checks hold them, by products"))
+        end
+    end
     offsets = cumsum(counts) .- counts
     representatives = Quadratic[i == 1 ? firsts[f] : copy(firsts[f])
                                 for f in 1:F for i in 1:counts[f]]

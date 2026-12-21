@@ -278,6 +278,36 @@ function denseEqualities(q)
     return isempty(columns) ? zeros(T, n + 1, 0) : reduce(hcat, columns)
 end
 
+# The reference of a quadratic held to equalities, in BigFloat from its
+# stored parts (`denseHomogeneous`, `denseEqualities`): the function's
+# constant c, linear part b and A (q(x) = c + 2Re(bᴴx) − xᴴAx, the factor
+# groups' offsets expanded), the equalities' F and φ, an orthonormal basis
+# Z of S's directions {v : Fᴴv = 0}, the eigenvalues of ZᴴAZ with their
+# vectors in the quadratic's coordinates, and the saddle-point matrix
+# K = [A F; Fᴴ 0], whose solves give the maximizer over S, K⁻¹[b; −φ], and
+# the fields of W, K⁻¹[W; 0], with its condition number in the 1-norm.
+function heldReference(q)
+    Q, _ = denseHomogeneous(q)
+    c, A, b = real(Q[1, 1]), -Q[2:end, 2:end], Q[2:end, 1]
+    F̂ = denseEqualities(q)
+    F, φ = F̂[2:end, :], conj.(F̂[1, :])
+    n, m = size(F)
+    Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, m+1:n]
+    restricted = Z' * A * Z
+    values, vectors = m < n ?
+        hermitianEigen(JuliaBackend(), (restricted .+ restricted') ./ 2) :
+        (BigFloat[], zeros(eltype(F), 0, 0))
+    K = [A F; F' zeros(eltype(F), m, m)]
+    condition = Float64(opnorm(K, 1) * opnorm(inv(K), 1))
+    return (; c, A, b, F, φ, Z, values, vectors = Z * vectors, K, condition,
+            n, m)
+end
+
+# The maximizer over S and the fields of W, by the saddle-point matrix.
+onS(ref) = (ref.K \ [ref.b; -ref.φ])[1:ref.n]
+fieldsOnS(ref, W) = (ref.K \ [big.(W); zeros(eltype(ref.K), ref.m,
+                                              size(W, 2))])[1:ref.n, :]
+
 # The columns of a matrix as a sorted list, for comparing two sets of
 # equalities whatever their order.
 columnSet(F) = sort([F[:, j] for j in axes(F, 2)];
@@ -804,11 +834,13 @@ end
 #   blocks 1 and 3 with an indefinite core, one on the package side.
 #
 # `shift` moves the package's diagonal (and the rule's) up, for definiteness.
+# `extra`: more groups, made from the layout's sizes (equalities, for a
+# quadratic with rule parts held to them).
 function ruleQuadratic(rng, T; kind = :operator, m = 6, n₂ = 4, n₃ = 3,
                        n₄ = 0, r = 2, pairs = true, factorization = true,
                        preconditioner = :spectral, shift = 0.0,
                        couplingScale = 0.5, rank = 2, groups = true,
-                       ruleCouplings = true)
+                       ruleCouplings = true, extra = sizes -> [])
     RealT = real(T)
     sizes = n₄ > 0 ? [m, n₂, n₃, n₄] : [m, n₂, n₃]
     n = sum(sizes)
@@ -848,8 +880,10 @@ function ruleQuadratic(rng, T; kind = :operator, m = 6, n₂ = 4, n₃ = 3,
         push!(lowRank, LowRank(rnd(rng, T, n₂ + n₃, 1), rnd(rng, T, 1),
                                ones(T, 1, 1); support = [2, 3]))
     end
-    return Quadratic{T}(n; c = randn(rng), b = rnd(rng, T, n),
-                        D = RealT.(shift .+ randn(rng, n)),
+    c, b = randn(rng), rnd(rng, T, n)
+    d = RealT.(shift .+ randn(rng, n))
+    append!(lowRank, extra(sizes))
+    return Quadratic{T}(n; c, b, D = d,
                         lowRank = isempty(lowRank) ? nothing : lowRank,
                         couplings = isempty(couplings) ? nothing : couplings,
                         blockSizes = sizes,

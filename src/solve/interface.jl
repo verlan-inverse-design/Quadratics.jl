@@ -343,6 +343,18 @@ _holdsEqualities(::Union{ConjugateGradient, PreconditionedLanczos,
 _holdsEqualities(method::WallComplement)::Bool =
     _holdsEqualities(method.inner)
 
+# Beside rule parts, the methods that hold equalities by products: their
+# restricted quadratic keeps the rule terms as they are, its correction
+# taking their products with the equalities' columns
+# (src/solve/restricted.jl), and each runs on it as on any quadratic with
+# rule parts. The direct methods' systems of rule parts do not hold the
+# columns.
+_holdsEqualitiesBesideRules(::Any)::Bool = false
+_holdsEqualitiesBesideRules(::Union{ConjugateGradient, PreconditionedLanczos,
+                                    SplitLanczos, CarriedSplit})::Bool = true
+_holdsEqualitiesBesideRules(method::WallComplement)::Bool =
+    _holdsEqualitiesBesideRules(method.inner)
+
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.
 function _checkEqualities(q::Quadratic, method,
@@ -352,9 +364,11 @@ function _checkEqualities(q::Quadratic, method,
         "$operation: the quadratic is held to $(equalityCount(q)) " *
         "equalities (Equalities), which $(nameof(typeof(method))) does " *
         "not hold; use a method that holds them (the manual lists them)"))
-    q.rules === nothing || throw(ArgumentError(
-        "$operation: no method holds equalities (Equalities) on a " *
-        "quadratic with rule parts"))
+    (q.rules === nothing || _holdsEqualitiesBesideRules(method)) ||
+        throw(ArgumentError(
+            "$operation: $(nameof(typeof(method))) does not hold equalities " *
+            "(Equalities) on a quadratic with rule parts; ConjugateGradient " *
+            "and the Lanczos checks hold them, by products"))
     return nothing
 end
 
