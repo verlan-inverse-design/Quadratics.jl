@@ -216,7 +216,7 @@ function _heldCheck(method::EigenMethod, q::Quadratic{T}, warmStart,
     start = warmStart === nothing ? nothing :
             _onDirections(restricted, _copyAs(T, _asMatrix(warmStart)))
     inner = _definiteCheck(method, restricted.quadratic, start, rng,
-                           workspace)
+                           workspace; _heldKeyword(method, restricted)...)
     inner.w === nothing && return _withCounts(inner, 0, restricted.products)
     w = _ontoEqualities!(reshape(copy(inner.w), :, 1), projector, false)
     ρ = norm(w)
@@ -318,6 +318,13 @@ _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
 _heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
     method.heldPreconditioner === :asIs &&
     method.preconditionerColumns === :none ? (;) : (; held = restricted)
+# (Lanczos's congruence held to the directions, `_heldCongruence`,
+# src/solve/iterative.jl; the split's first run is Lanczos's.)
+_heldKeyword(method::PreconditionedLanczos,
+             restricted::_Restricted)::NamedTuple =
+    method.heldPreconditioner === :asIs ? (;) : (; held = restricted)
+_heldKeyword(method::SplitLanczos, restricted::_Restricted)::NamedTuple =
+    _heldKeyword(method.lanczos, restricted)
 
 # The preconditioner M of `bare!` held to the directions of the equalities
 # of `restricted` (`_HeldPreconditioner`; developer notes §7): the form

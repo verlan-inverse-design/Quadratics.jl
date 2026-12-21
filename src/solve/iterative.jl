@@ -843,10 +843,14 @@ end
 
 function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
                         warmStart, rng, workspace::Workspace,
-                        restricted::Union{Nothing, _Restricted} = nothing
+                        restricted::Union{Nothing, _Restricted} = nothing;
+                        held::Union{Nothing, _Restricted} = nothing
                         )::EigenResult where {T}
     # Held to equalities: on the restricted quadratic
-    # (src/solve/restricted.jl), the caller's when it keeps it.
+    # (src/solve/restricted.jl), the caller's when it keeps it. That check
+    # comes back here with the restricted quadratic for q and, as `held`,
+    # what restricts it, where the method holds its congruence to the
+    # equalities' directions (`_heldCongruence`).
     _hasEqualities(q) &&
         return _heldCheck(method, q, warmStart, rng, workspace, restricted)
     RealT = real(T)
@@ -891,6 +895,9 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
     # shift, or lower by its rounding (the exit test below).
     lowerBound = RealT(-Inf)
     iterations = 0
+    # The form the congruence took at the last run, where it is asked to
+    # hold to a quadratic's equalities (`held`), for the result's details.
+    heldForm = nothing
     while iterations < method.maxIterations
         iterations += 1
         # The run's shift: σ, or for a confirming run σ − resolvable, where
@@ -903,13 +910,17 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
             factorizationError = max(factorizationError, factor.backwardError)
             scaling = inv.(sqrt.(max.(abs.(factor.d), floor)))
             q.rules === nothing || _scaleRuleRows!(scaling, q, ruleNorms)
-            F = _Congruence(q, factor, scaling, σRun)
+            F = _Congruence(q, factor, scaling, σRun, nothing)
         else
             scaling = d === nothing ? nothing :
                       inv.(sqrt.(max.(abs.(d .- σRun), floor)))
             q.rules === nothing || scaling === nothing ||
                 _scaleRuleRows!(scaling, q, ruleNorms)
-            F = _Congruence(q, nothing, scaling, σRun)
+            F = _Congruence(q, nothing, scaling, σRun, nothing)
+        end
+        if held !== nothing
+            F = _heldCongruence(F, held, workspace)
+            heldForm = F.held === nothing ? :asIs : :restricted
         end
 
         θ₁, x̃, Nx̃, ritzVectors, runProducts, normN =
@@ -1017,7 +1028,9 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
         (bracket = (RealT(-Inf), bracket[2]))
     return EigenResult(λ, vec(best), residual, status, iterations,
                        products + 1, negativeCount, factorizationError,
-                       coreRank, bracket)
+                       coreRank, bracket,
+                       heldForm === nothing ? (;) :
+                       (; heldPreconditioner = heldForm))
 end
 
 # The sign of λ_min where Lanczos's bracket (its lower end from the
@@ -1172,9 +1185,61 @@ function _congruenceNorm(F::_Congruence, ::Type{RealT};
     return RealT(1.1) * estimate
 end
 
+# The congruence held to the directions of the equalities of `restricted`
+# (developer notes §7, "Lanczos's congruence held"), for a run on its
+# restricted quadratic: x = F x̃ is a direction exactly where x̃ is
+# orthogonal to Fᴴ times the equalities' columns, the scaled span, whose
+# orthonormal basis F̂ the congruence then keeps, so that the run's operator
+# is
+#
+#     Ñ = P̃ Fᴴ(A − σ)F P̃ + F̂F̂ᴴ,    P̃ = I − F̂F̂ᴴ,
+#
+# N on the scaled directions and 1 on the scaled span (`_applyN`). It is a
+# congruence of the restricted operator still: for x a direction,
+# xᴴ(A − σ)x = x̃ᴴÑx̃ with x̃ = F⁻¹x, and the span adds positive values
+# alone, so that Sylvester's law and the exit test read as they do, with
+# ‖Ñ‖ for ‖N‖. The base congruence is returned where there is nothing to
+# hold: no scaling (the operator is then the restricted one as it is), or
+# scaled columns that are dependent to rounding.
+function _heldCongruence(base::_Congruence, restricted::_Restricted,
+                         workspace::Workspace)::_Congruence
+    base.scaling === nothing && return base
+    scaled = _congruenceAdjoint(base, restricted.F, workspace)
+    basis = _orthonormalColumns(scaled)
+    (basis === nothing || size(basis, 2) < size(scaled, 2)) && return base
+    return _Congruence(base.q, base.factor, base.scaling, base.σ, basis)
+end
+
+# Fᴴ Y for the congruence x = F x̃: the scaling's rows, after T⁻¹ with
+# couplings (x = T⁻ᴴ(s .* x̃)).
+function _congruenceAdjoint(F::_Congruence, Y::AbstractMatrix,
+                            workspace::Workspace)::AbstractMatrix
+    F.factor === nothing && return _scaled(F.scaling, Y)
+    inner = _transform!(similar(Y, _transformEltype(F.factor, Y), size(Y)...),
+                        F.factor, F.q.pointwise, Y, :inverse, workspace)
+    return F.scaling .* inner
+end
+
 # N X̃ = Fᴴ(A − σ)F X̃ (one product with A per column). The intermediate blocks
 # live in the workspace; the result is new, as it joins the basis's image NV.
+# Held to the directions of a quadratic's equalities (`_heldCongruence`),
+# ÑX̃: the scaled span taken off the block, the product, the span taken off
+# again, and what was taken off first put back, four thin products more.
 function _applyN(F::_Congruence, X̃, workspace::Workspace)::AbstractMatrix
+    F.held === nothing && return _applyCongruence(F, X̃, workspace)
+    F̂ = F.held
+    onSpan = multiply(F̂', X̃)
+    inner = _scratch(workspace, :lanczosHeld, X̃,
+                     promote_type(eltype(F̂), eltype(X̃)), size(X̃)...)
+    inner .= X̃
+    multiply!(inner, F̂, onSpan, -1, true)
+    NX = _applyCongruence(F, inner, workspace)
+    multiply!(NX, F̂, multiply(F̂', NX), -1, true)
+    return multiply!(NX, F̂, onSpan, true, true)
+end
+
+function _applyCongruence(F::_Congruence, X̃,
+                          workspace::Workspace)::AbstractMatrix
     if F.factor === nothing
         X = F.scaling === nothing ? X̃ :
             (_scratch(workspace, :lanczosX, X̃,

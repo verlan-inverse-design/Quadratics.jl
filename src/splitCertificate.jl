@@ -181,23 +181,27 @@ end
 
 function _definiteCheck(method::SplitLanczos, q::Quadratic{T}, warmStart,
                         rng, workspace::Workspace,
-                        restricted::Union{Nothing, _Restricted} = nothing
+                        restricted::Union{Nothing, _Restricted} = nothing;
+                        held::Union{Nothing, _Restricted} = nothing
                         )::EigenResult where {T}
     # Held to equalities: the split of the restricted quadratic
     # (src/solve/restricted.jl), whose cluster lies on S's directions; the
-    # caller's when it keeps it.
+    # caller's when it keeps it. (`held`: on that quadratic, for the
+    # congruence of Lanczos's run where its method holds it.)
     _hasEqualities(q) &&
         return _heldCheck(method, q, warmStart, rng, workspace, restricted)
     RealT = real(T)
     normA = normBound(q)
     normA > 0 ||
-        return _definiteCheck(method.lanczos, q, warmStart, rng, workspace)
+        return _definiteCheck(method.lanczos, q, warmStart, rng, workspace;
+                              held)
     unit = RealT(method.roundingUnits) * eps(RealT) * normA
     # The cluster's first direction: Lanczos's eigenvector, from the warm
     # start. The bound is θ₁ − ‖b₁‖²/(γ − θ₁) to first order, so the residual
     # b₁ must be small against √(θ₁γ): a start's own vectors (perturbed
     # eigenvectors, fields at a nearby point) need not be, Lanczos's are.
-    first = _definiteCheck(method.lanczos, q, warmStart, rng, workspace)
+    first = _definiteCheck(method.lanczos, q, warmStart, rng, workspace;
+                           held)
     products, iterations = first.products, first.iterations
     first.w === nothing && return first
     single = _orthonormalColumns(_copyAs(T, reshape(first.w, :, 1)))

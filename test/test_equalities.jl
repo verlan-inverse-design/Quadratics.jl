@@ -1456,6 +1456,127 @@ end
     end
 end
 
+# Two isolated coordinates of equal diagonal μ below the rest, and an
+# equality along their difference: on S's directions the bottom eigenvalue
+# is μ exactly, at their sum, so a Lanczos check's shift meets the two
+# diagonal entries, its congruence floors them, and the equalities' span has
+# half of one column's weight there.
+function flooredOnS(rng, T; n = 30, μ = 0.25, m = 2)
+    RealT = real(T)
+    d = RealT.(1 .+ rand(rng, n))
+    d[1:2] .= μ
+    U = rnd(rng, T, n, 3) ./ RealT(sqrt(n))
+    U[1:2, :] .= 0
+    F = rnd(rng, T, n, m)
+    F[1:2, :] .= 0
+    F[:, 1] .= 0
+    F[1, 1], F[2, 1] = 1, -1
+    return Quadratic{T}(n; D = Diagonal(d),
+                        lowRank = [LowRank(U, Matrix{RealT}(I, 3, 3)),
+                                   Equalities(F)])
+end
+
+@testset "equalities: Lanczos's congruence held to S's directions \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # `heldPreconditioner = :restricted` of `PreconditionedLanczos`: the
+    # run's operator is Ñ = P̃ Fᴴ(A − σ)F P̃ + F̂F̂ᴴ, the congruence of the
+    # restricted operator on the scaled directions and 1 on the scaled span
+    # (developer notes §7, "Lanczos's congruence held").
+    rng = Xoshiro(8126)
+    RealT = real(T)
+    asIs = PreconditionedLanczos(T)
+    method = PreconditionedLanczos(T; heldPreconditioner = :restricted)
+    resolution = max(method.tolerance, ε(T))
+
+    # Applied as the wrap of today's product, against its dense form, with
+    # the diagonal's congruence at a shift; and a congruence still: on the
+    # directions, x̃ᴴÑx̃ = xᴴ(A − σ)x for x̃ = F⁻¹x.
+    held, _, _ = positiveOnS(rng, T)
+    restricted = Quadratics._restricted(B.to(held))
+    r = restricted.quadratic
+    n = r.n
+    σ = RealT(1 // 3)
+    scaling = inv.(sqrt.(abs.(r.D.diag .- σ)))
+    base = Quadratics._Congruence(r, nothing, scaling, σ, nothing)
+    congruence = Quadratics._heldCongruence(base, restricted, Workspace())
+    @test congruence.held !== nothing &&
+          (B.name == "CPU" || congruence.held isa B.array)
+    applied = Array(Quadratics._applyN(congruence,
+                                       B.to(Matrix{T}(I, n, n)),
+                                       Workspace()))
+    ref = exactly(() -> heldReference(held), T)
+    dense, onDirections, exact = exactly(T) do
+        Γ = Diagonal(big.(Array(scaling)))
+        AS = exactSystem(r)[1]
+        N = Γ * (AS - big(σ) * I) * Γ
+        F̂ = Matrix(qr(Γ * ref.F).Q)[:, 1:ref.m]
+        P̃ = I - F̂ * F̂'
+        X̃ = Γ \ ref.Z
+        P̃ * N * P̃ .+ F̂ * F̂', X̃' * big.(applied) * X̃,
+        ref.Z' * (ref.A - big(σ) * I) * ref.Z
+    end
+    @test norm(applied .- dense) <= 100 * ε(T) * norm(dense)
+    @test norm(onDirections .- exact) <= 1e3 * ε(T) * norm(exact)
+
+    # The span on diagonal entries at the shift. As it is, the span's term
+    # of N is σ over the floor there, ‖N‖ with it, and the confirming
+    # test's rounding leaves the lower end far below λ_min; held, the
+    # lower end is the method's resolution again, at fewer products.
+    floored = flooredOnS(rng, T)
+    values = exactly(() -> heldReference(floored).values, T)
+    scale = normBound(floored)
+    floored = B.to(floored)
+    plain = definiteCheck(floored; method = asIs)
+    check = definiteCheck(floored; method)
+    @test check.status === :converged &&
+          check.details.heldPreconditioner === :restricted &&
+          !haskey(plain.details, :heldPreconditioner)
+    for found in (plain, check)
+        @test found.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+              found.bracket[2] + 1e3 * ε(T) * scale
+    end
+    @test abs(check.λ - values[1]) <= 10 * resolution * scale
+    @test values[1] - check.bracket[1] <= 10 * resolution * scale
+    @test values[1] - plain.bracket[1] > 100 * resolution * scale
+    @test check.products <= plain.products
+
+    # Elsewhere the check it was, to the same eigenvalue and bracket, with
+    # couplings (the congruence from the factorization at each shift) and
+    # without; nothing to hold without a congruence; and what the option
+    # takes.
+    for structure in (:none, :pairs, :chain), pinned in (true, false)
+        held, _ = definiteOnS(rng, T; structure, pinned)
+        ref = exactly(() -> heldReference(held), T)
+        held = B.to(held)
+        scale = normBound(held)
+        plain = definiteCheck(held; method = asIs)
+        check = definiteCheck(held; method)
+        @test check.status === :converged &&
+              check.details.heldPreconditioner === :restricted
+        @test abs(check.λ - ref.values[1]) <= 10 * resolution * scale
+        @test check.bracket[1] - 1e3 * ε(T) * scale <= ref.values[1] <=
+              check.bracket[2] + 1e3 * ε(T) * scale
+        @test sign(check.λ) == sign(ref.values[1]) == sign(plain.λ)
+        @test B.name == "CPU" || check.w isa B.array
+        w = big.(Array(check.w))
+        @test maximum(abs, ref.F' * w) <=
+              100 * ε(T) * maximum(abs.(ref.F)' * abs.(w))
+        # The split's first run is Lanczos's, and holds its congruence too.
+        split = definiteCheck(held; method = SplitLanczos(
+            T; lanczos = PreconditionedLanczos(
+                T; signCounts = false, heldPreconditioner = :restricted)))
+        @test split.status === :converged &&
+              split.bracket[1] - 1e3 * ε(T) * scale <= ref.values[1] <=
+              split.bracket[2] + 1e3 * ε(T) * scale
+    end
+    none = definiteCheck(floored; method = PreconditionedLanczos(
+        T; preconditioner = :none, heldPreconditioner = :restricted))
+    @test none.status === :converged &&
+          none.details.heldPreconditioner === :asIs
+    @test_throws ArgumentError PreconditionedLanczos(T; heldPreconditioner =
+                                                         :projected)
+end
+
 @testset "equalities: a mixed quadratic by products on S \
           ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
     rng = Xoshiro(8123)

@@ -1483,6 +1483,10 @@ struct PreconditionedLanczos <: EigenMethod
     signCounts::Bool
     singularTolerance::Float64
     smallPivot::Float64                 # as DirectSolve's, for signCounts
+    # On the restricted quadratic of one held to equalities, the congruence
+    # as it is (:asIs) or held to their directions (:restricted;
+    # `_heldCongruence`, src/solve/iterative.jl).
+    heldPreconditioner::Symbol
     function PreconditionedLanczos(blockSize::Integer, tolerance::Real,
                                    krylovDimension::Integer,
                                    maxIterations::Integer,
@@ -1491,7 +1495,8 @@ struct PreconditionedLanczos <: EigenMethod
                                    smallDiagonal::Real,
                                    pointwise::PointwiseFactorization,
                                    signCounts::Bool, singularTolerance::Real,
-                                   smallPivot::Real = 0.0
+                                   smallPivot::Real = 0.0,
+                                   heldPreconditioner::Symbol = :asIs
                                    )::PreconditionedLanczos
         blockSize >= 1 || throw(ArgumentError("blockSize must be at least 1"))
         krylovDimension >= 2 * blockSize || throw(ArgumentError(
@@ -1500,9 +1505,13 @@ struct PreconditionedLanczos <: EigenMethod
         _checkNonnegative(; tolerance, maxIterations, innerTolerance,
                           smallDiagonal, singularTolerance, smallPivot)
         _checkPreconditioner(preconditioner)
+        heldPreconditioner in (:asIs, :restricted) || throw(ArgumentError(
+            "heldPreconditioner of PreconditionedLanczos must be :asIs or " *
+            ":restricted; got :$heldPreconditioner"))
         return new(blockSize, tolerance, krylovDimension, maxIterations,
                    innerTolerance, preconditioner, smallDiagonal, pointwise,
-                   signCounts, singularTolerance, smallPivot)
+                   signCounts, singularTolerance, smallPivot,
+                   heldPreconditioner)
     end
 end
 
@@ -2444,12 +2453,16 @@ end
 # Internal: preconditioned Lanczos.
 
 # The congruence F of one Lanczos run at the shift σ: x = F x̃ and
-# N = Fᴴ(A − σ)F (src/solve/iterative.jl).
-struct _Congruence{Q, F, S, RealT}
+# N = Fᴴ(A − σ)F (src/solve/iterative.jl). On the restricted quadratic of
+# one held to equalities, `held` is an orthonormal basis of the scaled span
+# of the equalities' columns, Fᴴ times them, where the congruence is held
+# to their directions (`_heldCongruence`), and nothing otherwise.
+struct _Congruence{Q, F, S, RealT, H}
     q::Q
     factor::F                    # the factorization of P − σ, or nothing
     scaling::S
     σ::RealT
+    held::H
 end
 
 # =============================================================================
