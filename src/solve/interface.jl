@@ -263,7 +263,9 @@ at μ, certified (Haynsworth), so that a bracket resolves λ_min at the wall
 where the structured counts alone cannot; `DirectEigen` searches on those
 counts from the span's Rayleigh–Ritz value, and its vector is the
 eigenvector that the Schur complement gives, or the one its search found
-outside the span.
+outside the span. [`WallComplement`](@ref) takes it too, by products: a
+check of A held to the span's complement and the span's Schur complement
+from solves there; the other methods ignore it.
 """
 function definiteCheck(q::Quadratic;
                        method::EigenMethod = _defaultEigenMethod(q),
@@ -325,6 +327,10 @@ _holdsEqualities(::Union{DirectSolve, DirectEigen, InertiaCount})::Bool = true
 # src/solve/restricted.jl.)
 _holdsEqualities(::Union{ConjugateGradient, PreconditionedLanczos,
                          SplitLanczos, CarriedSplit})::Bool = true
+# (The check on the wall's complement, through its inner check, which runs
+# on A itself where q has equalities of its own: src/wallComplement.jl.)
+_holdsEqualities(method::WallComplement)::Bool =
+    _holdsEqualities(method.inner)
 
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.
@@ -374,12 +380,16 @@ function _checkSolution(q::Quadratic, X::AbstractVecOrMat, W,
 end
 
 # The wall's span as the keyword a method takes (`_checkWall`): the direct
-# methods' (DirectSolve, DirectEigen, InertiaCount), and none for the others,
-# which ignore it.
+# methods' (DirectSolve, DirectEigen, InertiaCount) and the check on the
+# wall's complement's (`WallComplement`), and none for the others, which
+# ignore it.
 _wallKeyword(q::Quadratic, method, wall, operation::String)::NamedTuple =
-    wall === nothing ||
-    !(method isa Union{DirectSolve, DirectEigen, InertiaCount}) ? (;) :
+    wall === nothing || !_takesWall(method) ? (;) :
     (; wall = _checkWall(q, wall, operation))
+
+# Whether a method takes the wall's span (`wall`).
+_takesWall(method)::Bool =
+    method isa Union{DirectSolve, DirectEigen, InertiaCount, WallComplement}
 
 # A deflation space for solve and solve! (`deflation`): nothing, or n rows,
 # on the quadratic's device (copied there, with a warning, from elsewhere),
@@ -459,6 +469,10 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
             "n = $(q.n)"))
     warmStart = _matchDevice(_deviceArray(q), warmStart, "definiteCheck",
                              "warmStart")
+    # The check on the wall's complement, with the span or without it (the
+    # inner check), on the restricted quadratic a caller keeps, if any.
+    method isa WallComplement && return _wallComplementCheck(
+        method, q, warmStart, rng, workspace, wall, systems)
     systems isa _ChunkedSetup &&
         return _chunkedCheck(method, q, systems.plan, rng, workspace, systems)
     systems isa _WallStart && return _wallCheck(method, q, systems, rng)

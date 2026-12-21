@@ -66,7 +66,8 @@ include("solve/hessian.jl")        # the Hessian's solves,
 include("solve/helpers.jl")        # the helpers they share,
 include("solve/restricted.jl")     # equalities by products,
 include("solve/wall.jl")           # and the wall's span eliminated
-include("splitCertificate.jl")       # the split certificate of λ_min
+include("splitCertificate.jl")       # the split certificate of λ_min,
+include("wallComplement.jl")         # and the check on the wall's complement
 include("rules/coupled.jl")         # the direct methods with rule parts,
 include("rules/iterative.jl")       # and for rules without factorizations,
 include("rules/davidson.jl")        # the two-path Davidson method,
@@ -163,11 +164,12 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                PreconditionedLanczos, InertiaCount, PointwiseFactorization
 #   SplitLanczos (the split certificate), CarriedSplit (that certificate
 #   carried from a nearby operator)                     src/splitCertificate.jl
+#   WallComplement (the check on the wall's complement) src/wallComplement.jl
 #   TwoPathDavidson (with rule parts)                      src/rules/davidson.jl
 #   ShiftInvertDavidson (any quadratic)                 src/rules/shiftInvert.jl
 #   CertifiedDavidson (with rule parts, the default by structure)
 #                                                       src/rules/certified.jl
-@compat public SplitLanczos, CarriedSplit, TwoPathDavidson,
+@compat public SplitLanczos, CarriedSplit, WallComplement, TwoPathDavidson,
                ShiftInvertDavidson, CertifiedDavidson, FilteredCertificate
 @compat public SolveResult, EigenResult, Workspace, workspaceArray
 

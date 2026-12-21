@@ -1809,6 +1809,129 @@ DEBUGGING &&
     @test alone.details.split.seeded === :none
 end
 
+# A quadratic whose bottom eigenvalues are `λs`, the others between 0.5 and
+# 3: D + UUᴴ with the bottom eigenvectors V of that (from the dense matrix
+# in Float64) moved to λs by a factor group on V, and V. λ_min is λs[1] to
+# the rounding of V, which the tests take from the exact reference.
+# `extra`: more groups (equalities).
+function plantedQuadratic(rng, T, n, λs; extra = [])
+    RealT = real(T)
+    d = RealT.(0.5 .+ rand(rng, n))
+    U = rnd(rng, T, n, 3) ./ RealT(sqrt(n))
+    M = Matrix(Diagonal(d)) + U * U'
+    values, vectors = eigen(Hermitian(ComplexF64.(M)))
+    k = length(λs)
+    V = T <: Real ? T.(real.(vectors[:, 1:k])) : T.(vectors[:, 1:k])
+    core = Matrix(Diagonal(RealT.(λs .- values[1:k])))
+    q = Quadratic{T}(n; D = Diagonal(d),
+                     lowRank = [LowRank(U, Matrix{RealT}(I, 3, 3)),
+                                LowRank(V, core), extra...])
+    return q, V
+end
+
+DEBUGGING &&
+@testset "the check on the wall's complement: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # `WallComplement` (developer notes §7, "The check on the wall's
+    # complement"): A held to the complement of the span named (`wall`),
+    # checked there, the span corrected by the complement's solves, and the
+    # bound from both, against the exact λ_min. Two eigenvalues planted far
+    # below the rest, and the wall their vectors perturbed by 10⁻³.
+    rng = Xoshiro(930)
+    n = 60
+    RealT = real(T)
+    λs = [1e-6, 3e-6]
+    q, V = plantedQuadratic(rng, T, n, λs)
+    λmin = first(exactEigen(q)[1])
+    # The upper ends are Ritz values, λ_min to the rounding of products.
+    resolution = 100 * ε(T) * normBound(q)
+    q = B.to(q)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+    method = WallComplement(T)
+    result = definiteCheck(q; method, wall, rng = Xoshiro(1))
+    lower, upper = result.bracket
+    details = result.details.wallComplement
+    @test details.fallback === :none && details.rank == 2
+    @test details.solve.status === :converged
+    # The complement's bottom lies above the wall's eigenvalues, at the
+    # rest of the spectrum's.
+    @test details.ℓB > 0.4
+    @test lower <= λmin <= upper + resolution
+    @test lower >= (1 - 1e-3) * λmin
+    @test within(upper, λmin; rtol = 1e-6)
+    @test result.λ == upper && result.negativeCount === nothing
+    @test within(norm(result.w), 1; rtol = 100ε(T))
+    @test result.residual < 1e-6
+    @test B.name == "CPU" || result.w isa B.array
+    # The span as given, without the solves: still a lower bound, which
+    # gives up the square of the span's residuals over the gap (here, all
+    # of the bound).
+    given = definiteCheck(q; method = WallComplement(T; solver = nothing),
+                          wall, rng = Xoshiro(1))
+    @test given.details.wallComplement.fallback === :none
+    @test given.bracket[1] <= λmin <= given.bracket[2] + resolution
+    @test given.products < result.products
+    # With the split on the complement, the same bound to its rounding.
+    byTheSplit = definiteCheck(
+        q; method = WallComplement(T; inner = SplitLanczos(T)), wall,
+        rng = Xoshiro(1))
+    @test byTheSplit.bracket[1] <= λmin
+    @test within(byTheSplit.bracket[1], lower; rtol = 1e-6)
+    # Without the span, the inner check on A, bit for bit.
+    lanczos = PreconditionedLanczos(T; signCounts = false)
+    alone = definiteCheck(q; method, rng = Xoshiro(2))
+    inner = definiteCheck(q; method = lanczos, rng = Xoshiro(2))
+    @test alone.bracket == inner.bracket && alone.λ == inner.λ
+    @test Array(alone.w) == Array(inner.w)
+    # The solves put AṼ in the span, so Ṽ spans A⁻¹ applied to it: one
+    # step of inverse iteration, which finds the bottom eigenvectors from a
+    # random span (here θ_V is λ_min to about 10⁻³).
+    random = B.to(rnd(rng, T, n, 2))
+    result = definiteCheck(q; method, wall = random, rng = Xoshiro(1))
+    @test result.details.wallComplement.fallback === :none
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test within(result.λ, λmin; rtol = 1e-2)
+    @test result.λ == result.details.wallComplement.θV
+    # A span orthogonal to the bottom eigenvectors misses them, solves or
+    # not: the complement holds λ_min, whose check gives the upper end and
+    # its vector, and the bound stays below.
+    W = rnd(rng, T, n, 2)
+    missed = B.to(W .- V * (V' * W))
+    result = definiteCheck(q; method, wall = missed, rng = Xoshiro(1))
+    @test result.details.wallComplement.fallback === :none
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test within(result.λ, λmin; rtol = 1e-6)
+    @test result.details.wallComplement.θB < result.details.wallComplement.θV
+    # Beyond the wall: a negative eigenvalue in the span gives a negative
+    # upper end by the span's Ritz value; one on the complement, by the
+    # complement's check, with no lower end.
+    q, V = plantedQuadratic(rng, T, n, [-1e-4, 1e-6])
+    λmin = first(exactEigen(q)[1])
+    q = B.to(q)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+    result = definiteCheck(q; method, wall, rng = Xoshiro(1))
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test result.bracket[2] < 0
+    @test within(result.λ, λmin; rtol = 1e-6)
+    result = definiteCheck(q; method, wall = wall[:, 2:2], rng = Xoshiro(1))
+    @test result.details.wallComplement.ℓB < 0
+    @test result.bracket[1] == -Inf && result.bracket[2] < 0
+    @test result.bracket[2] + resolution >= λmin
+    # A quadratic held to equalities of its own: the inner check on A,
+    # bit for bit, with the reason.
+    held, _ = plantedQuadratic(
+        Xoshiro(931), T, n, λs;
+        extra = [Quadratics.Equalities(rnd(rng, T, n, 1))])
+    held = B.to(held)
+    result = definiteCheck(held; method, wall, rng = Xoshiro(3))
+    inner = definiteCheck(held; method = lanczos, rng = Xoshiro(3))
+    @test result.details.wallComplement.fallback === :equalities
+    @test result.bracket == inner.bracket && result.λ == inner.λ
+    # The method's options are checked.
+    @test_throws ArgumentError WallComplement(DirectEigen(T), nothing, 1)
+    @test_throws ArgumentError WallComplement(SplitLanczos(T), nothing, -1)
+end
+
 DEBUGGING &&
 @testset "the carried split: a certificate moved with its operator: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)

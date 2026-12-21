@@ -1544,6 +1544,29 @@ struct CarriedSplit{TQ, RealT <: Real} <: EigenMethod
     end
 end
 
+# The definite check on the wall's complement (developer notes §7, "The
+# check on the wall's complement"): A held to the complement of the span a
+# caller names (`wall`) and checked by `inner`, a method that holds
+# equalities by products, the span corrected by `solver`'s solves on that
+# complement (none: the span as it is), and the bound on λ_min from both.
+# Constructor, defaults and documentation: src/wallComplement.jl.
+struct WallComplement{M <: EigenMethod} <: EigenMethod
+    inner::M
+    solver::Union{Nothing, ConjugateGradient}
+    roundingUnits::Float64
+    function WallComplement(inner::EigenMethod,
+                            solver::Union{Nothing, ConjugateGradient},
+                            roundingUnits::Real)::WallComplement
+        inner isa Union{PreconditionedLanczos, SplitLanczos} ||
+            throw(ArgumentError(
+                "WallComplement: the inner check is a PreconditionedLanczos " *
+                "or a SplitLanczos; got $(nameof(typeof(inner)))"))
+        roundingUnits >= 0 || throw(ArgumentError(
+            "roundingUnits must be nonnegative; got $roundingUnits"))
+        return new{typeof(inner)}(inner, solver, roundingUnits)
+    end
+end
+
 # The options of the two-path Davidson method, for quadratics with rule parts
 # (rules known by their products and preconditioners). Constructor, defaults
 # and documentation: src/rules/davidson.jl.
@@ -1822,7 +1845,10 @@ certificates:
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better
   of their lower ends (the certificate's, where it ran: the split's, or the
   filtered certificate's λ/4, which holds except with its failure
-  probability).
+  probability). `WallComplement` with the wall's span: (μ, λ), the bound
+  from the complement's check and the span's Schur complement, and the
+  lower of the span's Ritz value and the complement's upper end (−Inf
+  below where the complement's check certifies A indefinite).
 - `details`: a method's counts of its own work, which certify nothing (an
   empty NamedTuple for most methods), and the split certificates' split,
   `details.split`, by which [`certificates`](@ref) bounds the dual's
@@ -1838,7 +1864,10 @@ certificates:
   certificate's result or report as `certificate` (`nothing` where the
   search's λ decided), a split certificate's `split`, and
   `failureProbability`, the probability that the lower end is wrong (0 but
-  where the filtered certificate certified).
+  where the filtered certificate certified). `WallComplement`:
+  `wallComplement`, the span's rank, the complement's bracket (`ℓB`, `θB`),
+  the span's Ritz value `θV`, the solves' status, residual, iterations and
+  products, the complement check's products and vector, and `fallback`.
 - `reformations`: as in [`SolveResult`](@ref), for the counts of the direct
   methods (`DirectEigen`, `InertiaCount`) and of `ShiftInvertDavidson`; 0
   for the others.

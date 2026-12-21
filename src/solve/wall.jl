@@ -73,9 +73,14 @@ end
 # above the others along the span (an objective's column with a large
 # offset, u·cβ, for a span not orthogonal to u) is never formed (developer
 # notes §6, "A stiff direction beside the span").
-function _wallQuadratic(q::Quadratic{T},
-                        span::_WallSpan)::Quadratic{T} where {T}
-    Z = span.Z
+(_wallQuadratic(q::Quadratic{T},
+                span::_WallSpan)::Quadratic{T}) where {T} =
+    _heldToSpan(q, span.Z)
+
+# q held to the complement of the span of Z's columns (n × K, on q's
+# device), as `_wallQuadratic` above: also the quadratic that the check on
+# the wall's complement holds (`WallComplement`, src/wallComplement.jl).
+function _heldToSpan(q::Quadratic{T}, Z::AbstractMatrix)::Quadratic{T} where {T}
     K = size(Z, 2)
     blocks = collect(1:blockCount(q))
     groups = something(q.lowRank, LowRank{T}[])

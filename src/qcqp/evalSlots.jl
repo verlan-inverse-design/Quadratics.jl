@@ -305,10 +305,13 @@ slot `:unverified`, as for `TwoPathDavidson`, never `:singular`.
 
 The direct methods follow the Lagrangian's block plan, as the slot's solve
 does. `wall` names the wall's span for them to eliminate, as in
-[`definiteCheck`](@ref) and as the slot's solve takes it (the iterative
-methods ignore it, and the slots that refuse it there refuse it here): the
-counts are then those of the complement and of the span's Schur complement,
-which resolve λ_min at the wall where the structured counts alone cannot.
+[`definiteCheck`](@ref) and as the slot's solve takes it (the slots that
+refuse it there refuse it here): the counts are then those of the
+complement and of the span's Schur complement, which resolve λ_min at the
+wall where the structured counts alone cannot. [`WallComplement`](@ref)
+takes it too, and checks A held to the span's complement by products and
+bounds λ_min from that check and the span's Schur complement; the other
+iterative methods ignore it.
 On a solved evaluation slot the direct methods start from the setup its
 direct solve kept (the compression, the pairs' eigendecompositions, and
 where they hold at every shift the factorization of the pointwise part, each
@@ -2001,9 +2004,10 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
                         s.blockPlan; keptGram = _slotGram(s))
 end
 
-# The wall's span that a direct method takes on evaluation slot `evalSlot`
-# (the keyword `wall` of the slot's solves, checks and Hessians), checked as
-# a quadratic's (`_checkWall`): nothing without one, and for the other
+# The wall's span that a direct method or the check on the wall's
+# complement (`WallComplement`) takes on evaluation slot `evalSlot` (the
+# keyword `wall` of the slot's solves, checks and Hessians), checked as a
+# quadratic's (`_checkWall`): nothing without one, and for the other
 # methods, which ignore it. A slot whose quadratic has rule parts, which
 # the elimination does not hold, refuses it by name (developer notes §6,
 # "The wall's span eliminated"); a slot held to equalities takes the span
@@ -2012,9 +2016,7 @@ end
 # solves run on.
 function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
                    operation::String)::Union{Nothing, AbstractMatrix}
-    (wall === nothing ||
-     !(method isa Union{DirectSolve, DirectEigen, InertiaCount})) &&
-        return nothing
+    (wall === nothing || !_takesWall(method)) && return nothing
     q = _evalSlot(L, evalSlot).quadratic
     q.rules === nothing || throw(ArgumentError(
         "$operation: evaluation slot $evalSlot does not take the wall's " *
@@ -2037,8 +2039,9 @@ _slotProjector(L::Lagrangian, s::_EvalSlot
                                   _equalityProjector(s.realification)
 
 # The restricted quadratic of a slot held to equalities, for a method that
-# holds them through it (conjugate gradients and the Lanczos checks,
-# developer notes §7, "Equalities by products"): formed with the slot's
+# holds them through it (conjugate gradients and the Lanczos checks, the
+# check on the wall's complement through its inner check; developer notes
+# §7, "Equalities by products"): formed with the slot's
 # projector (`_slotProjector`) at the first such call after an assembly,
 # and kept with the slot until it is assembled again or its quadratic is
 # reset (`assemble!`, `_invalidate!`), so that the slot's solves, checks,
@@ -2048,7 +2051,7 @@ _slotProjector(L::Lagrangian, s::_EvalSlot
 function _slotRestricted(L::Lagrangian, s::_EvalSlot,
                          method)::Union{Nothing, _Restricted}
     method isa Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos,
-                     CarriedSplit} || return nothing
+                     CarriedSplit, WallComplement} || return nothing
     q = _structural(s)
     (_hasEqualities(q) && q.rules === nothing) || return nothing
     s.restricted === nothing &&

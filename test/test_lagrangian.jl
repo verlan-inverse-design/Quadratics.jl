@@ -2248,6 +2248,60 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the wall's span on a slot: the check on the wall's complement \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # `WallComplement` on a slot (developer notes §7, "The check on the
+    # wall's complement"): the slot passes it its span as it passes the
+    # direct methods theirs, here a direction turned from the wall's by
+    # 10⁻³, on a slot 10⁻⁶‖A_λ‖ inside the wall and beyond it; and a slot
+    # held to equalities of its own takes the inner check on A_λ, by its
+    # restricted quadratic.
+    rng = Xoshiro(346)
+    method = WallComplement(T)
+    lanczos = PreconditionedLanczos(T; signCounts = false)
+    for sign in (1, -1)
+        L, v = wallLagrangian(rng, T, B.to; sign, target = 1e-6)
+        values = exactEigen(quadratic(L, 1))[1]
+        λmin, normA = Float64(values[1]), Float64(values[end])
+        resolution = 100 * ε(T) * normA
+        wall = B.to(turned(rng, v, 1e-3))
+        check = definiteCheck!(L, 1; method, wall)
+        details = check.details.wallComplement
+        @test details.fallback === :none && details.rank == 1
+        @test check.bracket[1] <= λmin <= check.bracket[2] + resolution
+        @test within(check.λ, λmin; rtol = 1e-6)
+        @test definiteness(L, 1) === (sign > 0 ? :verified : :violated)
+        @test B.name == "CPU" || wallDirection(L, 1) isa B.array
+        sign > 0 && @test check.bracket[1] >= (1 - 1e-3) * λmin
+        # Without the span, the inner check, as the slot gives it (from
+        # the same start: the automatic one is the last check's vector).
+        alone = definiteCheck!(L, 1; method, warmStart = nothing,
+                               rng = Xoshiro(5))
+        inner = definiteCheck!(L, 1; method = lanczos, warmStart = nothing,
+                               rng = Xoshiro(5))
+        @test alone.bracket == inner.bracket && alone.λ == inner.λ
+    end
+    # A slot held to equalities of its own: the inner check on its
+    # restricted quadratic, bit for bit, with the reason.
+    n = 24
+    objective = Quadratic(n; b = rnd(rng, T, n),
+                          D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                          lowRank = [Quadratics.Equalities(
+                              rnd(rng, T, n, 1))],
+                          blockSizes = fill(4, 6))
+    held = Lagrangian(B.to(objective), [binaryFamily(T, 4; into = [2])];
+                      multipliers = [real(T)(1 // 2)])
+    assemble!(held, 1)
+    wall = B.to(rnd(rng, T, n, 1))
+    check = definiteCheck!(held, 1; method, wall, warmStart = nothing,
+                           rng = Xoshiro(6))
+    inner = definiteCheck!(held, 1; method = lanczos, warmStart = nothing,
+                           rng = Xoshiro(6))
+    @test check.details.wallComplement.fallback === :equalities
+    @test check.bracket == inner.bracket && check.λ == inner.λ
+end
+
+DEBUGGING &&
 @testset "the preconditioned bound: a lower bound on λ_min(M⁻¹A), \
           certified by inertia ($T)" for T in (Float64, ComplexF64, Double64)
     # Against λ_min(M⁻¹A) from the preconditioner applied to the identity:
