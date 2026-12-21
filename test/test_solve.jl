@@ -1422,6 +1422,126 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "conjugate gradients: columns of the factored part in the \
+          preconditioner: $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # M = P + U₁Λ₁U₁ᴴ, the pointwise part with columns of the factored
+    # part kept, signed, applied by the direct solve of that thinned
+    # quadratic and taken under its count (developer notes §7, "Columns in
+    # the preconditioner"). A diagonal, alone and beside couplings, under
+    # four positive columns and three small negative ones; with `flip`,
+    # that many diagonal entries made negative, each under a positive
+    # column of its own that makes A definite all the same.
+    rng = Xoshiro(2291)
+    RealT = real(T)
+    tolerance = ConjugateGradient(T).tolerance
+    n, sizes = 24, [8, 8, 8]
+    Λ = RealT[40, 30, 20, 10]
+    function instance(structure, flip)
+        d = RealT.(1 .+ rand(rng, n))
+        Up = rnd(rng, T, n, 4)
+        for i in 1:flip
+            d[i] = -d[i]
+            Up[:, i] .= 0
+            Up[i, i] = 2
+        end
+        Un = rnd(rng, T, n, 3) ./ RealT(4 * sqrt(n))
+        couplings = structure === :none ? nothing :
+            [PointwiseCoupling(1, 3, [2, 5], [3, 7], rnd(rng, T, 2) ./ 4)]
+        parts = (; D = d, couplings, blockSizes = sizes)
+        groups = [LowRank(Up, zeros(T, 4), Matrix(Diagonal(Λ))),
+                  LowRank(Un, zeros(T, 3),
+                          Matrix(Diagonal(-RealT[1, 2, 3] ./ 10)))]
+        return Quadratic{T}(n; b = rnd(rng, T, n), parts..., lowRank = groups),
+               Quadratic{T}(n; parts...), Up
+    end
+    # M⁻¹ as conjugate gradients with `method` apply it, on the host, and
+    # the setup it comes from.
+    function applied(method, q)
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace; deflate = false)
+        E = B.to(Matrix{T}(I, n, n))
+        Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
+        Quadratics._precondition!(Z, E, setup, q, workspace)
+        @test B.name == "CPU" || Z isa B.array
+        return Array(Z), setup
+    end
+    for structure in (:none, :pairs), flip in (0, 3)
+        host, pointwise, Up = instance(structure, flip)
+        q = B.to(host)
+        # The reference: the stored parts in BigFloat. The columns a number
+        # keeps are those of the largest shares Λᵢ‖uᵢ‖², the positive ones
+        # first.
+        shares = Λ .* vec(sum(abs2, Up; dims = 1))
+        byShare = sortperm(shares; rev = true)
+        A, P, x, κ = exactly(T) do
+            (A, b), P = exactSystem(host), exactSystem(pointwise)[1]
+            values = hermitianEigenvalues(JuliaBackend(), Hermitian(A))
+            A, P, A \ b, Float64(values[end] / values[1])
+        end
+        @test 0 < κ < Inf
+        # M with the positive columns `kept`, and with every column, the
+        # negative ones too, where `every`: A itself.
+        thinned(kept, every) = exactly(T) do
+            U = big.(Up[:, kept])
+            M = every ? A : P + U * Diagonal(big.(Λ[kept])) * U'
+            M, hermitianEigenvalues(JuliaBackend(), Hermitian(M))
+        end
+        plain = solve(q; method = ConjugateGradient(T))
+        # (A number beyond the positive columns takes negative ones too,
+        # by share: all seven at nine.)
+        for (rule, kept, every) in ((:positive, 1:4, false),
+                                    (2, byShare[1:2], false),
+                                    (0, Int[], false), (4, 1:4, false),
+                                    (9, 1:4, true))
+            method = ConjugateGradient(T; preconditionerColumns = rule)
+            M, values = thinned(kept, every)
+            H, setup = applied(method, q)
+            result = solve(q; method)
+            @test result.status === :converged &&
+                  relativeError(result.x, x) <= 1e3 * κ * tolerance
+            if values[1] < 0
+                # Refused by its count: the preconditioner is the one
+                # without the option, and so is the solve, bit for bit.
+                @test setup.columns === :refused
+                @test result.details ==
+                      (; preconditionerColumns = :refused) &&
+                      Array(result.x) == Array(plain.x) &&
+                      result.iterations == plain.iterations
+                continue
+            end
+            @test setup.columns.kept == (every ? 7 : length(kept)) &&
+                  setup.columns.negativeCount == 0
+            exact = exactly(() -> inv(M), T)
+            condition = Float64(values[end] / values[1])
+            @test norm(H .- exact) <= 1e3 * ε(T) * condition * norm(exact)
+            @test result.details.preconditionerColumns ==
+                  (; kept = setup.columns.kept, negativeCount = 0)
+            # With the positive columns kept, A − M is the three negative
+            # columns: four steps in exact arithmetic; with every column,
+            # M is A.
+            rule === :positive && @test result.iterations <= 5
+            every && @test result.iterations <= 2
+        end
+        # The stiff columns' test at a stiffness that the positive columns
+        # pass and the negative ones do not; no preconditioner of the
+        # pointwise part, none with columns.
+        _, setup = applied(ConjugateGradient(T; stiffness = 5,
+                                             preconditionerColumns = :stiff),
+                           q)
+        @test setup.columns.kept == 4 && setup.columns.negativeCount == 0
+        _, setup = applied(ConjugateGradient(T; preconditioner = :none,
+                                             preconditionerColumns =
+                                                 :positive), q)
+        @test setup.columns === :refused
+        @test applied(ConjugateGradient(T), q)[2].columns === nothing
+    end
+    @test_throws ArgumentError ConjugateGradient(T; preconditionerColumns =
+                                                     :diagonal)
+    @test_throws ArgumentError ConjugateGradient(T; preconditionerColumns =
+                                                     -1)
+end
+
+DEBUGGING &&
 @testset "conjugate gradients: a curvature's sign, resolved or not \
           ($(B.name))" for B in REAL_BACKENDS
     # A = diag(1, −1): the first direction is |D|⁻¹b.

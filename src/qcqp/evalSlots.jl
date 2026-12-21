@@ -2248,7 +2248,8 @@ _sameSetup(a::ConjugateGradient, b::ConjugateGradient)::Bool =
     a.pointwise == b.pointwise &&
     a.stiffness == b.stiffness &&
     a.coreTolerance == b.coreTolerance &&
-    a.heldPreconditioner === b.heldPreconditioner
+    a.heldPreconditioner === b.heldPreconditioner &&
+    a.preconditionerColumns === b.preconditionerColumns
 _sameSetup(a::SolveMethod, b::SolveMethod)::Bool = false
 
 # What a direct definite check of the solved evaluation slot starts from,
@@ -2372,7 +2373,10 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
     # that of the preconditioner as it is, which bounds the held one's
     # spectrum too: on the directions the two have one quadratic form, and
     # on the equalities' span the held pencil's eigenvalue is 1.)
-    setup = _cgSetup(method, q, workspace; deflate = false, held)
+    # (Its node is the pointwise part's: the preconditioner keeps no
+    # columns here, whatever the method asks of its solves.)
+    setup = _cgSetup(method, q, workspace; deflate = false, held,
+                     columns = false)
     μ = _preconditionedBound(q, setup, eigenMethod, workspace)
     Z = workspaceArray(workspace, (:lagrangian, :hessianZ), G, T, size(G)...)
     groups = [mod1(j, m) for j in axes(G, 2)]

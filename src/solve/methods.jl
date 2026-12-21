@@ -121,7 +121,8 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance, heldPreconditioner)
+                      stiffness, coreTolerance, heldPreconditioner,
+                      preconditionerColumns)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -192,6 +193,25 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   `details.heldPreconditioner` names the form taken. Without equalities,
   and where there is no preconditioner to hold (`:none`, or `:auto` on a
   pointwise part that is not positive definite), it does nothing.
+- `preconditionerColumns = :none`: the columns of the factored part that
+  the preconditioner keeps beside the pointwise part P (developer notes §7,
+  "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, with U₁ and Λ₁ columns
+  of the direct methods' compression (§6), applied by the direct solve of
+  that thinned quadratic. `:positive` keeps every column of positive core
+  value, with which M ⪰ A; `:stiff` those the deflation calls stiff
+  (`stiffness`); a number keeps that many, the positive ones first and the
+  larger shares |Λᵢ|‖uᵢ‖² first among them (0: P alone). P enters signed,
+  not as |P|, and M is taken only where a count certifies it positive
+  definite: of the thinned quadratic's negative eigenvalues, none; and on
+  a quadratic held to equalities with `heldPreconditioner = :restricted`,
+  on the equalities' directions, where a pointwise part of both signs
+  serves once the equalities and the kept columns take its negative
+  directions. Where the count refuses it, the preconditioner is the one
+  `preconditioner` names, as without the option; the result's
+  `details.preconditionerColumns` holds the number kept and M's count of
+  negative eigenvalues where it is taken, and `:refused` where it is not.
+  It is made for the quadratic without its equalities, at every solve;
+  `:none` for `preconditioner`, and rule parts, take none.
 
 Without deflated columns, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
@@ -204,10 +224,11 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
-                  heldPreconditioner = :asIs)::ConjugateGradient =
+                  heldPreconditioner = :asIs,
+                  preconditionerColumns = :none)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,
-                      heldPreconditioner)
+                      heldPreconditioner, preconditionerColumns)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,

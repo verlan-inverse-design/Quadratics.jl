@@ -58,12 +58,17 @@ end
 # restricted quadratic of one held to equalities, and the preconditioner is
 # held to their directions as the method says (`heldPreconditioner`;
 # `_heldPreconditioner`, src/solve/restricted.jl), where there is one.
+# Where the method keeps columns of the factored part in its
+# preconditioner (`preconditionerColumns`) and `columns` allows it, that
+# preconditioner is made for the quadratic without its equalities and taken
+# where its count allows (`_withColumns`); otherwise, and where it is
+# refused, the pointwise part's serves as it would without the option.
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   workspace::Workspace; deflate::Bool = true,
                   deflation = nothing,
                   plan::Union{Nothing, BlockPlan} = nothing,
-                  held::Union{Nothing, _Restricted} = nothing
-                  )::_CGSetup where {T}
+                  held::Union{Nothing, _Restricted} = nothing,
+                  columns::Bool = true)::_CGSetup where {T}
     RealT = real(T)
     normA = _cgNorm(q, plan)
     # |D| (with couplings, from the factorization at 0) for :diagonal, and
@@ -86,8 +91,19 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
     space, setupProducts = deflate ?
                            _deflationSpace(method, q, normA, deflation) :
                            (nothing, 0)
+    # (`asked`: columns asked for; where they are not taken the setup says
+    # so, `:refused`, for the solve's details.)
+    asked = columns && method.preconditionerColumns !== :none
     bare = _CGSetup(normA, factor, Minv, rules, space, setupProducts,
-                    nothing)
+                    nothing, asked ? :refused : nothing)
+    if asked
+        kept = _columnsPreconditioner(method,
+                                      held === nothing ? q : held.source,
+                                      workspace)
+        with = kept === nothing ? nothing :
+               _withColumns(method, bare, kept, q, held, workspace)
+        with === nothing || return with
+    end
     (held === nothing || method.heldPreconditioner === :asIs ||
      (Minv === nothing && rules === nothing)) && return bare
     # M⁻¹ as it is, applied to the equalities' columns and never read.
@@ -95,7 +111,127 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
     return _CGSetup(normA, factor, Minv, rules, space, setupProducts,
                     _heldPreconditioner(method.heldPreconditioner, held,
                                         bare!,
-                                        _preconditionedEltype(bare, held.F)))
+                                        _preconditionedEltype(bare, held.F)),
+                    bare.columns)
+end
+
+# The setup `bare` with the preconditioner `kept`, which keeps columns of
+# the factored part (`_columnsPreconditioner`), where it may be taken, or
+# nothing: it must be positive definite where the iteration runs. Without
+# equalities, and on a held quadratic whose preconditioner is applied as it
+# is or projected, that is a count of no negative eigenvalue. Held to the
+# directions (`:restricted`), it is M on the directions that must be
+# definite, which the equalities' Gram matrix in M⁻¹ decides from M's count
+# (`_heldPreconditioner`): a pointwise part of both signs serves where the
+# equalities and the kept columns take its negative directions.
+function _withColumns(method::ConjugateGradient, bare::_CGSetup,
+                      kept::_ColumnsPreconditioner, q::Quadratic,
+                      held::Union{Nothing, _Restricted},
+                      workspace::Workspace)::Union{Nothing, _CGSetup}
+    (; normA, factor, Minv, rules, deflation, setupProducts) = bare
+    with(form)::_CGSetup =
+        _CGSetup(normA, factor, Minv, rules, deflation, setupProducts, form,
+                 kept)
+    if held === nothing || method.heldPreconditioner === :asIs
+        return kept.negativeCount == 0 ? with(nothing) : nothing
+    end
+    bare!(Z, E)::AbstractMatrix = _preconditionColumns!(Z, E, kept)
+    form = _heldPreconditioner(method.heldPreconditioner, held, bare!,
+                               _setupEltype(kept.setup, held.F);
+                               kept.negativeCount)
+    return form === nothing ? nothing : with(form)
+end
+
+# The preconditioner that keeps columns of q's factored part beside its
+# pointwise part P (`preconditionerColumns` of `ConjugateGradient`;
+# developer notes §7, "Columns in the preconditioner"), made for q without
+# its equalities: M = P + U₁Λ₁U₁ᴴ, with U₁, Λ₁ the kept columns of the
+# compression of q's factor groups (§6), the equality groups aside. M is
+# held as a quadratic, the thinned one, whose direct setup applies M⁻¹ by
+# the bordered system of §6 (nothing divides by a small diagonal entry: the
+# small set joins the border) and certifies M's count of negative
+# eigenvalues. P enters as it is, signed: where the kept columns, or a held
+# quadratic's equalities, take its negative directions, M is definite
+# where |P| is not A's shape at all.
+#
+# The columns kept: `:positive`, every column of positive core value, with
+# which A − M is the negative columns left out, so that M ⪰ A; `:stiff`,
+# those whose share |Λᵢ|‖uᵢ‖² is at least `stiffness`·d_max, the
+# deflation's test (`_stiffColumns`); or a number of them, the positive
+# ones first and by share among them, then the negative ones by share (0
+# keeps none: P alone, signed).
+#
+# Nothing where there is no such preconditioner: with `:none` for the
+# pointwise part's, with rule parts, without a pointwise part, or where the
+# thinned quadratic's setup certifies no count (a singular M, or a count
+# that the bordered system's inertia does not certify).
+function _columnsPreconditioner(method::ConjugateGradient, q::Quadratic{T},
+                                workspace::Workspace
+                                )::Union{Nothing,
+                                         _ColumnsPreconditioner} where {T}
+    RealT = real(T)
+    (method.preconditioner !== :none && q.rules === nothing &&
+     (q.D !== nothing || q.couplings !== nothing)) || return nothing
+    groups = q.lowRank === nothing ? LowRank[] :
+             LowRank[group for group in q.lowRank if !group.hard]
+    d = q.D === nothing ? nothing : q.D.diag
+    U₁, Λ₁ = nothing, RealT[]
+    if !isempty(groups)
+        factored = Quadratic{T}(q.n; D = d, lowRank = groups,
+                                blockSizes = q.layout.sizes)
+        compressed = _compress(factored, method.coreTolerance;
+                               bracket = false)
+        chosen = _preconditionerColumns(method, compressed, q)
+        if !isempty(chosen)
+            selection = zeros(eltype(compressed.prototype),
+                              length(compressed.Λhost), length(chosen))
+            for (j, i) in enumerate(chosen)
+                selection[i, j] = 1
+            end
+            TU = promote_type(T, eltype(compressed.prototype))
+            U₁ = _factorTimes!(similar(compressed.prototype, TU, q.n,
+                                       length(chosen)), compressed,
+                               selection)
+            Λ₁ = compressed.Λhost[chosen]
+        end
+    end
+    thinned = Quadratic{T}(
+        q.n; D = d, couplings = q.couplings, blockSizes = q.layout.sizes,
+        lowRank = U₁ === nothing ? nothing :
+                  LowRank(U₁, _onDeviceOf(U₁, Matrix(Diagonal(Λ₁)))))
+    work = _subWorkspace(workspace, :preconditionerColumns)
+    setup = _directSetup(DirectSolve(T; method.coreTolerance,
+                                     method.pointwise), thinned, work)
+    (setup.negativeCount isa Integer &&
+     setup.status in (:converged, :notConcave)) || return nothing
+    return _ColumnsPreconditioner(thinned, setup, length(Λ₁),
+                                  Int(setup.negativeCount), work)
+end
+
+# The columns of the compression that the preconditioner keeps
+# (`_columnsPreconditioner`), by the method's rule, as positions in the
+# stacked core.
+function _preconditionerColumns(method::ConjugateGradient,
+                                compressed::_Compressed,
+                                q::Quadratic{T})::Vector{Int} where {T}
+    RealT = real(T)
+    rule = method.preconditionerColumns
+    Λ = compressed.Λhost
+    rule === :positive && return findall(>(0), Λ)
+    weights = zeros(RealT, length(Λ))
+    for group in compressed.groups
+        weights[group.columns] .= abs.(Λ[group.columns]) .*
+                                  _columnNorms(group.U) .^ 2
+    end
+    if rule === :stiff
+        pointwiseNorm = _pointwiseNorm(q)
+        dScale = pointwiseNorm > 0 ? pointwiseNorm :
+                 RealT(compressed.normA)
+        return findall(>=(RealT(method.stiffness) * dScale), weights)
+    end
+    # A number of columns: the positive ones first, by share among them.
+    order = sort(eachindex(Λ); by = i -> (Λ[i] <= 0, -weights[i]))
+    return sort(order[1:min(rule, length(order))])
 end
 
 # ‖A‖'s bound for conjugate gradients: normBound(q), by `plan` where a
@@ -165,9 +301,18 @@ end
 
 # What a conjugate-gradient solve reports beside its fields (`details` of
 # its result): the form its preconditioner took where it is held to the
-# directions of a quadratic's equalities, and nothing otherwise.
+# directions of a quadratic's equalities; where the method asks for columns
+# of the factored part in it, how many it keeps with its count of negative
+# eigenvalues, or `:refused` where it was not taken; nothing otherwise.
 _cgDetails(setup::_CGSetup)::NamedTuple =
-    setup.held === nothing ? (;) : (; heldPreconditioner = setup.held.form)
+    merge(setup.held === nothing ? (;) :
+          (; heldPreconditioner = setup.held.form),
+          _columnsDetails(setup.columns))
+_columnsDetails(::Nothing)::NamedTuple = (;)
+_columnsDetails(columns::Symbol)::NamedTuple =
+    (; preconditionerColumns = columns)
+_columnsDetails(columns::_ColumnsPreconditioner)::NamedTuple =
+    (; preconditionerColumns = (; columns.kept, columns.negativeCount))
 
 # Whether a right-hand side is finite, from its columns' norms: where a norm
 # is not, the entries decide (a finite right-hand side whose squares overflow
@@ -647,10 +792,19 @@ function _preconditionBare!(Z::AbstractMatrix, E::AbstractMatrix,
                             setup::_CGSetup, q::Quadratic,
                             workspace::Workspace;
                             capacity::Integer = size(E, 2))::AbstractMatrix
+    setup.columns isa _ColumnsPreconditioner &&
+        return _preconditionColumns!(Z, E, setup.columns)
     _preconditionPackage!(Z, E, setup, q, workspace; capacity)
     setup.rules === nothing || _preconditionRules!(Z, E, setup.rules)
     return Z
 end
+
+# M⁻¹E for the preconditioner that keeps columns of the factored part
+# (`_ColumnsPreconditioner`): the thinned quadratic's direct solve of the
+# columns E, in its own workspace.
+_preconditionColumns!(Z::AbstractMatrix, E::AbstractMatrix,
+                      kept::_ColumnsPreconditioner)::AbstractMatrix =
+    _setupSolve!(Z, kept.setup, kept.quadratic, E, false, kept.workspace)
 
 # The package rows of `_precondition!` (all rows without rules).
 function _preconditionPackage!(Z::AbstractMatrix, E::AbstractMatrix,
@@ -674,8 +828,10 @@ end
 # The element type of M⁻¹E: Minv is real and keeps E's, and the factor basis
 # may promote it; held to equalities' directions, with their columns'.
 function _preconditionedEltype(setup::_CGSetup, E::AbstractArray)::Type
-    (; factor, Minv, held) = setup
-    bare = Minv === nothing ? eltype(E) :
+    (; factor, Minv, held, columns) = setup
+    bare = columns isa _ColumnsPreconditioner ?
+           _setupEltype(columns.setup, E) :
+           Minv === nothing ? eltype(E) :
            factor === nothing ? promote_type(eltype(Minv), eltype(E)) :
            _transformEltype(factor, _transformEltype(factor, E))
     return held === nothing ? bare : promote_type(bare, eltype(held.V))

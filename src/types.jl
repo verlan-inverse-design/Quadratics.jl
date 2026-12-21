@@ -1343,20 +1343,27 @@ struct ConjugateGradient <: SolveMethod
     stiffness::Float64
     coreTolerance::Float64
     heldPreconditioner::Symbol
+    # The factored part's columns that the preconditioner keeps beside the
+    # pointwise part (src/solve/iterative.jl, `_columnsPreconditioner`):
+    # :none, :positive, :stiff, or how many.
+    preconditionerColumns::Union{Symbol, Int}
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
                                curvatureTolerance::Real,
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
                                stiffness::Real, coreTolerance::Real,
-                               heldPreconditioner::Symbol
+                               heldPreconditioner::Symbol,
+                               preconditionerColumns::Union{Symbol,
+                                                            Integer} = :none
                                )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
                           stiffness, coreTolerance)
         _checkPreconditioner(preconditioner; auto = true)
         _checkHeldPreconditioner(heldPreconditioner)
+        _checkPreconditionerColumns(preconditionerColumns)
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   heldPreconditioner)
+                   heldPreconditioner, preconditionerColumns)
     end
 end
 
@@ -1924,13 +1931,15 @@ end
 # operator is A on S's directions and σ on the equalities' span; the
 # projector onto the directions; σ; normBound of the quadratic itself, the
 # scale of the certificates taken back to it; the products with the
-# pointwise part that forming it took (one per equality); and, for a
+# pointwise part that forming it took (one per equality); for a
 # preconditioner held to the directions (`_HeldPreconditioner`), the
 # equalities' columns F on every row (n × m, on the quadratic's device)
-# with G⁻¹ = (FᴴF)⁻¹ (on the host). A Lagrangian's evaluation slot keeps
-# the one of its assembled quadratic (`_EvalSlot`).
+# with G⁻¹ = (FᴴF)⁻¹ (on the host); and the quadratic it was formed from,
+# whose parts a preconditioner made for it without its equalities reads
+# (`_columnsPreconditioner`). A Lagrangian's evaluation slot keeps the one
+# of its assembled quadratic (`_EvalSlot`).
 struct _Restricted{TQ<:Quadratic, TP<:EqualityProjector, RealT<:Real,
-                   TF<:AbstractMatrix, TG<:AbstractMatrix}
+                   TF<:AbstractMatrix, TG<:AbstractMatrix, TO<:Quadratic}
     quadratic::TQ
     projector::TP
     σ::RealT
@@ -1938,6 +1947,7 @@ struct _Restricted{TQ<:Quadratic, TP<:EqualityProjector, RealT<:Real,
     products::Int
     F::TF
     gramInverse::TG
+    source::TO
 end
 
 # Internal: the direct methods' compressed structure and bordered systems.
@@ -2377,10 +2387,14 @@ end
 # the diagonal preconditioner (nothing without one), each rule block's rows
 # and preconditioner (nothing without rules or a preconditioner), the
 # deflation space (nothing when there is nothing to deflate), the products
-# the setup took, and, on the restricted quadratic of one held to
-# equalities, that preconditioner held to their directions (nothing where
-# it is applied as it is).
-struct _CGSetup{RealT<:Real, F, M, R, S, H}
+# the setup took, on the restricted quadratic of one held to equalities
+# that preconditioner held to their directions (nothing where it is
+# applied as it is), and the preconditioner that keeps columns of the
+# factored part beside the pointwise one, where the method asks for it
+# and it is taken (`_ColumnsPreconditioner`); `:refused` where it asks and
+# the preconditioner is not taken, and nothing where it does not ask: M
+# is then the pointwise part's as above.
+struct _CGSetup{RealT<:Real, F, M, R, S, H, C}
     normA::RealT
     factor::F
     Minv::M
@@ -2388,6 +2402,21 @@ struct _CGSetup{RealT<:Real, F, M, R, S, H}
     deflation::S
     setupProducts::Int
     held::H
+    columns::C
+end
+
+# A preconditioner that keeps columns of the factored part (developer
+# notes §7, "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, the
+# pointwise part P of a quadratic with `kept` columns of its compression,
+# held as a quadratic of its own, the thinned quadratic, whose direct
+# setup applies M⁻¹ (`_setupSolve!`) and certifies M's count of negative
+# eigenvalues, `negativeCount`. `workspace` is the setup's own.
+struct _ColumnsPreconditioner{TQ<:Quadratic, TS}
+    quadratic::TQ
+    setup::TS
+    kept::Int
+    negativeCount::Int
+    workspace::Workspace
 end
 
 # A preconditioner M held to the directions of a quadratic's equalities

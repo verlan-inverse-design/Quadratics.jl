@@ -1261,6 +1261,137 @@ end
     @test result.status === :converged && result.iterations <= k + 2
 end
 
+@testset "equalities: columns of the factored part in a preconditioner \
+          held to S's directions ($(B.name), $T)" for B in BACKENDS,
+                                                      T in B.eltypes
+    # The preconditioner M = P + U₁Λ₁U₁ᴴ made for the quadratic without its
+    # equalities (developer notes §7, "Columns in the preconditioner") and
+    # held to their directions as any other is: against its dense form
+    # Z(ZᴴMZ)⁻¹Zᴴ + Π/σ, and taken under its count on the directions, which
+    # the equalities' Gram matrix in M⁻¹ gives from M's own.
+    rng = Xoshiro(8125)
+    RealT = real(T)
+    tolerance = ConjugateGradient(T).tolerance
+    # The preconditioner applied on the restricted quadratic, on the host,
+    # with its setup.
+    function applied(method, restricted)
+        r = restricted.quadratic
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, r, workspace; deflate = false,
+                                    held = restricted)
+        E = B.to(Matrix{T}(I, r.n, r.n))
+        Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
+        Quadratics._precondition!(Z, E, setup, r, workspace)
+        @test B.name == "CPU" || Z isa B.array
+        return Array(Z), setup
+    end
+    # The dense forms: A and its pointwise part P from the stored parts
+    # (the factor group's term taken off A), and M held to the directions.
+    function references(held, plain, restricted)
+        ref = exactly(() -> heldReference(held), T)
+        return ref, exactly(T) do
+            soft = only(plain.lowRank)
+            U, C = big.(Array(soft.U)), big.(Array(soft.C))
+            A = exactSystem(plain)[1]
+            Π = ref.F * ((ref.F' * ref.F) \ ref.F')
+            heldForm(M) = ref.Z * ((ref.Z' * M * ref.Z) \ ref.Z') .+
+                          Π ./ big(restricted.σ)
+            valuesOnS(M) = hermitianEigenvalues(
+                JuliaBackend(), Hermitian(ref.Z' * M * ref.Z))
+            (; A, P = A - U * C * U', heldForm, valuesOnS)
+        end
+    end
+    agrees(H, exact, values) =
+        norm(H .- exact) <=
+        1e3 * ε(T) * Float64(values[end] / values[1]) * norm(exact)
+
+    for structure in (:none, :pairs, :chain)
+        # A positive pointwise part: the factor group's two columns kept,
+        # M is the quadratic's own operator, and the held iteration ends
+        # at once.
+        held, plain, _ = positiveOnS(rng, T; structure)
+        restricted = Quadratics._restricted(B.to(held))
+        ref, (; A, heldForm, valuesOnS) =
+            references(held, plain, restricted)
+        method = ConjugateGradient(T; heldPreconditioner = :restricted,
+                                   preconditionerColumns = :positive)
+        H, setup = applied(method, restricted)
+        @test setup.columns.kept == 2 && setup.columns.negativeCount == 0 &&
+              setup.held.form === :restricted
+        @test agrees(H, heldForm(A), valuesOnS(A))
+        result = solve(B.to(held); method)
+        @test result.status === :converged && result.iterations <= 2 &&
+              relativeError(result.x, onS(ref)) <=
+              1e3 * ref.condition * tolerance
+        @test result.details ==
+              (; heldPreconditioner = :restricted,
+               preconditionerColumns = (; kept = 2, negativeCount = 0))
+        # Applied as it is, the same M serves the restricted operator
+        # where its count is zero: taken, with no form to name.
+        asIs = ConjugateGradient(T; preconditionerColumns = :positive)
+        _, setup = applied(asIs, restricted)
+        @test setup.columns.kept == 2 && setup.held === nothing
+        result = solve(B.to(held); method = asIs)
+        @test result.status === :converged &&
+              result.details == (; preconditionerColumns =
+                                   (; kept = 2, negativeCount = 0)) &&
+              relativeError(result.x, onS(ref)) <=
+              1e3 * ref.condition * tolerance
+
+        # A pointwise part with a negative entry on a coordinate that an
+        # equality fixes: it has one negative eigenvalue and none on the
+        # directions, which the Gram matrix's one negative eigenvalue
+        # says. Held to the directions it serves, alone (no column) and
+        # with the group's columns; projected or as it is, an M that is
+        # not definite is refused, and the method takes what it would
+        # without the option.
+        held, plain = definiteOnS(rng, T; structure)
+        restricted = Quadratics._restricted(B.to(held))
+        ref, (; A, P, heldForm, valuesOnS) =
+            references(held, plain, restricted)
+        for (rule, M) in ((0, P), (:positive, A))
+            method = ConjugateGradient(T; heldPreconditioner = :restricted,
+                                       preconditionerColumns = rule)
+            values = valuesOnS(M)
+            @test values[1] > 0
+            H, setup = applied(method, restricted)
+            @test setup.columns.negativeCount == 1 &&
+                  setup.columns.kept == (rule == 0 ? 0 : 2) &&
+                  setup.held.form === :restricted
+            @test agrees(H, heldForm(M), values)
+            positive = exactly(T) do
+                hermitianEigen(JuliaBackend(), (big.(H) .+ big.(H)') ./ 2)[1]
+            end
+            @test positive[1] > 0
+            result = solve(B.to(held); method)
+            @test result.status === :converged &&
+                  relativeError(result.x, onS(ref)) <=
+                  1e3 * ref.condition * tolerance
+            @test result.details.preconditionerColumns ==
+                  (; kept = setup.columns.kept, negativeCount = 1)
+            rule === :positive && @test result.iterations <= 2
+            for how in (:projected, :asIs)
+                other = ConjugateGradient(T; heldPreconditioner = how,
+                                          preconditionerColumns = rule)
+                _, setup = applied(other, restricted)
+                @test setup.columns === :refused
+                result = solve(B.to(held); method = other)
+                @test result.status === :converged &&
+                      result.details.preconditionerColumns === :refused
+            end
+        end
+        # Without the pin the negative coordinate is a direction of S: the
+        # count on the directions fails, and M is refused.
+        held, _ = definiteOnS(rng, T; structure, pinned = false)
+        restricted = Quadratics._restricted(B.to(held))
+        _, setup = applied(ConjugateGradient(T; heldPreconditioner =
+                                                :restricted,
+                                             preconditionerColumns = 0),
+                           restricted)
+        @test setup.columns === :refused
+    end
+end
+
 @testset "equalities: the Lanczos checks on S \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(8122)

@@ -383,6 +383,18 @@ _checkHeldPreconditioner(kind::Symbol)::Bool =
         "heldPreconditioner must be :asIs, :restricted or :projected; " *
         "got :$kind"))
 
+# The columns of the factored part that a preconditioner keeps
+# (`preconditionerColumns` of `ConjugateGradient`): none, the positive ones,
+# the stiff ones, or a number of them.
+_checkPreconditionerColumns(columns::Symbol)::Bool =
+    columns in (:none, :positive, :stiff) ||
+    throw(ArgumentError(
+        "preconditionerColumns must be :none, :positive, :stiff or a " *
+        "number of columns; got :$columns"))
+_checkPreconditionerColumns(columns::Integer)::Bool =
+    columns >= 0 || throw(ArgumentError(
+        "preconditionerColumns is at least 0; got $columns"))
+
 # The checks of an output of solve!: the solution's shape (x⊛ for
 # W = nothing: a vector of length n; otherwise the shape of W) and element
 # type.

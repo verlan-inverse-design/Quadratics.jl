@@ -140,7 +140,7 @@ function _restricted(q::Quadratic{T},
         D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
         lowRank = groups, couplings = q.couplings,
         blockSizes = layout.sizes)
-    return _Restricted(restricted, projector, σ, normA, m, F, Ginv)
+    return _Restricted(restricted, projector, σ, normA, m, F, Ginv, q)
 end
 
 # The diagonal of q as a function of z = x − x₀, to give a new quadratic:
@@ -310,11 +310,14 @@ end
 # =============================================================================
 
 # The restricted quadratic as the keyword of a method whose preconditioner
-# is held to the directions (`heldPreconditioner` of `ConjugateGradient`):
-# none for a method that applies its preconditioner as it is, or has none.
+# is held to the directions (`heldPreconditioner` of `ConjugateGradient`),
+# or made from the parts of the quadratic it restricts
+# (`preconditionerColumns`): none for a method that applies its
+# preconditioner as it is, or has none.
 _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
 _heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
-    method.heldPreconditioner === :asIs ? (;) : (; held = restricted)
+    method.heldPreconditioner === :asIs &&
+    method.preconditionerColumns === :none ? (;) : (; held = restricted)
 
 # The preconditioner M of `bare!` held to the directions of the equalities
 # of `restricted` (`_HeldPreconditioner`; developer notes §7): the form
@@ -334,26 +337,41 @@ _heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
 # P_M = I − VFᴴ projects onto the directions exactly when FᴴV = I, V is
 # corrected once by the FᴴV it has, so that what the inverse of a G̃ of
 # large condition leaves in P_M is the rounding of two thin products.
+#
+# `negativeCount` is M's certified count of negative eigenvalues, for an M
+# that need not be positive definite (one that keeps columns of the
+# factored part beside a pointwise part of both signs,
+# `_columnsPreconditioner`). An invertible M is positive definite on the
+# directions exactly where G̃ is invertible with as many negative
+# eigenvalues as M has (Haynsworth: the saddle-point matrix of M and F has
+# i₋(M) + i₊(G̃) of them, and i₋ of M on the directions plus m), which the
+# m eigenvalues decide. Then (PMP)⁺ is the preconditioner, as for a
+# definite M. Where the count fails, or the projected form is asked of such
+# an M, whose inverse is definite on nothing in particular, there is
+# nothing to hold: nothing is returned, and the caller takes another M.
 function _heldPreconditioner(form::Symbol, restricted::_Restricted, bare!,
-                             ::Type{TZ})::_HeldPreconditioner where {TZ}
+                             ::Type{TZ}; negativeCount::Integer = 0
+                             )::Union{Nothing, _HeldPreconditioner} where {TZ}
     (; F, gramInverse, σ) = restricted
     T, m = eltype(F), size(F, 2)
     RealT = real(T)
     onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
     spanCore = onDevice(gramInverse ./ σ)
-    projected()::_HeldPreconditioner =
+    projected()::Union{Nothing, _HeldPreconditioner} =
+        negativeCount > 0 ? nothing :
         _HeldPreconditioner(:projected, F,
                             multiply(F, onDevice(gramInverse)), spanCore)
     form === :projected && return projected()
     MF = bare!(similar(F, TZ), F)
     gram = Array(multiply(F', MF))
     gram = (gram .+ gram') ./ 2
-    lengths = real.(diag(gram))
+    lengths = abs.(real.(diag(gram)))
     (all(isfinite, gram) && all(>(0), lengths)) || return projected()
     scaling = inv.(sqrt.(lengths))
     values, vectors = hermitianEigen(gram .* scaling .* scaling')
-    least, largest = extrema(values)
-    least > _dependenceThreshold(RealT) * largest || return projected()
+    least, largest = extrema(abs, values)
+    (least > _dependenceThreshold(RealT) * largest &&
+     count(<(0), values) == negativeCount) || return projected()
     inverse = vectors * Diagonal(inv.(values)) * vectors'
     V = multiply(MF, onDevice(inverse .* scaling .* scaling'))
     FV = Array(multiply(F', V))
