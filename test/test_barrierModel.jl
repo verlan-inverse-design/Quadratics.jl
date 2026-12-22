@@ -949,7 +949,11 @@ end
               for (a, b) in zip(moments(L, 1), moments(twin, 1)))
     @test update.stationary.products == stationary.products &&
           update.fields.products == fields.products
-    @test within(certificates(L, 1).energy, 1e-2) rtol = 1e5 * ε(T)
+    # (The share is set from the anchor's fields, which conjugate gradients
+    # leave within their tolerance, ε^(2/3): far above 10⁵ε in the wide
+    # types.)
+    @test within(certificates(L, 1).energy, 1e-2) rtol =
+        max(1e5 * ε(T), 10 * cg.tolerance)
     # The same direction again is covered, and the anchor is left as it is.
     again = updateBarrier!(L, 1; direction, anchor = 1, method = cg, setup)
     @test again.wall && again.covered && again.solves == 0 &&
