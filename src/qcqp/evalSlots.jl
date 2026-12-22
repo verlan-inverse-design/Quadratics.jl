@@ -757,7 +757,7 @@ function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         _heldSolve!(method, q, Z, Ĝ.body, ws; restricted)
     else
-        solve!(Z, q, Ĝ.body; method, workspace = ws)
+        solve!(Z, q, Ĝ.body; method, workspace = ws, plan = s.blockPlan)
     end
     # (Hv)ᵢ = 2 Re Σₖ ĝ_{i,k}ᴴzₖ, each family's rows of [x Y] read once and
     # each term's columns formed in the workspace, summed without forming
@@ -2042,7 +2042,8 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                        finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
                        0, size(G, 2), nothing, nothing,
                        _setupZeroShiftError(setup), nothing,
-                       finite ? _equalityError(Z, projector, false) : 0.0)
+                       finite ? _equalityError(Z, projector, false) :
+                       projector === nothing ? 0.0 : Inf)
 end
 
 # The setup of a direct solve with `method` of the solved evaluation slot's

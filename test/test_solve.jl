@@ -449,6 +449,44 @@ end
     end
 end
 
+DEBUGGING &&
+@testset "direct methods with the wall's span: the counts' reformations \
+          reported" begin
+    # Two chains of squared differences at weight 10¹⁰, each with a soft
+    # mode near 10⁻⁷ (the instances above, side by side), and the span the
+    # lower one's vector: the complement keeps the other, whose bordered
+    # systems on the dense path are formed again in the extended precision
+    # (developer notes §6, "B formed again"). The check, the count and the
+    # solve with the span report those, as the plain ones do (until
+    # 2026-12-21 a check with the span reported none).
+    ds = ([1.75, -0.826, -0.9240006000000001],
+          [0.731, -1.991, 1.666, -0.4060001999999997])
+    n = sum(length, ds)
+    groups, offset = LowRank[], 0
+    for d in ds
+        for i in 1:length(d)-1
+            u = zeros(n)
+            u[offset+i], u[offset+i+1] = 1.0, -1.0
+            push!(groups, LowRank(u, 0, 1e10))
+        end
+        offset += length(d)
+    end
+    q = Quadratic(n; D = Diagonal(vcat(ds...)), lowRank = groups)
+    A = setprecision(BigFloat, 256) do
+        applyA(q, Matrix{BigFloat}(I, n, n))
+    end
+    values, vectors = hermitianEigen(JuliaBackend(), (A + A') / 2)
+    wall = reshape(Float64.(vectors[:, 1]), :, 1)
+    path = (; smallDiagonal = Inf)
+    check = definiteCheck(q; method = DirectEigen(Float64; path...), wall)
+    @test check.bracket[1] <= values[1] <= check.bracket[2] &&
+          check.reformations > 0
+    count = definiteCheck(q; method = InertiaCount(Float64; path...), wall)
+    result = solve(q; method = DirectSolve(Float64; path...), wall)
+    @test count.status === result.status === :notConcave &&
+          count.reformations > 0 && result.reformations > 0
+end
+
 @testset "direct methods: the wall's span eliminated: $T" for T in
         (Float64, ComplexF64)
     # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least
@@ -2169,44 +2207,6 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "the carried split: a certificate moved with its operator: \
-          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
-    T <: Union{BigFloat, Complex{BigFloat}} && continue
-    # A split's cluster Q and its complement's bound γ certify a nearby
-    # operator from products with the cluster alone (developer notes §7,
-    # "The carried split"): the complement's bound moves down by no more
-    # than the operator does.
-    rng = Xoshiro(917)
-    n, r = 60, 4
-    RealT = real(T)
-    fresh = SplitLanczos(T)
-    θ = 1e-6
-    q₀, (values₀, vectors₀) = wallQuadratic(rng, T, n, r, θ)
-    normA = normBound(q₀)
-    resolution = 1000 * ε(T) * normA
-    first = definiteCheck(B.to(q₀); method = fresh)
-    k₀ = length(first.details.split.θ)
-    # The same operator: the cluster's products, no Lanczos run, and the
-    # fresh bound to the allowance.
-    same = definiteCheck(B.to(q₀); method = CarriedSplit(fresh, first, 0))
-    @test same.status === :converged
-    @test same.details.split.start === :carried
-    @test same.products == k₀ < first.products
-    @test same.bracket[1] <= values₀[1]
-    @test values₀[1] - same.bracket[1] <= resolution + 1e-3 * θ
-    @test within(same.bracket[2], first.bracket[2]) atol = resolution
-    @test same.negativeCount === nothing && same.coreRank === nothing
-    # The details are a split's, from which the next check carries.
-    again = definiteCheck(B.to(q₀); method = CarriedSplit(fresh, same, 0))
-    @test again.details.split.start === :carried
-    @test again.bracket[1] <= values₀[1] <= again.bracket[2] + resolution
-    @test again.details.split.γ <= same.details.split.γ <=
-          first.details.split.γ
-    # The operator moved by δ·diag(d′), |d′| ≤ 1 (and the sum's rounding):
-    # by a third of λ_min, and by far more with d′ ≥ 0, away from the wall.
-    d′ = RealT.(2 .* rand(rng, n) .- 1)
-    for (δ, direction) in ((0.3 * θ, d′), (1e-3, abs.(d′)))
-DEBUGGING &&
 @testset "the wall's span with its part in the working precision: \
           $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
     # The experiment's switch (`_spanPrecision!`; developer notes §6, "The
@@ -2304,6 +2304,44 @@ DEBUGGING &&
     end
 end
 
+DEBUGGING &&
+@testset "the carried split: a certificate moved with its operator: \
+          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # A split's cluster Q and its complement's bound γ certify a nearby
+    # operator from products with the cluster alone (developer notes §7,
+    # "The carried split"): the complement's bound moves down by no more
+    # than the operator does.
+    rng = Xoshiro(917)
+    n, r = 60, 4
+    RealT = real(T)
+    fresh = SplitLanczos(T)
+    θ = 1e-6
+    q₀, (values₀, vectors₀) = wallQuadratic(rng, T, n, r, θ)
+    normA = normBound(q₀)
+    resolution = 1000 * ε(T) * normA
+    first = definiteCheck(B.to(q₀); method = fresh)
+    k₀ = length(first.details.split.θ)
+    # The same operator: the cluster's products, no Lanczos run, and the
+    # fresh bound to the allowance.
+    same = definiteCheck(B.to(q₀); method = CarriedSplit(fresh, first, 0))
+    @test same.status === :converged
+    @test same.details.split.start === :carried
+    @test same.products == k₀ < first.products
+    @test same.bracket[1] <= values₀[1]
+    @test values₀[1] - same.bracket[1] <= resolution + 1e-3 * θ
+    @test within(same.bracket[2], first.bracket[2]) atol = resolution
+    @test same.negativeCount === nothing && same.coreRank === nothing
+    # The details are a split's, from which the next check carries.
+    again = definiteCheck(B.to(q₀); method = CarriedSplit(fresh, same, 0))
+    @test again.details.split.start === :carried
+    @test again.bracket[1] <= values₀[1] <= again.bracket[2] + resolution
+    @test again.details.split.γ <= same.details.split.γ <=
+          first.details.split.γ
+    # The operator moved by δ·diag(d′), |d′| ≤ 1 (and the sum's rounding):
+    # by a third of λ_min, and by far more with d′ ≥ 0, away from the wall.
+    d′ = RealT.(2 .* rand(rng, n) .- 1)
+    for (δ, direction) in ((0.3 * θ, d′), (1e-3, abs.(d′)))
         p = Quadratic{T}(n; D = Diagonal(direction))
         q = weightedSum([one(RealT), RealT(δ)], [q₀, p])
         λmin = exactEigen(q)[1][1]

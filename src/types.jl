@@ -2298,8 +2298,9 @@ end
 # (`_wallQuadratic`) and the method, and either the shifted systems of the
 # whole quadratic or a block plan's parts (the plan, the chunks' quadratics
 # and shifted systems, the scales, the border and its workspace), with the
-# whole quadratic's systems made where a shift cannot be composed; and
-# d_max, which is A's.
+# whole quadratic's systems made where a shift cannot be composed; d_max,
+# which is A's; and how many of its counts' bordered matrices were formed
+# again in the extended precision (`reformations`).
 struct _WallShifts{TQ, TM, RealT<:Real}
     quadratic::TQ
     method::TM
@@ -2307,6 +2308,7 @@ struct _WallShifts{TQ, TM, RealT<:Real}
     chunked::Any
     dMax::RealT
     workspace::Workspace
+    reformations::Base.RefValue{Int}     # of the counts taken through it
 end
 
 # The complement's solves by products, for a setup with the wall's span

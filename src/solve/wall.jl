@@ -287,7 +287,8 @@ _setupFactorizationError(setup::_WallSetup)::Float64 =
     _setupFactorizationError(setup.inner)
 _setupCoreRank(setup::_WallSetup)::Int = _setupCoreRank(setup.inner)
 _setupReformations(setup::_WallSetup)::Int =
-    _setupReformations(setup.inner)
+    _setupReformations(setup.inner) +
+    (setup.shifts === nothing ? 0 : setup.shifts.reformations[])
 _setupInexact(setup::_WallSetup)::Bool = _setupInexact(setup.inner)
 _setupEltype(setup::_WallSetup, E::AbstractArray)::Type =
     promote_type(_setupEltype(setup.inner, E), eltype(setup.span.Z))
@@ -418,7 +419,8 @@ function _wallCheck(method::Union{DirectEigen, InertiaCount},
                                window))
         return EigenResult(nothing, nothing, NaN, status, taken, 0,
                            negativeCount, _wallError(shifts),
-                           _wallRank(shifts), ends)
+                           _wallRank(shifts), ends, (;),
+                           shifts.reformations[])
     end
     tolerance = RealT(method.tolerance)
     resolution(x...)::Real = tolerance * max(maximum(abs, x), shifts.dMax)
@@ -554,7 +556,7 @@ function _wallCheck(method::Union{DirectEigen, InertiaCount},
                                                 span.equalities, false))
     return EigenResult(λ, w, residual, status, taken[], products,
                        negativeCount, _wallError(shifts), _wallRank(shifts),
-                       (lo, hi), details)
+                       (lo, hi), details, shifts.reformations[])
 end
 
 # The number of A's eigenvalues below μ (`_Count`). With δ the direct
@@ -938,7 +940,7 @@ function _wallShifts(inner, quadratic::Quadratic{T}, method,
         systems = _ShiftedSystems(inner.systems, method,
                                   _subWorkspace(workspace, :whole))
         return _WallShifts(quadratic, method, Ref{Any}(systems), nothing,
-                           RealT(systems.dMax), workspace)
+                           RealT(systems.dMax), workspace, Ref(0))
     elseif inner isa _ChunkedSetup
         (; plan, quadratics, scales, border) = inner
         # (The chunks' workspaces made before the tasks, which would share
@@ -950,14 +952,14 @@ function _wallShifts(inner, quadratic::Quadratic{T}, method,
         end
         return _WallShifts(quadratic, method, Ref{Any}(nothing),
                            (; plan, quadratics, scales, systems, border),
-                           RealT(scales.dMax), workspace)
+                           RealT(scales.dMax), workspace, Ref(0))
     end
     plan = something(plan, blockPlan(quadratic; path = :whole))
     if !_isChunked(plan)
         systems = _ShiftedSystems(quadratic, method,
                                   _subWorkspace(workspace, :whole), plan)
         return _WallShifts(quadratic, method, Ref{Any}(systems), nothing,
-                           RealT(systems.dMax), workspace)
+                           RealT(systems.dMax), workspace, Ref(0))
     end
     quadratics, scales = _chunkQuadratics(quadratic, plan)
     border = _borderParts(quadratic, plan, method, scales, quadratics)
@@ -969,7 +971,7 @@ function _wallShifts(inner, quadratic::Quadratic{T}, method,
     end
     return _WallShifts(quadratic, method, Ref{Any}(nothing),
                        (; plan, quadratics, scales, systems, border),
-                       RealT(scales.dMax), workspace)
+                       RealT(scales.dMax), workspace, Ref(0))
 end
 
 # The held quadratic's structure at ν: B's count below ν and, with
@@ -983,12 +985,16 @@ end
 function _wallShifted(shifts::_WallShifts, ν::Real,
                       solves::Bool)::Tuple{_Count, Union{Nothing, Function}}
     (; quadratic, method, chunked) = shifts
+    # (Each count's bordered matrices formed again, tallied for the
+    # result.)
+    tallied(c::_Count)::_Count = (shifts.reformations[] += c.reformed; c)
     if chunked !== nothing
         (; plan, quadratics, scales, systems, border) = chunked
         borderWorkspace = _subWorkspace(shifts.workspace, :border)
         shift = _borderedShift(border, quadratics, plan, method, scales, ν,
                                c -> systems[c], borderWorkspace)
         if shift !== nothing
+            tallied(shift.count)
             solves || return shift.count, nothing
             function composed(rhs::AbstractMatrix)::AbstractMatrix
                 X = similar(rhs, promote_type(eltype(quadratic), eltype(rhs)),
@@ -1005,7 +1011,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
             blockPlan(quadratic; path = :whole); scales))
     end
     systems = shifts.whole[]
-    solves || return _countBelow(systems, ν), nothing
+    solves || return tallied(_countBelow(systems, ν)), nothing
     factor, compressed, σᵦ = _shifted(systems, ν)
     system = _solvingSystem(systems, factor, compressed, σᵦ, ν)
     function whole(rhs::AbstractMatrix)::Union{Nothing, AbstractMatrix}
@@ -1019,7 +1025,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
         end
         return X
     end
-    return _inertiaCount(compressed, system), whole
+    return tallied(_inertiaCount(compressed, system)), whole
 end
 
 # What a check with the span reports of the held quadratic's structure: the

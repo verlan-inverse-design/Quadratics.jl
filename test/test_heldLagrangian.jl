@@ -328,6 +328,24 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
 end
 
 DEBUGGING &&
+@testset "a slot singular on S: its solve of a caller's columns" begin
+    # A = diag(1, 0, 2, 3) held to x₁ = 0: the null direction is one of S's,
+    # the slot's solve is :singular, and so is the solve of a caller's
+    # columns, whose solution is not finite: the equalities' error of
+    # such a solution is Inf, as the direct solve reports it (0 until
+    # 2026-12-21).
+    objective = Quadratic(4; b = ones(4), D = Diagonal([1.0, 0.0, 2.0, 3.0]),
+                          lowRank = Equalities([1.0, 0.0, 0.0, 0.0]))
+    L = Lagrangian(objective, [binaryFamily(Float64, 4; weights = zeros(4))];
+                   multipliers = [1.0])
+    assemble!(L, 1)
+    @test solve!(L, 1)[1].status === :singular
+    columns = solve!(zeros(4, 1), L, 1, ones(4, 1))
+    @test columns.status === :singular && columns.equalityError == Inf &&
+          all(isnan, columns.x)
+end
+
+DEBUGGING &&
 @testset "a slot indefinite off S and definite on it: verified there, and \
           the bound holds ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # A diagonal entry of −30 at a coordinate that an equality pins: A_λ has
