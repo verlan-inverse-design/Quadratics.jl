@@ -448,6 +448,57 @@ Adapt.adapt_storage(::SinglePrecision, X::AbstractArray{ComplexF64}) =
     end
 end
 
+@testset "pointwise: a derived quadratic keeps its couplings' plan: \
+           $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # The quadratics that a solve derives from one it holds keep that one's
+    # couplings (the stiff columns' held quadratic, the restricted one, the
+    # preconditioner's): their couplings' structure is the held one's with
+    # closures for the new groups (`_withCouplingsOf`, `_regrouped`), the
+    # structure that planning the couplings again gives, without its search
+    # for the components (developer notes §9, "A derived quadratic keeps
+    # its couplings' plan").
+    rng = Xoshiro(37)
+    RealT = real(T)
+    for kind in (:pairs, :chains, :star, :random), trial in 1:3
+        base = pointwiseCase(rng, T, kind)
+        sizes = base.layout.sizes
+        K, n = length(sizes), base.n
+        # Groups on some blocks, on every block and on the same blocks
+        # twice, the first quadratic's and the derived one's.
+        support() = sort(unique(rand(rng, 1:K, rand(rng, 1:K))))
+        group(blocks) = LowRank(rnd(rng, T, sum(sizes[blocks]), 2),
+                                rnd(rng, T, 2), RealT[2 0.5; 0.5 1];
+                                support = blocks)
+        q = B.to(Quadratic{T}(
+            n; D = RealT.(1 .+ rand(rng, n)), blockSizes = sizes,
+            couplings = base.couplings,
+            lowRank = trial == 1 ? nothing :
+                      [group(support()) for _ in 1:trial]))
+        d = B.to(RealT.(2 .+ rand(rng, n)))
+        groups = Any[group(support()) for _ in 1:rand(rng, 0:3)]
+        trial > 1 && push!(groups, group(collect(1:K)),
+                           Equalities(rnd(rng, T, n, 1)))
+        lowRank = isempty(groups) ? nothing : B.to.(groups)
+        planned = Quadratic{T}(n; D = d, lowRank, blockSizes = sizes,
+                               couplings = q.couplings)
+        derived = Quadratics._withCouplingsOf(q; D = d, lowRank)
+        @test sameStructure(derived, planned)
+        # The pairs and the sparse part are the held quadratic's own.
+        @test derived.pointwise.pairs === q.pointwise.pairs &&
+              derived.pointwise.sparse === q.pointwise.sparse
+        x = B.to(rnd(rng, T, n))
+        @test isequal(Array(applyA(derived, x)), Array(applyA(planned, x)))
+    end
+    # Other couplings, or another layout, are planned.
+    a, b = pointwiseCase(rng, T, :pairs), pointwiseCase(rng, T, :pairs)
+    other = Quadratic{T}(Quadratics._GivenParts(), a.n, 0, nothing,
+                         Array(a.D.diag), nothing, a.layout.sizes, nothing,
+                         b.couplings, nothing, nothing, true, a)
+    @test other.pointwise !== a.pointwise &&
+          other.pointwise.pairs !== a.pointwise.pairs &&
+          sameStructure(other.pointwise, b.pointwise)
+end
+
 @testset "pointwise: what a call computes once serves every shift: \
            $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
     # `_pairEigen` runs once per call: the pairs' eigendecompositions, and

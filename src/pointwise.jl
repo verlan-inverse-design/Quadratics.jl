@@ -811,6 +811,19 @@ end
 function _withGroupClosure(structure::PointwiseStructure{TI},
                            layout::BlockLayout, support::Vector{Int},
                            like)::PointwiseStructure{TI} where {TI}
+    closure = _closureOn(structure, layout, support,
+                         _closureMaps(structure, layout), like)
+    return PointwiseStructure{TI}(structure.largest, structure.coupled,
+                                  structure.pairs, structure.sparse,
+                                  [structure.closures; closure],
+                                  structure.phases)
+end
+
+# The maps that `_groupClosure` reads, recovered from a structure's stored
+# pairs, sparse part and phases: each coordinate's block, pair and local
+# sparse variable, and the phases' rows.
+function _closureMaps(structure::PointwiseStructure,
+                      layout::BlockLayout)::NamedTuple
     n = _dimension(layout)
     (; pairs, sparse, phases) = structure
     host(indices)::Vector{Int} = Vector{Int}(_onHost(indices))
@@ -826,12 +839,54 @@ function _withGroupClosure(structure::PointwiseStructure{TI},
     phaseRows = phases === nothing ? nothing :
                 (re = host(phases.re), im = host(phases.im),
                  rePairs = host(phases.rePairs))
-    closure = _groupClosure(layout, support, blockOf, pairFirst, pairSecond,
-                            pairOf, sparse, sparseOf, like;
-                            phases = phaseRows)
-    return PointwiseStructure{TI}(structure.largest, structure.coupled, pairs,
-                                  sparse, [structure.closures; closure],
-                                  phases)
+    return (; blockOf, pairFirst, pairSecond, pairOf, sparseOf, phaseRows)
+end
+
+# The closure of a factor group on the blocks `support` in a structure,
+# from its maps (`_closureMaps`).
+_closureOn(structure::PointwiseStructure, layout::BlockLayout, support,
+           maps::NamedTuple, like)::_GroupClosure =
+    _groupClosure(layout, support, maps.blockOf, maps.pairFirst,
+                  maps.pairSecond, maps.pairOf, structure.sparse,
+                  maps.sparseOf, like; phases = maps.phaseRows)
+
+# The structure of the same couplings for other factor groups (`groups`, a
+# quadratic's own, resolved): the pairs, the sparse part and the phases as
+# they are, and a closure for each group. A closure depends on its group's
+# blocks alone, so a group on the blocks of one of the structure's own
+# (`known`: their blocks, in the order of its closures) takes that one's,
+# two new groups on the same blocks share one, and the others are formed
+# from the stored parts, as `_withGroupClosure` forms one. What planning the
+# couplings again would give (`_pointwiseStructure`) without its search
+# over every coupled entry for the components: for the quadratics that a
+# solve derives from one it holds, with that one's couplings
+# (`_withCouplingsOf`, src/quadratic.jl). Nothing where `known` is not the
+# structure's closures' (planned otherwise).
+function _regrouped(structure::PointwiseStructure{TI}, layout::BlockLayout,
+                    known, groups, like
+                    )::Union{Nothing, PointwiseStructure{TI}} where {TI}
+    length(known) == length(structure.closures) || return nothing
+    closures = _GroupClosure{TI}[]
+    supports = Vector{Int}[]
+    maps = nothing
+    for group in something(groups, ())
+        support = group.support
+        i = findfirst(==(support), known)
+        j = findfirst(==(support), supports)
+        if i !== nothing
+            push!(closures, structure.closures[i])
+        elseif j !== nothing
+            push!(closures, closures[j])
+        else
+            maps === nothing && (maps = _closureMaps(structure, layout))
+            push!(closures, _closureOn(structure, layout, support, maps,
+                                       like))
+        end
+        push!(supports, support)
+    end
+    return PointwiseStructure{TI}(structure.largest, structure.coupled,
+                                  structure.pairs, structure.sparse, closures,
+                                  structure.phases)
 end
 
 # The entries (rows, columns, a list per coupling) that form the components

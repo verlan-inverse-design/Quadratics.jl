@@ -808,15 +808,17 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
     end
     function Quadratic{T}(::_GivenParts, n::Integer, c::Real, b, D, lowRank,
                           blockSizes, fields, couplings, labels, rules,
-                          completeSquares::Bool
+                          completeSquares::Bool, planned = nothing
                           )::Quadratic{T} where {T<:Number}
         RealT = real(T)
         # Checked and copied as T, on one device (src/quadratic.jl), or in
-        # their fields for a mixed quadratic (src/mixed.jl).
+        # their fields for a mixed quadratic (src/mixed.jl). `planned`: a
+        # quadratic whose couplings these are, for their structure
+        # (`_withCouplingsOf`, src/quadratic.jl).
         (; layout, labels, b, D, offsets, lowRank, couplings, pointwise,
          rules, ruleStructure) = fields === nothing ?
             _quadraticParts(T, n, b, D, lowRank, blockSizes, couplings,
-                            labels, rules) :
+                            labels, rules, planned) :
             _mixedParts(T, n, b, D, lowRank, blockSizes, fields, couplings,
                         labels, rules)
         c = RealT(c)

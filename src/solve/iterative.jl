@@ -340,9 +340,8 @@ function _columnsPreconditioner(method::ConjugateGradient, q::Quadratic{T},
             Λ₁ = compressed.Λhost[chosen]
         end
     end
-    thinned = Quadratic{T}(
-        q.n; D = d, couplings = q.couplings, blockSizes = q.layout.sizes,
-        lowRank = U₁ === nothing ? nothing :
+    thinned = _withCouplingsOf(
+        q; D = d, lowRank = U₁ === nothing ? nothing :
                   LowRank(U₁, _onDeviceOf(U₁, Matrix(Diagonal(Λ₁)))))
     work = _subWorkspace(workspace, :preconditionerColumns)
     direct = DirectSolve(T; method.coreTolerance, method.pointwise)
@@ -1034,9 +1033,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
         # finds none, as it mostly does.
         raw = LowRank[group for group in q.lowRank if !group.hard]
         (isempty(raw) ||
-         _stiffColumns(method, Quadratic{T}(
-             q.n; D = d, couplings = q.couplings,
-             blockSizes = q.layout.sizes, lowRank = raw),
+         _stiffColumns(method, _withCouplingsOf(q; D = d, lowRank = raw),
                        RealT(normBound(q))) === nothing) && return nothing
         # On S: q's factor groups on the equalities' directions, with
         # their offsets at x₀, the point of least norm on S.
@@ -1045,10 +1042,9 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                               projector, true)
         soft = _groupsOnDirections(
             q, projector, x₀, any(!iszero, _equalityOffsets(projector)))
-        bare = Quadratic{T}(q.n; b = q.b, D = _shiftedDiagonal(q, nothing),
-                            couplings = q.couplings,
-                            blockSizes = q.layout.sizes,
-                            lowRank = isempty(soft) ? nothing : soft)
+        bare = _withCouplingsOf(q; b = q.b,
+                                D = _shiftedDiagonal(q, nothing),
+                                lowRank = isempty(soft) ? nothing : soft)
         normA = RealT(normBound(q))
         hard = LowRank[group for group in q.lowRank if group.hard]
     else
@@ -1071,9 +1067,8 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
         push!(groups, LowRank(group.U, fill!(similar(group.β), 0), core;
                               support = group.support))
     end
-    rest = Quadratic{T}(q.n; D = d, couplings = q.couplings,
-                        blockSizes = q.layout.sizes,
-                        lowRank = isempty(groups) ? nothing : groups)
+    rest = _withCouplingsOf(q; D = d,
+                            lowRank = isempty(groups) ? nothing : groups)
     C = applyA!(similar(Ztilde), rest, Ztilde)
     E = Array(multiply(Ztilde', C))
     E = (E + E') / 2 + Diagonal(Λ[stiff.stiff] ./ unit^2)
@@ -1098,8 +1093,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     push!(groups, equalities ?
           Equalities(Z, _onDeviceOf(Z, eltype(Z).(stiff.βZ))) :
           Equalities(Z))
-    quadratic = Quadratic{T}(q.n; D = d, couplings = q.couplings,
-                             blockSizes = q.layout.sizes, lowRank = groups)
+    quadratic = _withCouplingsOf(q; D = d, lowRank = groups)
     return (; stiff, Ztilde, C, E, quadratic, normA, bare, projector,
             restricted = _restricted(quadratic))
 end

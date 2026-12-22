@@ -3069,6 +3069,21 @@ Checked as a pure refactor together with the workspace's specialization and the 
 
 Left: the one column a call still allocates ($n$ entries), which a caller's workspace could hold; and the lazy sum, which forms nothing, as a change that moves results within rounding, to be sized if it is wanted.
 
+### A derived quadratic keeps its couplings' plan (2026-12-22)
+
+Found by the timings on the device of the tree with the stiff columns held (subSetSum-playground's `experiments/gpuTimes.jl`, `plain`): on level one's pairs at $n = 10^{6}$, $`5\times 10^{5}`$ coupled pairs and the objective's stiff column, one conjugate-gradient solve took 156 to 214 ms on the RTX 3090 Ti where its six products take 0.13 ms each and the direct solve 2.5 ms. A profile (least of three warm calls, the device synchronized): 179 ms of the 214 were `_stiffHeld`, the structure of the stiff columns, and the solve given that structure 4.3 ms. The structure builds three quadratics with $q$'s couplings (the rest of $\mathbf{A}$, the held quadratic, and its restricted quadratic, 55 ms), and each planned those couplings again: `_pointwiseStructure`'s search of every coupled entry for the components, on the host, with its index sets sent to the device.
+The couplings of such a quadratic are $q$'s own, so their structure is $q$'s but for the closures, one for each factor group, which depend on the group's blocks alone. `_withCouplingsOf(q; b, D, lowRank)` builds a quadratic as the constructor does and takes the structure from $q$'s (`_regrouped`): the pairs, the sparse part and the phases as they are, a group on the blocks of one of $q$'s taking that one's closure, and a closure formed from the stored parts for other blocks (`_closureOn`, as `_withGroupClosure` formed the wall's). The stiff columns' quadratics, the restricted quadratic and the quadratic of the preconditioner's columns are built so. The structure is the planned one field by field (`test_pointwise.jl`, on pairs, chains, a star and random maps with groups on several blocks, on the CPU and JLArrays), so every result is the one it was.
+
+| level one's pairs, $n = 10^{6}$ (ms) | GPU before | GPU after | CPU before | CPU after |
+|---|---|---|---|---|
+| `solve(q)` by conjugate gradients | 213.7 | 56.4 | 600 | 413 |
+| the stiff columns' structure (`_stiffHeld`) | 178.7 | 41.4 | 326 | 96 |
+| of it, the restricted quadratic | 55.4 | 7.0 | 107 | 39 |
+| the solve, given the structure | 4.3 | 3.7 | 122 | 84 |
+
+Level zero, which has no couplings, is as it was (8.3 and 6.4 ms on the device in the two runs, on a loaded machine).
+*Left*: of the 41 ms, 18 form the closure of the groups on every block (the held quadratic's two, which $q$'s groups do not have), 4 recover the maps it reads, and the couplings are copied for each of the three quadratics, 5 ms each; a structure that kept a closure by its blocks, and derived quadratics that shared the couplings' arrays, would leave about 10 ms. With the set-up kept from a point's first solve (§7, "The set-up kept"), the structure is made once a point.
+
 ### Levers measured and not taken, and what is open
 
 - **Small components diagonalized once per call** (declined 2026-11-20): a component of $k$ coordinates diagonalized as a pair is, $`\mathbf{P}_{c} = \mathbf{Q}_{c}\boldsymbol{\Lambda}_{c}\mathbf{Q}_{c}^{\dagger}`$, makes $\mathbf{T}$ unitary at every shift, counts free of factorizations and the Lanczos congruence spectral.

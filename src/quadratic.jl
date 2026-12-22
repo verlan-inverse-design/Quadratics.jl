@@ -1322,8 +1322,13 @@ end
 # The parts of a new quadratic (`Quadratic{T}(n; …)`, src/types.jl), checked
 # against each other and copied as T, on one device: that of the parts, or a
 # GPU when some are there and others on the host (with a warning).
+# `planned` is a quadratic that holds these couplings already, the same
+# objects on the same layout (`_withCouplingsOf`): the couplings' structure
+# is then its own with closures for the new groups (`_regrouped`,
+# src/pointwise.jl), and not planned again.
 function _quadraticParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes,
-                         couplings, labels, rules = nothing
+                         couplings, labels, rules = nothing,
+                         planned::Union{Nothing, Quadratic} = nothing
                          )::NamedTuple where {T}
     RealT = real(T)
     n >= 0 || throw(ArgumentError("the dimension n must be nonnegative"))
@@ -1359,12 +1364,40 @@ function _quadraticParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes,
         D = Diagonal(_copyAs(RealT, real.(d), like))
     end
     lowRank = _resolveGroups(T, layout, lowRank, like)
+    shared = planned !== nothing && couplings !== nothing &&
+             couplings === planned.couplings && rules === nothing &&
+             planned.pointwise isa PointwiseStructure &&
+             layout.sizes == planned.layout.sizes && !isMixed(layout)
     couplings = _resolveCouplings(T, layout, couplings, like)
     rules = _resolveRules(T, layout, rules, like)
-    (; pointwise, ruleStructure) =
-        _quadraticStructures(layout, labels, lowRank, couplings, rules, like)
+    regrouped = shared && couplings !== nothing ?
+        _regrouped(planned.pointwise, layout,
+                   [group.support for group in something(planned.lowRank,
+                                                          ())],
+                   lowRank, first(couplings).ξ) : nothing
+    (; pointwise, ruleStructure) = regrouped === nothing ?
+        _quadraticStructures(layout, labels, lowRank, couplings, rules,
+                             like) :
+        (; pointwise = regrouped, ruleStructure = nothing)
     return (; layout, labels, b, D, offsets, lowRank, couplings, pointwise,
             rules, ruleStructure)
+end
+
+# A quadratic on the layout of `q` with q's couplings and other parts (a
+# linear part, a diagonal, factor groups), built as `Quadratic{T}(n; …)`
+# builds one but for the couplings' structure, which is q's with closures
+# for the new groups (`_regrouped`, src/pointwise.jl). For the quadratics
+# that a solve derives from one it holds (the stiff columns' rest and held
+# quadratic, the restricted quadratic, the preconditioner's): planning the
+# couplings again searches every coupled entry for the components, 50 ms
+# for a million coordinates in pairs on a device and each time, where the
+# products of the solve take 0.1 ms (developer notes §9, "A derived
+# quadratic keeps its couplings' plan").
+function _withCouplingsOf(q::Quadratic{T}; b = nothing, D = nothing,
+                          lowRank = nothing)::Quadratic{T} where {T}
+    build = Base.inferencebarrier(Quadratic{T})
+    return build(_GivenParts(), q.n, 0, b, D, lowRank, q.layout.sizes,
+                 nothing, q.couplings, nothing, nothing, true, q)
 end
 
 # The structures of a new quadratic's parts (checked, of its types, on the

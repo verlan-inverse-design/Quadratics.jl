@@ -122,12 +122,13 @@ function _restricted(q::Quadratic{T},
         ruled && _applyRules!(b, q, x₀, -1)
     end
 
+    # (Without rule parts the couplings' structure is q's, with closures
+    # for these groups: `_withCouplingsOf`.)
     restricted = q.rules === nothing ?
-        Quadratic{T}(
-            n; b = iszero(norm(b)) ? nothing : vec(b),
+        _withCouplingsOf(
+            q; b = iszero(norm(b)) ? nothing : vec(b),
             D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
-            lowRank = groups, couplings = q.couplings,
-            blockSizes = layout.sizes) :
+            lowRank = groups) :
         Quadratic{T}(
             n; b = iszero(norm(b)) ? nothing : vec(b),
             D = _shiftedDiagonal(q, shifted ? vec(x₀) : nothing),
