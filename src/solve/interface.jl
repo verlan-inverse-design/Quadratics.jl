@@ -57,7 +57,7 @@ beside rule parts, which the direct solve refuses, the default method is
 products").
 
 `deflation`, a vector or an n × k matrix, names directions for
-[`ConjugateGradient`](@ref) to deflate besides its stiff columns: the
+[`ConjugateGradient`](@ref) to deflate: the
 near-null space of A, such as the fields of the wall sources at a nearby
 point (developer notes §7). It changes how fast the iteration converges, not
 what it converges to, except that a direction of negative curvature among

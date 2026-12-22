@@ -138,8 +138,8 @@ per iteration (developer notes §7). Three outcomes, not two:
 - `:unresolvedCurvature`: a direction with |pᴴAp| ≤ curvatureTolerance·‖A‖·
   ‖p‖², zero to the products' rounding: it proves nothing either way, and no
   direction is returned. The solve stops there; with stiff factored columns
-  that are not deflated (`stiffness = Inf`), this is where products with A
-  run out of resolution.
+  that are not held (`stiffness = Inf`), this is where products with A run
+  out of resolution.
 - `:maxIterations`: ambiguous. A is near the wall or badly conditioned, not
   proven indefinite; the caller decides.
 
@@ -149,8 +149,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   recurrence; the reported `residual` is recomputed from the parts of q.
 - `maxIterations = 1000`.
 - `curvatureTolerance = 100ε`: curvature within this of zero, relative to
-  ‖A‖ (to the deflated operator's scale where columns are deflated), is
-  unresolved, and below it negative.
+  ‖A‖ (of the rest of A where stiff columns are held), is unresolved, and
+  below it negative.
 - `preconditioner = :auto`: `:none`, `:diagonal` for |D| (‖A‖ where
   dᵢ = 0), or `:auto`, |D| where D ≻ 0 and none otherwise. With |D|,
   A = D + (rank r) converges in at most r + 1 iterations in exact
@@ -165,15 +165,19 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
 
 - `stiffness = 1/√ε`: the factored columns of the direct methods'
   compression (developer notes §6) whose share of A, |Λᵢ|‖uᵢ‖², is at least
-  stiffness·d_max are deflated (developer notes §7): their products with a
-  direction round beyond what the rest of A resolves, so the part of the
-  solution along them comes from the exact coarse system ZᴴAZ, the iteration
-  runs A-orthogonally to them with a coarse correction at every step, and
-  `solve(q)` starts from the point where their factored arguments vanish,
-  keeping their offsets factored as the direct method does. Its error is
-  then about ε²‖A‖/d_max (the complement's curvature still passes through
-  the stiff columns' rounding), where without deflation it was of order one.
-  `Inf` deflates nothing.
+  stiffness·d_max are held as the equalities they are in the limit, with
+  their finite cores (developer notes §7, "Stiff columns held"): their
+  products with a direction round beyond what the rest of A resolves, so
+  the part of the solution along them comes from an exact system of their
+  number, the iteration runs on their complement, with the preconditioner
+  held to it and no product through them, and `solve(q)` starts from the
+  point where their factored arguments vanish, keeping their offsets
+  factored as the direct method does. The result's `details.stiffColumns`
+  counts them. A negative eigenvalue of that system is a negative
+  curvature of A: `:negativeCurvature`, with its direction, before any
+  iteration. On a quadratic held to equalities the columns are tested and
+  held on the equalities' directions. `Inf` holds none, and rule parts
+  have none held.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.
 - `heldPreconditioner = :restricted`: on a quadratic held to equalities
@@ -199,8 +203,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, with U₁ and Λ₁ columns
   of the direct methods' compression (§6), applied by the direct solve of
   that thinned quadratic. `:positive` keeps every column of positive core
-  value, with which M ⪰ A; `:stiff` those the deflation calls stiff
-  (`stiffness`); a number keeps that many, the positive ones first and the
+  value, with which M ⪰ A; `:stiff` those the stiffness test calls
+  stiff (`stiffness`); a number keeps that many, the positive ones first and the
   larger shares |Λᵢ|‖uᵢ‖² first among them (0: P alone). P enters signed,
   not as |P|, and M is taken only where counts certify it invertible (no
   eigenvalue within the direct solve's window of zero) and positive
@@ -215,7 +219,7 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   It is made for the quadratic without its equalities, at every solve;
   `:none` for `preconditioner`, and rule parts, take none.
 
-Without deflated columns, `solve(q)` forms the right-hand side b − UCβ
+Without stiff columns held, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
 is large; the direct method avoids this.
 """

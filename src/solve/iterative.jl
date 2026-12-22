@@ -842,6 +842,16 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     equalities = _hasEqualities(q)
     d = q.D === nothing ? nothing : q.D.diag
     if equalities
+        # No column is stiff on S that is not stiff as given (a group's
+        # operator on the directions is a compression of its own): the
+        # test of the columns as given spares the projection where it
+        # finds none, as it mostly does.
+        raw = LowRank[group for group in q.lowRank if !group.hard]
+        (isempty(raw) ||
+         _stiffColumns(method, Quadratic{T}(
+             q.n; D = d, couplings = q.couplings,
+             blockSizes = q.layout.sizes, lowRank = raw),
+                       RealT(normBound(q))) === nothing) && return nothing
         # On S: q's factor groups on the equalities' directions, with
         # their offsets at x₀, the point of least norm on S.
         projector = _equalityProjector(q)
