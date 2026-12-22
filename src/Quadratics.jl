@@ -270,6 +270,12 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # The CPU backend, chosen at every load (faer's library may be built after
 # precompilation): the one QUADRATICS_CPU_BACKEND names, and otherwise faer
 # where its library is built and LAPACK where it is not (developer notes §8).
-__init__()::Nothing = (_cpuBackend[] = _cpuBackendFromEnvironment(); nothing)
+# And an experiment's switch, the stiff columns held as equalities
+# (QUADRATICS_STIFF_HELD; src/solve/iterative.jl).
+function __init__()::Nothing
+    _cpuBackend[] = _cpuBackendFromEnvironment()
+    _STIFF_HELD[] = get(ENV, "QUADRATICS_STIFF_HELD", "false") == "true"
+    return nothing
+end
 
 end # module

@@ -2236,6 +2236,80 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "conjugate gradients: stiff columns held as equalities (the \
+          experiment's switch): $(B.name), $T" for B in BACKENDS,
+                                                   T in machineTypes(B)
+    # A stiff factored column is an equality with a finite core (developer
+    # notes §7, "Stiff columns held"): with the switch conjugate gradients
+    # solve on the columns' complement, the products without the stiff
+    # terms and the preconditioner held to the directions, and restore the
+    # cores by a system of the columns' order. Two stiff columns, one just
+    # above the threshold, whose finite core counts for 1/stiffness of the
+    # solution, and one far above it, beside three that are not stiff.
+    RealT = real(T)
+    rng = Xoshiro(5320)
+    n = 120
+    stiffness = inv(sqrt(eps(RealT)))
+    d = RealT.(0.5 .+ rand(rng, n))
+    U = rnd(rng, T, n, 5) ./ RealT(sqrt(n))
+    core = Matrix(Diagonal(RealT[8 * stiffness, 1e4 * stiffness, 3, 1 // 2,
+                                 2]))
+    q = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                     lowRank = LowRank(U, rnd(rng, T, 5), core))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; x = A \ b, Y = A \ big.(W),
+         condition = Float64(values[end-2] / values[1]))
+    end
+    qd, Wd = B.to(q), B.to(W)
+    cg = ConjugateGradient(T)
+    allowance = 1e3 * exact.condition * cg.tolerance
+    @test !Quadratics._STIFF_HELD[]
+    Quadratics._stiffHeld!(true)
+    try
+        point, fields = solve(qd; method = cg), solve(qd, Wd; method = cg)
+        @test point.status === fields.status === :converged
+        @test point.details.stiffColumns == fields.details.stiffColumns == 2
+        @test B.name == "CPU" || fields.x isa B.array
+        @test relativeError(point.x, exact.x) <= allowance &&
+              relativeError(fields.x, exact.Y) <= allowance
+        # The solves of solve!(x, Y, q, W) share the held system.
+        x, Y = similar(point.x), similar(fields.x)
+        both = solve!(x, Y, qd, Wd; method = cg)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x, exact.x) <= allowance &&
+              relativeError(Y, exact.Y) <= allowance
+        # The regular columns kept in the preconditioner beside it: the
+        # complement is then the identity, to the cores' correction.
+        columns = ConjugateGradient(T; preconditionerColumns = :positive)
+        kept = solve(qd, Wd; method = columns)
+        @test kept.status === :converged && kept.iterations <= 2 &&
+              kept.iterations <= fields.iterations &&
+              relativeError(kept.x, exact.Y) <= allowance
+        # A stiff column of negative core makes A indefinite, which the
+        # deflated iteration reports: the switch leaves it to it.
+        negative = copy(core)
+        negative[2, 2] = -core[2, 2]
+        indefinite = B.to(Quadratic{T}(n; D = d,
+                                       lowRank = LowRank(U, zeros(T, 5),
+                                                         negative)))
+        held = solve(indefinite, Wd; method = cg)
+        Quadratics._stiffHeld!(false)
+        plain = solve(indefinite, Wd; method = cg)
+        @test held.status === plain.status &&
+              !haskey(held.details, :stiffColumns)
+    finally
+        Quadratics._stiffHeld!(false)
+    end
+    # Off, the default: the stiff columns deflated, as before.
+    deflated = solve(qd, Wd; method = cg)
+    @test deflated.status === :converged &&
+          !haskey(deflated.details, :stiffColumns)
+end
+
+DEBUGGING &&
 @testset "the wall's span's arithmetic, by the structure: \
           $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
     # The span's part is formed in twice the working precision wherever

@@ -2102,6 +2102,40 @@ The certificates' refinement by conjugate gradients takes the span as well (`cer
 
 *What it costs, and what is not built.* A setup takes the $K$ products of $\mathbf{A}\mathbf{Z}$, the span's solve, and $K$ products with $\tilde{\mathbf{V}}$ on the host in the extended precision, each of size $n$ (the span's Rayleigh–Ritz matrix, which only a direct check's search reads, is not formed); the plan's W19 is to take those to the device. The certificates' refinement by conjugate gradients solves on the host through a setup of its own at every solve, which a kept $\mathbf{V}$ would spare; the complement's check has no carry yet ($\ell_{B}$ kept with its span from point to point); and with rule parts the span is refused, as by the direct methods.
 
+**Stiff columns held** (2026-12-21; `_stiffHeld`, `_stiffHeldSolve!`, `src/solve/iterative.jl`; an experiment's switch, off by default: `_stiffHeld!(true)`, or `QUADRATICS_STIFF_HELD=true` when the module loads; the plan's W21, and Sean's question of that day about the cost model's counts: with the span eliminated, should the preconditioner not "essentially take the complement to the identity"?).
+"Deflating the stiff columns" left a floor, $\varepsilon^{2}\lVert\mathbf{A}\rVert/d_{\max}$, because a deflated direction still passes through the stiff column in every product, and named its remedy: the stiff part applied to the complement algebraically. The equalities by products are that algebra, already built. With $\mathbf{Z}$ the stiff columns and $`\boldsymbol{\Lambda}_{Z}`$ their cores, $`\mathbf{A} = \mathbf{A}_{r} + \mathbf{Z}\boldsymbol{\Lambda}_{Z}\mathbf{Z}^{\dagger}`$, and $\mathbf{A}\mathbf{y} = \mathbf{r}$ is, with $\mathbf{t} = \mathbf{Z}^{\dagger}\mathbf{y}$ and $`\boldsymbol{\eta} = \boldsymbol{\Lambda}_{Z}\mathbf{t}`$,
+
+```math
+  \mathbf{A}_{r}\mathbf{y} + \mathbf{Z}\boldsymbol{\eta} = \mathbf{r},\qquad
+  \mathbf{Z}^{\dagger}\mathbf{y} - \boldsymbol{\Lambda}_{Z}^{-1}\boldsymbol{\eta} = 0 :
+```
+
+an equality $\mathbf{Z}^{\dagger}\mathbf{y} = \mathbf{t}$ whose right-hand side its own multiplier gives, and which is $\mathbf{Z}^{\dagger}\mathbf{y} = 0$ in the limit of an infinite core. Write $`\mathbf{y} = \mathbf{y}' + \tilde{\mathbf{Z}}\mathbf{t}`$ with $`\tilde{\mathbf{Z}} = \mathbf{Z}(\mathbf{Z}^{\dagger}\mathbf{Z})^{-1}`$, so that $\mathbf{Z}^{\dagger}\mathbf{y}' = 0$. The equations along $\tilde{\mathbf{Z}}$ give $\mathbf{t}$, and those on the directions the held system:
+
+```math
+  \mathbf{E}\mathbf{t} = \tilde{\mathbf{Z}}^{\dagger}\mathbf{r} - \mathbf{C}^{\dagger}\mathbf{y}',\qquad
+  (\mathbf{A}_{r} - \mathbf{C}\mathbf{E}^{-1}\mathbf{C}^{\dagger})\,\mathbf{y}' = \mathbf{r} - \mathbf{C}\mathbf{E}^{-1}\tilde{\mathbf{Z}}^{\dagger}\mathbf{r},\qquad
+  \mathbf{C} = \mathbf{A}_{r}\tilde{\mathbf{Z}},\quad
+  \mathbf{E} = \tilde{\mathbf{Z}}^{\dagger}\mathbf{A}_{r}\tilde{\mathbf{Z}} + \boldsymbol{\Lambda}_{Z} .
+```
+
+The held operator is the rest of $\mathbf{A}$ less a term of rank $k$ and of size $`\lVert\mathbf{A}_{r}\rVert^{2}/\lVert\boldsymbol{\Lambda}_{Z}\rVert`$, on the directions $\mathbf{Z}^{\dagger}\mathbf{y}' = 0$: a quadratic with an equality group (the rest's groups, the factor group of $\mathbf{C}$ with the core $-\mathbf{E}^{-1}$, and `Equalities(Z)`), which conjugate gradients solve as they solve any held quadratic, through its restricted quadratic and with the preconditioner held to the directions ("Equalities by products", "The preconditioner held to the directions"). No product passes through a stiff column, so nothing rounds at the stiff scale: the stiff cores enter $\mathbf{E}$ alone, a $k\times k$ matrix on the host, at their own size. $`\mathbf{A}_{r}`$ is the pointwise part with the compression's columns (§6), the stiff ones' cores set to zero, group by group on their supports. `solve(q)` starts from $`\mathbf{x}_{p}`$ and solves for the stationarity error formed without the stiff terms, as the deflated solve does; a direction of negative curvature $\mathbf{p}$ of the held operator is $\mathbf{A}$'s as $`\mathbf{p} - \tilde{\mathbf{Z}}\mathbf{E}^{-1}\mathbf{C}^{\dagger}\mathbf{p}`$; the certificates are those of every solve, from the solution's errors in $q$ itself; and `details.stiffColumns` holds $k$. That answers the question: on the cost model's level zero the rest is the diagonal, the held preconditioner is the inverse of the diagonal on the complement, the correction of rank $k$ is $10^{-27}$ of it, and the iteration ends in one step.
+
+*Where it is not taken*: a negative stiff core ($\mathbf{A}$ is then indefinite, and the deflated iteration reports it with its direction), a quadratic with equalities of its own, rule parts or mixed fields, and solves that eliminate the wall's span; each keeps the deflation. Those are extensions of the same algebra (the stiff columns join the group of equalities, $\tilde{\mathbf{Z}}$ taken on the other equalities' directions), not built.
+
+*Measured* (subSetSum-playground's `experiments/stiffHeld.jl solves`; the cost model's level zero at $n = 10^{4}$ with weights of 40 bits, multipliers of order one and graded over six orders, against the direct solve; and a diagonal with five columns at $n = 400$, cores $10^{9}$, $10^{20}$, 3, 0.5 and 2, the first just above the stiffness's threshold, against BigFloat, where the direct solve's error is $`1.1\times 10^{-16}`$; `solve(q, W)` for four and three columns; iterations, products, relative error):
+
+| instance | solve | deflated (the default) | held | held, `preconditionerColumns = :positive` |
+|---|---|---|---|---|
+| level zero | `solve(q)` | 4, 7, $`1.8\times 10^{-6}`$ | 1, 6, $`2.8\times 10^{-16}`$ | 1, 6, $`2.8\times 10^{-16}`$ |
+| | `solve(q, W)` | 8, 37, $`6.7\times 10^{-6}`$ | 1, 14, $`1.1\times 10^{-16}`$ | 1, 14, $`1.1\times 10^{-16}`$ |
+| level zero, graded | `solve(q)` | `:unresolvedCurvature`, 8, 11, $`1.8\times 10^{-2}`$ | 1, 6, $`1.6\times 10^{-15}`$ | 1, 6, $`1.6\times 10^{-15}`$ |
+| | `solve(q, W)` | `:unresolvedCurvature`, 1, 9, 1.0 | 1, 14, $`1.4\times 10^{-16}`$ | 1, 14, $`1.4\times 10^{-16}`$ |
+| five columns | `solve(q)` | 5, 9, $`5.2\times 10^{-6}`$ | 4, 11, $`1.5\times 10^{-13}`$ | 1, 8, $`7.9\times 10^{-13}`$ |
+| | `solve(q, W)` | 6, 23, $`7.6\times 10^{-6}`$ | 4, 22, $`2.9\times 10^{-13}`$ | 1, 13, $`1.4\times 10^{-12}`$ |
+
+The deflated solves with the positive columns kept in the preconditioner take 2 or 3 iterations and keep their floor ($`1.8\times 10^{-6}`$ to $`6.6\times 10^{-6}`$; the graded `solve(q)` reaches $`5.6\times 10^{-11}`$ and both graded solves still stop unresolved): the floor is the products', and no preconditioner moves it. Held, the errors are the iteration's tolerance where it iterates (the five columns' three regular ones, four iterations) and the rounding where the preconditioner is exact, and the regular columns kept in the preconditioner bring every row to one iteration. A set-up costs the $k$ products of $\mathbf{C}$ and the restricted quadratic's own (the held preconditioner's $k$ applications), and a solve two systems with $\mathbf{E}$.
+
 **Cost.** Lanczos at $n = 10^{6}$: about 0.4 s uncoupled; with $10^{6}$ pairs 1.3 s; on chains of 4 at $4\times 10^{5}$ coordinates 4.1 s and on random maps at $3\times 10^{5}$ 2.7 s, where every outer iteration factors $\mathbf{P} - \sigma$ anew (§9).
 
 **How the code is organized.**

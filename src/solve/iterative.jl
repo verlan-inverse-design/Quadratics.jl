@@ -25,6 +25,11 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                            q, W, workspace; countSetup = true)
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation)
+    # (The experiment's switch: the stiff columns held as equalities.)
+    stiff = held === nothing ? _stiffHeld(method, q, plan) : nothing
+    stiff === nothing ||
+        return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
+                                deflation, countSetup = true)
     return _cgSolve!(X, _cgSetup(method, q, workspace; deflation, plan, held),
                      method, q, W, workspace)
 end
@@ -45,6 +50,11 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
     end
     _hasEqualities(q) &&
         return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation)
+    stiff = held === nothing ? _stiffHeld(method, q, plan) : nothing
+    stiff === nothing ||
+        return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;
+                                deflation, countSetup = true),
+               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation)
     setup = _cgSetup(method, q, workspace; deflation, plan, held)
     return _cgSolve!(x, setup, method, q, nothing, workspace),
            _cgSolve!(Y, setup, method, q, W, workspace)
@@ -687,7 +697,8 @@ end
 # operator, d_max plus the columns kept in the iteration plus ε times the
 # stiff ones (their share of a deflated direction's curvature is second
 # order in the rounding); and for `_deflatedRightHandSide!` the compression,
-# the stiff columns' positions and every column's offset. Nothing when no
+# the stiff columns' positions and every column's offset; and the power of
+# two `unit` of Z's columns. Nothing when no
 # column is stiff, when E or ZᴴZ is singular to coreTolerance, without a
 # factored part, or with rule parts.
 function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
@@ -743,7 +754,7 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     scale = pointwiseNorm + sum(weights[rest]; init = zero(RealT)) +
             eps(RealT) * sum(weights[stiff])
     return (; Z, AZ, E, gramZ, βZ = s .* offsets[stiff], scale, compressed,
-            stiff, offsets)
+            stiff, offsets, unit = s)
 end
 
 # The stationarity error of solve(q) at x_p, where the stiff columns'
@@ -769,6 +780,162 @@ function _deflatedRightHandSide!(E::AbstractMatrix, q::Quadratic,
     E .-= _factorTimes!(terms, compressed, coefficients)
     q.b === nothing || (E .+= q.b)
     return E
+end
+
+# -----------------------------------------------------------------------------
+# Stiff columns held as equalities (an experiment's switch)
+# -----------------------------------------------------------------------------
+
+# Whether conjugate gradients hold their stiff columns as equalities
+# (`_stiffHeld`) where they deflate them by default: an experiment's switch
+# (developer notes §7, "Stiff columns held"; the plan's W21), off unless
+# `_stiffHeld!(true)` or the environment variable
+# `QUADRATICS_STIFF_HELD=true`, read when the module loads.
+const _STIFF_HELD = Ref(false)
+
+_stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
+
+# A's stiff columns held as the equalities they are in the limit, with
+# their finite cores kept exactly (developer notes §7, "Stiff columns
+# held"). With Z the stiff columns (`_stiffColumns`) and Λ_Z their cores,
+# A = A_r + ZΛ_ZZᴴ, and A y = r is, with t = Zᴴy and η = Λ_Z t,
+#
+#     A_r y + Z η = r,    Zᴴy − Λ_Z⁻¹η = 0:
+#
+# an equality Zᴴy = t whose right-hand side its own multiplier gives. Write
+# y = y′ + Z̃t with Z̃ = Z(ZᴴZ)⁻¹, so that Zᴴy′ = 0. The equations along Z̃
+# give t, E t = Z̃ᴴr − Cᴴy′, with C = A_rZ̃ and E = Z̃ᴴA_rZ̃ + Λ_Z (k × k: the
+# stiff cores and a term of the rest's size); those on the directions
+# Zᴴy′ = 0 are then
+#
+#     (A_r − C E⁻¹Cᴴ) y′ = r − C E⁻¹Z̃ᴴr,
+#
+# the system of a quadratic held to the equalities Zᴴy′ = 0 whose operator
+# is the rest of A less a term of rank k, of the size of ‖A_r‖²/‖Λ_Z‖, with
+# no stiff column in it. Conjugate gradients solve it as they solve any
+# quadratic held to equalities (src/solve/restricted.jl), their
+# preconditioner held to the directions, and no product passes through a
+# stiff column, so that nothing rounds at the stiff columns' scale. A_r is
+# the pointwise part with the compression's columns (§6), the stiff ones'
+# cores set to zero, group by group on their supports.
+#
+# Returns that held quadratic with Z̃, C, E and the stiff columns' record
+# (`_stiffColumns`), or nothing: with the switch off, where no column is
+# stiff, where a stiff core is negative (A is then indefinite, which the
+# deflated iteration reports with its direction), and on a quadratic with
+# equalities of its own, rule parts or mixed fields, which keep the
+# deflation.
+function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
+                    plan::Union{Nothing, BlockPlan}
+                    )::Union{Nothing, NamedTuple} where {T}
+    RealT = real(T)
+    (_STIFF_HELD[] && !_hasEqualities(q) && q.rules === nothing &&
+     !isMixed(q)) || return nothing
+    normA = RealT(_cgNorm(q, plan))
+    stiff = _stiffColumns(method, q, normA)
+    stiff === nothing && return nothing
+    (; Z, gramZ, compressed, unit) = stiff
+    Λ = compressed.Λhost
+    all(>(0), Λ[stiff.stiff]) || return nothing
+    k = size(Z, 2)
+    # The rest of A as a quadratic: the compression's groups with the stiff
+    # columns' cores at zero.
+    kept = copy(Λ)
+    kept[stiff.stiff] .= 0
+    groups = LowRank[]
+    for group in compressed.groups
+        all(iszero, kept[group.columns]) && continue
+        core = _onDeviceOf(group.U, Matrix(Diagonal(kept[group.columns])))
+        push!(groups, LowRank(group.U, fill!(similar(group.β), 0), core;
+                              support = group.support))
+    end
+    d = q.D === nothing ? nothing : q.D.diag
+    rest = Quadratic{T}(q.n; D = d, couplings = q.couplings,
+                        blockSizes = q.layout.sizes,
+                        lowRank = isempty(groups) ? nothing : groups)
+    Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
+    C = applyA!(similar(Ztilde), rest, Ztilde)
+    E = Array(multiply(Ztilde', C))
+    E = (E + E') / 2 + Diagonal(Λ[stiff.stiff] ./ unit^2)
+    Einverse = inv(E)
+    Einverse = (Einverse + Einverse') / 2
+    all(isfinite, Einverse) || return nothing
+    push!(groups, LowRank(C, _onDeviceOf(C, -Einverse)))
+    push!(groups, Equalities(Z))
+    quadratic = Quadratic{T}(q.n; D = d, couplings = q.couplings,
+                             blockSizes = q.layout.sizes, lowRank = groups)
+    return (; stiff, Ztilde, C, E, quadratic, normA,
+            restricted = _restricted(quadratic))
+end
+
+# solve(q) (`W === nothing`) or solve(q, W) with the stiff columns held as
+# equalities (`_stiffHeld`): the held system solved for y′, t from its own
+# equation, y = y′ + Z̃t. solve(q) starts from x_p, where the stiff columns'
+# factored arguments vanish, and solves for the stationarity error there,
+# formed without the stiff terms, as the deflated solve does
+# (`_deflatedCGSolve!`). The inner solve deflates no stiff column (there is
+# none left) and takes the caller's directions. A direction of negative
+# curvature p of the held operator is one of A's as p − Z̃E⁻¹Cᴴp. The
+# certificates are those of every conjugate-gradient solve, from the true
+# errors of the solution in q (`_cgResult`), and the products are the
+# set-up's (C, the stationarity error and the restricted quadratic's, with
+# `countSetup`), the inner solve's with its own certificate, and this
+# one's; `details.stiffColumns` holds the number of columns held.
+function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
+                          method::ConjugateGradient, q::Quadratic{T}, W,
+                          workspace::Workspace; deflation = nothing,
+                          countSetup::Bool = false)::SolveResult where {T}
+    (; stiff, Ztilde, C, E, quadratic, normA, restricted) = held
+    (; Z, gramZ, βZ) = stiff
+    k = size(Z, 2)
+    Wmatrix = _columns(q, W)
+    X = fill!(_asMatrix(Xout), 0)
+    products = countSetup ? k : 0
+    if W === nothing
+        multiply!(X, Z, _onDeviceOf(Z, reshape(-solveLU(gramZ, βZ), :, 1)))
+        R = _deflatedRightHandSide!(
+            _scratch(workspace, :shiftedRhs, X, promote_type(T, eltype(X)),
+                     size(X)...), q, X, stiff, workspace)
+        products += 1
+        given = _stationaryRightHandSide!(
+            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q)
+        rhsNorms = [norm(given)]
+    else
+        R, given = Wmatrix, Wmatrix
+        rhsNorms = _columnNorms(Wmatrix)
+    end
+    _finiteRightHandSide(rhsNorms, given) ||
+        return _nonFiniteSolve(Xout, nothing)
+    onDevice(A) = _onDeviceOf(Z, A)
+    # The right-hand side of the held system, r − C E⁻¹Z̃ᴴr.
+    along = Array(multiply(Ztilde', R))
+    Rheld = copyto!(_scratch(workspace, :stiffHeldRhs, R, eltype(R),
+                             size(R)...), R)
+    multiply!(Rheld, C, onDevice(E \ along), -1, true)
+    # The held system by products, on its restricted quadratic (as
+    # `_heldSolve!`, whose certificate of that system is not asked for).
+    Y = _scratch(workspace, :stiffHeldSolution, X, eltype(X), size(X)...)
+    inner = _solve!(_withFields(method; stiffness = Inf),
+                    restricted.quadratic, Y, _onDirections(restricted, Rheld),
+                    _subWorkspace(workspace, :stiffHeld);
+                    deflation = _onDirections(restricted, deflation),
+                    _heldKeyword(method, restricted)...)
+    _ontoEqualities!(Y, restricted.projector, false)
+    countSetup && (products += restricted.products)
+    # t, and y = y′ + Z̃t.
+    t = E \ (along .- Array(multiply(C', Y)))
+    X .+= Y
+    multiply!(X, Ztilde, onDevice(t), true, true)
+    direction = inner.direction
+    if direction !== nothing
+        p = reshape(copy(direction), :, 1)
+        multiply!(p, Ztilde, onDevice(E \ Array(multiply(C', p))), -1, true)
+        direction = vec(p ./ sqrt(sum(abs2, p)))
+    end
+    return _cgResult(Xout, X, q, Wmatrix, normA, rhsNorms, inner.status,
+                     inner.iterations, products + inner.products, direction,
+                     nothing, workspace,
+                     merge(inner.details, (; stiffColumns = k)))
 end
 
 # Where a conjugate gradient iteration stops on a direction's curvature
