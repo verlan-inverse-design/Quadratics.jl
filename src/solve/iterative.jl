@@ -1817,12 +1817,19 @@ function _lanczosRun(applyN, X̃₀, method::PreconditionedLanczos,
         end
         # The next block: N times the newest block, orthogonal to the basis;
         # columns that vanish to the rounding level mean an invariant
-        # subspace.
+        # subspace. Its normalization scales up the small difference of
+        # nearly parallel columns, and with it what the projection left
+        # along the basis, so the block is projected again while it overlaps
+        # the basis (`_reprojected`): a run that goes on from a block which
+        # overlaps it by 10⁻¹¹ has a singular basis two blocks later, and
+        # Ritz values that are none (developer notes §7, "The run's blocks,
+        # against the basis").
         next = nothing
         if !full && (exhaustive || !converged)
             next = _projectOut(newest, V)
             alive = findall(>(rounding), _columnNorms(next))
-            next = isempty(alive) ? nothing : _orthonormalize(next[:, alive])
+            next = isempty(alive) ? nothing :
+                   _reprojected(V, _orthonormalize(next[:, alive]))
             next !== nothing && size(next, 2) == 0 && (next = nothing)
         end
         if next === nothing

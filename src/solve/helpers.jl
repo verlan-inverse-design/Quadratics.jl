@@ -439,26 +439,39 @@ end
 
 # The directions X orthonormalized against a basis V with orthonormal
 # columns, for the Davidson methods' expansions: fewer columns than X has,
-# or none, where they depend on V numerically. The normalization scales up
-# what the projection left: of two nearly parallel directions it keeps their
-# small difference, with the projection's rounding ε relative to X and so
-# ε/δ relative to a difference of relative size δ; and against a basis that
-# spans the whole space nothing but rounding is left at all. So the block is
-# projected again while its overlap with V is above the type's resolution,
-# and a column that stays there is dropped (it has nothing new). Without
-# this the basis drifts from orthonormal, and a Ritz value from VᴴAV is then
-# no Rayleigh quotient (developer notes §11).
+# or none, where they depend on V numerically (`_reprojected`).
 function _orthonormalAgainst(V::AbstractMatrix,
                              X::AbstractMatrix)::AbstractMatrix
-    new = _orthonormalize(_projectOut(_copyAs(eltype(V), X), V))
+    return _reprojected(V, _orthonormalize(_projectOut(_copyAs(eltype(V), X),
+                                                       V)))
+end
+
+# The block `new`, projected off the orthonormal columns V and then
+# orthonormalized, made orthogonal to V to the type's resolution. The
+# normalization scales up what the projection left: of two nearly parallel
+# directions it keeps their small difference, with the projection's rounding
+# ε relative to the block and so ε/δ relative to a difference of relative
+# size δ; and against a basis that spans the whole space nothing but
+# rounding is left at all. So the block is projected and orthonormalized
+# again while its overlap with V, the largest |entry| of Vᴴ·new, is above
+# the type's resolution, twice at most, and a column that stays there is
+# dropped (it has nothing new). Without this the basis drifts from
+# orthonormal, and a Ritz value from VᴴAV is then no Rayleigh quotient
+# (developer notes §11, and §7, "The run's blocks, against the basis"). A
+# block that was orthogonal already costs the one product Vᴴ·new and is
+# returned as it is.
+function _reprojected(V::AbstractMatrix,
+                      new::AbstractMatrix)::AbstractMatrix
     threshold = _dependenceThreshold(real(eltype(V)))
-    for pass in 1:2
-        (size(new, 2) == 0 || _overlap(V, new) <= threshold) && break
+    for pass in 1:3
+        size(new, 2) == 0 && break
+        overlaps = Array(multiply(V', new))
+        maximum(abs, overlaps; init = zero(threshold)) <= threshold && break
+        pass == 3 && return new[:, findall(<=(threshold), vec(maximum(
+            abs, overlaps; dims = 1)))]
         new = _orthonormalize(_projectOut(new, V))
     end
-    (size(new, 2) == 0 || _overlap(V, new) <= threshold) && return new
-    overlaps = vec(maximum(abs, Array(multiply(V', new)); dims = 1))
-    return new[:, findall(<=(threshold), overlaps)]
+    return new
 end
 
 # C less its part along the span of the orthonormal columns Z,
@@ -468,11 +481,6 @@ function _offSpan!(C::AbstractMatrix, Z::AbstractMatrix)::AbstractMatrix
     C .-= multiply(Z, multiply(Z', C))
     return C
 end
-
-# The largest |entry| of VᴴX for unit columns: how far X is from
-# orthogonal to V.
-_overlap(V::AbstractMatrix, X::AbstractMatrix)::Real =
-    maximum(abs, Array(multiply(V', X)); init = zero(real(eltype(V))))
 
 # Rayleigh–Ritz on a block V with orthonormal columns: the eigenpairs of the
 # projected matrix Vᴴ(AV), on the host.

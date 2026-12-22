@@ -3501,6 +3501,81 @@ DEBUGGING &&
     end
 end
 
+@testset "preconditioned Lanczos: a run's blocks stay orthogonal to its \
+          basis: $(B.name)" for B in REAL_BACKENDS
+    # An exhaustive run on a diagonal of five values, one of them a cluster
+    # split by 10⁻⁷. Toward the invariant subspace a block's columns come
+    # out of the projection nearly parallel; their normalization keeps the
+    # small difference and scales up what the projection left along the
+    # basis, which one pass left orthonormal to 10⁻⁹ only in half of these
+    # runs (developer notes §7, "The run's blocks, against the basis"). The
+    # basis is the run's buffer in its workspace, a column for each product.
+    T = Float64
+    n = 64
+    for blockSize in (2, 3, 4), seed in 1:8
+        rng = Xoshiro(seed)
+        d = ones(T, n)
+        d[1:2] .= 6.5e-3
+        d[n-2:n] .= (1.5, 2.2, 3.4)
+        d[3:n-3] .+= 1e-7 .* randn(rng, n - 5)
+        diagonal = B.to(d)
+        workspace = Workspace()
+        θ, _, _, _, products = Quadratics._lanczosRun(
+            X -> diagonal .* X, B.to(randn(rng, n, blockSize)),
+            PreconditionedLanczos(T; blockSize), workspace; exhaustive = true)
+        basis = Array(only(buffer for (key, buffer) in workspace.arrays
+                           if key isa Tuple && first(key) === :krylovBasis)
+                      )[:, 1:products]
+        @test opnorm(basis' * basis - I) <= 1e3 * ε(T)
+        @test abs(θ - minimum(d)) <= 1e3 * ε(T)
+    end
+
+    # The check that found it (the playground's heldCongruence.jl, T10): a
+    # wall at θ = 10⁻¹⁰ on two equal diagonal entries μ = 10⁻⁶, under the
+    # congruence's floor, held to the complement of its turned eigenvector
+    # with the congruence held too. The confirming run went on from such a
+    # block to a singular basis, whose projected matrix has an eigenvalue of
+    # −10⁻¹⁵ on a combination of columns that is zero; the check took it as
+    # found, and ended :stagnated with a lower end 10⁸ times the method's
+    # resolution below λ_min of the complement, in 4 of these 40 starts.
+    if B.name == "CPU"
+        rng = Xoshiro(3)
+        μ, θ, weight = 1e-6, 1e-10, 0.1
+        d = 1 .+ rand(rng, n)
+        U = randn(rng, n, 3) ./ sqrt(n)
+        b = randn(rng, n)
+        U[1:2, :] .= 0
+        b[1:2] .= 0
+        b ./= norm(b)
+        d[1:2] .= μ
+        s = zeros(n)
+        s[1:2] .= 1 / sqrt(2)
+        shifted = cholesky(Symmetric(Diagonal(d) + U * U' - θ * I))
+        t = weight / (1 - weight) * (μ - θ)^2 * sum(abs2, shifted \ b)
+        v = sqrt(t / (1 + t)) .* s .+ sqrt(1 / (1 + t)) .* b
+        x = shifted \ v
+        core = fill(-1 / dot(v, x), 1, 1)
+        q = Quadratic(n; D = d, lowRank = [LowRank(U, Matrix{T}(I, 3, 3)),
+                                           LowRank(reshape(v, :, 1), core)])
+        turned = randn(Xoshiro(3), n, 1)
+        Z = Matrix(qr(x ./ norm(x) .+ 1e-3 .* turned ./ norm(turned)).Q)[:, 1:1]
+        complement = nullspace(Z')
+        λB = eigmin(Symmetric(complement' * (Diagonal(d) + U * U' +
+                                             core[1] .* v * v') * complement))
+        held = Quadratics._heldToSpan(q, Quadratics._wallBasis(q, Z))
+        method = PreconditionedLanczos(T; signCounts = false,
+                                       heldPreconditioner = :restricted)
+        resolvable = max(method.tolerance, ε(T)) * normBound(held)
+        for seed in 0:39
+            check = definiteCheck(held; method, rng = Xoshiro(seed))
+            @test check.status === :converged
+            @test -1e3 * ε(T) * normBound(held) <= λB - check.bracket[1] <=
+                  10 * resolvable
+            @test abs(check.λ - λB) <= 10 * resolvable
+        end
+    end
+end
+
 DEBUGGING &&
 @testset "method objects" begin
     # Defaults follow the precision, and every tolerance is a visible field.
