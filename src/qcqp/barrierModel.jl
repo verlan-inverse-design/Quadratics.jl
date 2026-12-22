@@ -31,8 +31,7 @@ const _MEMORY_ROW_BLOCK = 1024
                    onFull = :replaceWeakest, slack = false, proactive = false,
                    memoryTolerance = √ε(memoryType), dependenceTolerance = 100ε,
                    refineFactor = 16, blindSpotFraction = 0.5,
-                   coveredFraction = 0.75, eigenMethod = the Lagrangian's,
-                   allowance = :dual, dualFloor, fieldTolerance)
+                   coveredFraction = 0.75, eigenMethod = the Lagrangian's)
 
 The options of a Lagrangian's barrier model: give them as its option
 `barrier` ([`Lagrangian`](@ref)) or to [`setBarrier!`](@ref) (developer
@@ -95,22 +94,6 @@ the model is built.
 - `eigenMethod`: the update's minimal eigenpair routine: the Lagrangian's
   `eigenMethod` by default, or `DirectEigen` where that is `InertiaCount`,
   which gives no eigenvector.
-- `allowance`: an experiment's switch (developer notes §10, "The
-  truncation's allowance, a switch"), which says what the truncation holds
-  a prefix of its candidates to beside the point errors' ε_feas
-  ([`deflationReport`](@ref)). `:dual`, the default, is the model as it
-  was: the gap term and R within ε_gap|D|, an allowance that goes to 0
-  with the value of a program whose value is 0. `:floor` puts a floor
-  under |D| there, ε_gap·max(|D|, `dualFloor`), with `dualFloor` a scale of
-  the program in the dual's units (required then, finite and at least 0).
-  `:field` puts the fields in their place: the prefix's Σσ² at most
-  `fieldTolerance` (τ, required then, in [0, 1)) of the trace of the
-  moment of (1, x), 1 + ‖x‖² + Σσ² over every candidate, with the fields'
-  square norms σ² as they are, and again with each candidate at an equal
-  share of the budget, where its square norm is p(R⋆/P)/ρ for its Rayleigh
-  quotient ρ = Rₖ/σ² of A_λ (p its pack's size, P = Σₖpₖ). A parameter
-  given without its allowance is refused. The weakest source's choice and
-  packing keep ε_gap|D| whatever the allowance.
 """
 function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
                         reserve::Integer = 2, growthLimit::Integer = 0,
@@ -127,10 +110,7 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
                         refineFactor::Real = 16,
                         blindSpotFraction::Real = 0.5,
                         coveredFraction::Real = 0.75,
-                        eigenMethod::Union{Nothing, EigenMethod} = nothing,
-                        allowance::Symbol = :dual,
-                        dualFloor::Union{Nothing, Real} = nothing,
-                        fieldTolerance::Union{Nothing, Real} = nothing
+                        eigenMethod::Union{Nothing, EigenMethod} = nothing
                         )::BarrierOptions
     (isfinite(budget) && budget > 0) || throw(ArgumentError(
         "the budget R⋆ is finite and positive; got $budget"))
@@ -163,33 +143,13 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
     eigenMethod isa InertiaCount && throw(ArgumentError(
         "the update's eigenMethod gives the wall direction; InertiaCount " *
         "gives no eigenvector"))
-    allowance in (:dual, :floor, :field) || throw(ArgumentError(
-        "allowance is :dual, :floor or :field; got :$allowance"))
-    (dualFloor !== nothing) == (allowance === :floor) ||
-        throw(ArgumentError(
-            "dualFloor is the floor of allowance = :floor, given with it " *
-            "and with no other; got allowance = :$allowance and dualFloor " *
-            "= $(repr(dualFloor))"))
-    dualFloor === nothing || (isfinite(dualFloor) && dualFloor >= 0) ||
-        throw(ArgumentError(
-            "dualFloor is finite and nonnegative; got $dualFloor"))
-    (fieldTolerance !== nothing) == (allowance === :field) ||
-        throw(ArgumentError(
-            "fieldTolerance is the share τ of allowance = :field, given " *
-            "with it and with no other; got allowance = :$allowance and " *
-            "fieldTolerance = $(repr(fieldTolerance))"))
-    fieldTolerance === nothing || 0 <= fieldTolerance < 1 ||
-        throw(ArgumentError(
-            "fieldTolerance is a share of the moment's trace, in [0, 1); " *
-            "got $fieldTolerance"))
     return BarrierOptions(budget, memoryCapacity, reserve, growthLimit,
                           feasTolerance, gapTolerance, packTolerance,
                           rigidAngle, tapiaThreshold, memoryType,
                           panelColumns, onFull, slack, proactive,
                           memoryTolerance, dependenceTolerance,
                           Float64(refineFactor), blindSpotFraction,
-                          coveredFraction, eigenMethod, allowance,
-                          dualFloor, fieldTolerance)
+                          coveredFraction, eigenMethod)
 end
 
 """
@@ -230,9 +190,7 @@ function setBarrier!(L::Lagrangian{T, RealT},
         Float64(something(options.memoryTolerance, sqrt(eps(real(MT))))),
         RealT(something(options.dependenceTolerance, 100 * eps(RealT))),
         options.refineFactor, options.blindSpotFraction,
-        options.coveredFraction, eigenMethod, options.allowance,
-        RealT(something(options.dualFloor, 0)),
-        RealT(something(options.fieldTolerance, 0)))
+        options.coveredFraction, eigenMethod)
     bm = BarrierModel{MT, RealT}(
         zeros(MT, n, memoryCapacity), 0, fill(:none, memoryCapacity),
         fill(NaN, memoryCapacity), zeros(MT, memoryCapacity, 0),
@@ -675,10 +633,7 @@ it together moves no point error of any family by more than
 `gapTolerance`·|D| (D the raw dual): Z = YYᴴ is the sum of its columns'
 outer products in any orthonormal recombination, so these moves add. The
 energy alone decides nothing: a small energy with a large error column
-marks a converged rank direction. The model's `allowance`, an experiment's
-switch, puts a floor under that |D|, or the fields' share of the moment's
-trace in the place of the last two tests ([`BarrierOptions`](@ref)).
-Returns a named tuple:
+marks a converged rank direction. Returns a named tuple:
 
 - `σ`, `energy`, `errors`, `gap`: per candidate in scan order, its field's
   norm, its energy, the largest point error it moves (over every family) and
@@ -1974,9 +1929,9 @@ function _deflationReport(bm::BarrierModel, L::Lagrangian{T, RealT},
         end
     end
     cumulativeGap, cumulativeEnergy = cumsum(gap), cumsum(energy)
-    allowed = _withinAllowance(bm, s, D, σ, energy, sources, cumulativeGap,
-                               cumulativeEnergy)
-    droppable(i) = cumulative[i] <= options.feasTolerance && allowed[i]
+    droppable(i) = cumulative[i] <= options.feasTolerance &&
+                   abs(cumulativeGap[i]) <= options.gapTolerance * D &&
+                   cumulativeEnergy[i] <= options.gapTolerance * D
     tail = 0
     while tail < count_ && droppable(tail + 1)
         tail += 1
@@ -1984,59 +1939,6 @@ function _deflationReport(bm::BarrierModel, L::Lagrangian{T, RealT},
     return (; σ, energy, errors, gap, cumulativeErrors = cumulative,
             cumulativeGap, cumulativeEnergy, tail, coefficients, sources,
             dual = D)
-end
-
-# Which prefixes of the truncation's scan are within the allowance, the
-# test beside the point errors' (`BarrierOptions`' `allowance`; developer
-# notes §10, "The truncation's allowance, a switch"), from the candidates'
-# field norms σ, their energies and the sources they are (0 for a rotated
-# direction), in scan order, and the prefix sums of the gap term's moves
-# and of the energies. `:dual`: both sums within ε_gap|D|, and with
-# `:floor` within ε_gap·max(|D|, dualFloor). `:field`: the fields' square
-# norms summed over the prefix within τ of the trace of the moment of
-# (1, x), 1 + ‖x‖² + Σσ² over every candidate, as they are and at an equal
-# share of the budget (`_equalShareSquares`).
-function _withinAllowance(bm::BarrierModel{MT, RealT}, s::_EvalSlot, D::RealT,
-                          σ::Vector{RealT}, energy::Vector{RealT},
-                          sources::Vector{Int},
-                          cumulativeGap::Vector{RealT},
-                          cumulativeEnergy::Vector{RealT}
-                          )::BitVector where {MT, RealT}
-    options = bm.options
-    if options.allowance === :field
-        τ = options.fieldTolerance
-        squares = abs2.(σ)
-        shared = _equalShareSquares(bm, σ, energy, sources)
-        point = RealT(sum(abs2, s.x))
-        bound = τ * (1 + point + sum(squares; init = zero(RealT)))
-        sharedBound = τ * (1 + point + sum(shared; init = zero(RealT)))
-        return (cumsum(squares) .<= bound) .&
-               (cumsum(shared) .<= sharedBound)
-    end
-    scale = options.allowance === :floor ? max(D, options.dualFloor) : D
-    bound = options.gapTolerance * scale
-    return (abs.(cumulativeGap) .<= bound) .& (cumulativeEnergy .<= bound)
-end
-
-# The candidates' square norms once each holds an equal share of the budget
-# again, as the re-centring that follows a truncation gives it: p·r/ρ for
-# its pack's size p, the share r = R⋆/Σₖpₖ and its Rayleigh quotient
-# ρ = Rₖ/σ² of A_λ (its Ritz value where the candidates are Ritz vectors);
-# the square norm as it is where ρ is not positive, and zero for a field of
-# norm zero. Within an inner solve the energy of a source away from the wall
-# it was added at falls below its share, and its field with it: this is the
-# field it gets back.
-function _equalShareSquares(bm::BarrierModel{MT, RealT}, σ::Vector{RealT},
-                            energy::Vector{RealT}, sources::Vector{Int}
-                            )::Vector{RealT} where {MT, RealT}
-    r = _share(bm)
-    squares = similar(σ)
-    for j in eachindex(σ)
-        ρ = σ[j] > 0 ? energy[j] / σ[j]^2 : RealT(Inf)
-        p = sources[j] == 0 ? 1 : bm.states[sources[j]].packSize
-        squares[j] = ρ > 0 ? p * r / ρ : σ[j]^2
-    end
-    return squares
 end
 
 function _packingReport(bm::BarrierModel, L::Lagrangian{T, RealT},
