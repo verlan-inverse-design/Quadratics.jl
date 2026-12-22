@@ -1252,60 +1252,28 @@ end
 
 # Inverse iteration with the shift σ just below the bracket, through the
 # composition at σ (`shiftAt`, `solveAt(rhs, shift)`), on the ladder of
-# shifts of `_inverseIteration`, from `start` (the bisection's last vector);
-# where the composition cannot be trusted at a shift, the rest of the ladder
-# is the whole quadratic's (`wholeSystems`). With equalities (`projector`,
-# that of q's, in the border): the iterate on S's directions, where the
-# composed solves leave it to rounding, and the residual projected onto
-# them, as `_inverseIteration` has them.
-function _composedInverseIteration(q::Quadratic{T}, method::DirectEigen,
+# shifts of `_inverseIteration` (`_ladderIteration`), from `start` (the
+# bisection's last vector); where the composition cannot be trusted at a
+# shift, the whole quadratic's iteration takes over (`wholeSystems`), from
+# the same start. With equalities (`projector`, that of q's, in the
+# border): the iterate on S's directions, where the composed solves leave
+# it to rounding, and the residual projected onto them, as
+# `_inverseIteration` has them.
+function _composedInverseIteration(q::Quadratic, method::DirectEigen,
                                    scales::NamedTuple, λ, lo, hi, rng,
                                    shiftAt, solveAt, wholeSystems;
                                    start::AbstractMatrix,
                                    projector = _equalityProjector(q)
-                                   )::Tuple{AbstractVector, Float64,
-                                            Int} where {T}
-    RealT = real(T)
-    target = RealT(method.tolerance) * max(abs(λ), scales.dMax)
-    gap = max(hi - lo, target, floatmin(RealT))
-    products = 0
-    offsets = [gap * RealT(4)^k for k in 0:20]
-    append!(offsets, filter(>(last(offsets)),
-                            [eps(RealT) * scales.normA * RealT(4)^k
-                             for k in 0:10]))
-    for offset in offsets
-        σ = lo - offset
+                                   )::Tuple{AbstractVector, Float64, Int}
+    function solverAt(σ)::Union{Nothing, Function}
         shift = shiftAt(σ)
-        if shift === nothing
-            w, residual, more = _inverseIteration(wholeSystems(), λ, lo, hi,
-                                                  rng; start, projector)
-            return w, residual, products + more
-        end
-        w = start
-        residual = RealT(Inf)
-        try
-            for step in 1:max(method.inverseIterations, 1)
-                w = solveAt(w, shift)
-                w ./= norm(w)
-                all(isfinite, w) || throw(SingularException(0))
-                if projector !== nothing
-                    _ontoEqualities!(w, projector, false)
-                    w ./= norm(w)
-                end
-                Aw = applyA(q, w)
-                Aw .= Aw .- λ .* w
-                _ontoEqualities!(Aw, projector, false)
-                residual = norm(Aw)
-                products += 1
-                residual <= target && break
-            end
-        catch err
-            err isa SingularException || rethrow()
-            continue
-        end
-        return copy(vec(w)), Float64(residual / scales.normA), products
+        return shift === nothing ? nothing : w -> solveAt(w, shift)
     end
-    error("inverse iteration failed: the shifted systems stayed singular")
+    return _ladderIteration(
+        q, method, scales.dMax, scales.normA, λ, lo, hi, start, projector;
+        solverAt, product = w -> applyA(q, w),
+        otherwise = () -> _inverseIteration(wholeSystems(), λ, lo, hi, rng;
+                                            start, projector))
 end
 
 # A bracket of λ_min of the whole quadratic from its structure: below, the

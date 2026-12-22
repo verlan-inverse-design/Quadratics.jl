@@ -996,16 +996,48 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
                            projector = _equalityProjector(systems.q)
                            )::Tuple{AbstractVector, Float64, Int}
     (; q, method, workspace) = systems
-    T, RealT = eltype(q), real(eltype(q))
-    target = RealT(method.tolerance) * max(abs(λ), systems.dMax)
-    gap = max(hi - lo, target, floatmin(RealT))
-    # With equalities: the iterate on S's directions, where the solves
-    # leave it to rounding, and the residual projected onto them (by the
-    # projector of q's equalities, the caller's when it has formed it).
+    T = eltype(q)
     if start === nothing                     # a random unit start
         start = _randomBlock(rng, _prototype(q), T, q.n, 1)
         start ./= norm(start)
     end
+    # The solve at σ, into the other of two workspace arrays; nothing
+    # where a rule block is singular at σ, and the ladder goes on.
+    function solverAt(σ)::Union{Nothing, Function}
+        factor, compressed, σᵦ = _shifted(systems, σ)
+        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
+        system === nothing && return nothing
+        return w -> _shiftedSolve!(
+            _otherIterate(workspace, :inverseIterate, w,
+                          _shiftedEltype(factor, compressed, w)),
+            factor, compressed, system, q, w, false, workspace)
+    end
+    product(w)::AbstractMatrix =
+        applyA!(_scratch(workspace, :product, w, promote_type(T, eltype(w)),
+                         size(w)...), q, w)
+    return _ladderIteration(q, method, systems.dMax, systems.normA, λ, lo,
+                            hi, start, projector; solverAt, product)
+end
+
+# The ladder of `_inverseIteration`, from the unit column `start`, for
+# whoever solves with A − σ (the whole quadratic's shifted systems; a
+# block plan's composition, `_composedInverseIteration` of
+# src/blockPlan.jl). `solverAt(σ)` gives the solve w ↦ (A − σ)⁻¹w at σ, or
+# nothing where there is none: `otherwise()` then gives nothing, and the
+# ladder goes on to the next shift, or the result of another iteration,
+# which ends this one, its products added. `product(w)` is A·w; `dMax` and
+# `normA` are the scales of the resolution and of the residual. With
+# equalities (`projector`, that of q's): the iterate on S's directions,
+# where the solves leave it to rounding, and the residual projected onto
+# them.
+function _ladderIteration(q::Quadratic{T}, method::DirectEigen, dMax::Real,
+                          normA::Real, λ, lo, hi, start::AbstractMatrix,
+                          projector; solverAt, product,
+                          otherwise = () -> nothing
+                          )::Tuple{AbstractVector, Float64, Int} where {T}
+    RealT = real(T)
+    target = RealT(method.tolerance) * max(abs(λ), dMax)
+    gap = max(hi - lo, target, floatmin(RealT))
     products = 0
     # Shifts 4ᵏ widths of the bracket below it (k ≤ 20); where d_max, which
     # sets the width, is far below ‖A‖, these can all lie within rounding of
@@ -1013,30 +1045,27 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
     # ε‖A‖, where A − σ is distinguishable from singular (developer notes §6).
     offsets = [gap * RealT(4)^k for k in 0:20]
     append!(offsets, filter(>(last(offsets)),
-                            [eps(RealT) * systems.normA * RealT(4)^k
-                             for k in 0:10]))
+                            [eps(RealT) * normA * RealT(4)^k for k in 0:10]))
     for offset in offsets
-        σ = lo - offset
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        system === nothing && continue      # a rule block singular at σ
+        solve = solverAt(lo - offset)
+        if solve === nothing
+            other = otherwise()
+            other === nothing && continue
+            w, residual, more = other
+            return w, residual, products + more
+        end
         w = start
         residual = RealT(Inf)
         try
             for step in 1:max(method.inverseIterations, 1)
-                next = _otherIterate(workspace, :inverseIterate, w,
-                                     _shiftedEltype(factor, compressed, w))
-                w = _shiftedSolve!(next, factor, compressed, system, q, w,
-                                   false, workspace)
+                w = solve(w)
                 w ./= norm(w)
                 all(isfinite, w) || throw(SingularException(0))
                 if projector !== nothing
                     _ontoEqualities!(w, projector, false)
                     w ./= norm(w)
                 end
-                Aw = applyA!(_scratch(workspace, :product, w,
-                                      promote_type(T, eltype(w)), size(w)...),
-                             q, w)
+                Aw = product(w)
                 Aw .= Aw .- λ .* w
                 _ontoEqualities!(Aw, projector, false)
                 residual = norm(Aw)                          # ‖Aw − λw‖
@@ -1050,7 +1079,7 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
         # The last iterate: inverse iteration does not get worse, and on
         # graded problems every residual sits at the ε‖A‖ floor of applyA, so
         # residuals cannot rank the iterates. (Copied out of the workspace.)
-        return copy(vec(w)), Float64(residual / systems.normA), products
+        return copy(vec(w)), Float64(residual / normA), products
     end
     error("inverse iteration failed: the shifted systems stayed singular")
 end
