@@ -820,12 +820,15 @@ _stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
 # cores set to zero, group by group on their supports.
 #
 # A quadratic held to equalities of its own, Fᴴx + φ = 0, takes the stiff
-# columns into them: y and y′ lie on F's directions, Z̃ = P_FZ(ZᴴP_FZ)⁻¹
-# with P_F their projector, so that Z̃ lies there too with ZᴴZ̃ = I, and the
-# equations are the same with the held system on the directions of F and Z
-# together. Where the stiff columns keep less than √coreTolerance of their
-# square norm on F's directions the equalities hold them already, and the
-# solve is the held one as it is.
+# columns into them. Everything is then on S: the stiff test and the
+# columns are those of the factor groups taken onto F's directions, P_FU_g
+# with the offsets at x₀, as the restricted quadratic holds them
+# (`_groupsOnDirections`), so that a column the equalities hold already (it
+# lies in their span) has no weight left and is none of Z, and one they
+# leave stiff enters with what it keeps on S. Z lies there, Z̃ = Z(ZᴴZ)⁻¹
+# with it, the equations are the same, and the held system is on the
+# directions of F and Z together, two sets of columns orthogonal to each
+# other.
 #
 # E is A on Z̃'s span, Z̃ᴴAZ̃, and the held operator its Schur complement,
 # so that A's inertia (on F's directions) is E's plus the held operator's
@@ -834,7 +837,8 @@ _stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
 # vector v, known before any iteration (`negative`, the unit direction).
 #
 # Returns that held quadratic with Z̃, C, E, the stiff columns' record
-# (`_stiffColumns`, of q without its equalities, `bare`) and F's projector;
+# (`_stiffColumns`, of q itself or of its groups on S, `bare`) and F's
+# projector;
 # or the direction of negative curvature that E holds, with the record; or
 # nothing: with the switch off, where no column is stiff, where E is
 # singular to coreTolerance, and on a quadratic with rule parts or mixed
@@ -846,33 +850,29 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     (_STIFF_HELD[] && q.rules === nothing && !isMixed(q)) || return nothing
     equalities = _hasEqualities(q)
     d = q.D === nothing ? nothing : q.D.diag
-    hard = equalities ? LowRank[group for group in q.lowRank if group.hard] :
-                        LowRank[]
-    soft = equalities ? LowRank[group for group in q.lowRank
-                                if !group.hard] : LowRank[]
-    bare = !equalities ? q :
-           Quadratic{T}(q.n; b = q.b, D = _shiftedDiagonal(q, nothing),
-                        couplings = q.couplings, blockSizes = q.layout.sizes,
-                        lowRank = isempty(soft) ? nothing : soft)
-    normA = equalities ? RealT(normBound(q)) : RealT(_cgNorm(q, plan))
+    if equalities
+        # On S: q's factor groups on the equalities' directions, with
+        # their offsets at x₀, the point of least norm on S.
+        projector = _equalityProjector(q)
+        x₀ = _ontoEqualities!(_zerosLike(_prototype(q), T, q.n, 1),
+                              projector, true)
+        soft = _groupsOnDirections(
+            q, projector, x₀, any(!iszero, _equalityOffsets(projector)))
+        bare = Quadratic{T}(q.n; b = q.b, D = _shiftedDiagonal(q, nothing),
+                            couplings = q.couplings,
+                            blockSizes = q.layout.sizes,
+                            lowRank = isempty(soft) ? nothing : soft)
+        normA = RealT(normBound(q))
+        hard = LowRank[group for group in q.lowRank if group.hard]
+    else
+        bare, normA, projector, hard = q, RealT(_cgNorm(q, plan)), nothing,
+                                       LowRank[]
+    end
     stiff = _stiffColumns(method, bare, normA)
     stiff === nothing && return nothing
     (; Z, gramZ, compressed, unit) = stiff
     Λ = compressed.Λhost
-    # Z̃, on the directions of q's own equalities where it has some.
-    projector = equalities ? _equalityProjector(q) : nothing
-    if equalities
-        onS = _ontoEqualities!(copy(Z), projector, false)
-        gram = Array(multiply(onS', onS))
-        gram = (gram + gram') / 2
-        all(isfinite, gram) || return nothing
-        minimum(hermitianEigen(gram)[1]) >
-            sqrt(method.coreTolerance) * maximum(hermitianEigen(gramZ)[1]) ||
-            return nothing
-        Ztilde = multiply(onS, _onDeviceOf(Z, inv(gram)))
-    else
-        Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
-    end
+    Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
     # The rest of A as a quadratic: the compression's groups with the stiff
     # columns' cores at zero.
     kept = copy(Λ)

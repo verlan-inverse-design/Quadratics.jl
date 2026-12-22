@@ -2317,23 +2317,27 @@ DEBUGGING &&
         @test bothS[1].status === bothS[2].status === :converged &&
               relativeError(xS, onSExact.x) <= allowanceS &&
               relativeError(YS, onSExact.Y) <= allowanceS
-        # A stiff column that the equalities hold already has nothing on
-        # S's directions: the solve is the held one as it is. (The column
-        # is a group of its own, which the compression keeps as it is.)
+        # A stiff column that the equalities hold already (it lies in
+        # their span) has no weight on S's directions, and the other is
+        # held alone. (The column is a group of its own, which the
+        # compression keeps as it is.)
         others = [1, 3, 4, 5]
-        spanned = B.to(Quadratic{T}(
+        spanned = Quadratic{T}(
             n; b = rnd(rng, T, n), D = d,
             lowRank = [LowRank(U[:, others], β[others],
                                core[others, others]),
                        LowRank(U[:, 2:2], β[2:2], core[2:2, 2:2]),
-                       Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)]))
-        within_ = solve(spanned, Wd; method = cg)
-        Quadratics._stiffHeld!(false)
-        asItIs = solve(spanned, Wd; method = cg)
-        Quadratics._stiffHeld!(true)
-        @test !haskey(within_.details, :stiffColumns) &&
-              within_.status === asItIs.status &&
-              Array(within_.x) == Array(asItIs.x)
+                       Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)])
+        spannedExact = exactly(T) do
+            ref = heldReference(spanned)
+            (; Y = fieldsOnS(ref, W),
+             condition = Float64(ref.values[end-1] / ref.values[1]))
+        end
+        onSpanned = solve(B.to(spanned), Wd; method = cg)
+        @test onSpanned.status === :converged &&
+              onSpanned.details.stiffColumns == 1 &&
+              relativeError(onSpanned.x, spannedExact.Y) <=
+              1e3 * spannedExact.condition * cg.tolerance
         # A stiff column of negative core makes A indefinite: the coarse
         # matrix E holds the direction, which the solve returns before any
         # iteration, a negative curvature of the stored A. (The deflated

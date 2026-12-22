@@ -87,28 +87,7 @@ function _restricted(q::Quadratic{T},
 
     # The factor groups: the columns onto the directions, the offsets
     # moved; a group the equalities do not meet as it is.
-    exact = all(isfinite, projector.gram)
-    skipZeros = exact && (T <: Real || _isOnDevice(like))
-    identities = Dict{Int, AbstractMatrix}()          # I_r on the device
-    groups = LowRank[]
-    for group in something(q.lowRank, ())
-        group.hard && continue
-        r = size(group.U, 2)
-        β = shifted ? group.β .+ vec(_measure(layout, group, x₀)) : group.β
-        identity = get!(() -> onDevice(Matrix{T}(I, r, r)), identities, r)
-        U = _addFactorProduct!(_zerosLike(like, T, n, r), layout, group,
-                               identity, true)
-        met = _equalityMeasure(projector, U, exact ? group.support : nothing)
-        if all(iszero, met)                                   # FᴴU_g = 0
-            push!(groups, shifted ? LowRank(group.U, β, group.C;
-                                            support = group.support) : group)
-        else
-            _subtractEqualities!(U, projector, _gramSolve(projector, met);
-                                 skipZeros)
-            push!(groups, LowRank{T}(_GivenParts(), U, β, group.C, nothing,
-                                     false))
-        end
-    end
+    groups = _groupsOnDirections(q, projector, x₀, shifted)
 
     # The pointwise part's difference and σΠ, as one group; with rule
     # parts, the difference of the pointwise part and the rule terms
@@ -155,6 +134,42 @@ function _restricted(q::Quadratic{T},
             lowRank = groups, couplings = q.couplings,
             blockSizes = layout.sizes, labels = q.labels, rules = q.rules)
     return _Restricted(restricted, projector, σ, normA, m, F, Ginv, q)
+end
+
+# q's factor groups on S's directions, as the restricted quadratic holds
+# them (`_restricted`): each with the columns PU_g and, where the
+# equalities' offsets shift the origin (`shifted`), the offsets
+# β_g + U_gᴴx₀; a group the equalities do not meet (FᴴU_g = 0) as it is.
+# The equality groups themselves are left out.
+function _groupsOnDirections(q::Quadratic{T}, projector::EqualityProjector,
+                             x₀::AbstractMatrix,
+                             shifted::Bool)::Vector{LowRank} where {T}
+    n, layout = q.n, q.layout
+    like = _prototype(q)
+    onDevice(A) = _onDeviceOf(like, A)
+    exact = all(isfinite, projector.gram)
+    skipZeros = exact && (T <: Real || _isOnDevice(like))
+    identities = Dict{Int, AbstractMatrix}()          # I_r on the device
+    groups = LowRank[]
+    for group in something(q.lowRank, ())
+        group.hard && continue
+        r = size(group.U, 2)
+        β = shifted ? group.β .+ vec(_measure(layout, group, x₀)) : group.β
+        identity = get!(() -> onDevice(Matrix{T}(I, r, r)), identities, r)
+        U = _addFactorProduct!(_zerosLike(like, T, n, r), layout, group,
+                               identity, true)
+        met = _equalityMeasure(projector, U, exact ? group.support : nothing)
+        if all(iszero, met)                                   # FᴴU_g = 0
+            push!(groups, shifted ? LowRank(group.U, β, group.C;
+                                            support = group.support) : group)
+        else
+            _subtractEqualities!(U, projector, _gramSolve(projector, met);
+                                 skipZeros)
+            push!(groups, LowRank{T}(_GivenParts(), U, β, group.C, nothing,
+                                     false))
+        end
+    end
+    return groups
 end
 
 # The diagonal of q as a function of z = x − x₀, to give a new quadratic:
