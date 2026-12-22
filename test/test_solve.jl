@@ -2207,21 +2207,16 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "the wall's span with its part in the working precision: \
+@testset "the wall's span's arithmetic, by the structure: \
           $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
-    # The experiment's switch (`_spanPrecision!`; developer notes §6, "The
-    # span's part in the working precision"): the span's Schur complement
-    # and the corrected Ṽ formed in the working precision, where the
-    # default is twice that. A wall planted at 10⁻⁶: with the switch the
-    # solves with the span lose the digits the wall takes, ε‖A‖/λ_min, as a
-    # solve without a span does, and are those of the default without it;
-    # and beside rule parts, where the default refuses a span, the methods
-    # by products take one.
-    @test Quadratics._SPAN_PRECISION[] === :extended &&
-          Quadratics._spanPrecisionFor("") === :extended &&
-          Quadratics._spanPrecisionFor("working") === :working
-    @test_throws ArgumentError Quadratics._spanPrecision!(:half)
-    @test_throws ErrorException Quadratics._spanPrecisionFor("half")
+    # The span's part is formed in twice the working precision wherever
+    # A's products can be had in it, and in the working precision beside
+    # rule parts, which is all a rule's products give (developer notes §6,
+    # "The span's part in the working precision"). A wall planted at 10⁻⁶:
+    # without rule parts the solves with the span are right to the
+    # complement's conditioning; beside rule parts the methods by products
+    # take the span, with the digits the wall takes lost, ε‖A‖/λ_min, as
+    # by a solve without a span, and the direct methods refuse it by name.
     rng = Xoshiro(934)
     n = 60
     θ = 1e-6
@@ -2231,32 +2226,21 @@ DEBUGGING &&
         A, b = exactSystem(q)
         values = hermitianEigenvalues(JuliaBackend(), A)
         (; x = A \ b, Y = A \ big.(W), values,
-         lost = Float64(eps(T) * values[end] / values[1]),
          condition = Float64(values[end] / values[3]))
     end
     span = V .+ T.(1e-3 .* rnd(rng, T, n, 2))
+    @test Quadratics._spanArithmetic(q) === Quadratics._extendedType(T)
     q, Wd, wall = B.to(q), B.to(W), B.to(span)
     cg = ConjugateGradient(T)
-    errors = map((:extended, :working)) do precision
-        Quadratics._spanPrecision!(precision)
-        try
-            direct = solve(q, Wd; wall)
-            products = solve(q, Wd; method = cg, wall)
-            check = definiteCheck(q; method = DirectEigen(T), wall)
-            @test direct.status === products.status === :converged
-            @test B.name == "CPU" || direct.x isa B.array
-            @test check.bracket[1] <= exact.values[1] <= check.bracket[2]
-            (relativeError(direct.x, exact.Y),
-             relativeError(products.x, exact.Y))
-        finally
-            Quadratics._spanPrecision!(:extended)
-        end
-    end
-    # Extended: the complement's conditioning alone. Working: what the
-    # wall takes, and no more.
-    @test errors[1][1] <= 1e3 * exact.condition * ε(T) &&
-          errors[1][2] <= 1e3 * exact.condition * cg.tolerance
-    @test all(1e-3 * exact.lost .<= errors[2] .<= 10 * exact.lost)
+    direct = solve(q, Wd; wall)
+    products = solve(q, Wd; method = cg, wall)
+    check = definiteCheck(q; method = DirectEigen(T), wall)
+    @test direct.status === products.status === :converged
+    @test B.name == "CPU" || direct.x isa B.array
+    @test check.bracket[1] <= exact.values[1] <= check.bracket[2]
+    @test relativeError(direct.x, exact.Y) <= 1e3 * exact.condition * ε(T) &&
+          relativeError(products.x, exact.Y) <=
+          1e3 * exact.condition * cg.tolerance
 
     # Beside rule parts: a rule quadratic whose two lowest eigenvalues are
     # moved to θ and 3θ by a factor group on their vectors.
@@ -2275,33 +2259,25 @@ DEBUGGING &&
          lost = Float64(eps(T) * values[end] / values[1]),
          condition = Float64(values[end] / values[3]))
     end
+    @test Quadratics._spanArithmetic(ruled) === T
     span = B.to(Vr .+ T.(1e-3 .* rnd(rng, T, ruled.n, 2)))
     ruled, Wr = B.to(ruled), B.to(Wr)
     complement = WallComplement(T)
-    # By default a quadratic with rule parts takes no span.
-    @test_throws ArgumentError solve(ruled, Wr; method = cg, wall = span)
-    @test_throws ArgumentError definiteCheck(ruled; method = complement,
-                                             wall = span)
-    Quadratics._spanPrecision!(:working)
-    try
-        fields = solve(ruled, Wr; method = cg, wall = span)
-        @test fields.status === :converged &&
-              fields.details.wall.rank == 2 &&
-              relativeError(fields.x, exact.Y) <=
-              1e3 * exact.condition * cg.tolerance + 10 * exact.lost
-        @test B.name == "CPU" || fields.x isa B.array
-        check = definiteCheck(ruled; method = complement, wall = span)
-        scale = normBound(ruled)
-        @test check.status === :converged &&
-              check.bracket[1] - 1e3 * ε(T) * scale <= exact.values[1] <=
-              check.bracket[2] + 1e3 * ε(T) * scale
-        # The direct methods refuse it there, by name.
-        @test_throws ArgumentError solve(ruled, Wr; wall = span)
-        @test_throws ArgumentError definiteCheck(
-            ruled; method = DirectEigen(T), wall = span)
-    finally
-        Quadratics._spanPrecision!(:extended)
-    end
+    fields = solve(ruled, Wr; method = cg, wall = span)
+    @test fields.status === :converged &&
+          fields.details.wall.rank == 2 &&
+          relativeError(fields.x, exact.Y) <=
+          1e3 * exact.condition * cg.tolerance + 10 * exact.lost
+    @test B.name == "CPU" || fields.x isa B.array
+    check = definiteCheck(ruled; method = complement, wall = span)
+    scale = normBound(ruled)
+    @test check.status === :converged &&
+          check.bracket[1] - 1e3 * ε(T) * scale <= exact.values[1] <=
+          check.bracket[2] + 1e3 * ε(T) * scale
+    # The direct methods refuse it there, by name.
+    @test_throws "with rule parts" solve(ruled, Wr; wall = span)
+    @test_throws "with rule parts" definiteCheck(
+        ruled; method = DirectEigen(T), wall = span)
 end
 
 DEBUGGING &&

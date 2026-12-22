@@ -277,9 +277,10 @@ end
         # The refinement's residuals in twice the working precision need
         # products a rule need not take: refused, whatever the check.
         @test_throws ArgumentError certificates(L, 1; refine = true)
-        # Nor does a slot with rule parts take the wall's span, which the
-        # elimination holds for factor groups alone (developer notes §6).
-        @test_throws "has rule parts" definiteCheck!(
+        # Nor does a direct method take the wall's span on a slot with
+        # rule parts: the methods by products do (developer notes §6, "The
+        # span's part in the working precision").
+        @test_throws "with rule parts" definiteCheck!(
             L, 1; method = DirectEigen(T), wall = moments(L, 1)[1])
         expected === :violated && @test definiteness(L, 1) === :violated
         # On the solved slot the direct check starts from the solve's kept

@@ -32,37 +32,16 @@
 # and the projector onto [F Z]'s complement for Π (developer notes §6, "The
 # span on S").
 
-# The arithmetic of the span's part (developer notes §6, "The span's part in
-# the working precision"): `:extended`, twice the working precision
-# (`_extendedType`), in which the Schur complement S̃, the corrected Ṽ and
-# the residual that refines them are formed from A's products on the host;
-# or `:working`, the working precision itself, which is all that a rule's
-# products give. An experiment's switch (the plan's W21, c): `:extended`
-# unless `_spanPrecision!` or the environment variable
-# `QUADRATICS_SPAN_PRECISION` (read when the module loads) says `working`.
-# A span takes the setting in force when it is made (`_wallSpan`).
-const _SPAN_PRECISION = Ref(:extended)
-
-function _spanPrecision!(kind::Symbol)::Symbol
-    kind in (:extended, :working) || throw(ArgumentError(
-        "the span's precision is :extended or :working; got :$kind"))
-    return _SPAN_PRECISION[] = kind
-end
-
-# The setting from the value of QUADRATICS_SPAN_PRECISION ("" when it is
-# not set).
-function _spanPrecisionFor(value::AbstractString)::Symbol
-    value == "" && return :extended
-    value in ("extended", "working") || error(
-        "QUADRATICS_SPAN_PRECISION must be \"extended\" or \"working\"; " *
-        "got \"$value\"")
-    return Symbol(value)
-end
-
-# The type in which the span of a quadratic of element type T takes its
-# part, by the setting.
-(_spanArithmetic(::Type{T})::Type) where {T} =
-    _SPAN_PRECISION[] === :working ? T : _extendedType(T)
+# The arithmetic of the span's part, the type in which the Schur complement
+# S̃, the corrected Ṽ and the residual that refines them are formed from A's
+# products on the host: twice the working precision (`_extendedType`)
+# wherever A's products can be had in it, and the working precision itself
+# beside rule parts, which is all that a rule's products give (Sean's
+# decision of 2026-12-21 on its measurement: developer notes §6, "The
+# span's part in the working precision"). A span carries it, as the
+# element type of its basis.
+(_spanArithmetic(q::Quadratic{T})::Type) where {T} =
+    q.rules === nothing ? _extendedType(T) : T
 
 # The span of `wall`'s columns (n × K, on q's device): its orthonormal basis
 # and what the direct methods read of it (`_WallSpan`), with a copy of the
@@ -89,7 +68,7 @@ function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
                   _isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
                                      normBound(q))
     basis, origin, complement = _spanOnHost(host, Array(Z),
-                                            _spanArithmetic(T))
+                                            _spanArithmetic(q))
     ZAZ = gram ? _spanGram(host, basis) : basis[1:0, 1:0]
     return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, complement, projector,
                      origin, copy(wall))
@@ -1320,8 +1299,8 @@ _wallPlan(quadratic::Quadratic, plan::BlockPlan)::BlockPlan =
 # The wall's span for solve and definiteCheck (`wall`): nothing, or n rows
 # and at most as many columns as the quadratic has directions (n, less its
 # equalities), on the quadratic's device (copied there, with a warning, from
-# elsewhere), as an n × K matrix; refused with rule parts, which the
-# elimination does not hold (`_checkSpanRules`).
+# elsewhere), as an n × K matrix; refused beside rule parts by the methods
+# that do not hold it there (`_checkSpanRules`).
 function _checkWall(q::Quadratic, wall, operation::String,
                     method = nothing)::Union{Nothing, AbstractMatrix}
     wall === nothing && return nothing
@@ -1336,18 +1315,14 @@ function _checkWall(q::Quadratic, wall, operation::String,
     return wall isa AbstractVector ? reshape(wall, :, 1) : wall
 end
 
-# A quadratic with rule parts takes no wall's span: the span's part is
-# formed from A's products in twice the working precision, which a rule
-# does not give. With the span's part in the working precision (the
-# experiment's switch, `_spanPrecision!`) the methods by products take it,
-# the held quadratic being theirs to hold (developer notes §7,
-# "Equalities by products", beside rule parts); the direct methods refuse
-# still, whose systems of rule parts hold no equalities. `method`:
-# nothing for a caller that names none.
+# Beside rule parts the methods by products take the wall's span, its part
+# in the working precision (`_spanArithmetic`), the held quadratic being
+# theirs to hold (developer notes §7, "Equalities by products", beside rule
+# parts); the direct methods, whose systems of rule parts hold no
+# equalities, refuse it by name. `method`: nothing for a caller that names
+# none.
 function _checkSpanRules(q::Quadratic, method, operation::String)::Nothing
     q.rules === nothing && return nothing
-    _SPAN_PRECISION[] === :working || throw(ArgumentError(
-        "$operation: the wall's span is not eliminated with rule parts"))
     (method === nothing || _holdsEqualitiesBesideRules(method)) ||
         throw(ArgumentError(
             "$operation: $(nameof(typeof(method))) does not eliminate the " *

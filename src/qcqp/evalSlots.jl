@@ -2104,24 +2104,19 @@ end
 
 # The wall's span that a direct method, conjugate gradients or the check
 # on the wall's complement (`WallComplement`) takes on evaluation slot
-# `evalSlot` (the
-# keyword `wall` of the slot's solves, checks and Hessians), checked as a
-# quadratic's (`_checkWall`): nothing without one, and for the other
-# methods, which ignore it. A slot whose quadratic has rule parts, which
-# the elimination does not hold, refuses it by name (developer notes §6,
-# "The wall's span eliminated"); a slot held to equalities takes the span
-# on S ("The span on S"). A mixed slot's span is on its rows, the realified
-# ones, as its vectors are, and goes to its realification, which the slot's
-# solves run on.
+# `evalSlot` (the keyword `wall` of the slot's solves, checks and
+# Hessians), checked as a quadratic's (`_checkWall`): nothing without one,
+# and for the other methods, which ignore it. On a slot whose quadratic has
+# rule parts the methods by products take it and the direct ones refuse it
+# by name (developer notes §6, "The span's part in the working
+# precision"); a slot held to equalities takes the span on S ("The span on
+# S"). A mixed slot's span is on its rows, the realified ones, as its
+# vectors are, and goes to its realification, which the slot's solves run
+# on.
 function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
                    operation::String)::Union{Nothing, AbstractMatrix}
     (wall === nothing || !_takesWall(method)) && return nothing
     q = _evalSlot(L, evalSlot).quadratic
-    (q.rules === nothing || _SPAN_PRECISION[] === :working) ||
-        throw(ArgumentError(
-            "$operation: evaluation slot $evalSlot does not take the " *
-            "wall's span (wall): its quadratic has rule parts, which the " *
-            "elimination does not hold"))
     return _checkWall(q, wall, operation, method)
 end
 
