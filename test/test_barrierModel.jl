@@ -905,6 +905,93 @@ end
                                             direction = B.to(rnd(rng, T, n)))
 end
 
+@testset "the update at a wall, as a dual program calls it: its direction, \
+          its anchor and the anchor's solve by its method ($(B.name), $T)" for
+        B in BACKENDS, T in B.eltypes
+    # A program that has the wall's direction and knows its point inside
+    # the wall gives both, and has the anchor's solve made as its own are
+    # (developer notes §10, "The update, as a program calls it"): the
+    # update is then the model's step, that solve and the new share, the
+    # three calls a program made until 2026-12-22 (`observeWall!`, `solve!`,
+    # `recentreWalls!(…; only = :new)`), with their results bit for bit.
+    RealT = real(T)
+    n = 9
+    cg = ConjugateGradient(T)
+    function instance(; K = 2, options...)
+        L, _, _ = wallInstance(Xoshiro(522), T, B.to; n, K, capacity = 3)
+        setBarrier!(L, BarrierOptions(; budget = 1e-2, memoryCapacity = 7,
+                                      options...))
+        recentreWalls!(L, 1)
+        # The wall's direction, from a trial point past it.
+        trial = multipliers(L, 1)
+        trial[1] = -3
+        setMultipliers!(L, 2, trial)
+        assemble!(L, 2)
+        direction = copy(definiteCheck!(L, 2).w)
+        # The current point, assembled again.
+        setMultipliers!(L, 1, multipliers(L, 1))
+        assemble!(L, 1)
+        return L, direction
+    end
+    L, direction = instance()
+    setup = SolveSetup()
+    update = updateBarrier!(L, 1; direction, anchor = 1, method = cg, setup)
+    @test update.wall && !update.covered && update.appended &&
+          update.anchor == 1 && update.solves == 1 && update.shares === :set
+    @test update.stationary.status === update.fields.status === :converged
+    @test L.evalSlots[1].stage === :solved && length(wallSources(L)[2]) == 3
+    # The solve is the caller's: by its method, into its setup.
+    @test Quadratics._keptSetup(L.evalSlots[1], setup) isa Quadratics._CGKept
+    # As the three calls, bit for bit.
+    twin, _ = instance()
+    observed = observeWall!(twin, 1; direction)
+    stationary, fields = solve!(twin, 1; method = cg)
+    recentreWalls!(twin, 1; only = :new)
+    @test observed.appended && isequal(Array(wallSources(L)[1]),
+                                       Array(wallSources(twin)[1])) &&
+          isequal(wallSources(L)[2], wallSources(twin)[2])
+    @test all(isequal(Array(a), Array(b))
+              for (a, b) in zip(moments(L, 1), moments(twin, 1)))
+    @test update.stationary.products == stationary.products &&
+          update.fields.products == fields.products
+    @test within(certificates(L, 1).energy, 1e-2) rtol = 1e5 * ε(T)
+    # The same direction again is covered, and the anchor is left as it is.
+    again = updateBarrier!(L, 1; direction, anchor = 1, method = cg, setup)
+    @test again.wall && again.covered && again.solves == 0 &&
+          again.shares === :none && L.evalSlots[1].stage === :solved
+    # A fraction of 1 makes no such test (the model has room for one more).
+    L, direction = instance(; K = 1, coveredFraction = 1)
+    added = updateBarrier!(L, 1; direction, anchor = 1)
+    repeated = updateBarrier!(L, 1; direction, anchor = 1)
+    @test !added.covered && !repeated.covered &&
+          length(wallSources(L)[2]) == 3
+    # A full model decides from the anchor's fields: an anchor that is only
+    # assembled is solved first, then with the new sources.
+    L, direction = instance(; K = 3)
+    full = @test_logs (:warn, r"at capacity") match_mode = :any (
+        updateBarrier!(L, 1; direction, anchor = 1, method = cg))
+    @test full.solves == 2 && full.replaced > 0 && full.shares === :set &&
+          L.evalSlots[1].stage === :solved
+    # An anchor past the wall: solved, and the new source's share refused
+    # there, without an error; it keeps magnitude zero.
+    L, direction = instance()
+    past = multipliers(L, 1)
+    past[1] = -3
+    setMultipliers!(L, 1, past)
+    assemble!(L, 1)
+    refused = updateBarrier!(L, 1; direction, anchor = 1)
+    @test refused.wall && refused.solves == 1 && refused.shares === :refused
+    @test wallSources(L)[2][3] == 0 && barrierModel(L).states[3].fresh
+    # What is refused: a direction of another length, an anchor that is
+    # not assembled.
+    L, direction = instance()
+    @test_throws DimensionMismatch updateBarrier!(L, 1; anchor = 1,
+                                                  direction = direction[2:end])
+    setMultipliers!(L, 2, multipliers(L, 1))
+    @test_throws StaleEvalSlotError updateBarrier!(L, 1; direction,
+                                                   anchor = 2)
+end
+
 DEBUGGING &&
 @testset "re-centring at eigenvector sources: the log barrier's weights, \
           and the majorizer tangent" begin

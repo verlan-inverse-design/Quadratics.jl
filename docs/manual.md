@@ -1041,9 +1041,13 @@ The barrier's budget is an energy $`\mathbf{R}_{\star}`$ split in equal shares o
 A solve alerts the program that its slot has stepped past the wall by its label (`definiteness(L, k) === :violated`, from the direct solve's count at zero or conjugate gradients' negative curvature), and a definite check by `:violated` past the wall or `:singular` at it.
 Nothing happens by itself: on an alert, the program may call `updateBarrier!(L, k)`, the update mechanism, which
 
-1. runs the minimal eigenpair routine at slot $k$ (unless its last check gave the eigenpair);
+1. runs the minimal eigenpair routine at slot $k$ (unless its last check gave the eigenpair, or the program gives the wall's `direction`);
 2. updates the model from the eigenvector, the wall direction: when the sources' span holds most of it (`coveredFraction`, 0.75) the barrier sees this wall already and the step overshot, so nothing changes; otherwise the direction enters the memory and becomes a source, every share returning to $`\mathbf{R}_{\star}/P`$ for the new $P = \sum_{k}p_{k}$ (a model that is full makes room first: "A full model", below);
 3. updates, from the new model, the Lagrangian's wall sources and fields at the anchor, the current slot when it is solved and not past the wall (else the first such slot): the decisions that read fields are made there (a full model's compaction, and the weakest source where one is replaced), and it is solved again with the new source, whose share is set there. The other slots return to `:assembled`.
+
+A dual program has more to say, and says it in the same call: `updateBarrier!(L, k; direction, anchor, method, deflation, wall, setup, setups)`.
+`direction` is the wall's direction where the program has it (the eigenvector of the check that refused a trial point, of which the program keeps a copy); `anchor` its point inside the wall, a slot that is assembled there (a full model decides from its fields, so an anchor that is not solved is then solved first); and `method`, `deflation`, `wall` and `setup` make the anchor's solve the program's own, as `solve!(L, k; …)` takes them (§6.3), into the setup that its later operations at the anchor take.
+The update returns that solve's results (`stationary`, `fields`; `solves` counts the anchor's solves) and what became of the new source's share: `shares` is `:set`, or `:refused` where the anchor's unit energies are not finite and positive (an anchor at the wall, or past it), the source then keeping magnitude zero until the program sets its share at a point inside (`recentreWalls!(L, k; only = :new)`).
 
 The program's other operations:
 

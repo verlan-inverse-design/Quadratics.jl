@@ -234,37 +234,50 @@ shared state do (manual §6.5).
 BarrierModel
 
 """
-    updateBarrier!(L, evalSlot; workspace = 1, setups = ())
+    updateBarrier!(L, evalSlot; direction = <the slot's wall direction>,
+                   anchor = <a solved slot inside the wall>,
+                   method = L.solveMethod, deflation = nothing,
+                   wall = nothing, setup = nothing, setups = (),
+                   workspace = 1)
 
-The barrier model's update at a wall: from the minimal eigenpair at the
-evaluation slot (assembled), the model, and from the new model the
-Lagrangian's wall sources and fields (developer notes §10). The alert that a
-slot is past the wall or at it is its label, [`definiteness`](@ref): a solve
-labels its slot `:violated` when its own work sees a negative direction (the
-direct solve's count at zero, conjugate gradients' negative curvature), and a
-definite check labels it `:violated` past the wall or `:singular` at it.
-Whether and when to update on an alert is the program's decision. The
-update:
+The barrier model recomputed at a wall, which a program calls when a step
+has met one: from the wall's direction the model, from the new model the
+Lagrangian's wall sources, and at a point inside the wall, the anchor, the
+fields of the new sources and their shares (developer notes §10). The alert
+that a slot is past the wall or at it is its label,
+[`definiteness`](@ref): a solve labels its slot `:violated` when its own
+work sees a negative direction (the direct solve's count at zero, conjugate
+gradients' negative curvature), and a definite check labels it `:violated`
+past the wall or `:singular` at it. Whether and when to update on an alert
+is the program's decision. The update:
 
-1. **The minimal eigenpair routine** at the slot (the options'
-   `eigenMethod`), unless its last check at its multipliers gave an
-   eigenpair. If the slot is neither `:violated` nor `:singular` after it,
+1. **The wall's direction.** `direction`, where the program has it (the
+   eigenvector of the check that refused a trial point, a Ritz vector; a
+   vector of n entries). Without it, the evaluation slot's (assembled): its
+   wall direction, from the minimal eigenpair routine there (the options'
+   `eigenMethod`) unless its last check at its multipliers gave an
+   eigenpair; if the slot is then neither `:violated` nor `:singular`,
    there is no wall, and nothing more is done.
-2. **The barrier model, from the eigenvector**, the wall direction: when at
-   least `coveredFraction` of its weight lies in the span of the sources
-   and of the packs' constituents, less the packs' blind weights, the
-   barrier sees this wall already (the step overshot) and nothing changes
-   (`covered`). Otherwise a full model makes room (its compaction try,
-   growth, `onFull`), the direction enters the memory, packs whose blind
-   spot it is are dissolved, the direction becomes a source, and every
-   share goes to R⋆/P for the new P = Σₖpₖ ([`observeWall!`](@ref)).
+2. **The barrier model, from the direction**: when at least
+   `coveredFraction` of its weight lies in the span of the sources and of
+   the packs' constituents, less the packs' blind weights, the barrier sees
+   this wall already (the step overshot) and nothing changes (`covered`;
+   [`wallCoverage`](@ref); a fraction of 1 makes no such test). Otherwise a
+   full model makes room (its compaction try, growth, `onFull`), the
+   direction enters the memory, packs whose blind spot it is are dissolved,
+   the direction becomes a source, and every share goes to R⋆/P for the new
+   P = Σₖpₖ ([`observeWall!`](@ref), the model's own step).
 3. **The Lagrangian's wall sources and fields, from the new model**, at the
-   anchor: the current slot when it is solved and not past the wall (not
+   anchor: `anchor`, an assembled slot at a point inside the wall, or by
+   default the current slot when it is solved and not past the wall (not
    `:violated`), else the first such slot. The decisions that read fields
-   are made there (a full model's compaction, the weakest source); the
-   anchor is solved again with the new sources, and their shares are set
-   there (`recentreWalls!(…; only = :new)`) when their unit energies are
-   finite and positive. The other slots return to `:assembled`, as with
+   are made there (a full model's compaction, the weakest source: an
+   anchor that is not solved is solved first when the model is full); the
+   anchor is solved with the new sources, by `method` with `deflation` and
+   the wall's span `wall` into the caller's `setup`, as
+   [`solve!`](@ref) takes them, and the new sources' shares are set there
+   (`recentreWalls!(…; only = :new)`) when their unit energies are finite
+   and positive. The other slots return to `:assembled`, as with
    [`addWallSource!`](@ref). Without an anchor the new sources keep
    magnitude zero until the program solves a point inside the wall and sets
    their shares.
@@ -273,47 +286,79 @@ Returns a named tuple: whether there was a `wall`, whether it was `covered`,
 whether the direction was `appended` to the memory, the source `replaced`
 (0 for none), the `wallCapacity` the model has `grown` to (0 when it did not
 grow), the packs `dissolved` and `frozen`, the compaction's report
-(`consolidated`), the `anchor` (0 for none), and the slot's `check`.
-`setups`: the caller's setups of the solved slots' solves, for the
+(`consolidated`), the `anchor` (0 for none), the results of the anchor's
+solve with the new sources (`stationary` and `fields`; nothing without
+one) and how many solves of the anchor the update made (`solves`), what
+became of the new sources' `shares` (`:set`; `:refused`, the anchor solved
+and their unit energies there not finite and positive, so that they keep
+magnitude zero; `:none` without an anchor or a new source), and the slot's
+`check`. `setups`: the caller's setups of the solved slots' solves, for the
 refinement of fields that a full model's compaction recombines
 ([`recombineWallSources!`](@ref)). Serial.
 """
 function updateBarrier!(L::Lagrangian, evalSlot::Integer;
-                        workspace::Integer = 1, setups = ())::NamedTuple
+                        direction::Union{Nothing, AbstractVector} = nothing,
+                        anchor::Union{Nothing, Integer} = nothing,
+                        method::SolveMethod = L.solveMethod,
+                        deflation = nothing,
+                        wall::Union{Nothing, AbstractVecOrMat} = nothing,
+                        setup::Union{Nothing, SolveSetup} = nothing,
+                        setups = (), workspace::Integer = 1)::NamedTuple
     bm = _barrier(L)
     s = _evalSlot(L, evalSlot)
     _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "updateBarrier!")
-    (s.check === nothing || s.check.w === nothing) &&
-        definiteCheck!(L, evalSlot; workspace,
-                       method = bm.options.eigenMethod)
     none = (; appended = false, replaced = 0, grown = 0, dissolved = 0,
-            frozen = 0, consolidated = nothing, anchor = 0)
-    (s.definiteness in (:violated, :singular) && s.hasWall) ||
-        return (; wall = false, covered = false, none..., check = s.check)
-    direction = copy(s.wall)
-    _coverage(bm, L, direction) >= bm.options.coveredFraction &&
+            frozen = 0, consolidated = nothing, anchor = 0,
+            stationary = nothing, fields = nothing, solves = 0,
+            shares = :none)
+    if direction === nothing
+        (s.check === nothing || s.check.w === nothing) &&
+            definiteCheck!(L, evalSlot; workspace,
+                           method = bm.options.eigenMethod)
+        (s.definiteness in (:violated, :singular) && s.hasWall) ||
+            return (; wall = false, covered = false, none..., check = s.check)
+        direction = copy(s.wall)
+    else
+        length(direction) == L.objective.n || throw(DimensionMismatch(
+            "the direction has length $(length(direction)); expected n = " *
+            "$(L.objective.n)"))
+    end
+    fraction = bm.options.coveredFraction
+    fraction < 1 && _coverage(bm, L, direction) >= fraction &&
         return (; wall = true, covered = true, none..., check = s.check)
-    # The anchor: the current slot when it is solved inside the wall, else
-    # the first such slot, else none (the alert slot then decides alone).
+    # The anchor: the program's, or the current slot when it is solved
+    # inside the wall, else the first such slot, else none (the alert slot
+    # then decides alone).
     inside(j::Integer)::Bool = L.evalSlots[j].stage === :solved &&
                                L.evalSlots[j].definiteness !== :violated
-    anchor = inside(L.current) ? L.current :
-             something(findfirst(inside, eachindex(L.evalSlots)), 0)
+    if anchor === nothing
+        anchor = inside(L.current) ? L.current :
+                 something(findfirst(inside, eachindex(L.evalSlots)), 0)
+    else
+        _evalSlot(L, anchor)
+        _needStage(L, anchor, :assembled, "updateBarrier!")
+    end
+    solves = 0
+    solveAnchor()::Tuple = (solves += 1;
+                            solve!(L, anchor; workspace, method, deflation,
+                                   wall, setup))
+    # A full model decides from the anchor's fields.
+    anchor != 0 && L.evalSlots[anchor].stage !== :solved &&
+        length(L.μ) >= size(L.Ŵ, 2) && solveAnchor()
     observed = _observeWall!(bm, L, anchor == 0 ? evalSlot : anchor,
                              direction, workspace, setups)
+    stationary = fields = nothing
+    shares = :none
     if anchor != 0
-        # The anchor's solve here keeps its setup for the shares' step.
-        if L.evalSlots[anchor].stage !== :solved
-            setup = SolveSetup()
-            solve!(L, anchor; workspace, setup)
-            setups = (setup,)
-        end
-        _sharesSettable(bm, L, anchor) &&
+        L.evalSlots[anchor].stage === :solved ||
+            ((stationary, fields) = solveAnchor())
+        shares = _sharesSettable(bm, L, anchor) ? :set : :refused
+        shares === :set &&
             recentreWalls!(L, anchor; only = :new, workspace, setups)
     end
-    return (; wall = true, covered = false, observed..., anchor,
-            check = s.check)
+    return (; wall = true, covered = false, observed..., anchor, stationary,
+            fields, solves, shares, check = s.check)
 end
 
 function Base.show(io::IO, bm::BarrierModel{MT})::Nothing where {MT}
