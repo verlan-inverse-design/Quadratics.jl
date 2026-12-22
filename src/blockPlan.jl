@@ -65,6 +65,14 @@ pairs, and a chunk whose blocks are complex and whose groups are complex
 runs as the complex quadratic it realifies, its counts doubled (developer
 notes §6, "Mixed chunks"); such a plan serves real quadratics.
 
+A quadratic held to equalities ([`Equalities`](@ref)) takes the block path
+with its equality groups in the border, whose system holds their columns
+as the whole quadratic's does; no chunk holds one (developer notes §6,
+"Equalities on the block path"). `border` then names the factor groups to
+set aside beside them (an empty vector: the equality groups alone), and
+the plan is the whole path's where that leaves no split. `:auto` keeps
+such a quadratic on `:whole`.
+
 Pass the plan to [`solve`](@ref), [`solve!`](@ref) and
 [`definiteCheck`](@ref) as `plan`; a call without one makes one with
 `:auto`. A plan is never replaced by the methods, and the methods are what
@@ -83,33 +91,34 @@ function blockPlan(q::Quadratic; path::Symbol = :auto,
     path in (:blocks, :grouped) && q.rules !== nothing && throw(ArgumentError(
         "a quadratic with rule parts cannot take the block path: its " *
         "chunks would need the rule's couplings across them; use :whole"))
-    # Equalities are held on the whole path alone: the chunks' systems do
-    # not hold their columns.
-    if _hasEqualities(q)
-        path in (:blocks, :grouped) && throw(ArgumentError(
-            "a quadratic held to equalities (Equalities) cannot take the " *
-            "block path: its chunks do not hold them; use :whole"))
-        path = :whole
-    end
     border isa Symbol && border !== :auto && throw(ArgumentError(
         "border must be :auto or a vector of factor groups; got :$border"))
-    return _structurePlan(q, path, border)
+    # Equalities on the block path are the border's, whose system holds
+    # their columns as the whole quadratic's does (`heldBorder`); no chunk
+    # holds one. `:auto` keeps the whole path for a quadratic held to
+    # equalities, as before the border held them (developer notes §6,
+    # "Equalities on the block path").
+    held = _hasEqualities(q)
+    held && path === :auto && (path = :whole)
+    return _structurePlan(q, path, border; heldBorder = held)
 end
 
-# The block path's plan of a quadratic held to equalities which its border
-# can carry (the wall's span, src/solve/wall.jl): the chunks of its
-# structure without the equality groups, those in the border beside the
-# groups the structure offers; the whole path where that leaves no split.
-# The border's system holds equality columns as the whole quadratic's does,
-# its core's reciprocal zero there (`_borderSystem`).
+# The block path's plan of a quadratic held to equalities, which its border
+# carries (the quadratic's own, `blockPlan(q; path = :blocks)`, and the
+# wall's span, src/solve/wall.jl): the chunks of its structure without the
+# equality groups, those in the border beside the groups the structure
+# offers; the whole path where that leaves no split. The border's system
+# holds equality columns as the whole quadratic's does, its core's
+# reciprocal zero there (`_borderSystem`).
 _heldPlan(q::Quadratic)::BlockPlan =
     _structurePlan(q, :blocks, :auto; heldBorder = true)
 
 # The plan of `q`'s structure by `path` and `border`, as `blockPlan` makes
 # it once its arguments are checked. With `heldBorder`, for a quadratic
-# held to equalities on the block path (`_heldPlan`): its equality groups
-# go to the border, beside the groups the structure offers, and the chunks
-# without a border, which would hold them, are no option.
+# held to equalities on the block path: its equality groups go to the
+# border, beside the groups the structure offers or those the caller
+# names (none, for an empty vector), and the chunks without a border,
+# which would hold them, are no option.
 function _structurePlan(q::Quadratic, path::Symbol,
                         border::Union{Symbol, AbstractVector{<:Integer}};
                         heldBorder::Bool = false)::BlockPlan
@@ -135,16 +144,17 @@ function _structurePlan(q::Quadratic, path::Symbol,
     merge && (components = _mergedComponents(q, components, supports))
     blocks = length(components) == 1 ? nothing :
              _blockChunks(q, components, supports)
-    given = border isa AbstractVector && !isempty(border)
     held = heldBorder ? findall(isEquality, something(q.lowRank, LowRank[])) :
                         Int[]
+    given = border isa AbstractVector && !(isempty(border) && isempty(held))
     isempty(held) || (blocks = nothing)
     bordered = border === :auto ?
                _borderedChunks(q, closures, supports,
                                sort!(union(_borderCandidates(q, closures),
                                            held)); merge, keep = held) :
                given ? _borderedChunks(q, closures, supports,
-                                       sort!(unique(collect(Int, border)));
+                                       sort!(unique!([collect(Int, border);
+                                                      held]));
                                        exact = true, merge) : nothing
     # (Every equality group in the border, or the whole path.)
     bordered === nothing || issubset(held, bordered[2]) || (bordered = nothing)
@@ -1265,23 +1275,33 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                                                          :maxIterations
     λ = (lo + hi) / 2
     negativeCount = _negativeCount(counted(zero(RealT)), lo)
+    # With equalities, the eigenvector is a direction of S and its residual
+    # is taken there, as on the whole path (`_inverseIteration`).
+    projector = _equalityProjector(q)
     w, residual, products = _composedInverseIteration(
         q, method, scales, λ, lo, hi, rng, shiftAt, solveAt, wholeSystems;
-        start = w)
+        start = w, projector)
+    details = projector === nothing ? (;) :
+              (; equalityError = _equalityError(reshape(w, :, 1), projector,
+                                                false))
     return EigenResult(λ, w, residual, status, bisections, products,
                        negativeCount, factorizationError(), coreRank(),
-                       (lo, hi), (;), reformations[])
+                       (lo, hi), details, reformations[])
 end
 
 # Inverse iteration with the shift σ just below the bracket, through the
 # composition at σ (`shiftAt`, `solveAt(rhs, shift)`), on the ladder of
 # shifts of `_inverseIteration`, from `start` (the bisection's last vector);
 # where the composition cannot be trusted at a shift, the rest of the ladder
-# is the whole quadratic's (`wholeSystems`).
+# is the whole quadratic's (`wholeSystems`). With equalities (`projector`,
+# that of q's, in the border): the iterate on S's directions, where the
+# composed solves leave it to rounding, and the residual projected onto
+# them, as `_inverseIteration` has them.
 function _composedInverseIteration(q::Quadratic{T}, method::DirectEigen,
                                    scales::NamedTuple, λ, lo, hi, rng,
                                    shiftAt, solveAt, wholeSystems;
-                                   start::AbstractMatrix
+                                   start::AbstractMatrix,
+                                   projector = _equalityProjector(q)
                                    )::Tuple{AbstractVector, Float64,
                                             Int} where {T}
     RealT = real(T)
@@ -1297,7 +1317,7 @@ function _composedInverseIteration(q::Quadratic{T}, method::DirectEigen,
         shift = shiftAt(σ)
         if shift === nothing
             w, residual, more = _inverseIteration(wholeSystems(), λ, lo, hi,
-                                                  rng; start)
+                                                  rng; start, projector)
             return w, residual, products + more
         end
         w = start
@@ -1307,8 +1327,14 @@ function _composedInverseIteration(q::Quadratic{T}, method::DirectEigen,
                 w = solveAt(w, shift)
                 w ./= norm(w)
                 all(isfinite, w) || throw(SingularException(0))
+                if projector !== nothing
+                    _ontoEqualities!(w, projector, false)
+                    w ./= norm(w)
+                end
                 Aw = applyA(q, w)
-                residual = norm(Aw .= Aw .- λ .* w)
+                Aw .= Aw .- λ .* w
+                _ontoEqualities!(Aw, projector, false)
+                residual = norm(Aw)
                 products += 1
                 residual <= target && break
             end
@@ -1325,7 +1351,10 @@ end
 # Gershgorin bound of D + Ξ less the factored part's bound
 # ‖U|C|Uᴴ‖ ≤ ‖A‖ − ‖D + Ξ‖ of the scales, which is not needed where every
 # core is positive semidefinite (Weyl); above, the smallest diagonal entry of
-# A, the Rayleigh quotient of a coordinate vector.
+# A, the Rayleigh quotient of a coordinate vector. With equalities the lower
+# end stands for A on S's directions, and the upper is a first guess, a
+# coordinate vector being no direction of S: the caller moves each end by
+# certified counts before it bisects (`_widen`), which makes them ends.
 function _borderBracket(q::Quadratic{T},
                         scales::NamedTuple)::Tuple{Real, Real} where {T}
     RealT = real(T)

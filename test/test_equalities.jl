@@ -593,8 +593,10 @@ end
         @test_throws ArgumentError definiteCheck(q; method = InertiaCount(T))
     end
 
-    # The block path does not hold them: a plan is the whole path's, where
-    # the same blocks without equalities split, and a block path is refused.
+    # The block path holds them in its border ("the block path, the
+    # equalities in its border", below): by default a plan is the whole
+    # path's, where the same blocks without equalities split, and a block
+    # path asked for sets the equality group aside, even one on one block.
     blocks = (; blockSizes = [3, 3], D = RealT.(1 .+ rand(rng, n)),
               b = rnd(rng, T, n))
     groups = [LowRank(rnd(rng, T, 3), zero(T); support = [k]) for k in 1:2]
@@ -605,10 +607,14 @@ end
                                                    support = [2])]))
     @test Quadratics._isChunked(blockPlan(split; path = :blocks)) &&
           !Quadratics._isChunked(blockPlan(held))
-    @test_throws ArgumentError blockPlan(held; path = :blocks)
-    @test_throws ArgumentError blockPlan(held; path = :grouped)
+    plan = blockPlan(held; path = :blocks)
+    @test Quadratics._isChunked(plan) && plan.border == [3] &&
+          length(plan.chunks) == 2 &&
+          blockPlan(held; path = :grouped).border == [3]
     ref = heldReference(held)
     @test relativeError(solve(held).x, onS(ref)) <=
+          1e3 * ref.condition * ε(T)
+    @test relativeError(solve(held; plan).x, onS(ref)) <=
           1e3 * ref.condition * ε(T)
 
     # With rule parts the direct methods hold no equalities (the methods
@@ -620,6 +626,132 @@ end
     @test equalityCount(q) == 1 && q.rules !== nothing
     @test_throws ArgumentError solve(q)
     @test_throws ArgumentError definiteCheck(q; method = InertiaCount(T))
+end
+
+# A quadratic on four blocks that the block path splits, held to equalities
+# that join them: a factor group on each block and one on every block (the
+# border's, group 5), with `coupled` a coupling of blocks 3 and 4 (one
+# chunk for both), and three equalities with offsets, one on block 2
+# (group 6) and two across blocks 1 to 3 (group 7). With `negative` the
+# diagonal is −3 at coordinate 6, in block 2; with `pinned` the equality on
+# block 2 fixes that coordinate, so that A is indefinite and positive
+# definite on S's directions, and without it no equality reads the
+# coordinate, a direction of S then, of negative curvature.
+function heldBlocks(rng, T; negative = false, pinned = false,
+                    coupled = false)
+    RealT = real(T)
+    sizes = [4, 3, 5, 4]
+    n = sum(sizes)
+    d = RealT.(1 .+ rand(rng, n))
+    negative && (d[6] = -3)
+    groups = LowRank[LowRank(rnd(rng, T, sizes[k], 1) .* RealT(3 // 10),
+                             rnd(rng, T, 1), ones(T, 1, 1); support = [k])
+                     for k in eachindex(sizes)]
+    push!(groups, LowRank(rnd(rng, T, n, 1) ./ 4, rnd(rng, T, 1),
+                          ones(T, 1, 1)))
+    pin = zeros(T, sizes[2], 1)
+    pin[2] = 1
+    columns(rows, k, row) = (F = rnd(rng, T, rows, k);
+                             negative && !pinned && (F[row, :] .= 0); F)
+    equalities = [Equalities(pinned ? pin : columns(sizes[2], 1, 2),
+                             rnd(rng, T, 1); support = [2]),
+                  Equalities(columns(sum(sizes[1:3]), 2, 6), rnd(rng, T, 2);
+                             support = [1, 2, 3])]
+    couplings = coupled ? [PointwiseCoupling(3, 4, [1, 2], [2, 3],
+                                             rnd(rng, T, 2) ./ 5)] : nothing
+    return Quadratic{T}(n; c = randn(rng), b = rnd(rng, T, n), D = d,
+                        blockSizes = sizes, couplings,
+                        lowRank = [groups; equalities])
+end
+
+@testset "equalities: the block path, the equalities in its border \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # The block path of a quadratic held to equalities of its own
+    # (developer notes §6, "Equalities on the block path"): its equality
+    # groups go to the border, whose system holds their columns, and the
+    # direct methods give there what they give on the whole path: the
+    # point and the fields of S against the saddle-point reference, the
+    # counts on S's directions, the checks, and the wall's span on top.
+    rng = Xoshiro(8114)
+    counted = DirectSolve(T; statusCounts = true)
+    for (negative, pinned) in ((false, false), (true, false), (true, true)),
+        coupled in (false, true)
+
+        host = heldBlocks(rng, T; negative, pinned, coupled)
+        q = B.to(host)
+        ref = exactly(() -> heldReference(host), T)
+        (; F, φ, n, condition, values) = ref
+        negatives = count(<(0), values)
+        @test negatives == (negative && !pinned)
+        # By default the whole path; asked for, the block path sets the
+        # equality groups aside beside the group on every block, or beside
+        # the groups a caller names (none: the equality groups alone, and
+        # the group on every block joins the blocks into one chunk).
+        plan, whole = blockPlan(q; path = :blocks),
+                      blockPlan(q; path = :whole)
+        @test !Quadratics._isChunked(blockPlan(q)) &&
+              !Quadratics._isChunked(whole) && Quadratics._isChunked(plan)
+        @test plan.border == [5, 6, 7] &&
+              length(plan.chunks) == (coupled ? 3 : 4)
+        @test blockPlan(q; path = :blocks, border = [5]).border == [5, 6, 7]
+        alone = blockPlan(q; path = :blocks, border = Int[])
+        @test alone.border == [6, 7] && length(alone.chunks) == 1
+        x, W = onS(ref), rnd(rng, T, n, 2)
+        Y = fieldsOnS(ref, W)
+        scale = normBound(q)
+        terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
+        for chosen in (plan, alone)
+            a, b = solve(q; plan = chosen, method = counted),
+                   solve(q; plan = whole, method = counted)
+            @test a.status === b.status ===
+                  (negatives == 0 ? :converged : :notConcave)
+            @test a.negativeCount == b.negativeCount == negatives
+            @test B.name == "CPU" || a.x isa B.array
+            @test relativeError(a.x, x) <= 1e3 * condition * ε(T) &&
+                  a.residual <= 100 * ε(T) &&
+                  a.equalityError <= 100 * ε(T) * terms
+        end
+        fields = solve(q, B.to(W); plan)
+        @test relativeError(fields.x, Y) <= 1e3 * condition * ε(T)
+        # Both from one setup.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 2))
+        solve!(x!, Y!, q, B.to(W); plan)
+        @test relativeError(x!, x) <= 1e3 * condition * ε(T) &&
+              relativeError(Y!, Y) <= 1e3 * condition * ε(T)
+        # The checks: the counts and the least eigenvalue on S's
+        # directions, its vector one of them.
+        for method in (DirectEigen(T), InertiaCount(T))
+            a, b = definiteCheck(q; plan, method),
+                   definiteCheck(q; plan = whole, method)
+            @test a.status === b.status &&
+                  a.negativeCount == b.negativeCount
+            @test a.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+                  a.bracket[2] + 1e3 * ε(T) * scale
+            a.w === nothing && continue
+            # The eigenvector: a unit direction of S, its residual taken
+            # on S's directions.
+            @test abs(a.λ - values[1]) <= 1e3 * ε(T) * scale
+            w = big.(Array(a.w))
+            @test within(Float64(norm(w)), 1.0; rtol = 10 * ε(T))
+            @test maximum(abs, F' * w) <=
+                  100 * ε(T) * maximum(abs.(F)' * abs.(w))
+            @test a.details.equalityError <=
+                  100 * ε(T) * Float64(maximum(abs.(F)' * abs.(w)))
+            @test norm(ref.Z' * (ref.A * w .- a.λ .* w)) <=
+                  1e3 * ε(T) * scale
+            @test a.residual <= 1e3 * ε(T)
+        end
+        # The wall's span on top, the two lowest directions of S a little
+        # off: its equalities join the quadratic's own in the border.
+        negatives == 0 || continue
+        span = B.to(T.(ref.vectors[:, 1:2]) .+ rnd(rng, T, n, 2) ./ 1000)
+        walled = solve(q; plan, wall = span)
+        @test walled.status === :converged &&
+              relativeError(walled.x, x) <= 1e3 * condition * ε(T)
+        check = definiteCheck(q; plan, wall = span, method = DirectEigen(T))
+        @test check.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+              check.bracket[2] + 1e3 * ε(T) * scale
+    end
 end
 
 @testset "equalities: a mixed quadratic's direct solve on S \

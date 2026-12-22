@@ -1291,8 +1291,122 @@ DEBUGGING &&
     solved!(L, 1)
     definiteCheck!(L, 1)
     @test certificates(L, 1; refine = true).refined
-    # The block path: a quadratic with equalities is solved whole.
+    # The block path: by default a program with equalities is solved
+    # whole, and asked for, one block has nothing to split ("a held
+    # program on the block path", below).
     @test length(blockPlan(L).chunks) == 1
-    @test refused(() -> Lagrangian(held, families; multipliers = λ,
-                                   blockPath = :blocks))
+    @test !Quadratics._isChunked(blockPlan(Lagrangian(
+        held, families; multipliers = λ, blockPath = :blocks)))
+end
+
+# -----------------------------------------------------------------------------
+# The block path
+# -----------------------------------------------------------------------------
+
+# K copies of a block of n chained by identities, the shape of a lift: the
+# subset-sum objective on each copy (a factor group on its block), one
+# equality within block 1, the identities x_{k+1,i} = x_{k,i} for
+# i ≤ shared between neighbours (an equality group on both blocks), and a
+# binary family on each copy. Nothing joins the blocks but the equalities,
+# so that the block path has a chunk for each copy and the equality groups
+# (K + 1 to 2K) in its border. Returns the objective and the families.
+function chainLift(rng, T; n = 4, K = 4, shared = 2)
+    RealT = real(T)
+    s = Float64.(rand(rng, 1:9, n))
+    v = sum(s) / 2
+    column(i) = (c = zeros(T, 2n); c[i] = -1; c[n+i] = 1; c)
+    identities = [Equalities(reduce(hcat, [column(i) for i in 1:shared]);
+                             support = [k, k + 1]) for k in 1:K-1]
+    objective = Quadratic{T}(n * K; blockSizes = fill(n, K), lowRank = [
+        [LowRank(T.(s) ./ K, T(-v / K); support = [k]) for k in 1:K];
+        Equalities(rnd(rng, T, n), T(-1 // 2); support = [1]); identities])
+    families = [binaryFamily(T, n; weights = RealT.(0.5 .+ rand(rng, n)),
+                             into = [k]) for k in 1:K]
+    return objective, families
+end
+
+@testset "a held program on the block path: its slot against the whole \
+          path's and the reference on S ($(B.name), $T)" for B in BACKENDS,
+                                                             T in B.eltypes
+    # The block path of a program held to equalities (developer notes §6,
+    # "Equalities on the block path"): the plan sets the equality groups
+    # aside in its border, each copy a chunk, and the slot's point, fields,
+    # check, certificates and derivatives are those of the whole path and
+    # of the program on S in BigFloat.
+    rng = Xoshiro(8212)
+    RealT = real(T)
+    objective, families = chainLift(rng, T)
+    n = objective.n
+    W = rnd(rng, T, n, 2)
+    whole, blocks = map((:whole, :blocks)) do blockPath
+        L = Lagrangian(B.to(objective), families; multipliers = fill(4.0, 4),
+                       wallCapacity = 2, blockPath)
+        addWallSource!(L, B.to(W[:, 1]); μ = 0.2)
+        addWallSource!(L, B.to(W[:, 2]); μ = 0.1)
+        L
+    end
+    plan = blockPlan(blocks)
+    @test !Quadratics._isChunked(blockPlan(whole)) &&
+          length(plan.chunks) == 4 && plan.border == [5, 6, 7, 8]
+    # By default the whole path.
+    @test !Quadratics._isChunked(blockPlan(Lagrangian(
+        B.to(objective), families; multipliers = fill(4.0, 4))))
+    foreach(L -> solved!(L, 1), (whole, blocks))
+    ref = exactly(() -> slotReference(blocks, 1), T)
+    (; condition, scale, active) = ref
+    layout = length(multipliers(blocks, 1))
+    gScale = maximum(i -> abs(ref.g[i]), active)
+    HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
+    for L in (whole, blocks)
+        check = definiteCheck!(L, 1)
+        c = certificates(L, 1)
+        x, Ŷ = moments(L, 1)
+        @test B.name == "CPU" || (x isa B.array && parent(Ŷ) isa B.array)
+        @test c.status === :converged && c.certified &&
+              definiteness(L, 1) === :verified
+        @test relativeError(x, ref.x) <= 1e3 * condition * ε(T) &&
+              relativeError(Ŷ, ref.Ŷ) <= 1e3 * condition * ε(T)
+        @test c.stationary.residual <= 100 * ε(T) &&
+              c.fields.residual <= 100 * ε(T)
+        @test ref.D <= c.dual &&
+              within(c.rawDual, RealT(ref.D);
+                     atol = 1e3 * condition * ε(T) * scale) &&
+              within(c.energy, RealT(ref.R);
+                     rtol = 1e3 * condition * ε(T))
+        @test within(check.λ, RealT(ref.values[1]);
+                     rtol = 1e3 * condition * ε(T))
+        g = gradient!(zeros(RealT, layout), L, 1)
+        H = hessian!(zeros(RealT, layout, layout), L, 1)
+        @test hessianReport(L, 1).form === :energy
+        @test maximum(i -> abs(g[i] - ref.g[i]), active) <=
+              1e3 * condition * ε(T) * max(1, gScale)
+        @test maximum(abs(H[i, j] - ref.H[i, j])
+                      for i in active, j in active) <=
+              1e3 * condition * ε(T) * HScale
+        DEBUGGING || continue
+        # The Hessian's products, the refined certificates, and the wall's
+        # span on S, its equalities in the border beside the program's.
+        v = randn(rng, layout)
+        Hv = hessianTimes!(zeros(RealT, layout), L, 1, v)
+        @test maximum(abs, Hv - H * ifelse.(activeMultipliers(L), v, 0.0)) <=
+              1e3 * condition * ε(T) * HScale * norm(v)
+        refined = certificates(L, 1; refine = true)
+        @test refined.refined && ref.D <= refined.dual &&
+              refined.dualCorrection <= c.dualCorrection
+        restricted = ref.Z' * ref.A * ref.Z
+        span = B.to(T.(ref.Z * hermitianEigen(
+            JuliaBackend(), (restricted .+ restricted') ./ 2)[2][:, 1:2]))
+        stationary, fields = solve!(L, 1; wall = span)
+        x, Ŷ = moments(L, 1)
+        @test stationary.status === fields.status === :converged &&
+              relativeError(x, ref.x) <= 1e3 * condition * ε(T) &&
+              relativeError(Ŷ, ref.Ŷ) <= 1e3 * condition * ε(T)
+        walled = definiteCheck!(L, 1; wall = span)
+        @test walled.bracket[1] <= ref.values[1] * (1 + 1e3 * ε(T)) &&
+              ref.values[1] <= walled.bracket[2] * (1 + 1e3 * ε(T))
+        Hw = hessian!(zeros(RealT, layout, layout), L, 1; wall = span)
+        @test maximum(abs(Hw[i, j] - ref.H[i, j])
+                      for i in active, j in active) <=
+              1e3 * condition * ε(T) * HScale
+    end
 end
