@@ -713,8 +713,8 @@ end
 
 DEBUGGING &&
 @testset "the barrier model on S: the update at a wall, the coverage, the \
-          re-centring and the refresh ($(B.name), $T)" for B in BACKENDS,
-                                                           T in B.eltypes
+          re-centring and the shrink ($(B.name), $T)" for B in BACKENDS,
+                                                          T in B.eltypes
     rng = Xoshiro(8205)
     RealT = real(T)
     tol = 1e3 * eps(RealT)

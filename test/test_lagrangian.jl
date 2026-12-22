@@ -1357,7 +1357,11 @@ DEBUGGING &&
                        rtol = max(1e4 * eps(RealT),
                                   100 * byQuadratic.residual))
         A = exactSystem(quadratic(L, 1))[1]
-        exact = A \ big.(given)
+        # (Beyond the working precision where that is BigFloat's: a
+        # reference solved in it is off by the condition times ε.)
+        exact = exactly(T) do
+            exactSystem(quadratic(L, 1))[1] \ big.(given)
+        end
         @test relativeError(Z, exact) <= 1e3 * eps(RealT)
         @test scaledHessianError(columnsHessian(L, 1), exactHessian(L, 1),
                                  active) <= 1e3 * eps(RealT)

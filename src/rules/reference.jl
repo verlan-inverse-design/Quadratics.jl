@@ -1,7 +1,8 @@
 # The reference rules (developer notes §11): DenseRule, an OperatorRule with a
-# dense R₀, and DensePortRule, a PortRule with dense ports. They provide every
-# optional method, exactly (dense eigendecompositions and Bunch–Kaufman counts
-# on the host), and can withhold their factorization, so that each route of
+# dense R₀, and DensePortRule, a PortRule with dense ports. They provide the
+# optional methods that the routes read, exactly (norms, dense
+# eigendecompositions and Bunch–Kaufman counts on the host, preconditioners;
+# no witnesses), and can withhold their factorization, so that each route of
 # the coupled methods can be tested against them, and a new rule against
 # them in the conformance kit (src/rules/conformance.jl). The types are in
 # src/types.jl.

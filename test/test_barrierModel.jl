@@ -903,7 +903,8 @@ end
         B in BACKENDS, T in B.eltypes
     # A program that has the wall's direction and knows its point inside
     # the wall gives both, and has the anchor's solve made as its own are
-    # (developer notes §10, "The update, as a program calls it"): the
+    # (developer notes §10, "The alert and the update", as a program
+    # calls it): the
     # update is then the model's step, that solve and the new share, the
     # three calls a program made until 2026-12-22 (the step, then public as
     # `observeWall!`; `solve!`; `recentreWalls!(…; only = :new)`), with

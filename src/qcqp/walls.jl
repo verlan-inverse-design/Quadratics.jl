@@ -388,9 +388,10 @@ end
 # serves; where that solve named the wall's span, through that setup as a
 # refinement's correction, the complement's part alone: `_setupCorrection!`
 # of src/solve/wall.jl), and each field moved by its Δ where that lowers its
-# residual, computed afresh. The columns are gathered and scattered by
-# products with a selection matrix, the choice by a row of flags: no scalar
-# indexing on a device. Returns the residuals after it and the solve's
+# residual, computed afresh. The columns are gathered and scattered
+# through an index set on the fields' device (`_indexSet`), the choice by
+# a row of flags: no scalar indexing on a device. Returns the residuals
+# after it and the solve's
 # result, its products counting the second evaluation of the errors.
 function _refineFields!(L::Lagrangian{T}, s::_EvalSlot, errors::AbstractMatrix,
                         residuals::AbstractVector, stale::AbstractVector,
