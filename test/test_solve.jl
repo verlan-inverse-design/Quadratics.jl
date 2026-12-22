@@ -487,6 +487,38 @@ DEBUGGING &&
           count.reformations > 0 && result.reformations > 0
 end
 
+@testset "the wall's structure at a shift where the border is singular: \
+          no solve, by blocks as on the whole path" begin
+    # A = I + Σₖ e₁⁽ᵏ⁾e₁⁽ᵏ⁾ᵀ + vvᵀ on four blocks of four, a group on the
+    # first coordinate of each block and v = Σₖ e₂⁽ᵏ⁾ over all four, the
+    # block plan's border. On the span of the e₂⁽ᵏ⁾, A = I + 11ᵀ, with the
+    # eigenvalue 5 along v: at ν = 5 the border's 1 × 1 matrix is exactly
+    # zero (every term a power of two), and every chunk is regular there.
+    # The held quadratic's structure at that shift gives its count and no
+    # solve, by the block plan's composition as by the whole quadratic's
+    # bordered system; until 2026-12-22 the composition's solve threw
+    # there (found in the consolidation's read, the plan's W22).
+    n = 16
+    unit(i) = (e = zeros(n, 1); e[i] = 1; e)
+    groups = [LowRank(unit(4k - 3)[4k-3:4k, :], [0.0], ones(1, 1);
+                      support = [k]) for k in 1:4]
+    push!(groups, LowRank(sum(unit(4k - 2) for k in 1:4), [0.0], ones(1, 1)))
+    q = Quadratic(n; D = ones(n), lowRank = groups, blockSizes = fill(4, 4))
+    A = Matrix(applyA(q, Matrix(1.0I, n, n)))
+    rhs = reshape(collect(1.0:n), n, 1)
+    method = InertiaCount(Float64)
+    for path in (:blocks, :whole)
+        shifts = Quadratics._wallShifts(nothing, q, method, Workspace(),
+                                        blockPlan(q; path))
+        @test (shifts.chunked !== nothing) == (path === :blocks)
+        count, solve = Quadratics._wallShifted(shifts, 5.0, true)
+        @test solve(rhs) === nothing
+        count, solve = Quadratics._wallShifted(shifts, 4.5, true)
+        X = solve(rhs)
+        @test norm(A * X .- 4.5 .* X .- rhs) <= 100 * eps() * norm(rhs)
+    end
+end
+
 @testset "direct methods: the wall's span eliminated: $T" for T in
         (Float64, ComplexF64)
     # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least

@@ -940,12 +940,19 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
         if shift !== nothing
             tallied(shift.count)
             solves || return shift.count, nothing
-            function composed(rhs::AbstractMatrix)::AbstractMatrix
+            function composed(rhs::AbstractMatrix
+                              )::Union{Nothing, AbstractMatrix}
                 X = similar(rhs, promote_type(eltype(quadratic), eltype(rhs)),
                             size(rhs))
-                _composedSolve!(X, shift, border, quadratics, plan, quadratic,
-                                rhs, false, [s.workspace for s in systems],
-                                borderWorkspace)
+                try
+                    _composedSolve!(X, shift, border, quadratics, plan,
+                                    quadratic, rhs, false,
+                                    [s.workspace for s in systems],
+                                    borderWorkspace)
+                catch err
+                    err isa SingularException || rethrow()
+                    return nothing
+                end
                 return X
             end
             return shift.count, composed
