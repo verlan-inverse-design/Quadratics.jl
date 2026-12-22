@@ -1139,26 +1139,32 @@ function stiffQuadratic(rng, T, n, bits)
 end
 
 DEBUGGING &&
-@testset "conjugate gradients deflate the stiff columns: \
-          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+@testset "conjugate gradients hold the stiff columns: a graded \
+          quadratic, $(B.name), $T" for B in BACKENDS,
+                                        T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
     rng = Xoshiro(52)
     n = 40
-    # Products round at ε‖A‖, far above d_max: without deflation CG's solve(q)
-    # was half wrong and its fields stopped on curvature it cannot resolve.
-    # Deflated, its error is that of the complement, about ε²‖A‖/d_max: in
-    # Float64 10⁻¹⁶ at 20 bits and 10⁻⁹ at 30, in Double64 ε at both. The
-    # columns are deflated in every precision (Double64's own stiffness,
-    # 1/√ε, leaves the 20-bit one to the plain iteration).
-    for (bits, tolerance) in ((20, 1e3 * ε(T)),
-                              (30, max(1e3 * ε(T), 1e-9 * (ε(T) / eps())^2)))
+    # Products round at ε‖A‖, far above d_max: with the stiff column in the
+    # iteration CG's solve(q) was half wrong and its fields stopped on
+    # curvature it cannot resolve; deflated (until 2026-12-22), its error
+    # was the complement's through the column's rounding, about
+    # ε²‖A‖/d_max, 10⁻⁹ at 30 bits in Float64. Held as an equality the
+    # column is in no product, and the error is the iteration's tolerance,
+    # ε where that is asked: in every precision, at 20 bits and at 30. The
+    # columns are held in every precision (Double64's own stiffness, 1/√ε,
+    # leaves the 20-bit one to the plain iteration).
+    for bits in (20, 30)
+        tolerance = 1e3 * ε(T)
         q = B.to(stiffQuadratic(rng, T, n, bits))
         A, rhs = exactSystem(q)
         W = rnd(rng, T, n, 2)
-        method = ConjugateGradient(T; stiffness = inv(sqrt(eps())))
+        method = ConjugateGradient(T; stiffness = inv(sqrt(eps())),
+                                   tolerance = 100 * ε(T))
         x = solve(q; method)
         fields = solve(q, B.to(W); method)
         @test x.status === :converged && fields.status === :converged
+        @test x.details.stiffColumns == fields.details.stiffColumns == 1
         @test relativeError(x.x, A \ rhs) <= tolerance
         @test relativeError(fields.x, A \ big.(W)) <= tolerance
         @test x.iterations <= 20 && fields.iterations <= 20
@@ -1176,27 +1182,33 @@ end
 DEBUGGING &&
 @testset "conjugate gradients at 30 bits in $T: one answer on both CPU \
           backends" for T in singleTypes(BACKENDS[1])
-    # The stiff column's coarse matrix, about |Λ|‖s‖⁴, overflows Float32
-    # when formed from the column as given: faer's eigenvalues of it were
-    # NaN, and the solve went on without deflating (a residual NaN), where
-    # LAPACK's refused it with an ArgumentError. Formed from the column
-    # scaled by a power of two it is finite, and both deflate it: Float32
-    # then resolves no curvature on the complement, at 30 bits as at 20
-    # (developer notes §7).
+    # The stiff column's Gram and coarse matrices, about ‖s‖² and |Λ|‖s‖⁴,
+    # overflow Float32 when formed from the column as given: faer's
+    # eigenvalues of the coarse one were NaN, and the solve went on with
+    # the column in it (a residual NaN), where LAPACK's refused it with an
+    # ArgumentError. Formed from the column scaled by a power of two they
+    # are finite on both. Deflated, the column left Float32 no curvature
+    # to resolve on the complement, at 30 bits as at 20; held as an
+    # equality it is in no product, and both backends converge, to
+    # Float32's rounding (developer notes §7).
+    rng = Xoshiro(52)
+    q = stiffQuadratic(rng, T, 40, 30)
+    W = rnd(rng, T, 40, 2)
+    A, rhs = exactSystem(q)
     results = map(CPU_BACKENDS) do backend
         previous = setCPUBackend!(backend)
         try
-            rng = Xoshiro(52)
-            q = stiffQuadratic(rng, T, 40, 30)
             method = ConjugateGradient(T)
-            (solve(q; method), solve(q, rnd(rng, T, 40, 2); method))
+            (solve(q; method), solve(q, W; method))
         finally
             setCPUBackend!(previous)
         end
     end
     for (x, fields) in results
-        @test x.status === :unresolvedCurvature && isfinite(x.residual)
-        @test fields.status === :unresolvedCurvature
+        @test x.status === fields.status === :converged
+        @test x.details.stiffColumns == 1
+        @test relativeError(x.x, A \ rhs) <= 1e3 * ε(T) &&
+              relativeError(fields.x, A \ big.(W)) <= 1e3 * ε(T)
     end
 end
 
@@ -1376,15 +1388,16 @@ DEBUGGING &&
     rng = Xoshiro(912)
     n = 40
     # The 30-bit graded quadratic of the stiff columns' testset, deflated by
-    # its bottom eigenvectors as well: the caller's directions are made
-    # A-orthogonal to the stiff column, so that their curvature is the
-    # complement's, and the solution keeps the stiff columns' accuracy.
+    # its bottom eigenvectors as well: the stiff column is held as an
+    # equality, the caller's directions go to the held system's iteration
+    # on its directions, and the solution keeps the held solve's accuracy.
     q = B.to(stiffQuadratic(rng, T, n, 30))
     A, rhs = exactSystem(q)
     values, vectors = exactEigen(q)
     W = rnd(rng, T, n, 2)
-    method = ConjugateGradient(T; stiffness = inv(sqrt(eps())))
-    tolerance = max(1e3 * ε(T), 1e-9 * (ε(T) / eps())^2)
+    method = ConjugateGradient(T; stiffness = inv(sqrt(eps())),
+                               tolerance = 100 * ε(T))
+    tolerance = 1e3 * ε(T)
     stiffOnly = solve(q, B.to(W); method)
     for k in (1, 3)
         space = B.to(T.(vectors[:, 1:k]))
@@ -3590,17 +3603,17 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "deflated conjugate gradients: an error that is rounding, a \
-          direction that is spent" begin
+@testset "conjugate gradients: stiff columns that span all the \
+          right-hand side asks for" begin
     # Where the stiff columns span all that the right-hand side asks for,
-    # the coarse solve leaves the rounding of its own subtraction, and the
-    # direction, the preconditioned residual made A-orthogonal to them,
-    # cancels to rounding too. The iteration took it for a direction: 92 and
-    # 145 iterations on noise at these scales, and at 10⁶⁰ a step that
-    # overflowed into a SingularException. An error at that rounding ends
-    # its column before any iteration, whatever the backend (a test of the
-    # direction alone ended it after one iteration on faer and three on
-    # LAPACK, by the luck of their rounding).
+    # nothing is left for the iteration but rounding. Deflated (until
+    # 2026-12-22), the iteration took that for a direction: 92 and 145
+    # iterations on noise at these scales, and at 10⁶⁰ a step that
+    # overflowed into a SingularException, until an error at that rounding
+    # ended its column before any iteration. Held as equalities, the
+    # columns leave the held system a right-hand side of rounding on
+    # directions that are none, where its operator is σ: one iteration, on
+    # either backend, and the solution is the coarse system's.
     rng = Xoshiro(703)
     U₂, β₂, b₂ = 1e5 .* randn(rng, 2, 2), randn(rng, 2), randn(rng, 2)
     for scale in (1.0, 1e60)
@@ -3610,7 +3623,7 @@ DEBUGGING &&
                         lowRank = LowRank(U₂, β₂, scale .* [1.0 0; 0 2.0]))
         for q in (one, two)
             result = solve(q; method = ConjugateGradient())
-            @test result.status === :converged && result.iterations == 0
+            @test result.status === :converged && result.iterations <= 1
             A, rhs = exactSystem(q)
             @test relativeError(result.x, A \ rhs) <= 1e3 * eps()
             @test result.residual <= 1e3 * eps()
@@ -3635,17 +3648,18 @@ DEBUGGING &&
         @test result.residual <= 1e3 * eps()
     end
     # Stiff columns that are nearly parallel, as many as coordinates. The
-    # error the coarse solve leaves is then its own, far above the rounding
-    # of its subtraction, and was iterated on as noise: 1000 iterations to
-    # :maxIterations, with errors from 10⁻⁷ to 5. One step of refinement
-    # removes it, and the solution is the coarse solve's, as accurate as the
-    # columns' conditioning allows.
+    # error the deflation's coarse solve left was then its own, far above
+    # the rounding of its subtraction, and was iterated on as noise: 1000
+    # iterations to :maxIterations, with errors from 10⁻⁷ to 5, until a
+    # step of refinement removed it. Held, the solution is the coarse
+    # system's, as accurate as the columns' conditioning allows, in an
+    # iteration or two.
     for δ in (3e-2, 1e-2, 3e-3)
         q = Quadratic(2; b = randn(rng, 2), D = [1.0, 2.0],
                       lowRank = LowRank(1e5 .* [1.0 1.0; 1.0 1.0 + δ],
                                         randn(rng, 2), [1.0 0; 0 2.0]))
         result = solve(q; method = ConjugateGradient())
-        @test result.status === :converged && result.iterations == 0
+        @test result.status === :converged && result.iterations <= 2
         A, rhs = exactSystem(q)
         @test relativeError(result.x, A \ rhs) <= 1e3 * eps() / δ^2
         @test result.residual <= 1e4 * eps()
