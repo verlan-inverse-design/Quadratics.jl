@@ -1146,17 +1146,30 @@ function _startBlock(q::Quadratic{T}, blockSize, warmStart,
     target = min(blockSize, q.n)
     X = warmStart === nothing ? _zerosLike(proto, T, q.n, 0) :
         _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
-    # In Float32 a block that fills the space loses a column to the
-    # dependence test about once in 300 fills and takes a second attempt;
-    # none took a third (developer notes §9, 2026-12-12).
-    for attempt in 1:5
-        size(X, 2) >= target && break
-        X = hcat(X, _orthonormalize(_projectOut(
-            _randomBlock(rng, proto, T, q.n, target - size(X, 2)), X)))
-    end
+    X = _randomFill(X, rng, proto, T, q.n, target)
     θ, Y = _rayleighRitz(X, applyA(q, X))
     keep = min(target, size(Y, 2))
     return multiply(X, _onDeviceOf(X, Y[:, 1:keep])), θ[1:keep], size(X, 2)
+end
+
+# The orthonormal block X (n × k) filled up to `target` columns with random
+# vectors from `rng`, each fill projected out of X and orthonormalized: the
+# end of every start (`_startBlock`; the Davidson methods' `_davidsonStart`
+# and `_shiftInvertStart`, src/rules/). A fill loses the columns that fail
+# the dependence test, so five attempts, a guard: one filled every block
+# measured in Float64 and ComplexF64; in Float32 a block that fills the
+# space took a second about once in 300 of Lanczos's fills and none a third
+# (developer notes §9, 2026-12-12), and a fill of the whole space of 200 a
+# second in 885 of 1000 of the Davidson methods' starts and a third in one
+# (§11).
+function _randomFill(X::AbstractMatrix, rng, proto, ::Type{T}, n::Integer,
+                     target::Integer)::AbstractMatrix where {T}
+    for attempt in 1:5
+        size(X, 2) >= target && break
+        X = hcat(X, _orthonormalize(_projectOut(
+            _randomBlock(rng, proto, T, n, target - size(X, 2)), X)))
+    end
+    return X
 end
 
 # Project the columns of V out of the span of the orthonormal block X
