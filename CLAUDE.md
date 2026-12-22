@@ -190,7 +190,7 @@ before changing any solver, and keep both documents in step with the code.
   where its library is built; a claim that holds on faer alone asks
   `onFaer()`.
 - `QUADRATICS_CUDA=true` adds CuArray to the backends, on a machine with an
-  NVIDIA GPU, in the debugging tier. CUDA.jl is not a test dependency, so
+  NVIDIA GPU, in whichever tier is run. CUDA.jl is not a test dependency, so
   those runs go through an environment that has it (the README says how), not
   `Pkg.test()`. Each backend names its array type, `B.array`: a check that a
   result stays on the device reads `B.name == "CPU" || x isa B.array`, never
@@ -224,8 +224,9 @@ before changing any solver, and keep both documents in step with the code.
   against the dense homogeneous matrix built from the stored parts by loops,
   in BigFloat (for a mixed quadratic the realified one built from its data,
   `denseMixed` in `test/mixedReference.jl`): a dozen instances of each in the
-  default tier, hundreds in the extended one (on Julia 1.11 and later: Julia
-  1.10 takes three times as long to compile them). A finding prints the seed
+  standard and debugging tiers, hundreds in the extended one (on Julia 1.11
+  and later: Julia 1.10 takes three times as long to compile them). A
+  finding prints the seed
   that reproduces it (`stressProbe(seed, T; …)`); a new feature of a
   quadratic belongs in its generator (`stressQuadratic`, or
   `randomMixedData` with `hardMixedData` for mixed quadratics) and its

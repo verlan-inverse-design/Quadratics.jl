@@ -159,7 +159,8 @@ runs whole when it is named.
 On a machine with an NVIDIA GPU, `QUADRATICS_CUDA=true` adds CuArrays to the
 test backends: every battery that loops over them runs there too (with
 `QUADRATICS_DEBUGGING=true`, every battery of the debugging tier), in Float64
-and ComplexF64 (and Float32 in the extended tier); testsets written for
+and ComplexF64 (and Float32 for the testsets about single precision);
+testsets written for
 JLArrays alone stay on JLArrays. CUDA.jl is not a test
 dependency (CI has no GPU), so these runs go through an environment that has
 CUDA.jl, JLArrays, Adapt and Test besides this checkout of Quadratics
@@ -188,10 +189,13 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   quadratic's constructors, its evaluations and the operator A; its variable
   splits into blocks (`blocks.jl`), smaller quadratics are placed into larger
   ones by weighted sums (`placement.jl`), and `pointwise.jl` factors the
-  pointwise part D + Ξ at the shifts the solvers need. `solve/` holds the
+  pointwise part D + Ξ at the shifts the solvers need; `mixed.jl` holds
+  the quadratics on real and complex blocks at once, and their
+  realification. `solve/` holds the
   solves and definiteness checks, direct and iterative, `blockPlan.jl` the
   chunks of blocks the direct methods split their work into,
-  `splitCertificate.jl` the split certificate of λ_min, `certificate.jl` the
+  `splitCertificate.jl` the split certificate of λ_min, `wallComplement.jl`
+  the check on the wall's complement, `certificate.jl` the
   filtered certificate from products alone, `workspace.jl` the storage they
   reuse, and `linalg/` the linear algebra pipelines behind one interface: faer
   or LAPACK for CPU arrays of machine floats, the vendor libraries for GPU
@@ -202,7 +206,8 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   with their interface, solvers and conformance kit. `qcqp/` holds the
   Lagrangian: constraint families (`families.jl`), the type and its shared state
   (`lagrangian.jl`), the operations on an evaluation slot (`evalSlots.jl`), the
-  wall sources' recombination (`walls.jl`) and the barrier model
+  wall sources' recombination (`walls.jl`), the full dual's operations in
+  the underlying multipliers (`underlying.jl`) and the barrier model
   (`barrierModel.jl`).
 - `test/`: the tests, one file per source file or theme, and the helpers
   they share (`helpers.jl`).
@@ -211,7 +216,8 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   inertia additivity), `checkManual.jl` (prints each value the manual's comments
   quote, for checking them by eye), `checkMath.jl` (lists the inline math GitHub
   would not typeset as written) and `plans/plan.md` (the work planned and not
-  built, here and in subSetSum-playground).
+  built, here and in subSetSum-playground, with the design of one of its
+  items, `plans/complementPreconditioner.md`).
 - `rust/` and `deps/build.jl`: the faer bridge, a C-ABI library around faer,
   and its build.
 
