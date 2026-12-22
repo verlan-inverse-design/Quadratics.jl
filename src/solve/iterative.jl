@@ -194,11 +194,12 @@ _setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 
 # What the right-hand sides share (`_CGSetup`): ‖A‖, the preconditioner,
 # with couplings T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization at 0, and the deflation
-# space: the stiff columns and the caller's directions (`deflation`), or
-# nothing. ‖A‖ is normBound(q), by `plan` where a caller holds q's (an
-# evaluation slot's), which spares planning q again. With `held`, q is the
-# restricted quadratic of one held to equalities, and the preconditioner is
-# held to their directions as the method says (`heldPreconditioner`;
+# space of a caller's directions (`deflation`), or nothing (stiff columns
+# are held, not deflated). ‖A‖ is normBound(q), by `plan` where a caller
+# holds q's (an evaluation slot's), which spares planning q again. With
+# `held`, q is the restricted quadratic of one held to equalities, and the
+# preconditioner is held to their directions as the method says
+# (`heldPreconditioner`;
 # `_heldPreconditioner`, src/solve/restricted.jl), where there is one.
 # Where the method keeps columns of the factored part in its
 # preconditioner (`preconditionerColumns`), that preconditioner is made for
@@ -206,8 +207,7 @@ _setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 # (`_withColumns`); otherwise, and where it is refused, the pointwise
 # part's serves as it would without the option.
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
-                  workspace::Workspace; deflate::Bool = true,
-                  deflation = nothing,
+                  workspace::Workspace; deflation = nothing,
                   plan::Union{Nothing, BlockPlan} = nothing,
                   held::Union{Nothing, _Restricted} = nothing
                   )::_CGSetup where {T}
@@ -230,9 +230,7 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
     # With rule parts, the rule rows take each rule's preconditioner.
     rules = preconditioned && q.rules !== nothing ?
             _rulePreconditioners(q) : nothing
-    space, setupProducts = deflate ?
-                           _deflationSpace(method, q, normA, deflation) :
-                           (nothing, 0)
+    space, setupProducts = _deflationSpace(method, q, normA, deflation)
     # (`asked`: columns asked for; where they are not taken the setup says
     # so, `:refused`, for the solve's details.)
     asked = method.preconditionerColumns !== :none

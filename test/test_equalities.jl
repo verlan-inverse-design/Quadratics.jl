@@ -1303,8 +1303,7 @@ end
 function densePreconditioner(method, restricted, B, T)
     r = restricted.quadratic
     workspace = Workspace()
-    setup = Quadratics._cgSetup(method, r, workspace; deflate = false,
-                                held = restricted)
+    setup = Quadratics._cgSetup(method, r, workspace; held = restricted)
     E = B.to(Matrix{T}(I, r.n, r.n))
     Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
     Quadratics._precondition!(Z, E, setup, r, workspace)
@@ -1506,8 +1505,7 @@ end
     function applied(method, restricted)
         r = restricted.quadratic
         workspace = Workspace()
-        setup = Quadratics._cgSetup(method, r, workspace; deflate = false,
-                                    held = restricted)
+        setup = Quadratics._cgSetup(method, r, workspace; held = restricted)
         E = B.to(Matrix{T}(I, r.n, r.n))
         Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
         Quadratics._precondition!(Z, E, setup, r, workspace)

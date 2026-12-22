@@ -1541,7 +1541,7 @@ DEBUGGING &&
     # the setup it comes from.
     function applied(method, q)
         workspace = Workspace()
-        setup = Quadratics._cgSetup(method, q, workspace; deflate = false)
+        setup = Quadratics._cgSetup(method, q, workspace)
         E = B.to(Matrix{T}(I, n, n))
         Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
         Quadratics._precondition!(Z, E, setup, q, workspace)
@@ -1661,7 +1661,7 @@ DEBUGGING &&
                            (indefinite, T[1, 1], :negativeCurvature))
         q, G = B.to(q), B.to(reshape(g, 2, 1))
         workspace = Workspace()
-        setup = Quadratics._cgSetup(method, q, workspace; deflate = false)
+        setup = Quadratics._cgSetup(method, q, workspace)
         result = Quadratics._cgIteration!(B.to(zeros(T, 2, 1)), setup,
                                           method, q, G, workspace)
         @test result.status === status
