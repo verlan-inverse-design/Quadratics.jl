@@ -844,12 +844,7 @@ function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
             scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
                        group.U
         end
-        weightedGram = _weightedGram(compressed, work)
-        core = view(B, m+1:m+p, m+1:m+p)
-        core .= .-(weightedGram .+ weightedGram') ./ 2
-        for i in 1:p
-            core[i, i] -= inv(Λhost[i])
-        end
+        core = _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
         for (columns, term) in zip(border.columns, terms)
             term === nothing && continue
             view(core, columns, columns) .-= (term .+ term') ./ 2
@@ -1098,7 +1093,6 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                          countAtZero[] !== nothing ? countAtZero[] :
                          (countAtZero[] = below(σ))
     resolution(x...)::Real = tolerance * max(maximum(abs, x), scales.dMax)
-    resolved(lo, hi)::Bool = hi - lo <= resolution(lo, hi)
     solveAt(rhs, shift)::AbstractMatrix =
         _composedSolve!(similar(rhs, T, size(rhs)...), shift, border,
                         quadratics, plan, q, rhs, false, workspaces,
@@ -1108,52 +1102,26 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
     lo = _widen(lo, -step, σ -> !_noneBelow(counted(σ)))
     hi = _widen(hi, step, σ -> !_someBelow(counted(σ)))
     # The bisection accelerated as where every count refactors
-    # (`_acceleratedBisection`): every composed count refactors every chunk,
-    # and its solve of the current vector gives the next, and the next shift,
-    # its Rayleigh quotient; once that settles, two counts around it close the
-    # bracket. A count that is not certified moves neither end, and the
-    # search bisects the parts of the bracket beside such shifts
-    # (`_nextShift`; developer notes §6, "Certified counts").
-    w = _randomBlock(rng, _prototype(q), T, q.n, 1)
-    w ./= norm(w)
-    ρ = nothing
-    bisections = 0
-    bracket = _CountBracket{RealT}(lo, hi, RealT[])
-    while bisections < method.maxBisections
-        point = _nextShift(bracket, resolved)
-        point === nothing && break
-        σ = (ρ !== nothing && isempty(bracket.uncertain) &&
-             bracket.lo < ρ < bracket.hi) ? ρ : point
+    # (`_acceleratedBisection`, by its search, `_acceleratedSearch`): every
+    # composed count refactors every chunk, and its solve of the current
+    # vector gives the next, and the next shift, its Rayleigh quotient;
+    # once that settles, two counts around it close the bracket. A shift
+    # that cannot be composed takes the whole quadratic's count, without a
+    # solve: the search bisects on. A count that is not certified moves
+    # neither end, and the search bisects the parts of the bracket beside
+    # such shifts (`_nextShift`; developer notes §6, "Certified counts").
+    function structureAt(σ)::Tuple
         shift = shiftAt(σ)
         c = shift === nothing ? _countBelow(wholeSystems(), σ) : shift.count
         reformations[] += c.reformed
-        _record!(bracket, σ, c)
-        bisections += 1
-        ρ = nothing
-        shift === nothing && continue        # the whole quadratic's: bisect
-        y = try
-            solveAt(w, shift)
-        catch err
-            err isa SingularException || rethrow()
-            nothing                          # σ is an eigenvalue to rounding
-        end
-        # (Scaled: ‖y‖² can underflow or overflow.)
-        yNorm = y === nothing ? zero(RealT) : RealT(norm(y))
-        (isfinite(yNorm) && yNorm > 0) || continue
-        y ./= yNorm
-        ρ = σ + real(only(_columnDots(y, w))) / yNorm
-        w = y
-        δ = RealT(0.45) * resolution(ρ)
-        abs(ρ - σ) <= δ || continue
-        for σc in (ρ - δ, ρ + δ)             # settled: certify around ρ
-            bracket.lo < σc < bracket.hi || continue
-            _record!(bracket, σc, counted(σc))
-            bisections += 1
-        end
+        return c, shift === nothing ? nothing : rhs -> solveAt(rhs, shift)
     end
-    lo, hi = bracket.lo, bracket.hi
-    status = _nextShift(bracket, resolved) === nothing ? :converged :
-                                                         :maxIterations
+    w = _randomBlock(rng, _prototype(q), T, q.n, 1)
+    w ./= norm(w)
+    lo, hi, bisections, w, settled =
+        _acceleratedSearch(RealT, structureAt, counted, resolution, lo, hi,
+                           w, method.maxBisections)
+    status = settled ? :converged : :maxIterations
     λ = (lo + hi) / 2
     negativeCount = _negativeCount(counted(zero(RealT)), lo)
     # With equalities, the eigenvector is a direction of S and its residual
@@ -1172,60 +1140,28 @@ end
 
 # Inverse iteration with the shift σ just below the bracket, through the
 # composition at σ (`shiftAt`, `solveAt(rhs, shift)`), on the ladder of
-# shifts of `_inverseIteration`, from `start` (the bisection's last vector);
-# where the composition cannot be trusted at a shift, the rest of the ladder
-# is the whole quadratic's (`wholeSystems`). With equalities (`projector`,
-# that of q's, in the border): the iterate on S's directions, where the
-# composed solves leave it to rounding, and the residual projected onto
-# them, as `_inverseIteration` has them.
-function _composedInverseIteration(q::Quadratic{T}, method::DirectEigen,
+# shifts of `_inverseIteration` (`_ladderIteration`), from `start` (the
+# bisection's last vector); where the composition cannot be trusted at a
+# shift, the whole quadratic's iteration takes over (`wholeSystems`), from
+# the same start. With equalities (`projector`, that of q's, in the
+# border): the iterate on S's directions, where the composed solves leave
+# it to rounding, and the residual projected onto them, as
+# `_inverseIteration` has them.
+function _composedInverseIteration(q::Quadratic, method::DirectEigen,
                                    scales::NamedTuple, λ, lo, hi, rng,
                                    shiftAt, solveAt, wholeSystems;
                                    start::AbstractMatrix,
                                    projector = _equalityProjector(q)
-                                   )::Tuple{AbstractVector, Float64,
-                                            Int} where {T}
-    RealT = real(T)
-    target = RealT(method.tolerance) * max(abs(λ), scales.dMax)
-    gap = max(hi - lo, target, floatmin(RealT))
-    products = 0
-    offsets = [gap * RealT(4)^k for k in 0:20]
-    append!(offsets, filter(>(last(offsets)),
-                            [eps(RealT) * scales.normA * RealT(4)^k
-                             for k in 0:10]))
-    for offset in offsets
-        σ = lo - offset
+                                   )::Tuple{AbstractVector, Float64, Int}
+    function solverAt(σ)::Union{Nothing, Function}
         shift = shiftAt(σ)
-        if shift === nothing
-            w, residual, more = _inverseIteration(wholeSystems(), λ, lo, hi,
-                                                  rng; start, projector)
-            return w, residual, products + more
-        end
-        w = start
-        residual = RealT(Inf)
-        try
-            for step in 1:max(method.inverseIterations, 1)
-                w = solveAt(w, shift)
-                w ./= norm(w)
-                all(isfinite, w) || throw(SingularException(0))
-                if projector !== nothing
-                    _ontoEqualities!(w, projector, false)
-                    w ./= norm(w)
-                end
-                Aw = applyA(q, w)
-                Aw .= Aw .- λ .* w
-                _ontoEqualities!(Aw, projector, false)
-                residual = norm(Aw)
-                products += 1
-                residual <= target && break
-            end
-        catch err
-            err isa SingularException || rethrow()
-            continue
-        end
-        return copy(vec(w)), Float64(residual / scales.normA), products
+        return shift === nothing ? nothing : w -> solveAt(w, shift)
     end
-    error("inverse iteration failed: the shifted systems stayed singular")
+    return _ladderIteration(
+        q, method, scales.dMax, scales.normA, λ, lo, hi, start, projector;
+        solverAt, product = w -> applyA(q, w),
+        otherwise = () -> _inverseIteration(wholeSystems(), λ, lo, hi, rng;
+                                            start, projector))
 end
 
 # A bracket of λ_min of the whole quadratic from its structure: below, the

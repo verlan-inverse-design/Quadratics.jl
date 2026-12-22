@@ -419,15 +419,7 @@ function _davidsonStart(q::Quadratic{T}, side, blockSize, warmStart,
         X = hcat(X, _orthonormalize(_projectOut(embedded, X)))
     end
     size(X, 2) > target && (X = X[:, 1:target])
-    # Five attempts, a guard: one filled every block measured in Float64 and
-    # ComplexF64; in Float32 a fill of the whole space of 200 took a second
-    # in 885 of 1000 starts and a third in one (developer notes §11).
-    for attempt in 1:5
-        size(X, 2) >= target && break
-        X = hcat(X, _orthonormalize(_projectOut(
-            _randomBlock(rng, proto, T, side.nx, target - size(X, 2)), X)))
-    end
-    return X
+    return _randomFill(X, rng, proto, T, side.nx, target)
 end
 
 # A·embed(V) for a rule-side block V: the full products (one rule product

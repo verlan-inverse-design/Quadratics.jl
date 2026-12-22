@@ -768,14 +768,7 @@ function embed(L::Lagrangian{T, RealT}, blockSizes::AbstractVector{<:Integer},
     length(multipliers) == Fnew || throw(DimensionMismatch(
         "multipliers holds $(length(multipliers)) values for $Fnew new " *
         "families (one λ_f each)"))
-    isempty(evalSlots) && throw(ArgumentError(
-        "embed carries at least one evaluation slot"))
-    foreach(k -> _evalSlot(L, k), evalSlots)
-    all(k -> 1 <= k <= length(L.μ), wallSources) ||
-        throw(BoundsError(L.μ, wallSources))
-    wallCapacity >= length(wallSources) || throw(ArgumentError(
-        "wallCapacity = $wallCapacity has no room for the " *
-        "$(length(wallSources)) wall sources carried"))
+    _checkCarried(L, evalSlots, wallSources, wallCapacity, "embed")
 
     all(family -> family isa ConstraintFamily, families) ||
         throw(ArgumentError("every family must be a ConstraintFamily"))
@@ -798,21 +791,8 @@ function embed(L::Lagrangian{T, RealT}, blockSizes::AbstractVector{<:Integer},
                    solveMethod, eigenMethod, blockPath)
     # The other instances, the stores and their folds, before the
     # multipliers that use them; L's families come first in E, at the same
-    # positions. Each is a copy in E's element type, on its device, as the
-    # constructor makes the families' own.
-    TE, like = eltype(objective), _deviceArray(objective)
-    carry(q::Quadratic)::Quadratic =
-        _asEltype(_familyEltype(TE, layout, q), _movedTo(like, q))
-    for f in 1:F, i in 2:L.instances[f]
-        j = L.offsets[f] + i
-        E.representatives[j] = carry(L.representatives[j])
-        E.written[j] = L.written[j]
-    end
-    for k in 1:Mν
-        L.compressed[k] === nothing ||
-            (E.compressed[k] = carry(L.compressed[k]))
-        E.folded[k] = L.folded[k]
-    end
+    # positions.
+    _carryFamilies!(E, L, 1:F, objective, layout)
     # The new families' λ_{g,1} at their places among the new multipliers.
     added = zeros(RealT, length(E.representatives) - M)
     added[E.offsets[F+1:end] .- M .+ 1] .= λ
@@ -924,14 +904,7 @@ function retract(L::Lagrangian{T, RealT}, blocks::AbstractVector{<:Integer};
         all(k -> map[k] > 0, L.into[f]) || throw(ArgumentError(
             "family $f is on the blocks $(L.into[f]), not all of them kept"))
     end
-    isempty(evalSlots) && throw(ArgumentError(
-        "retract carries at least one evaluation slot"))
-    foreach(k -> _evalSlot(L, k), evalSlots)
-    all(k -> 1 <= k <= length(L.μ), wallSources) ||
-        throw(BoundsError(L.μ, wallSources))
-    wallCapacity >= length(wallSources) || throw(ArgumentError(
-        "wallCapacity = $wallCapacity has no room for the " *
-        "$(length(wallSources)) wall sources carried"))
+    _checkCarried(L, evalSlots, wallSources, wallCapacity, "retract")
     barrier === nothing ||
         length(wallSources) + barrier.reserve <= barrier.memoryCapacity ||
         throw(ArgumentError(
@@ -954,23 +927,8 @@ function retract(L::Lagrangian{T, RealT}, blocks::AbstractVector{<:Integer};
                    evalSlots = length(evalSlots), workspaces, wallCapacity,
                    solveMethod, eigenMethod, blockPath)
     # The other instances, the stores and their folds, before the
-    # multipliers that use them, converted and moved as embed does.
-    TE, like = eltype(objective), _deviceArray(objective)
-    carry(q::Quadratic)::Quadratic =
-        _asEltype(_familyEltype(TE, layout, q), _movedTo(like, q))
-    for (g, f) in enumerate(families)
-        for i in 2:L.instances[f]
-            from, to = L.offsets[f] + i, E.offsets[g] + i
-            E.representatives[to] = carry(L.representatives[from])
-            E.written[to] = L.written[from]
-        end
-        for j in 1:L.stores[f]
-            from, to = L.storeOffsets[f] + j, E.storeOffsets[g] + j
-            L.compressed[from] === nothing ||
-                (E.compressed[to] = carry(L.compressed[from]))
-            E.folded[to] = L.folded[from]
-        end
-    end
+    # multipliers that use them.
+    _carryFamilies!(E, L, families, objective, layout)
     # Each carried slot's λ and ν of the families carried.
     λ = reduce(vcat, (L.offsets[f] .+ (1:L.instances[f]) for f in families);
                init = Int[])
@@ -1029,6 +987,49 @@ end
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# What `embed` and `retract` (`operation`) check of what they carry: at
+# least one evaluation slot, each one of L's; wall sources of L's; and room
+# for them.
+function _checkCarried(L::Lagrangian, evalSlots, wallSources,
+                       wallCapacity::Integer, operation::String)::Nothing
+    isempty(evalSlots) && throw(ArgumentError(
+        "$operation carries at least one evaluation slot"))
+    foreach(k -> _evalSlot(L, k), evalSlots)
+    all(k -> 1 <= k <= length(L.μ), wallSources) ||
+        throw(BoundsError(L.μ, wallSources))
+    wallCapacity >= length(wallSources) || throw(ArgumentError(
+        "wallCapacity = $wallCapacity has no room for the " *
+        "$(length(wallSources)) wall sources carried"))
+    return nothing
+end
+
+# The instances after the first, the stores and their folds of L's families
+# `families` carried into E (`embed`, `retract`), whose family g is L's
+# `families[g]` and whose objective, on `layout`, is `objective`: each a
+# copy in the objective's element type, on its device, as the constructor
+# makes the families' own.
+function _carryFamilies!(E::Lagrangian, L::Lagrangian, families,
+                         objective::Quadratic,
+                         layout::BlockLayout)::Lagrangian
+    TE, like = eltype(objective), _deviceArray(objective)
+    carry(q::Quadratic)::Quadratic =
+        _asEltype(_familyEltype(TE, layout, q), _movedTo(like, q))
+    for (g, f) in enumerate(families)
+        for i in 2:L.instances[f]
+            from, to = L.offsets[f] + i, E.offsets[g] + i
+            E.representatives[to] = carry(L.representatives[from])
+            E.written[to] = L.written[from]
+        end
+        for j in 1:L.stores[f]
+            from, to = L.storeOffsets[f] + j, E.storeOffsets[g] + j
+            L.compressed[from] === nothing ||
+                (E.compressed[to] = carry(L.compressed[from]))
+            E.folded[to] = L.folded[from]
+        end
+    end
+    return E
+end
 
 # The families of L whose blocks are all among `blocks` (retract's default).
 _familiesWithin(L::Lagrangian, blocks::AbstractVector{<:Integer}

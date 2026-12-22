@@ -452,13 +452,11 @@ _blockColumns(Z::AbstractMatrix, order::Vector{Int}, a::Integer
 # not the recurrence's, which cost a product per column; a converged
 # solution that is not finite (an overflow on the way) solves nothing.
 function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
-                   q::Quadratic{T}, Wmatrix, normA::Real, rhsNorms,
+                   q::Quadratic, Wmatrix, normA::Real, rhsNorms,
                    status::Symbol, iterations::Integer, products::Integer,
                    direction, factor, workspace::Workspace,
-                   details::NamedTuple = (;))::SolveResult where {T}
-    errors = _solveErrors!(_scratch(workspace, :errors, X,
-                                    promote_type(T, eltype(X)), size(X)...),
-                           q, X, Wmatrix)
+                   details::NamedTuple = (;))::SolveResult
+    errors = _trueErrors(q, X, Wmatrix, nothing, workspace)
     residuals = _residuals(errors, X, normA, rhsNorms)
     products += size(X, 2)
     status === :converged && any(!isfinite, residuals) && (status = :singular)
@@ -506,13 +504,10 @@ end
 # the iteration, as at the iteration's own test, with that direction and the
 # solution zero, whose residual is the right-hand side's.
 function _negativeCurvatureSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
-                                  q::Quadratic{T}, Wmatrix, products::Integer,
-                                  workspace::Workspace
-                                  )::SolveResult where {T}
+                                  q::Quadratic, Wmatrix, products::Integer,
+                                  workspace::Workspace)::SolveResult
     X = fill!(_asMatrix(Xout), 0)
-    errors = _solveErrors!(_scratch(workspace, :errors, X,
-                                    promote_type(T, eltype(X)), size(X)...),
-                           q, X, Wmatrix)
+    errors = _trueErrors(q, X, Wmatrix, nothing, workspace)
     rhsNorms = _columnNorms(errors)          # the errors of 0: rhs itself
     residuals = _residuals(errors, X, setup.normA, rhsNorms)
     return SolveResult(Xout, :negativeCurvature,
@@ -1468,17 +1463,30 @@ function _startBlock(q::Quadratic{T}, blockSize, warmStart,
     target = min(blockSize, q.n)
     X = warmStart === nothing ? _zerosLike(proto, T, q.n, 0) :
         _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
-    # In Float32 a block that fills the space loses a column to the
-    # dependence test about once in 300 fills and takes a second attempt;
-    # none took a third (developer notes §9, 2026-12-12).
-    for attempt in 1:5
-        size(X, 2) >= target && break
-        X = hcat(X, _orthonormalize(_projectOut(
-            _randomBlock(rng, proto, T, q.n, target - size(X, 2)), X)))
-    end
+    X = _randomFill(X, rng, proto, T, q.n, target)
     θ, Y = _rayleighRitz(X, applyA(q, X))
     keep = min(target, size(Y, 2))
     return multiply(X, _onDeviceOf(X, Y[:, 1:keep])), θ[1:keep], size(X, 2)
+end
+
+# The orthonormal block X (n × k) filled up to `target` columns with random
+# vectors from `rng`, each fill projected out of X and orthonormalized: the
+# end of every start (`_startBlock`; the Davidson methods' `_davidsonStart`
+# and `_shiftInvertStart`, src/rules/). A fill loses the columns that fail
+# the dependence test, so five attempts, a guard: one filled every block
+# measured in Float64 and ComplexF64; in Float32 a block that fills the
+# space took a second about once in 300 of Lanczos's fills and none a third
+# (developer notes §9, 2026-12-12), and a fill of the whole space of 200 a
+# second in 885 of 1000 of the Davidson methods' starts and a third in one
+# (§11).
+function _randomFill(X::AbstractMatrix, rng, proto, ::Type{T}, n::Integer,
+                     target::Integer)::AbstractMatrix where {T}
+    for attempt in 1:5
+        size(X, 2) >= target && break
+        X = hcat(X, _orthonormalize(_projectOut(
+            _randomBlock(rng, proto, T, n, target - size(X, 2)), X)))
+    end
+    return X
 end
 
 # Project the columns of V out of the span of the orthonormal block X

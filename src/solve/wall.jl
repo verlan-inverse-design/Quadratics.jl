@@ -655,13 +655,11 @@ function _complementStep!(probe::_WallProbe{RealT}, solve,
     w = probe.iterate
     w === nothing && return nothing
     y = solve(w)
-    y === nothing && return nothing
-    yNorm = RealT(norm(y))
-    (isfinite(yNorm) && yNorm > 0) || return nothing
-    y ./= yNorm
+    quotient = _unitStep!(y, w, ν)
+    quotient === nothing && return nothing
     probe.iterate = y
     probe.steps += 1
-    return ν + RealT(real(only(_columnDots(y, w)))) / yNorm
+    return quotient
 end
 
 # The start of the complement's iterate: a random unit column off the span
@@ -843,12 +841,6 @@ end
 # VᴴC for columns C (n × N), on the host: what the span reads of them.
 _spanMeasure(setup::_WallSetup, C::AbstractMatrix)::Matrix =
     Array(multiply(setup.V', C))
-
-# C less its part along the span, C ← ΠC, in place.
-function _offSpan!(C::AbstractMatrix, Z::AbstractMatrix)::AbstractMatrix
-    C .-= multiply(Z, multiply(Z', C))
-    return C
-end
 
 # A⁻¹C into X through a setup with the span, for a Lagrangian's slot
 # (`_splitSolve!`, src/solve/hessian.jl): the split solve of the held
@@ -1122,27 +1114,16 @@ function _wallSolve!(Xout::AbstractVecOrMat,
     projector = span.equalities
     _ontoEqualities!(X, projector, offsets)
     # q's certificates at x, as the solves without a span state them.
-    rhsNorms = offsets ?
-        [norm(_stationaryRightHandSide!(
-            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q))] :
-        _columnNorms(Wmatrix)
-    E = _ontoEqualities!(
-        _solveErrors!(_scratch(workspace, :wallErrors, X,
-                               promote_type(T, eltype(X)), size(X)...),
-                      q, X, Wmatrix), projector, false)
-    residuals = _residuals(E, X, span.normA, rhsNorms)
-    finite = all(isfinite, residuals)
+    residuals, residual, equalityError = _solutionCertificates(
+        q, X, Wmatrix, projector, span.normA, workspace, :wallErrors)
     status, direction = _wallVerdict(setup, complement)
-    status === :converged && !finite && (status = :singular)
-    return SolveResult(Xout, status,
-                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
-                       complement.iterations,
+    status === :converged && any(!isfinite, residuals) &&
+        (status = :singular)
+    return SolveResult(Xout, status, residual, complement.iterations,
                        complement.products + size(X, 2) + products,
                        direction, nothing, complement.factorizationError,
-                       nothing,
-                       finite ? _equalityError(X, projector, offsets) :
-                       projector === nothing ? 0.0 : Inf,
-                       0, merge(complement.details, (; wall = found)))
+                       nothing, equalityError, 0,
+                       merge(complement.details, (; wall = found)))
 end
 
 # The status of a solve by products through a setup with the span, and its

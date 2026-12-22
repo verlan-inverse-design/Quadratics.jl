@@ -559,22 +559,13 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
     ws = _workspace(L, workspace)
     family = _family(L, f)
     columns = fields === nothing ? length(L.μ) : size(fields, 2)
-    fields === nothing || size(fields, 1) == L.objective.n ||
-        throw(DimensionMismatch(
-            "fields has $(size(fields, 1)) rows; expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenFields(L, fields)
     size(E) == (family.count, 1 + columns) || throw(DimensionMismatch(
         "E has size $(size(E)); family $f's point errors are " *
         "$(family.count) × $(1 + columns)"))
-    point === nothing || length(point) == L.objective.n ||
-        throw(DimensionMismatch(
-            "point has length $(length(point)); expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "errors!")
-    Y = fields === nothing ? _scaledFields(L, s, ws) :
-                             _matchDevice(s.x, fields, "errors!", "fields")
-    x = point === nothing ? s.x :
-                            _matchDevice(s.x, point, "errors!", "point")
+    x, Y = _givenFactor(L, s, ws, fields, point, "errors!")
     x, Y = _familyRows(L, f, x, Y, ws)
     _sameDevice(E, s.x) && return family.errors!(E, x, Y)
     _warnDeviceCopy(
@@ -1501,7 +1492,8 @@ end
 # heavier than the rest of A sets the rounding of a residual it hardly
 # enters (a stiff column that x is nearly orthogonal to, as at a wall's
 # corner), and A⁻¹ amplifies that by up to 1/λ_min. The blocks are the
-# connected components of each core's nonzero pattern, weighed by
+# connected components of each core's nonzero pattern (`_coreComponents`,
+# src/solve/compression.jl: the sets of columns it couples), weighed by
 # ‖U_J‖²_F‖C_J‖_F, a bound on their terms' norms; in descending order, the
 # heavy ones are those down to the last whose weight is above `units` times
 # all that is lighter with the pointwise part (`_pointwiseNorm`): the blocks
@@ -1522,7 +1514,7 @@ function _heavyBlocks(q::Quadratic{T},
     for (g, group) in enumerate(q.lowRank)
         C = Array(group.C)
         squares = RealT.(_columnNorms(group.U)) .^ 2
-        for columns in _coreBlocks(C)
+        for columns in _coreComponents(C)
             weight = sum(view(squares, columns)) *
                      RealT(norm(view(C, columns, columns)))
             weight > 0 && push!(blocks, (; g, columns, weight,
@@ -1558,32 +1550,6 @@ function _heavyBlocks(q::Quadratic{T},
          block.frobenius)
     end
     return (; rest, normA = normBound(rest), blocks = apart)
-end
-
-# The connected components of a core's nonzero pattern, each as its
-# ascending indices: the sets of columns that the core couples.
-function _coreBlocks(C::AbstractMatrix)::Vector{Vector{Int}}
-    r = size(C, 1)
-    component = zeros(Int, r)
-    blocks = Vector{Int}[]
-    for start in 1:r
-        component[start] == 0 || continue
-        push!(blocks, [start])
-        component[start] = length(blocks)
-        queue = [start]
-        while !isempty(queue)
-            i = pop!(queue)
-            for j in 1:r
-                (component[j] == 0 &&
-                 !(iszero(C[i, j]) && iszero(C[j, i]))) || continue
-                component[j] = length(blocks)
-                push!(blocks[end], j)
-                push!(queue, j)
-            end
-        end
-        sort!(blocks[end])
-    end
-    return blocks
 end
 
 # The heavy blocks' terms of a refinement's errors, −Σ_J U_J C_J (U_JᴴX + β_J)
@@ -2039,8 +2005,7 @@ _keepsGram(q::Quadratic)::Bool =
 # The method with `statusCounts = false` and every other option as it is
 # (field by field, so that an option added to DirectSolve is kept too).
 _withoutStatusCounts(method::DirectSolve)::DirectSolve =
-    DirectSolve((name === :statusCounts ? false : getfield(method, name)
-                 for name in fieldnames(DirectSolve))...)
+    _withFields(method; statusCounts = false)
 
 _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.smallDiagonal == b.smallDiagonal &&

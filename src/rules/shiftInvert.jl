@@ -366,15 +366,7 @@ function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart,
         _rowView(embedded, blockRange(q.layout, first(term.blocks))) .= W
         X = hcat(X, _orthonormalize(_projectOut(embedded, X)))
     end
-    # Five attempts, a guard: one filled every block measured in Float64 and
-    # ComplexF64; in Float32 a fill of the whole space of 200 took a second
-    # in 885 of 1000 starts and a third in one (developer notes §11).
-    for attempt in 1:5
-        size(X, 2) >= target && break
-        X = hcat(X, _orthonormalize(_projectOut(
-            _randomBlock(rng, proto, T, q.n, target - size(X, 2)), X)))
-    end
-    return X
+    return _randomFill(X, rng, proto, T, q.n, target)
 end
 
 # The closing count of the counted regime: the bracket (λ − δ, λ) for the

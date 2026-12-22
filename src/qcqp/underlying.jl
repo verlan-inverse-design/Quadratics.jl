@@ -200,20 +200,33 @@ end
 
 # The factor an operation reads at a slot: the slot's x⊛ and scaled fields,
 # or the caller's `point` and `fields` in their place, checked and on the
-# Lagrangian's device (as errors! takes them).
+# Lagrangian's device (as errors! takes them; an operation that checks its
+# own arguments between them, as errors! does, has checked them before).
 function _givenFactor(L::Lagrangian, s::_EvalSlot, workspace::Workspace,
                       fields, point, operation::String
                       )::Tuple{AbstractVector, AbstractMatrix}
-    n = L.objective.n
-    fields === nothing || size(fields, 1) == n || throw(DimensionMismatch(
-        "fields has $(size(fields, 1)) rows; expected n = $n"))
-    point === nothing || length(point) == n || throw(DimensionMismatch(
-        "point has length $(length(point)); expected n = $n"))
+    _checkGivenFields(L, fields)
+    _checkGivenPoint(L, point)
     Y = fields === nothing ? _scaledFields(L, s, workspace) :
                              _matchDevice(s.x, fields, operation, "fields")
     x = point === nothing ? s.x :
                             _matchDevice(s.x, point, operation, "point")
     return x, Y
+end
+
+# The checks of `fields` (n rows) and `point` (length n) given in the place
+# of a slot's scaled fields and its x⊛; nothing stands for the slot's own.
+function _checkGivenFields(L::Lagrangian, fields)::Nothing
+    n = L.objective.n
+    fields === nothing || size(fields, 1) == n || throw(DimensionMismatch(
+        "fields has $(size(fields, 1)) rows; expected n = $n"))
+    return nothing
+end
+function _checkGivenPoint(L::Lagrangian, point)::Nothing
+    n = L.objective.n
+    point === nothing || length(point) == n || throw(DimensionMismatch(
+        "point has length $(length(point)); expected n = $n"))
+    return nothing
 end
 
 # Family f's derivative of the point errors along Z, at the rows x, Y and Z

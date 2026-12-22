@@ -754,8 +754,8 @@ function _normEstimate(apply, like, m::Integer, isReal::Bool;
         (isfinite(ν) && (ν > 0 || j > 1)) || return ν
         push!(α, _rayleighQuotient(v, w))
         j == k && break
-        w .-= multiply(basis, multiply(basis', w))  # twice: orthogonal to
-        w .-= multiply(basis, multiply(basis', w))  # working precision
+        # (Twice: orthogonal to working precision.)
+        _offSpan!(_offSpan!(w, basis), basis)
         b = RealT(norm(w))
         b > _dependenceThreshold(RealT) * ν || break
         push!(β, b)

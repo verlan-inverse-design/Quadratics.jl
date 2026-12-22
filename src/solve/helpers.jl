@@ -294,6 +294,51 @@ function _residuals(E, X, normA, rhsNorms)::Vector{<:Real}
             for (e, scale) in zip(errorNorms, scales)]
 end
 
+# The norms of a solve's right-hand sides, the scale of its residuals: the
+# columns' for fields (`Wmatrix`), and for solve(q) (`Wmatrix === nothing`)
+# ‖b − UCβ‖, formed explicitly for this alone (`explicit`: b + Σₜ Dₜoₜ where
+# the caller has formed it, as `_stationaryRightHandSide!` takes it).
+function _rhsNorms(q::Quadratic{T}, Wmatrix, workspace::Workspace,
+                   explicit = missing)::Vector{<:Real} where {T}
+    Wmatrix === nothing || return _columnNorms(Wmatrix)
+    return [norm(_stationaryRightHandSide!(
+        _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q,
+        explicit))]
+end
+
+# The true errors of solutions X, from which a solve's certificates come:
+# E = rhs − A·X by q's parts (`_solveErrors!`: solve(q)'s for
+# `Wmatrix === nothing`), projected onto S's directions with the projector
+# of q's equalities (as they are with nothing), in the workspace's array
+# `role`, of the shape of `like` and the promotion of its element type
+# with q's.
+function _trueErrors(q::Quadratic{T}, X::AbstractMatrix, Wmatrix, projector,
+                     workspace::Workspace, role::Symbol = :errors;
+                     like::AbstractMatrix = X)::AbstractMatrix where {T}
+    E = _scratch(workspace, role, like, promote_type(T, eltype(like)),
+                 size(like)...)
+    return _ontoEqualities!(_solveErrors!(E, q, X, Wmatrix), projector, false)
+end
+
+# q's certificates of solutions X that a solve left on S, as a result
+# states them: each column's residual, of its true error on S's directions
+# (`_trueErrors`, in the workspace's array `role`) relative to
+# ‖A‖‖x‖ + ‖rhs‖ with `normA` for ‖A‖; their largest; and the equalities'
+# own error at X (`_equalityError`). Where a residual is not finite the
+# last two are Inf (the error 0 without equalities).
+function _solutionCertificates(q::Quadratic, X::AbstractMatrix, Wmatrix,
+                               projector, normA::Real, workspace::Workspace,
+                               role::Symbol
+                               )::Tuple{Vector{<:Real}, Float64, Float64}
+    rhsNorms = _rhsNorms(q, Wmatrix, workspace)
+    E = _trueErrors(q, X, Wmatrix, projector, workspace, role)
+    residuals = _residuals(E, X, normA, rhsNorms)
+    all(isfinite, residuals) ||
+        return residuals, Inf, projector === nothing ? 0.0 : Inf
+    return residuals, Float64(maximum(residuals; init = 0.0)),
+           _equalityError(X, projector, Wmatrix === nothing)
+end
+
 # The errors E = rhs − A·X, computed from the parts of q into E (which must
 # not alias X), of element type promote_type(eltype(q), eltype(X)). For
 # `solve(q)` (W = nothing) this is b − Dx − UC(Uᴴx + β), half the gradient of
@@ -414,6 +459,14 @@ function _orthonormalAgainst(V::AbstractMatrix,
     (size(new, 2) == 0 || _overlap(V, new) <= threshold) && return new
     overlaps = vec(maximum(abs, Array(multiply(V', new)); dims = 1))
     return new[:, findall(<=(threshold), overlaps)]
+end
+
+# C less its part along the span of the orthonormal columns Z,
+# C ← C − Z(ZᴴC), in place: off the wall's span (src/solve/wall.jl), and a
+# Lanczos vector off its basis.
+function _offSpan!(C::AbstractMatrix, Z::AbstractMatrix)::AbstractMatrix
+    C .-= multiply(Z, multiply(Z', C))
+    return C
 end
 
 # The largest |entry| of VᴴX for unit columns: how far X is from

@@ -175,9 +175,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
                         fill!(_scratch(workspace, :zeroRhs, _prototype(q), T,
                                        q.n), 0) : b)
         offsets = true
-        rhsNorms = [norm(_stationaryRightHandSide!(
-            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q,
-            b))]
+        rhsNorms = _rhsNorms(q, nothing, workspace, b)
     else
         rhs, offsets, rhsNorms = Wmatrix, false, _columnNorms(Wmatrix)
     end
@@ -201,10 +199,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     # rounding of the factorization. A rule block solved by MINRES (no
     # factorization) takes the rule's steps of refinement.
     inexact = _setupInexact(setup)
-    TE = promote_type(T, eltype(X))
-    E = _ontoEqualities!(_solveErrors!(_scratch(workspace, :errors, X, TE,
-                                                size(X)...), q, X, Wmatrix),
-                         projector, false)
+    E = _trueErrors(q, X, Wmatrix, projector, workspace)
     residuals = _residuals(E, X, normA, rhsNorms)
     products = size(X, 2)
     steps = 0
@@ -224,10 +219,8 @@ function _directSolve!(Xout::AbstractVecOrMat,
                              size(X)...)
         candidate .= X .+ correction
         _ontoEqualities!(candidate, projector, offsets)
-        candidateE = _ontoEqualities!(
-            _solveErrors!(_scratch(workspace, :candidateErrors, X, TE,
-                                   size(X)...), q, candidate, Wmatrix),
-            projector, false)
+        candidateE = _trueErrors(q, candidate, Wmatrix, projector, workspace,
+                                 :candidateErrors; like = X)
         candidateResiduals = _residuals(candidateE, candidate, normA,
                                         rhsNorms)
         products += size(X, 2)
@@ -761,71 +754,92 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
     T, RealT = eltype(q), real(eltype(q))
     tolerance = RealT(method.tolerance)
     resolution(x...)::Real = tolerance * max(maximum(abs, x), systems.dMax)
-    resolved(a, b)::Bool = b - a <= resolution(a, b)
+    # The structure at σ: its count, and its solve of the current vector
+    # into the other of two workspace arrays. Nothing where a rule block is
+    # singular at σ, exactly, and this elimination has no system there
+    # (developer notes §11, "A rule block singular at the shift": one
+    # coupled to nothing, say, whose eigenvalue the Rayleigh quotient
+    # reached to the last bit).
+    function structureAt(σ)::Union{Nothing, Tuple}
+        factor, compressed, σᵦ = _shifted(systems, σ)
+        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
+        system === nothing && return nothing
+        solve(w)::AbstractMatrix = _shiftedSolve!(
+            _otherIterate(workspace, :rayleighIterate, w,
+                          _shiftedEltype(factor, compressed, w)),
+            factor, compressed, system, q, w, false, workspace)
+        return _tallied(systems, _inertiaCount(compressed, system)), solve
+    end
     w = _randomBlock(rng, _prototype(q), T, q.n, 1)
     w ./= norm(w)
+    return _acceleratedSearch(RealT, structureAt,
+                              σ -> _countBelow(systems, σ), resolution, lo,
+                              hi, w, method.maxBisections)
+end
+
+# The search of `_acceleratedBisection`, on the bracket [lo, hi] from the
+# unit column w, for whoever builds A's structure at a shift (the whole
+# quadratic's shifted systems; a block plan's composition,
+# `_borderedCheck` of src/blockPlan.jl). `structureAt(σ)` gives the count at
+# σ and the solve of that structure, w ↦ (A − σ)⁻¹w (a SingularException
+# from it is σ an eigenvalue to rounding), or nothing in the solve's place
+# for a count that comes without one, after which the search bisects; or
+# nothing at all where there is no structure at σ: the counts on either
+# side of σ then move the bracket, as when the quotient settles, and with
+# neither inside it the bracket is as narrow as the counts resolve.
+# `countAt(σ)` is the count alone, for those and for the counts that close
+# on a settled quotient; `resolution(x…)` the resolution at x; at most
+# `maxCounts` counts. Returns what `_acceleratedBisection` returns.
+function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
+                            lo, hi, w::AbstractMatrix, maxCounts::Integer
+                            )::Tuple{Real, Real, Int, AbstractMatrix,
+                                     Bool} where {RealT<:Real}
+    resolved(a, b)::Bool = b - a <= resolution(a, b)
     ρ = nothing
     counts = 0
     bracket = _CountBracket{RealT}(lo, hi, RealT[])
-    while counts < method.maxBisections
+    while counts < maxCounts
         point = _nextShift(bracket, resolved)
         point === nothing && break
         σ = (ρ !== nothing && isempty(bracket.uncertain) &&
              bracket.lo < ρ < bracket.hi) ? ρ : point
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        if system === nothing
-            # A rule block is singular at σ, exactly, and this elimination
-            # has no system there (developer notes §11, "A rule block
-            # singular at the shift": one coupled to nothing, say, whose
-            # eigenvalue the Rayleigh quotient reached to the last bit). The
-            # counts on either side of σ move the bracket, as when the
-            # quotient settles; with neither inside it, the bracket is as
-            # narrow as the counts resolve.
-            tried = _countsAround!(bracket, systems, σ,
+        ρ = nothing
+        structure = structureAt(σ)
+        if structure === nothing
+            tried = _countsAround!(bracket, countAt, σ,
                                    RealT(0.45) * resolution(σ))
             tried == 0 && break
             counts += tried
-            ρ = nothing
             continue
         end
-        _record!(bracket, σ,
-                 _tallied(systems, _inertiaCount(compressed, system)))
+        count, solve = structure
+        _record!(bracket, σ, count)
         counts += 1
+        solve === nothing && continue
         y = try
-            next = _otherIterate(workspace, :rayleighIterate, w,
-                                 _shiftedEltype(factor, compressed, w))
-            _shiftedSolve!(next, factor, compressed, system, q, w, false,
-                           workspace)
+            solve(w)
         catch err
             err isa SingularException || rethrow()
             nothing                          # σ is an eigenvalue to rounding
         end
-        # (Scaled: ‖y‖² can underflow or overflow.)
-        yNorm = y === nothing ? zero(RealT) : RealT(norm(y))
-        if !(isfinite(yNorm) && yNorm > 0)
-            ρ = nothing
-            continue
-        end
-        y ./= yNorm
-        ρ = σ + real(only(_columnDots(y, w))) / yNorm  # yᴴw/‖y‖², y unit now
+        ρ = _unitStep!(y, w, σ)
+        ρ === nothing && continue
         w = y
         δ = RealT(0.45) * resolution(ρ)
         abs(ρ - σ) <= δ || continue
-        counts += _countsAround!(bracket, systems, ρ, δ)    # settled
+        counts += _countsAround!(bracket, countAt, ρ, δ)    # settled
     end
     return bracket.lo, bracket.hi, counts, w,
            _nextShift(bracket, resolved) === nothing
 end
 
-# The counts at σ − δ and σ + δ, each where it lies inside the bracket,
-# recorded in it (`_record!`). Returns the number of counts taken.
-function _countsAround!(bracket::_CountBracket, systems::_ShiftedSystems, σ,
-                        δ)::Int
+# The counts at σ − δ and σ + δ (`countAt`), each where it lies inside the
+# bracket, recorded in it (`_record!`). Returns the number of counts taken.
+function _countsAround!(bracket::_CountBracket, countAt, σ, δ)::Int
     taken = 0
     for σc in (σ - δ, σ + δ)
         bracket.lo < σc < bracket.hi || continue
-        _record!(bracket, σc, _countBelow(systems, σc))
+        _record!(bracket, σc, countAt(σc))
         taken += 1
     end
     return taken
@@ -890,6 +904,21 @@ function _systemOrNothing(systems::_ShiftedSystems, factor, compressed, σᵦ,
         err isa SingularException || rethrow()
         return nothing
     end
+end
+
+# A step of inverse iteration read from its solve y = (A − σ)⁻¹w of a unit
+# column w: y is scaled to a unit column, in place, and its Rayleigh
+# quotient σ + Re(yᴴw)/‖y‖² returned, from the solve rather than a product
+# with A (‖y‖ first: ‖y‖² can underflow or overflow). Nothing, y left as it
+# is, where y is nothing (σ an eigenvalue to rounding: a solve that failed)
+# or its norm is zero or not finite.
+function _unitStep!(y, w::AbstractMatrix,
+                    σ::RealT)::Union{Nothing, RealT} where {RealT<:Real}
+    y === nothing && return nothing
+    yNorm = RealT(norm(y))
+    (isfinite(yNorm) && yNorm > 0) || return nothing
+    y ./= yNorm
+    return σ + real(only(_columnDots(y, w))) / yNorm
 end
 
 # Of the two workspace arrays that `role` alternates between for the
@@ -968,16 +997,48 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
                            projector = _equalityProjector(systems.q)
                            )::Tuple{AbstractVector, Float64, Int}
     (; q, method, workspace) = systems
-    T, RealT = eltype(q), real(eltype(q))
-    target = RealT(method.tolerance) * max(abs(λ), systems.dMax)
-    gap = max(hi - lo, target, floatmin(RealT))
-    # With equalities: the iterate on S's directions, where the solves
-    # leave it to rounding, and the residual projected onto them (by the
-    # projector of q's equalities, the caller's when it has formed it).
+    T = eltype(q)
     if start === nothing                     # a random unit start
         start = _randomBlock(rng, _prototype(q), T, q.n, 1)
         start ./= norm(start)
     end
+    # The solve at σ, into the other of two workspace arrays; nothing
+    # where a rule block is singular at σ, and the ladder goes on.
+    function solverAt(σ)::Union{Nothing, Function}
+        factor, compressed, σᵦ = _shifted(systems, σ)
+        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
+        system === nothing && return nothing
+        return w -> _shiftedSolve!(
+            _otherIterate(workspace, :inverseIterate, w,
+                          _shiftedEltype(factor, compressed, w)),
+            factor, compressed, system, q, w, false, workspace)
+    end
+    product(w)::AbstractMatrix =
+        applyA!(_scratch(workspace, :product, w, promote_type(T, eltype(w)),
+                         size(w)...), q, w)
+    return _ladderIteration(q, method, systems.dMax, systems.normA, λ, lo,
+                            hi, start, projector; solverAt, product)
+end
+
+# The ladder of `_inverseIteration`, from the unit column `start`, for
+# whoever solves with A − σ (the whole quadratic's shifted systems; a
+# block plan's composition, `_composedInverseIteration` of
+# src/blockPlan.jl). `solverAt(σ)` gives the solve w ↦ (A − σ)⁻¹w at σ, or
+# nothing where there is none: `otherwise()` then gives nothing, and the
+# ladder goes on to the next shift, or the result of another iteration,
+# which ends this one, its products added. `product(w)` is A·w; `dMax` and
+# `normA` are the scales of the resolution and of the residual. With
+# equalities (`projector`, that of q's): the iterate on S's directions,
+# where the solves leave it to rounding, and the residual projected onto
+# them.
+function _ladderIteration(q::Quadratic{T}, method::DirectEigen, dMax::Real,
+                          normA::Real, λ, lo, hi, start::AbstractMatrix,
+                          projector; solverAt, product,
+                          otherwise = () -> nothing
+                          )::Tuple{AbstractVector, Float64, Int} where {T}
+    RealT = real(T)
+    target = RealT(method.tolerance) * max(abs(λ), dMax)
+    gap = max(hi - lo, target, floatmin(RealT))
     products = 0
     # Shifts 4ᵏ widths of the bracket below it (k ≤ 20); where d_max, which
     # sets the width, is far below ‖A‖, these can all lie within rounding of
@@ -985,30 +1046,27 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
     # ε‖A‖, where A − σ is distinguishable from singular (developer notes §6).
     offsets = [gap * RealT(4)^k for k in 0:20]
     append!(offsets, filter(>(last(offsets)),
-                            [eps(RealT) * systems.normA * RealT(4)^k
-                             for k in 0:10]))
+                            [eps(RealT) * normA * RealT(4)^k for k in 0:10]))
     for offset in offsets
-        σ = lo - offset
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        system === nothing && continue      # a rule block singular at σ
+        solve = solverAt(lo - offset)
+        if solve === nothing
+            other = otherwise()
+            other === nothing && continue
+            w, residual, more = other
+            return w, residual, products + more
+        end
         w = start
         residual = RealT(Inf)
         try
             for step in 1:max(method.inverseIterations, 1)
-                next = _otherIterate(workspace, :inverseIterate, w,
-                                     _shiftedEltype(factor, compressed, w))
-                w = _shiftedSolve!(next, factor, compressed, system, q, w,
-                                   false, workspace)
+                w = solve(w)
                 w ./= norm(w)
                 all(isfinite, w) || throw(SingularException(0))
                 if projector !== nothing
                     _ontoEqualities!(w, projector, false)
                     w ./= norm(w)
                 end
-                Aw = applyA!(_scratch(workspace, :product, w,
-                                      promote_type(T, eltype(w)), size(w)...),
-                             q, w)
+                Aw = product(w)
                 Aw .= Aw .- λ .* w
                 _ontoEqualities!(Aw, projector, false)
                 residual = norm(Aw)                          # ‖Aw − λw‖
@@ -1022,7 +1080,7 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
         # The last iterate: inverse iteration does not get worse, and on
         # graded problems every residual sits at the ε‖A‖ floor of applyA, so
         # residuals cannot rank the iterates. (Copied out of the workspace.)
-        return copy(vec(w)), Float64(residual / systems.normA), products
+        return copy(vec(w)), Float64(residual / normA), products
     end
     error("inverse iteration failed: the shifted systems stayed singular")
 end
@@ -1354,10 +1412,8 @@ end
 
 # An eigenvalue result of the quadratic rescaled by 2⁻ᵃ, in q's scale.
 _unscaled(r::EigenResult, a::Integer)::EigenResult =
-    EigenResult(r.λ === nothing ? nothing : ldexp(r.λ, a), r.w, r.residual,
-                r.status, r.iterations, r.products, r.negativeCount,
-                r.factorizationError, r.coreRank, ldexp.(r.bracket, a),
-                r.details, r.reformations)
+    _withFields(r; λ = r.λ === nothing ? nothing : ldexp(r.λ, a),
+                bracket = ldexp.(r.bracket, a))
 
 # Right-hand sides for the quadratic rescaled by 2⁻ᵃ: W·2⁻ᵃ, a copy (nothing
 # for none, and W itself for a = 0).

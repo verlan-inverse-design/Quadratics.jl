@@ -86,7 +86,7 @@ end
 # a vector or diagonal part given per coordinate or on the realified rows,
 # which its length tells apart (they coincide only without complex blocks,
 # where the two readings agree); factor groups and couplings in the fields
-# of their data and blocks (`_mixedGroups`, `_mixedCouplings`).
+# of their data and blocks (`_mixedGroups`, `_placeMixedCoupling`).
 function _mixedParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes, fields,
                      couplings, labels, rules)::NamedTuple where {T}
     T <: Real || throw(ArgumentError(
@@ -99,7 +99,8 @@ function _mixedParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes, fields,
     b === nothing || (b = _rowsVector(T, layout, b, like, "b"))
     D, offsets = _mixedDiagonal(T, layout, D, like)
     lowRank = _mixedGroups(T, layout, lowRank, like)
-    couplings = _mixedCouplings(T, layout, couplings, like)
+    couplings = _resolveCouplings(T, layout, couplings, like;
+                                  place = _placeMixedCoupling)
     rules = _resolveRules(T, layout, rules, like)
     (; pointwise, ruleStructure) =
         _quadraticStructures(layout, labels, lowRank, couplings, rules, like)
@@ -296,24 +297,12 @@ function _groupVector(groups::Vector)::Vector{<:LowRank}
                                 Vector{Union{types...}}(groups)
 end
 
-# The couplings of a mixed quadratic, placed on its coordinates: each joins
-# coordinates of its blocks, is complex when either block is complex (real
-# values converted) and real between real blocks (where an imaginary part is
-# refused); equal patterns merged, as for one field.
-function _mixedCouplings(::Type{T}, layout::BlockLayout, couplings, like
-                         )::Union{Nothing, Vector} where {T}
-    couplings === nothing && return nothing
-    _eltype(couplings, PointwiseCoupling, "couplings")  # checks the argument
-    terms = couplings isa PointwiseCoupling ? [couplings] : couplings
-    isempty(terms) && return nothing
-    placed = [_placeMixedCoupling(T, layout, _couplingOnDeviceOf(like, x))
-              for x in terms]
-    return _mergeCouplings(placed)
-end
-
-# A coupling placed in a mixed quadratic: checked against the coordinates of
-# its blocks, ξ copied in its field, and the global indices those of the
-# coordinates, on the device of ξ.
+# A coupling placed in a mixed quadratic (the couplings': `_resolveCouplings`
+# of src/quadratic.jl, equal patterns merged as for one field): checked
+# against the coordinates of its blocks, ξ copied in its field, complex
+# when either block is complex (real values converted) and real between
+# real blocks (where an imaginary part is refused), and the global indices
+# those of the coordinates, on the device of ξ.
 function _placeMixedCoupling(::Type{T}, layout::BlockLayout,
                              x::PointwiseCoupling)::PointwiseCoupling where {T}
     (x.k < x.l) || throw(ArgumentError(

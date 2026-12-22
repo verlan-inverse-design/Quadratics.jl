@@ -1586,17 +1586,16 @@ end
 
 # The couplings placed on the layout (checked, ξ copied as T on the device of
 # `like`, global indices there), with equal patterns merged in order of first
-# appearance.
+# appearance. `place` places one: `_placeCoupling`, or a mixed quadratic's
+# `_placeMixedCoupling` (src/mixed.jl), on its coordinates and in its field.
 function _resolveCouplings(::Type{T}, layout::BlockLayout, couplings,
-                           like = nothing
-                           )::Union{Nothing,
-                                    Vector{<:PointwiseCoupling{T}}} where {T}
+                           like = nothing; place = _placeCoupling
+                           )::Union{Nothing, Vector} where {T}
     couplings === nothing && return nothing
     _eltype(couplings, PointwiseCoupling, "couplings")  # checks the argument
     terms = couplings isa PointwiseCoupling ? [couplings] : couplings
     isempty(terms) && return nothing
-    placed = [_placeCoupling(T, layout, _couplingOnDeviceOf(like, x))
-              for x in terms]
+    placed = [place(T, layout, _couplingOnDeviceOf(like, x)) for x in terms]
     return _mergeCouplings(placed)
 end
 
