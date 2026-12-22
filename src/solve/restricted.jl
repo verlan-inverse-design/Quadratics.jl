@@ -201,8 +201,8 @@ function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
                      restricted::Union{Nothing, _Restricted} = nothing
                      )::SolveResult
-    # (The experiment's switch: the stiff columns held with the equalities,
-    # `_stiffHeld`, src/solve/iterative.jl.)
+    # The stiff columns are held with the equalities (`_stiffHeld`,
+    # src/solve/iterative.jl).
     stiff = method isa ConjugateGradient ? _stiffHeld(method, q, nothing) :
                                            nothing
     stiff === nothing ||

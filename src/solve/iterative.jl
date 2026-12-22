@@ -25,7 +25,7 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                            q, W, workspace; countSetup = true)
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation)
-    # (The experiment's switch: the stiff columns held as equalities.)
+    # The stiff columns are held as equalities (`_stiffHeld`).
     stiff = held === nothing ? _stiffHeld(method, q, plan) : nothing
     stiff === nothing ||
         return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
@@ -783,17 +783,8 @@ function _deflatedRightHandSide!(E::AbstractMatrix, q::Quadratic,
 end
 
 # -----------------------------------------------------------------------------
-# Stiff columns held as equalities (an experiment's switch)
+# Stiff columns held as equalities
 # -----------------------------------------------------------------------------
-
-# Whether conjugate gradients hold their stiff columns as equalities
-# (`_stiffHeld`) where they deflate them by default: an experiment's switch
-# (developer notes §7, "Stiff columns held"; the plan's W21), off unless
-# `_stiffHeld!(true)` or the environment variable
-# `QUADRATICS_STIFF_HELD=true`, read when the module loads.
-const _STIFF_HELD = Ref(false)
-
-_stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
 
 # A's stiff columns held as the equalities they are in the limit, with
 # their finite cores kept exactly (developer notes §7, "Stiff columns
@@ -840,14 +831,14 @@ _stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
 # (`_stiffColumns`, of q itself or of its groups on S, `bare`) and F's
 # projector;
 # or the direction of negative curvature that E holds, with the record; or
-# nothing: with the switch off, where no column is stiff, where E is
+# nothing: where no column is stiff (or `stiffness` is Inf), where E is
 # singular to coreTolerance, and on a quadratic with rule parts or mixed
 # fields, which keep the deflation.
 function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                     plan::Union{Nothing, BlockPlan}
                     )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
-    (_STIFF_HELD[] && q.rules === nothing && !isMixed(q)) || return nothing
+    (q.rules === nothing && !isMixed(q)) || return nothing
     equalities = _hasEqualities(q)
     d = q.D === nothing ? nothing : q.D.diag
     if equalities

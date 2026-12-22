@@ -2236,14 +2236,13 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "conjugate gradients: stiff columns held as equalities (the \
-          experiment's switch): $(B.name), $T" for B in BACKENDS,
-                                                   T in machineTypes(B)
+@testset "conjugate gradients: stiff columns held as equalities: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
     # A stiff factored column is an equality with a finite core (developer
-    # notes §7, "Stiff columns held"): with the switch conjugate gradients
-    # solve on the columns' complement, the products without the stiff
-    # terms and the preconditioner held to the directions, and restore the
-    # cores by a system of the columns' order. Two stiff columns, one just
+    # notes §7, "Stiff columns held"): conjugate gradients solve on the
+    # columns' complement, the products without the stiff terms and the
+    # preconditioner held to the directions, and restore the cores by a
+    # system of the columns' order. Two stiff columns, one just
     # above the threshold, whose finite core counts for 1/stiffness of the
     # solution, and one far above it, beside three that are not stiff.
     RealT = real(T)
@@ -2266,104 +2265,96 @@ DEBUGGING &&
     qd, Wd = B.to(q), B.to(W)
     cg = ConjugateGradient(T)
     allowance = 1e3 * exact.condition * cg.tolerance
-    @test !Quadratics._STIFF_HELD[]
-    Quadratics._stiffHeld!(true)
-    try
-        point, fields = solve(qd; method = cg), solve(qd, Wd; method = cg)
-        @test point.status === fields.status === :converged
-        @test point.details.stiffColumns == fields.details.stiffColumns == 2
-        @test B.name == "CPU" || fields.x isa B.array
-        @test relativeError(point.x, exact.x) <= allowance &&
-              relativeError(fields.x, exact.Y) <= allowance
-        # The solves of solve!(x, Y, q, W) share the held system.
-        x, Y = similar(point.x), similar(fields.x)
-        both = solve!(x, Y, qd, Wd; method = cg)
-        @test both[1].status === both[2].status === :converged &&
-              relativeError(x, exact.x) <= allowance &&
-              relativeError(Y, exact.Y) <= allowance
-        # The regular columns kept in the preconditioner beside it: the
-        # complement is then the identity, to the cores' correction.
-        columns = ConjugateGradient(T; preconditionerColumns = :positive)
-        kept = solve(qd, Wd; method = columns)
-        @test kept.status === :converged && kept.iterations <= 2 &&
-              kept.iterations <= fields.iterations &&
-              relativeError(kept.x, exact.Y) <= allowance
-        # Held to equalities of its own, the quadratic takes the stiff
-        # columns into them: the solves are those on S, against the
-        # saddle-point system, and the equalities hold.
-        F, φ = rnd(rng, T, n, 2), rnd(rng, T, 2)
-        β = rnd(rng, T, 5)
-        ownGroups(columns) = [LowRank(U, β, core),
-                              Quadratics.Equalities(columns, φ)]
-        qS = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
-                          lowRank = ownGroups(F))
-        onSExact = exactly(T) do
-            ref = heldReference(qS)
-            (; x = onS(ref), Y = fieldsOnS(ref, W),
-             condition = Float64(ref.values[end-2] / ref.values[1]))
-        end
-        allowanceS = 1e3 * onSExact.condition * cg.tolerance
-        qSd = B.to(qS)
-        pointS, fieldsS = solve(qSd; method = cg), solve(qSd, Wd; method = cg)
-        @test pointS.status === fieldsS.status === :converged
-        @test pointS.details.stiffColumns ==
-              fieldsS.details.stiffColumns == 2
-        @test relativeError(pointS.x, onSExact.x) <= allowanceS &&
-              relativeError(fieldsS.x, onSExact.Y) <= allowanceS
-        @test pointS.equalityError <= 100 * ε(T) &&
-              fieldsS.equalityError <= 100 * ε(T)
-        xS, YS = similar(pointS.x), similar(fieldsS.x)
-        bothS = solve!(xS, YS, qSd, Wd; method = cg)
-        @test bothS[1].status === bothS[2].status === :converged &&
-              relativeError(xS, onSExact.x) <= allowanceS &&
-              relativeError(YS, onSExact.Y) <= allowanceS
-        # A stiff column that the equalities hold already (it lies in
-        # their span) has no weight on S's directions, and the other is
-        # held alone. (The column is a group of its own, which the
-        # compression keeps as it is.)
-        others = [1, 3, 4, 5]
-        spanned = Quadratic{T}(
-            n; b = rnd(rng, T, n), D = d,
-            lowRank = [LowRank(U[:, others], β[others],
-                               core[others, others]),
-                       LowRank(U[:, 2:2], β[2:2], core[2:2, 2:2]),
-                       Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)])
-        spannedExact = exactly(T) do
-            ref = heldReference(spanned)
-            (; Y = fieldsOnS(ref, W),
-             condition = Float64(ref.values[end-1] / ref.values[1]))
-        end
-        onSpanned = solve(B.to(spanned), Wd; method = cg)
-        @test onSpanned.status === :converged &&
-              onSpanned.details.stiffColumns == 1 &&
-              relativeError(onSpanned.x, spannedExact.Y) <=
-              1e3 * spannedExact.condition * cg.tolerance
-        # A stiff column of negative core makes A indefinite: the coarse
-        # matrix E holds the direction, which the solve returns before any
-        # iteration, a negative curvature of the stored A. (The deflated
-        # solve converges there, to the saddle's stationary point: its
-        # coarse matrix is invertible, and conjugate gradients' convergence
-        # certifies no definiteness.)
-        negative = copy(core)
-        negative[2, 2] = -core[2, 2]
-        indefinite = Quadratic{T}(n; D = d,
-                                  lowRank = LowRank(U, zeros(T, 5), negative))
-        held = solve(B.to(indefinite), Wd; method = cg)
-        curvature = exactly(T) do
-            A, _ = exactSystem(indefinite)
-            p = big.(Array(held.direction))
-            Float64(real(p' * A * p))
-        end
-        @test held.status === :negativeCurvature &&
-              held.details.stiffColumns == 2 && held.iterations == 0 &&
-              curvature < 0
-    finally
-        Quadratics._stiffHeld!(false)
+    point, fields = solve(qd; method = cg), solve(qd, Wd; method = cg)
+    @test point.status === fields.status === :converged
+    @test point.details.stiffColumns == fields.details.stiffColumns == 2
+    @test B.name == "CPU" || fields.x isa B.array
+    @test relativeError(point.x, exact.x) <= allowance &&
+          relativeError(fields.x, exact.Y) <= allowance
+    # The solves of solve!(x, Y, q, W) share the held system.
+    x, Y = similar(point.x), similar(fields.x)
+    both = solve!(x, Y, qd, Wd; method = cg)
+    @test both[1].status === both[2].status === :converged &&
+          relativeError(x, exact.x) <= allowance &&
+          relativeError(Y, exact.Y) <= allowance
+    # The regular columns kept in the preconditioner beside it: the
+    # complement is then the identity, to the cores' correction.
+    columns = ConjugateGradient(T; preconditionerColumns = :positive)
+    kept = solve(qd, Wd; method = columns)
+    @test kept.status === :converged && kept.iterations <= 2 &&
+          kept.iterations <= fields.iterations &&
+          relativeError(kept.x, exact.Y) <= allowance
+    # Held to equalities of its own, the quadratic takes the stiff
+    # columns into them: the solves are those on S, against the
+    # saddle-point system, and the equalities hold.
+    F, φ = rnd(rng, T, n, 2), rnd(rng, T, 2)
+    β = rnd(rng, T, 5)
+    ownGroups(columns) = [LowRank(U, β, core),
+                          Quadratics.Equalities(columns, φ)]
+    qS = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                      lowRank = ownGroups(F))
+    onSExact = exactly(T) do
+        ref = heldReference(qS)
+        (; x = onS(ref), Y = fieldsOnS(ref, W),
+         condition = Float64(ref.values[end-2] / ref.values[1]))
     end
-    # Off, the default: the stiff columns deflated, as before.
-    deflated = solve(qd, Wd; method = cg)
-    @test deflated.status === :converged &&
-          !haskey(deflated.details, :stiffColumns)
+    allowanceS = 1e3 * onSExact.condition * cg.tolerance
+    qSd = B.to(qS)
+    pointS, fieldsS = solve(qSd; method = cg), solve(qSd, Wd; method = cg)
+    @test pointS.status === fieldsS.status === :converged
+    @test pointS.details.stiffColumns ==
+          fieldsS.details.stiffColumns == 2
+    @test relativeError(pointS.x, onSExact.x) <= allowanceS &&
+          relativeError(fieldsS.x, onSExact.Y) <= allowanceS
+    @test pointS.equalityError <= 100 * ε(T) &&
+          fieldsS.equalityError <= 100 * ε(T)
+    xS, YS = similar(pointS.x), similar(fieldsS.x)
+    bothS = solve!(xS, YS, qSd, Wd; method = cg)
+    @test bothS[1].status === bothS[2].status === :converged &&
+          relativeError(xS, onSExact.x) <= allowanceS &&
+          relativeError(YS, onSExact.Y) <= allowanceS
+    # A stiff column that the equalities hold already (it lies in
+    # their span) has no weight on S's directions, and the other is
+    # held alone. (The column is a group of its own, which the
+    # compression keeps as it is.)
+    others = [1, 3, 4, 5]
+    spanned = Quadratic{T}(
+        n; b = rnd(rng, T, n), D = d,
+        lowRank = [LowRank(U[:, others], β[others],
+                           core[others, others]),
+                   LowRank(U[:, 2:2], β[2:2], core[2:2, 2:2]),
+                   Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)])
+    spannedExact = exactly(T) do
+        ref = heldReference(spanned)
+        (; Y = fieldsOnS(ref, W),
+         condition = Float64(ref.values[end-1] / ref.values[1]))
+    end
+    onSpanned = solve(B.to(spanned), Wd; method = cg)
+    @test onSpanned.status === :converged &&
+          onSpanned.details.stiffColumns == 1 &&
+          relativeError(onSpanned.x, spannedExact.Y) <=
+          1e3 * spannedExact.condition * cg.tolerance
+    # A stiff column of negative core makes A indefinite: the coarse
+    # matrix E holds the direction, which the solve returns before any
+    # iteration, a negative curvature of the stored A. (The deflated
+    # solve of before converged there, to the saddle's stationary point.)
+    negative = copy(core)
+    negative[2, 2] = -core[2, 2]
+    indefinite = Quadratic{T}(n; D = d,
+                              lowRank = LowRank(U, zeros(T, 5), negative))
+    held = solve(B.to(indefinite), Wd; method = cg)
+    curvature = exactly(T) do
+        A, _ = exactSystem(indefinite)
+        p = big.(Array(held.direction))
+        Float64(real(p' * A * p))
+    end
+    @test held.status === :negativeCurvature &&
+          held.details.stiffColumns == 2 && held.iterations == 0 &&
+          curvature < 0
+    # `stiffness = Inf` holds no column: the iteration meets them as they
+    # are.
+    plain = solve(qd, Wd; method = ConjugateGradient(T; stiffness = Inf))
+    @test !haskey(plain.details, :stiffColumns)
 end
 
 DEBUGGING &&
