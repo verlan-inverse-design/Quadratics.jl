@@ -395,19 +395,19 @@ Defaults (ε = `eps(real(T))`):
   `InertiaCount`.
 - `smallPivot = 0`: the small set's pivot test of those counts, as in
   `DirectSolve`.
-- `heldPreconditioner = :asIs`: on a quadratic held to equalities
+- `heldPreconditioner = :restricted`: on a quadratic held to equalities
   ([`Equalities`](@ref), or the complement of a wall's span), whose check
   runs on the restricted quadratic, how the congruence meets them
-  (developer notes §7, "Lanczos's congruence held"). `:asIs` scales the
-  restricted operator as it is, the equalities' span with it, whose term
-  then sets ‖N‖ where the span has weight on diagonal entries at the
-  floor, and with ‖N‖ the rounding of the confirming test. `:restricted`
-  holds the congruence to the directions: the scaled span is taken off
-  before and after each product and given the value 1, a congruence of
-  the same operator on the directions, in which neither the span nor its
-  value σ enters. Where the scaled columns are dependent to rounding it
-  runs as `:asIs`; without equalities, and with `preconditioner = :none`,
-  it does nothing.
+  (developer notes §7, "Lanczos's congruence held"). `:restricted` holds
+  the congruence to the directions: the scaled span is taken off before
+  and after each product and given the value 1, a congruence of the same
+  operator on the directions, in which neither the span nor its value σ
+  enters. Where the scaled columns are dependent to rounding it runs as
+  `:asIs`; without equalities, and with `preconditioner = :none`, it does
+  nothing. `:asIs` scales the restricted operator as it is, the
+  equalities' span with it, whose term then sets ‖N‖ where the span has
+  weight on diagonal entries at the floor, and with ‖N‖ the rounding of
+  the confirming test: the default until 2026-12-22.
 """
 PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       tolerance = eps(real(T))^(2 / 3), krylovDimension = 40,
@@ -418,7 +418,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       signCounts = true,
                       singularTolerance = 100 * eps(real(T)),
                       smallPivot = 0.0,
-                      heldPreconditioner = :asIs)::PreconditionedLanczos =
+                      heldPreconditioner = :restricted
+                      )::PreconditionedLanczos =
     PreconditionedLanczos(blockSize, tolerance, krylovDimension,
                           maxIterations, innerTolerance, preconditioner,
                           smallDiagonal, pointwise, signCounts,

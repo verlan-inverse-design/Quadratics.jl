@@ -1498,7 +1498,7 @@ struct PreconditionedLanczos <: EigenMethod
                                    pointwise::PointwiseFactorization,
                                    signCounts::Bool, singularTolerance::Real,
                                    smallPivot::Real = 0.0,
-                                   heldPreconditioner::Symbol = :asIs
+                                   heldPreconditioner::Symbol = :restricted
                                    )::PreconditionedLanczos
         blockSize >= 1 || throw(ArgumentError("blockSize must be at least 1"))
         krylovDimension >= 2 * blockSize || throw(ArgumentError(
