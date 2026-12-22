@@ -2832,6 +2832,9 @@ struct BarrierOptions
     blindSpotFraction::Float64
     coveredFraction::Float64
     eigenMethod::Union{Nothing, EigenMethod}
+    allowance::Symbol
+    dualFloor::Union{Nothing, Real}
+    fieldTolerance::Union{Nothing, Real}
 end
 
 # The options of a BarrierModel, resolved for its Lagrangian's element type
@@ -2855,6 +2858,12 @@ struct _BarrierOptions{R<:Real}
     blindSpotFraction::Float64
     coveredFraction::Float64
     eigenMethod::EigenMethod             # the minimal eigenpair's method
+    # The truncation's allowance (`:dual`, `:floor` or `:field`), with the
+    # floor under |D| and the fields' share τ of the moment's trace that
+    # the last two read (zero where the allowance is another).
+    allowance::Symbol
+    dualFloor::R
+    fieldTolerance::R
 end
 
 # The barrier model of a Lagrangian's wall sources, which the Lagrangian
