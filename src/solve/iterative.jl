@@ -306,13 +306,11 @@ end
 # not the recurrence's, which cost a product per column; a converged
 # solution that is not finite (an overflow on the way) solves nothing.
 function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
-                   q::Quadratic{T}, Wmatrix, normA::Real, rhsNorms,
+                   q::Quadratic, Wmatrix, normA::Real, rhsNorms,
                    status::Symbol, iterations::Integer, products::Integer,
                    direction, factor, workspace::Workspace,
-                   details::NamedTuple = (;))::SolveResult where {T}
-    errors = _solveErrors!(_scratch(workspace, :errors, X,
-                                    promote_type(T, eltype(X)), size(X)...),
-                           q, X, Wmatrix)
+                   details::NamedTuple = (;))::SolveResult
+    errors = _trueErrors(q, X, Wmatrix, nothing, workspace)
     residuals = _residuals(errors, X, normA, rhsNorms)
     products += size(X, 2)
     status === :converged && any(!isfinite, residuals) && (status = :singular)
@@ -360,13 +358,10 @@ end
 # the iteration, as at the iteration's own test, with that direction and the
 # solution zero, whose residual is the right-hand side's.
 function _negativeCurvatureSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
-                                  q::Quadratic{T}, Wmatrix, products::Integer,
-                                  workspace::Workspace
-                                  )::SolveResult where {T}
+                                  q::Quadratic, Wmatrix, products::Integer,
+                                  workspace::Workspace)::SolveResult
     X = fill!(_asMatrix(Xout), 0)
-    errors = _solveErrors!(_scratch(workspace, :errors, X,
-                                    promote_type(T, eltype(X)), size(X)...),
-                           q, X, Wmatrix)
+    errors = _trueErrors(q, X, Wmatrix, nothing, workspace)
     rhsNorms = _columnNorms(errors)          # the errors of 0: rhs itself
     residuals = _residuals(errors, X, setup.normA, rhsNorms)
     return SolveResult(Xout, :negativeCurvature,

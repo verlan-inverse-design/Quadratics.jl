@@ -174,9 +174,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
                         fill!(_scratch(workspace, :zeroRhs, _prototype(q), T,
                                        q.n), 0) : b)
         offsets = true
-        rhsNorms = [norm(_stationaryRightHandSide!(
-            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q,
-            b))]
+        rhsNorms = _rhsNorms(q, nothing, workspace, b)
     else
         rhs, offsets, rhsNorms = Wmatrix, false, _columnNorms(Wmatrix)
     end
@@ -200,10 +198,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     # rounding of the factorization. A rule block solved by MINRES (no
     # factorization) takes the rule's steps of refinement.
     inexact = _setupInexact(setup)
-    TE = promote_type(T, eltype(X))
-    E = _ontoEqualities!(_solveErrors!(_scratch(workspace, :errors, X, TE,
-                                                size(X)...), q, X, Wmatrix),
-                         projector, false)
+    E = _trueErrors(q, X, Wmatrix, projector, workspace)
     residuals = _residuals(E, X, normA, rhsNorms)
     products = size(X, 2)
     steps = 0
@@ -223,10 +218,8 @@ function _directSolve!(Xout::AbstractVecOrMat,
                              size(X)...)
         candidate .= X .+ correction
         _ontoEqualities!(candidate, projector, offsets)
-        candidateE = _ontoEqualities!(
-            _solveErrors!(_scratch(workspace, :candidateErrors, X, TE,
-                                   size(X)...), q, candidate, Wmatrix),
-            projector, false)
+        candidateE = _trueErrors(q, candidate, Wmatrix, projector, workspace,
+                                 :candidateErrors; like = X)
         candidateResiduals = _residuals(candidateE, candidate, normA,
                                         rhsNorms)
         products += size(X, 2)

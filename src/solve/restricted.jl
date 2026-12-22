@@ -279,27 +279,21 @@ end
 
 # The result of a solve of the restricted quadratic, taken back to q on S:
 # the caller's array from z to x₀ + Pz (a field: Pz), and q's own
-# certificates there as the direct solve states them: the residual of the
-# error on S's directions, relative to ‖A‖‖x‖ + ‖rhs‖ with q's norms, and
-# the equalities' own error. The status, the counts and a direction of
-# negative curvature (taken onto the directions, where it is one of A's)
-# are the inner solve's, with `setupProducts` more products.
-function _heldResult(inner::SolveResult, q::Quadratic{T}, restricted,
+# certificates there as the direct solve states them
+# (`_solutionCertificates`): the residual of the error on S's directions,
+# relative to ‖A‖‖x‖ + ‖rhs‖ with q's norms, and the equalities' own error
+# (both Inf where a residual is not finite). The status, the counts and a
+# direction of negative curvature (taken onto the directions, where it is
+# one of A's) are the inner solve's, with `setupProducts` more products.
+function _heldResult(inner::SolveResult, q::Quadratic, restricted,
                      Xout::AbstractVecOrMat, Wmatrix, workspace::Workspace,
-                     setupProducts::Integer)::SolveResult where {T}
+                     setupProducts::Integer)::SolveResult
     offsets = Wmatrix === nothing
     X = _asMatrix(Xout)
     projector = _projectorLike(restricted.projector, X)
     _ontoEqualities!(X, projector, offsets)
-    rhsNorms = offsets ?
-        [norm(_stationaryRightHandSide!(
-            _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q))] :
-        _columnNorms(Wmatrix)
-    E = _ontoEqualities!(
-        _solveErrors!(_scratch(workspace, :heldErrors, X,
-                               promote_type(T, eltype(X)), size(X)...),
-                      q, X, Wmatrix), projector, false)
-    residuals = _residuals(E, X, restricted.normA, rhsNorms)
+    residuals, residual, equalityError = _solutionCertificates(
+        q, X, Wmatrix, projector, restricted.normA, workspace, :heldErrors)
     status = inner.status
     status === :converged && any(!isfinite, residuals) && (status = :singular)
     direction = inner.direction
@@ -308,15 +302,11 @@ function _heldResult(inner::SolveResult, q::Quadratic{T}, restricted,
                                          projector, false))
         direction ./= norm(direction)
     end
-    finite = all(isfinite, residuals)
-    return SolveResult(Xout, status,
-                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
-                       inner.iterations,
+    return SolveResult(Xout, status, residual, inner.iterations,
                        inner.products + size(X, 2) + setupProducts,
                        direction, inner.negativeCount,
                        inner.factorizationError, inner.coreRank,
-                       finite ? _equalityError(X, projector, offsets) : Inf,
-                       inner.reformations, inner.details)
+                       equalityError, inner.reformations, inner.details)
 end
 
 # =============================================================================
