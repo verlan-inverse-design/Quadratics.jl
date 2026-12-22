@@ -491,7 +491,7 @@ const FAMILIES = (:random, :psdWall, :repeated, :badlyScaled, :lagrangian)
 using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
     Equalities,
     PointwiseFamily, ScalarConstraint, StaleEvalSlotError, DualCertificates,
-    assemble!,
+    SolveSetup, assemble!,
     certificates, gradient!, errors!, pairings!,
     setMultipliers!,
     hessianColumns!, directionQuadratic!,
@@ -755,19 +755,22 @@ end
 # (`wallSlotErrors`, and a held Lagrangian's in test_heldLagrangian.jl):
 # the check, the solve and its moments, the Hessian's columns G of the
 # active multipliers with the slot's solve of them, and the Hessian formed
-# from them (`columnsHessian`).
+# from them (`columnsHessian`). The solve fills a setup (`setup`, returned),
+# which the operations after it take, and its span with it.
 function wallSlotOperations(L, T, to, wall; method, check)
     n = L.objective.n
     active = findall(activeMultipliers(L))
     assemble!(L, 1)
     checked = definiteCheck!(L, 1; method = check, wall)
-    stationary, fields = solve!(L, 1; method, wall)
+    setup = SolveSetup()
+    stationary, fields = solve!(L, 1; method, wall, setup)
     x, Ŷ = moments(L, 1)
-    H = columnsHessian(L, 1; method, wall)
+    H = columnsHessian(L, 1; method, setup)
     K = length(wallSources(L)[2])
     G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
-    solved = solve!(similar(G), L, 1, G; method, wall)
-    return (; checked, stationary, fields, x, Ŷ, H, active, K, G, solved)
+    solved = solve!(similar(G), L, 1, G; method, setup)
+    return (; checked, stationary, fields, x, Ŷ, H, active, K, G, solved,
+            setup)
 end
 
 # The underlying constraints of a built-in family, each a quadratic on the

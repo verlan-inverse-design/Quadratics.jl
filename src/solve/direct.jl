@@ -34,8 +34,9 @@ end
 
 # solve!(x, q), and with wall sources solve!(x, Y, q, W), by the direct method
 # with its setup built in `setupWorkspace` and returned with the results, for
-# a caller that keeps it: a Lagrangian's evaluation slot, for its solves of a
-# caller's right-hand sides and its definite checks. The arrays must live on
+# a caller that keeps it: the solve of a Lagrangian's evaluation slot, whose
+# caller holds it (`SolveSetup`) for the slot's solves of right-hand sides
+# and its definite checks. The arrays must live on
 # the quadratic's device (no copy is made), and the results are those of
 # solve! bit for bit. The slot's solves and checks read the whole
 # quadratic's setup as it is, unscaled,
@@ -501,7 +502,8 @@ end
 # them (a Lagrangian's, `_keptNorms`), which spare their estimates; and
 # `keptGram`, without couplings, the factor groups' stacked Gram matrix over
 # `plan.pairs` and its factored term from a caller that keeps them (a
-# Lagrangian's evaluation slot, `_slotGram`), which spare forming them.
+# `SolveSetup` of a Lagrangian's evaluation slot, `_keptGram!`), which spare
+# forming them.
 function _ShiftedSystems(q::Quadratic{T}, method, workspace::Workspace,
                          plan::BlockPlan = blockPlan(q; path = :whole);
                          scales::Union{Nothing, NamedTuple} = nothing,

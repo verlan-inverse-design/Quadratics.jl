@@ -1482,8 +1482,8 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "the kept setup: the solves of the Hessian's columns and the direct \
-          checks start from the solve's setup, bit for bit \
+@testset "the solve's setup: the solves of the Hessian's columns and the \
+          direct checks start from the setup the caller holds, bit for bit \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(330)
     RealT = real(T)
@@ -1491,11 +1491,15 @@ DEBUGGING &&
         F, K = length(L.families), length(L.μ)
         q₁, q₂ = quadratic(L, 1), quadratic(L, 2)
         W = wallSources(L)[1]
-        # The slot's solve is solve!(x, Y, q, W) bit for bit, and keeps its
-        # setup until the slot's quadratic changes. (On LAPACK the residual,
-        # from products with the slot's views of its storage or with new
-        # arrays, agrees to rounding: one ulp apart on pairs.)
-        stationary, fields = solve!(L, 1)
+        # The slot's solve is solve!(x, Y, q, W) bit for bit, and fills the
+        # caller's setup, which serves until the slot is assembled again.
+        # (On LAPACK the residual, from products with the slot's views of
+        # its storage or with new arrays, agrees to rounding: one ulp apart
+        # on pairs.)
+        setup = SolveSetup()
+        slot = L.evalSlots[1]
+        served() = Quadratics._keptSetup(slot, setup)
+        stationary, fields = solve!(L, 1; setup)
         x, Y = similar(L.evalSlots[1].x), similar(W)
         plain = solve!(x, Y, copy(q₁), W;
                        method = DirectSolve(T; statusCounts = false))
@@ -1509,67 +1513,76 @@ DEBUGGING &&
                                           getfield(b, name))
                       for name in fieldnames(SolveResult))
         end
-        @test L.evalSlots[1].setup !== nothing
-        # Below _KEPT_GRAM_COLUMNS columns (or with couplings) the slot keeps
-        # no Gram matrix of its factor.
-        @test L.evalSlots[1].keptGram === nothing
+        @test setup.setup !== nothing && served() === setup.setup
+        # Below _KEPT_GRAM_COLUMNS columns (or with couplings) the setup
+        # keeps no Gram matrix of the slot's factor.
+        @test setup.keptGram === nothing
         # The solve factored the setup's bordered matrix, and the slot's
         # solve of the Hessian's columns, from which a program forms the
         # Hessian (`columnsHessian`, helpers.jl), solves with that
         # factorization.
-        kept = L.evalSlots[1].setup.system.factorization
+        kept = setup.setup.system.factorization
         factored = kept[]
         @test factored isa LUFactorization
-        H₁ = columnsHessian(L, 1)
+        H₁ = columnsHessian(L, 1; setup)
         # (The draw that the Hessian's product took here until 2026-12-21:
         # the sources below stay those of before.)
         rnd(rng, RealT, 2F)
         @test kept[] === factored
-        # Another slot solved in the same workspace leaves slot 1's setup
-        # alone: it lives in the slot's own storage.
+        # Another slot solved in the same workspace leaves the setup alone:
+        # it lives in storage of its own.
         solve!(L, 2)
+        @test isequal(columnsHessian(L, 1; setup), H₁)
+        # A fresh setup gives the same numbers: without the caller's, and
+        # with options that partition alike but are not the solve's.
         @test isequal(columnsHessian(L, 1), H₁)
-        # A fresh setup (options that partition alike but are not the
-        # solve's) gives the same numbers.
         fresh = DirectSolve(T; smallDiagonal = 1.000001 * sqrt(eps(RealT)))
-        @test isequal(columnsHessian(L, 1; method = fresh), H₁)
+        @test isequal(columnsHessian(L, 1; method = fresh, setup), H₁)
         # The direct checks on the solved slot: those of a fresh call, bit for
         # bit (the eigenvector compared through the slot's wall direction).
         for method in (InertiaCount(T), DirectEigen(T))
-            kept = definiteCheck!(L, 1; method)
+            kept = definiteCheck!(L, 1; method, setup)
             alone = definiteCheck(copy(q₁); method)
             @test all(isequal(getfield(kept, name), getfield(alone, name))
                       for name in fieldnames(EigenResult) if name !== :w)
             alone.w === nothing ||
                 @test isequal(Array(wallDirection(L, 1)), Array(alone.w))
         end
-        # The checks only read what they share with the kept setup: the
-        # Hessian after them is the one before.
-        @test isequal(columnsHessian(L, 1), H₁)
-        # Any change to the slot's quadratic drops the setup (assembling it
-        # again too); a new wall source too, until the next solve.
+        # The checks only read what they share with the setup: the Hessian
+        # after them is the one before.
+        @test isequal(columnsHessian(L, 1; setup), H₁)
+        # A new wall source leaves the slot's quadratic as it is, and the
+        # setup of it serves on; an assembly leaves the setup behind, and
+        # every change to the slot's quadratic asks for one.
         addWallSource!(L, B.to(rnd(rng, T, L.objective.n)); μ = 0.1)
-        @test L.evalSlots[1].setup === nothing
+        @test slot.stage === :assembled && served() === setup.setup
         removeWallSource!(L, 3)
-        solve!(L, 1)
-        @test L.evalSlots[1].setup !== nothing
+        solve!(L, 1; setup)
+        @test served() !== nothing
         assemble!(L, 1)
-        @test L.evalSlots[1].setup === nothing
-        solve!(L, 1)
+        @test setup.setup !== nothing && served() === nothing
+        solve!(L, 1; setup)
+        @test served() !== nothing
         setMultipliers!(L, 1, multipliers(L, 1))
-        @test L.evalSlots[1].setup === nothing &&
-              L.evalSlots[1].stage === :multipliers
-        # Conjugate gradients keep none.
+        @test slot.stage === :multipliers
         assemble!(L, 1)
-        solve!(L, 1; method = ConjugateGradient(T))
-        @test L.evalSlots[1].setup === nothing
+        @test served() === nothing
+        # A setup of another slot's solve serves no other slot.
+        other = SolveSetup()
+        solve!(L, 2; setup = other)
+        solve!(L, 1; setup)
+        @test Quadratics._keptSetup(slot, other) === nothing &&
+              Quadratics._setupOf(slot, (nothing, other, setup)) === setup
+        # Conjugate gradients keep none.
+        solve!(L, 1; method = ConjugateGradient(T), setup)
+        @test setup.setup === nothing && served() === nothing
     end
 end
 
 DEBUGGING &&
-@testset "the kept Gram matrix: a slot's wide factor keeps it while its \
-          columns stay and its norm while its cores do, bit for bit \
-          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+@testset "the kept Gram matrix: the setup of a slot's wide factor keeps it \
+          while its columns stay and its norm while its cores do, bit for \
+          bit ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(334)
     RealT = real(T)
     # Max-Cut's form, n orthonormal columns under a diagonal core, with level
@@ -1587,12 +1600,13 @@ DEBUGGING &&
                    wallCapacity = 1)
     addWallSource!(L, B.to(rnd(rng, T, n)); μ = 0.1)
     slot = L.evalSlots[1]
+    setup = SolveSetup()
     method = DirectSolve(T; statusCounts = false)
     # Each solve is the plain solve of the slot's quadratic, and its ‖A‖
-    # normBound's; returns the Gram matrix kept. As in the kept setup's
-    # testset, the residual may lie an ulp away: LAPACK's, and on Julia 1.10
-    # any, whose column sums round by where in memory the errors lie (the
-    # slot's in its workspace).
+    # normBound's; returns the Gram matrix that the caller's setup keeps.
+    # As in the solve's setup's testset, the residual may lie an ulp away:
+    # LAPACK's, and on Julia 1.10 any, whose column sums round by where in
+    # memory the errors lie (the slot's in its workspace).
     same(name, u, v) = isequal(u, v) ||
                        name === :residual && abs(u - v) <= eps(RealT)
     function solvedAsPlain(λ)
@@ -1600,7 +1614,7 @@ DEBUGGING &&
         m[1:6] .= λ
         setMultipliers!(L, 1, m)
         assemble!(L, 1)
-        results = solve!(L, 1)
+        results = solve!(L, 1; setup)
         q, W = copy(quadratic(L, 1)), wallSources(L)[1]
         x, Y = similar(slot.x), similar(W)
         plain = solve!(x, Y, q, W; method)
@@ -1611,10 +1625,13 @@ DEBUGGING &&
                                           getfield(b, name))
                       for name in fieldnames(SolveResult))
         end
-        # The recombinations' normBound reads the kept Gram matrix too.
-        @test isequal(slot.setup.systems.normA, normBound(q)) &&
+        # The recombinations' normBound reads the kept Gram matrix too,
+        # and without the setup forms the same value.
+        @test isequal(setup.setup.systems.normA, normBound(q)) &&
+              isequal(Quadratics._slotNormBound(L, slot, setup),
+                      normBound(q)) &&
               isequal(Quadratics._slotNormBound(L, slot), normBound(q))
-        return slot.keptGram
+        return setup.keptGram
     end
     λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
     first = solvedAsPlain(λ)
@@ -1636,19 +1653,34 @@ DEBUGGING &&
     @test moved.gram !== cores.gram
     updateRepresentative!(L, 3, B.to(rand(rng, RealT, n)))
     @test solvedAsPlain(λ).gram !== moved.gram
-    # A direct check of the assembled slot, without a kept setup, from the
-    # kept Gram matrix: that of a fresh call, bit for bit.
+    # A direct check of the slot assembled anew, which the setup's solve no
+    # longer serves, from the Gram matrix it keeps: that of a fresh call,
+    # bit for bit.
     λ[1] = 2.75
     m = multipliers(L, 1)
     m[1:6] .= λ
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
     for check in (InertiaCount(T), DirectEigen(T))
-        kept = definiteCheck!(L, 1; method = check)
+        kept = definiteCheck!(L, 1; method = check, setup)
         alone = definiteCheck(copy(quadratic(L, 1)); method = check)
         @test all(isequal(getfield(kept, name), getfield(alone, name))
                   for name in fieldnames(EigenResult) if name !== :w)
     end
+    # The same setup given to another Lagrangian's slot, whose groups have
+    # other shapes: its Gram matrix is formed anew, into new copies. (Draws
+    # of its own: the instance below stays the one of before.)
+    own = Xoshiro(3340)
+    small = Lagrangian(B.to(Quadratic{T}(n + 3; lowRank = LowRank(
+                           rnd(own, T, n + 3, n), zeros(T, n),
+                           Matrix{T}(Diagonal(-rand(own, n)))))),
+                       [binaryFamily(T, n + 3)]; multipliers = [3.0])
+    assemble!(small, 1)
+    before = setup.keptGram
+    solve!(small, 1; setup)
+    @test setup.keptGram !== before && setup.keptGram.U !== before.U &&
+          isequal(setup.setup.systems.normA,
+                  normBound(copy(quadratic(small, 1))))
     # Beyond the range, columns U·2ᵏ over a core C·2⁻²ᵏ whose Gram matrix
     # overflows, none is kept: the slot's solve refuses as it did, and its
     # check rescales, as a fresh one does.
@@ -1659,9 +1691,9 @@ DEBUGGING &&
                                             rand(rng, n)))))),
                      [binaryFamily(T, n)]; multipliers = [3.0])
     assemble!(far, 1)
-    @test_throws "rescale the objective" solve!(far, 1)
-    @test far.evalSlots[1].keptGram === nothing
-    kept = definiteCheck!(far, 1)
+    @test_throws "rescale the objective" solve!(far, 1; setup)
+    @test setup.keptGram === nothing && setup.setup === nothing
+    kept = definiteCheck!(far, 1; setup)
     alone = definiteCheck(copy(quadratic(far, 1)))
     @test all(isequal(getfield(kept, name), getfield(alone, name))
               for name in fieldnames(EigenResult) if name !== :w)
@@ -1719,9 +1751,10 @@ DEBUGGING &&
                                          label = :equality)];
                        multipliers = [1.0, 1.0], evalSlots = 1)
         assemble!(L, 1)
-        @test first(solve!(L, 1)).status === :converged
+        setup = SolveSetup()
+        @test first(solve!(L, 1; setup)).status === :converged
         tiny == 0 || T !== Float64 ||
-            @test Array(L.evalSlots[1].setup.system.S) == [4]
+            @test Array(setup.setup.system.S) == [4]
         @test scaledHessianError(columnsHessian(L, 1), exactHessian(L, 1),
                                  [1, 2]) <= 1e3 * eps(RealT)
     end
@@ -1743,8 +1776,9 @@ DEBUGGING &&
                        [binaryFamily(T, n; weights = 0.5 .+ rand(rng, n)),
                         constraint]; multipliers = [1.0, 0.01], evalSlots = 1)
         assemble!(L, 1)
-        @test first(solve!(L, 1)).status === :converged
-        @test length(L.evalSlots[1].setup.compressed.Λhost) == 1
+        setup = SolveSetup()
+        @test first(solve!(L, 1; setup)).status === :converged
+        @test length(setup.setup.compressed.Λhost) == 1
         A, b = exactSystem(quadratic(L, 1))
         @test relativeError(moments(L, 1)[1], A \ b) <= 1e3 * eps(RealT)
         # The Hessian is as accurate as these columns allow: a column along s
@@ -1803,7 +1837,7 @@ end
 # compression of its columns.
 function wallSlotErrors(L, T, to, wall; method = DirectSolve(T),
                         check = DirectEigen(T))
-    (; checked, stationary, fields, x, Ŷ, H, active, G, solved) =
+    (; checked, stationary, fields, x, Ŷ, H, active, G, solved, setup) =
         wallSlotOperations(L, T, to, wall; method, check)
     exact = exactly(T) do
         A, b = exactSystem(quadratic(L, 1))
@@ -1819,7 +1853,7 @@ function wallSlotErrors(L, T, to, wall; method = DirectSolve(T),
     end
     relative(found, reference) =
         Float64(maximum(abs.(found .- reference) ./ abs.(reference)))
-    return (; checked, stationary, fields, solved, H, x, Ŷ,
+    return (; checked, stationary, fields, solved, H, x, Ŷ, setup,
             exact.λmin, exact.normA,
             holds = checked.bracket[1] <= exact.λmin <= checked.bracket[2],
             xError = relativeError(x, exact.x),
@@ -1856,7 +1890,7 @@ end
               10 * ε(T) * r.normA
         @test r.stationary.status === r.fields.status === :converged &&
               r.stationary.negativeCount == 0
-        @test L.evalSlots[1].setup isa Quadratics._WallSetup
+        @test r.setup.setup isa Quadratics._WallSetup
         @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
         @test r.xError <= tol && r.fieldError <= tol && r.energyError <= tol
         @test r.hessianError <= tol && r.H == r.H'
@@ -1868,7 +1902,7 @@ end
         # point to a part in a hundred before the allowance for the
         # extended residual's own rounding, which makes it a bound
         # (developer notes §1, "The extended residual's own rounding").
-        c = certificates(L, 1; refine = true, wall)
+        c = certificates(L, 1; refine = true, setup = r.setup)
         tight = certificates(L, 1; refine = true, wall, roundingUnits = 0)
         D, correction, distance, energy = exactly(T) do
             Q, _ = denseHomogeneous(quadratic(L, 1))
@@ -1924,8 +1958,8 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "the wall's span on a slot: the kept setup, by its method and its \
-          span ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+@testset "the wall's span on a slot: the solve's setup, by its method and \
+          its span ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(344)
     RealT = real(T)
     tol = tolerance(T)
@@ -1938,59 +1972,69 @@ DEBUGGING &&
         # (`columnsHessian`, helpers.jl).
         hessian(; options...) = columnsHessian(L, 1; options...)
         plain = Union{Quadratics._DirectSetup, Quadratics._ChunkedSetup}
-        # A solve with the span keeps its setup, which the slot's solve of
-        # right-hand sides reads where it names the same columns, in
-        # whatever array.
-        solve!(L, 1; wall)
-        kept = s.setup
+        # A solve with the span fills the caller's setup, which the slot's
+        # solve of right-hand sides reads where it names the same columns,
+        # in whatever array, or none: the setup's span is the default.
+        setup = SolveSetup()
+        serving(span) = Quadratics._slotSetup(L, s, method, ws, span, setup)
+        solve!(L, 1; wall, setup)
+        kept = setup.setup
         @test kept isa Quadratics._WallSetup
-        H = hessian(; wall)
-        @test s.setup === kept &&
-              Quadratics._slotSetup(L, s, method, ws, copy(wall)) === kept
-        @test isequal(hessian(; wall = copy(wall)), H)
+        H = hessian(; setup)
+        @test setup.setup === kept && serving(copy(wall)) === kept
+        @test isequal(hessian(; wall = copy(wall), setup), H)
+        # Without the setup the same call makes its own, to the same
+        # numbers.
+        @test isequal(hessian(; wall), H)
         # Other columns, the same span or not, another method, or no span:
-        # a setup of its own, the slot's left as it is. Another method's
+        # a setup of its own, the caller's left as it is. Another method's
         # gives the same numbers, another basis's the same to rounding.
-        @test Quadratics._slotSetup(L, s, method, ws, 2 .* wall) !== kept
-        @test Quadratics._slotSetup(L, s, method, ws, nothing) isa plain
+        @test serving(2 .* wall) !== kept
+        @test serving(nothing) isa plain
         fresh = DirectSolve(T; smallDiagonal = 1.000001 * sqrt(eps(RealT)))
-        @test isequal(hessian(; wall, method = fresh), H)
+        @test isequal(hessian(; method = fresh, setup), H)
         R = exactly(() -> exactHessian(L, 1), T)
-        @test scaledHessianError(hessian(; wall = 2 .* wall), R, active) <=
-              tol
-        @test s.setup === kept
-        # The direct checks with the span start from the kept setup, those
-        # without it from none of it: each the fresh call's, bit for bit.
+        @test scaledHessianError(hessian(; wall = 2 .* wall, setup), R,
+                                 active) <= tol
+        @test setup.setup === kept
+        # The direct checks with the span start from the setup, those
+        # without it from none of it: each the fresh call's, bit for bit;
+        # and a check given the setup alone takes its span.
         q, plan = copy(quadratic(L, 1)), blockPlan(L)
         for check in (InertiaCount(T), DirectEigen(T)),
             span in (wall, nothing)
 
-            found = definiteCheck!(L, 1; method = check, wall = span)
             alone = definiteCheck(q; method = check, wall = span, plan)
-            @test all(isequal(getfield(found, name), getfield(alone, name))
-                      for name in fieldnames(EigenResult) if name !== :w)
+            found = [definiteCheck!(L, 1; method = check, wall = span,
+                                    setup)]
+            span === nothing ||
+                push!(found, definiteCheck!(L, 1; method = check, setup))
+            @test all(isequal(getfield(result, name), getfield(alone, name))
+                      for result in found, name in fieldnames(EigenResult)
+                      if name !== :w)
         end
-        @test s.setup === kept && isequal(hessian(; wall), H)
+        @test setup.setup === kept && isequal(hessian(; setup), H)
         # A solve without the span replaces the setup by the plain one;
         # the columns' solve with the span then builds its own, and the
         # Hessian holds the exact compression of the columns it is given.
-        solve!(L, 1)
-        @test s.setup isa plain
-        spanned = hessian(; wall)
-        @test s.setup isa plain
+        solve!(L, 1; setup)
+        @test setup.setup isa plain
+        spanned = hessian(; wall, setup)
+        @test setup.setup isa plain
         @test scaledHessianError(spanned,
                                  exactly(() -> exactHessian(L, 1), T),
                                  active) <= tol
-        # Conjugate gradients eliminate the span too, and keep a setup of
-        # their own kind, which a direct method's call does not read (the
-        # testset by products, below); without a span they keep none.
+        # Conjugate gradients eliminate the span too, and fill the setup
+        # with one of their own kind, which a direct method's call does not
+        # read (the testset by products, below); without a span they keep
+        # none.
         cg = ConjugateGradient(T)
-        solve!(L, 1; method = cg, wall)
-        @test s.setup isa
+        solve!(L, 1; method = cg, wall, setup)
+        @test setup.setup isa
               Quadratics._WallSetup{<:Quadratics._ComplementProducts}
-        @test Quadratics._slotSetup(L, s, method, ws, wall) !== s.setup
-        solve!(L, 1; method = cg)
-        @test s.setup === nothing
+        @test serving(wall) !== setup.setup
+        solve!(L, 1; method = cg, setup)
+        @test setup.setup === nothing
         # What is refused: dependent columns, the wrong rows, and a complex
         # span on a real slot; the slot stays usable.
         @test_throws ArgumentError solve!(L, 1; wall = B.to([v v]))
@@ -2004,12 +2048,13 @@ end
 
 DEBUGGING &&
 @testset "the wall's span on a slot: recombined fields refined through \
-          the kept setup ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+          the solve's setup ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # A recombination of the sources that cancels the fields' parts along
     # the wall to δ of them leaves the new field with the rounding of the
     # two it was formed from, about ε/δ of it, and a residual that calls
     # for its refinement (`recombineWallSources!`). The correction goes
-    # through the setup that the slot's solve kept, the complement's part
+    # through the setup that the slot's solve filled, which the caller
+    # hands on (`setups`), the complement's part
     # alone: the residual's part along the span is its own rounding, and
     # the span's term would put εκ(A) of the field back along the wall,
     # 10⁻⁷ to 10⁻⁵ of it here (developer notes §6, "Refinement leaves the
@@ -2019,14 +2064,15 @@ DEBUGGING &&
     δ = real(T)(1 // 10^6)
     for (blockPath, everyBlock) in ((:whole, false), (:blocks, true))
         L, v = wallLagrangian(rng, T, B.to; blockPath, everyBlock)
-        solve!(L, 1; wall = B.to(turned(rng, v, 1e-6)))
+        setup = SolveSetup()
+        solve!(L, 1; wall = B.to(turned(rng, v, 1e-6)), setup)
         s = L.evalSlots[1]
-        kept = s.setup
+        kept = setup.setup
         Ŵ, μ = wallSources(L)
         a = [dot(v, Array(Ŵ)[:, k]) for k in 1:2]
         Quadratics.recombineWallSources!(
-            L, T[1 a[2]/μ[1]; 0 -a[1]*(1 - δ)/μ[2]])
-        @test kept isa Quadratics._WallSetup && s.setup === kept
+            L, T[1 a[2]/μ[1]; 0 -a[1]*(1 - δ)/μ[2]]; setups = (setup,))
+        @test kept isa Quadratics._WallSetup && setup.setup === kept
         @test s.fields.status === :recombined && s.fields.products > 2
         _, Ŷ = moments(L, 1)
         @test B.name == "CPU" || Ŷ isa B.array
@@ -2156,9 +2202,10 @@ end
     end
     allowed = 1e3 * condition * method.tolerance
     r = wallSlotErrors(L, T, B.to, wall; method, check)
-    slot = L.evalSlots[1]
+    setup = r.setup
     @test r.stationary.status === r.fields.status === :converged
-    @test slot.setup isa Quadratics._WallSetup{<:Quadratics._ComplementProducts}
+    @test setup.setup isa
+          Quadratics._WallSetup{<:Quadratics._ComplementProducts}
     @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
     @test r.xError <= allowed && r.fieldError <= allowed &&
           r.energyError <= allowed
@@ -2167,14 +2214,14 @@ end
           r.solved.residual <= 10 * method.tolerance &&
           r.solveError <= allowed
     # The check made before the solve made its own solve of the span; made
-    # after it, it takes the kept setup's, to the same bound. (Its upper
-    # end is a Ritz value of the working precision's products: above
-    # λ_min to their rounding.)
+    # after it and given the solve's setup, it takes that one's, to the
+    # same bound. (Its upper end is a Ritz value of the working
+    # precision's products: above λ_min to their rounding.)
     before = r.checked.details.wallComplement
     @test r.checked.bracket[1] <= r.λmin <=
           r.checked.bracket[2] + 100 * ε(T) * r.normA
     @test !before.shared && before.solve.products > 0
-    after = definiteCheck!(L, 1; method = check, wall)
+    after = definiteCheck!(L, 1; method = check, setup)
     shared = after.details.wallComplement
     @test shared.shared && shared.solve.products == 0 &&
           shared.fallback === :none
@@ -2183,29 +2230,29 @@ end
     @test after.bracket[1] >= (1 - 1e-3) * r.λmin &&
           definiteness(L, 1) === :verified
     @test after.products < r.checked.products
-    # The slot's later solves go through the kept setup while they name
-    # its span, and through one of their own for another.
+    # The slot's later solves go through the solve's setup while they name
+    # its span, or none, and through one of their own for another.
     n = L.objective.n
     G = B.to(rnd(rng, T, n, 2))
     exactZ = exactly(T) do
         exactSystem(quadratic(L, 1))[1] \ big.(Array(G))
     end
-    kept = slot.setup
-    Z = solve!(similar(G), L, 1, G; method, wall)
-    other = solve!(similar(G), L, 1, G; method,
+    kept = setup.setup
+    Z = solve!(similar(G), L, 1, G; method, setup)
+    other = solve!(similar(G), L, 1, G; method, setup,
                    wall = B.to(turned(rng, v, 1e-3)))
-    @test slot.setup === kept && Z.status === other.status === :converged
+    @test setup.setup === kept && Z.status === other.status === :converged
     @test relativeError(Z.x, exactZ) <= allowed &&
           relativeError(other.x, exactZ) <= allowed
     @test Z.products < other.products
     # The certificates' refinement by conjugate gradients solves with the
-    # span too, and on the host through the kept setup where the slot is
+    # span too, and on the host through the solve's setup where the slot is
     # there and names its span (the span's own solve spared): its
     # correction is the residual's energy rᴴA⁻¹r, r = b − Ax̃, to a factor
     # of two, and its displacement bounds the distance to the exact point.
-    c = certificates(L, 1; refine = true, refineMethod = method, wall)
+    c = certificates(L, 1; refine = true, refineMethod = method, setup)
     elsewhere = certificates(L, 1; refine = true, refineMethod = method,
-                             wall = B.to(turned(rng, v, 1e-3)))
+                             setup, wall = B.to(turned(rng, v, 1e-3)))
     D, correction, distance = exactly(T) do
         Q, _ = denseHomogeneous(quadratic(L, 1))
         A, b = -Q[2:end, 2:end], Q[2:end, 1]
@@ -2223,7 +2270,7 @@ end
               2 * correction + tolerance(T) * abs(D)
         @test distance <= found.displacement
     end
-    @test slot.setup === kept
+    @test setup.setup === kept
     @test B.name != "CPU" ||
           c.refinement.products < elsewhere.refinement.products
 
@@ -2442,8 +2489,9 @@ end
     freshEigen = definiteCheck!(byChunks, 1; method = DirectEigen(T))
     freshWall = Array(wallDirection(byChunks, 1))
     freshCount = definiteCheck!(byChunks, 1; method = InertiaCount(T))
-    results = solve!(byChunks, 1), solve!(whole, 1)
-    @test byChunks.evalSlots[1].setup isa Quadratics._ChunkedSetup
+    setup = SolveSetup()
+    results = solve!(byChunks, 1; setup), solve!(whole, 1)
+    @test setup.setup isa Quadratics._ChunkedSetup
     (x, Y), (xWhole, YWhole) = moments(byChunks, 1), moments(whole, 1)
     @test B.name == "CPU" || x isa B.array
     @test relativeError(Array(x), Array(xWhole)) <= 100 * ε(T)
@@ -2457,7 +2505,7 @@ end
 
     # The Hessian by the solves of its columns (`columnsHessian`,
     # helpers.jl), and the solves of a caller's columns.
-    H, HWhole = (columnsHessian(L, 1) for L in (byChunks, whole))
+    H, HWhole = columnsHessian(byChunks, 1; setup), columnsHessian(whole, 1)
     @test norm(H - HWhole) <= 100 * ε(T) * norm(HWhole)
     # (The draw that the Hessian's product took here until 2026-12-21: the
     # columns below stay those of before.)
@@ -2465,19 +2513,19 @@ end
     G = B.to(rnd(rng, T, 15, 3))
     G₀ = Array(G)
     Z, ZWhole = similar(G), similar(G)
-    solved = solve!(Z, byChunks, 1, G)
+    solved = solve!(Z, byChunks, 1, G; setup)
     solve!(ZWhole, whole, 1, G)
     @test solved.status === :converged && solved.residual <= 100 * ε(T)
     @test solved.factorizationError <= 100 * ε(T)
     @test relativeError(Array(Z), Array(ZWhole)) <= 100 * ε(T)
     @test Array(G) == G₀
 
-    # The checks: from the kept chunks, bit for bit those from a fresh
-    # start, and against the whole.
+    # The checks: from the chunks of the solve's setup, bit for bit those
+    # from a fresh start, and against the whole.
     normA = normBound(quadratic(whole, 1))
     for (method, before) in ((DirectEigen(T), freshEigen),
                              (InertiaCount(T), freshCount))
-        kept = definiteCheck!(byChunks, 1; method)
+        kept = definiteCheck!(byChunks, 1; method, setup)
         @test all(isequal(getfield(kept, name), getfield(before, name))
                   for name in fieldnames(EigenResult) if name !== :w)
         before.w === nothing ||
@@ -2535,8 +2583,9 @@ DEBUGGING &&
     freshEigen = definiteCheck!(bordered, 1; method = DirectEigen(T))
     freshWall = Array(wallDirection(bordered, 1))
     freshCount = definiteCheck!(bordered, 1; method = InertiaCount(T))
-    results = solve!(bordered, 1), solve!(whole, 1)
-    @test bordered.evalSlots[1].setup isa Quadratics._ChunkedSetup
+    setup = SolveSetup()
+    results = solve!(bordered, 1; setup), solve!(whole, 1)
+    @test setup.setup isa Quadratics._ChunkedSetup
     (x, Y), (xWhole, YWhole) = moments(bordered, 1), moments(whole, 1)
     @test B.name == "CPU" || x isa B.array
     @test relativeError(Array(x), Array(xWhole)) <= 100 * ε(T)
@@ -2547,7 +2596,7 @@ DEBUGGING &&
         @test composed.coreRank == reference.coreRank
         @test composed.residual <= 100 * ε(T)
     end
-    H, HWhole = (columnsHessian(L, 1) for L in (bordered, whole))
+    H, HWhole = columnsHessian(bordered, 1; setup), columnsHessian(whole, 1)
     @test norm(H - HWhole) <= 100 * ε(T) * norm(HWhole)
     # (The draw that the Hessian's product took here until 2026-12-21: the
     # columns below stay those of before.)
@@ -2555,7 +2604,7 @@ DEBUGGING &&
     G = B.to(rnd(rng, T, 15, 3))
     G₀ = Array(G)
     Z, ZWhole = similar(G), similar(G)
-    solved = solve!(Z, bordered, 1, G)
+    solved = solve!(Z, bordered, 1, G; setup)
     solve!(ZWhole, whole, 1, G)
     @test solved.status === :converged && solved.residual <= 100 * ε(T)
     @test relativeError(Array(Z), Array(ZWhole)) <= 100 * ε(T)
@@ -2563,7 +2612,7 @@ DEBUGGING &&
     normA = normBound(quadratic(whole, 1))
     for (method, before) in ((DirectEigen(T), freshEigen),
                              (InertiaCount(T), freshCount))
-        kept = definiteCheck!(bordered, 1; method)
+        kept = definiteCheck!(bordered, 1; method, setup)
         @test all(isequal(getfield(kept, name), getfield(before, name))
                   for name in fieldnames(EigenResult) if name !== :w)
         before.w === nothing ||

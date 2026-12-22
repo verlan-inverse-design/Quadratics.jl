@@ -174,7 +174,7 @@ DEBUGGING &&
     before = certificates(L, 1)
     g = gradient!(zeros(RealT, 12), L, 1)
     H = columnsHessian(L, 1)
-    changes = L.wallChanges
+    changes, assembly = L.wallChanges, L.evalSlots[1].assembly
     Q = Matrix(qr(rnd(rng, T, 3, 3)).Q)
     recombineWallSources!(L, Q)
     after = certificates(L, 1)
@@ -187,11 +187,12 @@ DEBUGGING &&
     @test gradient!(zeros(RealT, 12), L, 1) ≈ g rtol = 1e2 * tol atol =
         1e2 * tol * norm(g)
     @test columnsHessian(L, 1) ≈ H rtol = 1e3 * tol
-    # The slots keep their stages, labels and kept setups; the fields' record
-    # is marked and its residual computed afresh.
+    # The slots keep their stages and labels, and their quadratics as they
+    # were assembled, so that a caller's setups of their solves still serve;
+    # the fields' record is marked and its residual computed afresh.
     s = L.evalSlots[1]
     @test s.stage === :solved && definiteness(L, 1) === :verified &&
-          s.setup !== nothing
+          s.assembly == assembly
     @test L.evalSlots[2].stage === :assembled
     @test after.fields.status === :recombined &&
           after.fields.residual < 1e2 * tol && after.status === :recombined
@@ -1766,8 +1767,7 @@ DEBUGGING &&
     # The slot keeps its stage and label; the other solved slot waits for a
     # solve, as after addWallSource!.
     @test L.evalSlots[1].stage === :solved && definiteness(L, 1) === :verified
-    @test L.evalSlots[2].stage === :assembled &&
-          L.evalSlots[2].setup === nothing
+    @test L.evalSlots[2].stage === :assembled
     @test L.wallChanges == changes + 1 && bm.changes == L.wallChanges
 
     # The model: single sources, an orthonormal memory that holds them, the

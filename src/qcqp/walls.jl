@@ -15,14 +15,16 @@
 
 """
     recombineWallSources!(L, T; workspace = 1,
-                          dependenceTolerance = 100ε, refineFactor = 16)
+                          dependenceTolerance = 100ε, refineFactor = 16,
+                          setups = ())
 
 Recombine the K wall sources W = Ŵ diag(μ) into the K′ sources WT, for a
 K × K′ matrix `T` (K′ at most `wallCapacity`): each new column is split into
 its unit direction and its magnitude, and every solved evaluation slot takes
 the fields of the new unit sources, Ŷ ← Ŷ diag(μ) T diag(μ′)⁻¹, without a
 solve, since A_λ(ŶT) = ŴT. A_λ does not change, so the slots keep their
-stages, labels and kept setups. The penalized dual sees the sources only
+stages and labels, and a caller's setups of their solves still serve
+([`SolveSetup`](@ref)). The penalized dual sees the sources only
 through S = WWᴴ, so a unitary `T` changes no certificate beyond rounding; a
 general one gives what a fresh solve with the sources WT gives, to the
 solve's accuracy (developer notes §10).
@@ -34,7 +36,12 @@ fields' errors multiplied by the cancellation, Σⱼ μⱼ|Tⱼₖ| over its nor
 new field whose normwise residual exceeds `refineFactor` times the fields'
 before the recombination is refined by one solve of its residual with the
 Lagrangian's method, kept where it lowers that residual (developer notes
-§10). The fields' `SolveResult` becomes a record with status `:recombined`
+§10). That solve goes through the caller's setup of the slot's own solve,
+with the span that solve took, where `setups` holds it (the
+[`SolveSetup`](@ref)s of the solved slots' solves, in any order; entries
+that are `nothing` and setups of other points are passed over), and
+through a setup of its own, without a span, otherwise. The fields'
+`SolveResult` becomes a record with status `:recombined`
 (unless the solve's status was not `:converged`, which it keeps), the
 normwise residual of the new fields, computed afresh (one product with A_λ
 per source and solved slot, and as many again after a refinement), and the
@@ -44,13 +51,13 @@ fields' residuals in any case. Serial.
 function recombineWallSources!(L::Lagrangian{<:Number, RealT},
                                T::AbstractMatrix; workspace::Integer = 1,
                                dependenceTolerance::Real = 100 * eps(RealT),
-                               refineFactor::Real = 16
+                               refineFactor::Real = 16, setups = ()
                                )::Lagrangian where {RealT}
     size(T, 1) == length(L.μ) || throw(DimensionMismatch(
         "T has $(size(T, 1)) rows for $(length(L.μ)) wall sources"))
     # On the unit sources: W T = Ŵ (diag(μ) T).
     _recombineSources!(L, L.μ .* T, nothing, _workspace(L, workspace),
-                       dependenceTolerance, refineFactor)
+                       dependenceTolerance, refineFactor, setups)
     return L
 end
 
@@ -282,10 +289,12 @@ end
 # with C = diag(μ)T) or factors ∘ ν (a unit column eₖ with the factor μₖ
 # keeps source k's magnitude exactly). A column with ν ≤ tolerance·Σᵢ|Cᵢⱼ|
 # is rounding and throws. Then the fields' records, with their residuals
-# computed afresh. Returns ν.
+# computed afresh, a refinement through the caller's setup of its slot's
+# solve where `setups` holds one (`_setupOf`). Returns ν.
 function _recombineSources!(L::Lagrangian{T, RealT}, C::AbstractMatrix,
                             factors, workspace::Workspace, tolerance::Real,
-                            refineFactor::Real)::Vector{RealT} where {T, RealT}
+                            refineFactor::Real,
+                            setups = ())::Vector{RealT} where {T, RealT}
     K, K′ = size(C)
     n = L.objective.n
     K == length(L.μ) || throw(DimensionMismatch(
@@ -335,7 +344,8 @@ function _recombineSources!(L::Lagrangian{T, RealT}, C::AbstractMatrix,
     for s in L.evalSlots
         s.stage === :solved || continue
         s.fields = K′ == 0 ? nothing :
-                   _recombinedFields(L, s, workspace; refineFactor)
+                   _recombinedFields(L, s, workspace; refineFactor,
+                                     setup = _setupOf(s, setups))
     end
     return ν
 end
@@ -355,10 +365,12 @@ end
 # error, which belong to A_λ. With `refineFactor`, the fields whose residual
 # exceeds that factor times the record's before (`s.fields`, the solve's or
 # the last recombination's) are refined first (`_refineFields!`), and the
-# refinement's iterations and products are the record's.
+# refinement's iterations and products are the record's. `setup`: the
+# caller's setup of the slot's solve, if any.
 function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
                            workspace::Workspace; inherit::Bool = true,
-                           refineFactor::Union{Nothing, Real} = nothing
+                           refineFactor::Union{Nothing, Real} = nothing,
+                           setup::Union{Nothing, SolveSetup} = nothing
                            )::SolveResult where {T}
     K = length(L.μ)
     Ŷ, Ŵ = view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K)
@@ -368,7 +380,7 @@ function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
     projector = L.projector
     _ontoEqualities!(_solveErrors!(errors, s.quadratic, Ŷ, Ŵ), projector,
                      false)
-    residuals = _residuals(errors, Ŷ, _slotNormBound(L, s),
+    residuals = _residuals(errors, Ŷ, _slotNormBound(L, s, setup),
                            ones(real(T), K))
     old = s.fields
     iterations, products = 0, K
@@ -377,7 +389,7 @@ function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
         stale = findall(>(level), residuals)
         if !isempty(stale)
             residuals, refinement = _refineFields!(L, s, errors, residuals,
-                                                   stale, workspace)
+                                                   stale, workspace, setup)
             iterations, products = refinement.iterations,
                                    products + refinement.products
         end
@@ -394,8 +406,9 @@ end
 
 # One step of iterative refinement of the fields `stale` of the slot s, whose
 # errors E = Ŵ − A_λŶ and normwise residuals are given: A_λΔ = E[:, stale]
-# solved with the Lagrangian's method (the direct solve with the slot's kept
-# setup; where its solve named the wall's span, through that setup as a
+# solved with the Lagrangian's method (the direct solve through the
+# caller's setup of the slot's solve, `setup`, where there is one that
+# serves; where that solve named the wall's span, through that setup as a
 # refinement's correction, the complement's part alone: `_setupCorrection!`
 # of src/solve/wall.jl), and each field moved by its Δ where that lowers its
 # residual, computed afresh. The columns are gathered and scattered by
@@ -404,7 +417,9 @@ end
 # result, its products counting the second evaluation of the errors.
 function _refineFields!(L::Lagrangian{T}, s::_EvalSlot, errors::AbstractMatrix,
                         residuals::AbstractVector, stale::AbstractVector,
-                        workspace::Workspace)::Tuple where {T}
+                        workspace::Workspace,
+                        setup::Union{Nothing, SolveSetup} = nothing
+                        )::Tuple where {T}
     K = length(L.μ)
     Ŷ, Ŵ = view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K)
     # The stale columns gathered, solved and added back where they were.
@@ -412,12 +427,13 @@ function _refineFields!(L::Lagrangian{T}, s::_EvalSlot, errors::AbstractMatrix,
     G = errors[:, columns]
     Δ = similar(G)
     result = _slotSolve!(Δ, L, s, G, L.solveMethod, workspace, nothing,
-                         _setupSpan(s.setup); correction = true)
+                         _setupSpan(_keptSetup(s, setup)), setup;
+                         correction = true)
     candidate = copyto!(similar(Ŷ), Ŷ)
     view(candidate, :, columns) .+= Δ
     _ontoEqualities!(_solveErrors!(errors, s.quadratic, candidate, Ŵ),
                      L.projector, false)
-    after = _residuals(errors, candidate, _slotNormBound(L, s),
+    after = _residuals(errors, candidate, _slotNormBound(L, s, setup),
                        ones(real(T), K))
     # (A residual that is not finite is never lower.)
     better = after .< residuals

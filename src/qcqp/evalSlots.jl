@@ -64,7 +64,8 @@ q₀ and those terms with weight one, and each scalar constraint with weight
 per instance and store; fixed columns, their offsets and the structures'
 cores are copied, never rounded, and equal fixed columns are merged by the
 plan. The stage becomes `:assembled`; the label stays, since the multipliers
-do.
+do. A [`SolveSetup`](@ref) that a caller holds of the slot's last solve no
+longer serves it: the quadratic is another.
 """
 function assemble!(L::Lagrangian, evalSlot::Integer)::Lagrangian
     s = _evalSlot(L, evalSlot)
@@ -73,14 +74,14 @@ function assemble!(L::Lagrangian, evalSlot::Integer)::Lagrangian
     # once per assembly (developer notes §3).
     isMixed(s.quadratic) && (s.realification = _realification(s.quadratic))
     s.stage = :assembled
-    s.setup = nothing                # kept only while the slot is solved
+    s.assembly += 1                  # a caller's setup of the last is past
     s.restricted = nothing           # formed again at its first use
     return L
 end
 
 """
     solve!(L, evalSlot; workspace = 1, method = L.solveMethod,
-           deflation = nothing, wall = nothing)
+           deflation = nothing, wall = nothing, setup = nothing)
 
 Solve the evaluation slot's assembled quadratic into its moment factor: x⊛
 into x, and with wall sources the fields of the unit sources, Ŷ = A_λ⁻¹Ŵ,
@@ -110,28 +111,30 @@ rows, as the slot's vectors are, and a wall on complex coordinates takes
 both of its realified columns (a direction and i times it: the
 realification's eigenvalue is double).
 
-The direct solve follows the Lagrangian's block plan ([`blockPlan`](@ref)`(L)`)
-and keeps its setup with the evaluation slot while it is solved (the
-compression, the factorization of the pointwise part, the partition and the
-bordered system, each chunk's on the block path; with `wall`, those of the
-quadratic with the span eliminated, and the span's Schur complement), in
-storage the slot owns, so that the solve for a caller's right-hand sides
-(`solve!(Z, L, evalSlot, G)`: the Hessian's columns, for instance) and the
-direct definite checks build none of it again where they name the same
-span (the same columns) or, as the solve, none; their results are those of
-a fresh setup. Conjugate gradients with `wall` keep theirs too (the span's
-basis, the quadratic held to its complement with its restricted quadratic,
-and the span's Schur complement): the slot's later solves by conjugate
-gradients of the same options, to a tolerance no tighter (those of a
-caller's right-hand sides and of the certificates' refinement), go through
-it where they name the same span, and so does the check on the wall's
-complement ([`WallComplement`](@ref)), which then makes no solve of the
-span of its own.
+The direct solve follows the Lagrangian's block plan ([`blockPlan`](@ref)`(L)`).
+`setup`, a [`SolveSetup`](@ref) of the caller's, receives what the solve
+builds, in storage of its own: the direct solve's setup (the compression,
+the factorization of the pointwise part, the partition and the bordered
+system, each chunk's on the block path; with `wall`, those of the quadratic
+with the span eliminated, and the span's Schur complement), and that of
+conjugate gradients with `wall` (the span's basis, the quadratic held to
+its complement with its restricted quadratic, and the span's Schur
+complement). The slot's later operations at this point then take it by
+their own `setup`, and build none of it again where it serves them: the
+solve of a caller's right-hand sides (`solve!(Z, L, evalSlot, G)`: the
+Hessian's columns, for instance), the direct definite checks and the check
+on the wall's complement ([`WallComplement`](@ref), which then makes no
+solve of the span of its own), and the certificates' refinement. The slot
+itself keeps nothing of the solve but its results: without `setup` the
+setup is made in the workspace and lasts the call. What `setup` held
+before is replaced (its Gram matrix of the factor groups is taken where it
+still holds).
 """
 function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
                 deflation::Union{Nothing, AbstractVecOrMat} = nothing,
-                wall::Union{Nothing, AbstractVecOrMat} = nothing
+                wall::Union{Nothing, AbstractVecOrMat} = nothing,
+                setup::Union{Nothing, SolveSetup} = nothing
                 )::Tuple{SolveResult, Union{Nothing, SolveResult}}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -139,32 +142,35 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     K = length(L.μ)
     q = _structural(s)
     span = _slotWall(L, evalSlot, method, wall, "solve!")
-    s.setup = nothing                  # until the solve has succeeded
+    # The setup is made in the caller's storage, or in the workspace for
+    # this call alone; the caller's holds none until the solve has
+    # succeeded.
+    setup === nothing || (setup.setup = nothing)
+    storage = setup === nothing ? ws : setup.workspace
+    made = nothing
     if method isa DirectSolve
         Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
                          (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
         # (A setup with the span takes no kept Gram matrix: the held
         # quadratic's groups are not the slot's.)
-        stationary, fields, setup =
-            _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, s.setupWorkspace;
+        stationary, fields, made =
+            _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, storage;
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
-                                keptGram = span === nothing ? _slotGram(s) :
-                                                              nothing,
+                                keptGram = span === nothing ?
+                                           _keptGram!(setup, s) : nothing,
                                 projector = _slotProjector(L, s), wall = span)
-        s.setup = setup
     elseif span !== nothing
         # By products with the wall's span eliminated (src/solve/wall.jl):
         # one setup for both solves, kept as a direct solve's is.
         deflation = _checkDeflation(q, deflation, "solve!")
-        setup = _wallSetup(method, q, span, s.setupWorkspace,
-                           isMixed(q) ? nothing : s.blockPlan;
-                           projector = _slotProjector(L, s), deflation)
-        stationary = _wallSolve!(s.x, setup, q, nothing, ws;
+        made = _wallSetup(method, q, span, storage,
+                          isMixed(q) ? nothing : s.blockPlan;
+                          projector = _slotProjector(L, s), deflation)
+        stationary = _wallSolve!(s.x, made, q, nothing, ws;
                                  countSetup = true)
         fields = K == 0 ? nothing :
-                 _wallSolve!(view(s.Ŷ, :, 1:K), setup, q,
+                 _wallSolve!(view(s.Ŷ, :, 1:K), made, q,
                              view(L.Ŵ, :, 1:K), ws)
-        s.setup = setup
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
         # quadratic, kept from one call to the next while it is assembled.
@@ -192,6 +198,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                                         workspace = ws, deflation, plan)
         end
     end
+    setup === nothing || _keepSetup!(setup, s, made)
     s.stationary, s.fields = stationary, fields
     s.stage = :solved
     s.solves += 1
@@ -211,35 +218,42 @@ end
 
 """
     solve!(Z, L, evalSlot, G; workspace = 1, method = L.solveMethod,
-           deflation = nothing, wall = nothing)
+           deflation = nothing, setup = nothing, wall = <setup's span>)
 
 Solve A_λ Z = G at an evaluation slot, for right-hand sides of the caller's
 (`G` and `Z` n × N, or vectors for one right-hand side, on the Lagrangian's
 device): the Hessian's columns of [`hessianColumns!`](@ref), for instance,
 whose solves are the moment factor's derivatives in the multipliers.
 
-A direct method on a quadratic without rule parts solves with the slot's
-setup, the one its own solve kept when there is one with the same span
-(`wall`, as in `solve!(L, evalSlot)`: the same columns, or none for a solve
-without one; then nothing is compressed, partitioned or factored again but
-the bordered matrix), by the bordered system of the energy split with one
+`setup` is the [`SolveSetup`](@ref) that the slot's own solve filled, and
+`wall` the wall's span to eliminate, as in `solve!(L, evalSlot)`: by
+default the span that `setup`'s solve took, and none without a setup. A
+direct method on a quadratic without rule parts solves through `setup`
+where it serves (the slot assembled as at that solve, the same span, the
+same options of the factorization: then nothing is compressed, partitioned
+or factored again but the bordered matrix) and through a setup of its own
+otherwise, by the bordered system of the energy split with one
 step of refinement of the split: the products gᴴz with columns along the
 factored directions keep their accuracy, which the Hessian formed from them
 reads (developer notes §10). With `wall` the split is that of the quadratic with
 the span eliminated, and the span's part comes from its Schur complement.
 The status is `:converged`, or `:singular` where the solution is not finite,
 and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
-product per column. An iterative method, and any method with rule parts or
-with `Z` or `G` on another device, is `solve!(Z, q, G)` on the slot's
-quadratic, with a setup of its own and the directions `deflation` deflated
-(as in [`solve`](@ref)). Returns the `SolveResult`; `G` is not changed.
-Needs the evaluation slot assembled.
+product per column. Conjugate gradients with a span solve through `setup`
+where it holds theirs (made with the same options, to a tolerance no
+tighter), and their result then counts none of the set-up's products. Any
+other iterative solve, and any method with rule parts or with `Z` or `G`
+on another device, is `solve!(Z, q, G)` on the slot's quadratic, with a
+setup of its own and the directions `deflation` deflated (as in
+[`solve`](@ref)). Returns the `SolveResult`; `G` is not changed. Needs the
+evaluation slot assembled.
 """
 function solve!(Z::AbstractMatrix, L::Lagrangian{T}, evalSlot::Integer,
                 G::AbstractMatrix; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
                 deflation::Union{Nothing, AbstractVecOrMat} = nothing,
-                wall::Union{Nothing, AbstractVecOrMat} = nothing
+                setup::Union{Nothing, SolveSetup} = nothing,
+                wall::Union{Nothing, AbstractVecOrMat} = _setupSpan(setup)
                 )::SolveResult where {T}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -249,7 +263,7 @@ function solve!(Z::AbstractMatrix, L::Lagrangian{T}, evalSlot::Integer,
     Base.mightalias(Z, G) && throw(ArgumentError("Z must not alias G"))
     _needStage(L, evalSlot, :assembled, "solve!")
     span = _slotWall(L, evalSlot, method, wall, "solve!")
-    return _slotSolve!(Z, L, s, G, method, ws, deflation, span)
+    return _slotSolve!(Z, L, s, G, method, ws, deflation, span, setup)
 end
 
 # One right-hand side, as vectors: the same solve on n × 1 views.
@@ -262,7 +276,7 @@ end
 """
     definiteCheck!(L, evalSlot; workspace = 1, method = L.eigenMethod,
                    warmStart = :auto, startPerturbation = 0.05,
-                   rng = Xoshiro(0), wall = nothing)
+                   rng = Xoshiro(0), setup = nothing, wall = <setup's span>)
 
 The definite check of the evaluation slot's assembled quadratic, the only
 operation that sets the labels `:verified` and `:singular`. Returns the
@@ -333,14 +347,17 @@ complement and of the span's Schur complement, which resolve λ_min at the
 wall where the structured counts alone cannot. [`WallComplement`](@ref)
 takes it too, and checks A held to the span's complement by products and
 bounds λ_min from that check and the span's Schur complement; the other
-iterative methods ignore it.
-On a solved evaluation slot the direct methods start from the setup its
-direct solve kept (the compression, the pairs' eigendecompositions, and
-where they hold at every shift the factorization of the pointwise part, each
-chunk's on the block path; with `wall`, the span and those of the quadratic
-with the span eliminated), when they compress with the same `coreTolerance`
-and name the solve's span (the same columns, or none as the solve); their
-results are those of a fresh start, bit for bit.
+iterative methods ignore it. By default it is the span that `setup`'s
+solve took, and none without a setup.
+`setup` is the [`SolveSetup`](@ref) that the slot's solve filled. Where it
+serves (the slot assembled as at that solve, and the same span), the direct
+methods start from the direct solve's setup (the compression, the pairs'
+eigendecompositions, and where they hold at every shift the factorization
+of the pointwise part, each chunk's on the block path; with `wall`, the
+span and those of the quadratic with the span eliminated), when they
+compress with the same `coreTolerance`, and `WallComplement` from that of
+conjugate gradients with the span; their results are those of a fresh
+start, bit for bit.
 """
 function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                         workspace::Integer = 1,
@@ -348,8 +365,9 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                         warmStart = :auto,
                         startPerturbation::Real = 0.05,
                         rng::AbstractRNG = Xoshiro(0),
-                        wall::Union{Nothing, AbstractVecOrMat} = nothing
-                        )::EigenResult
+                        setup::Union{Nothing, SolveSetup} = nothing,
+                        wall::Union{Nothing, AbstractVecOrMat} =
+                            _setupSpan(setup))::EigenResult
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "definiteCheck!")
@@ -358,14 +376,14 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     # written into the wall direction, which it may be.
     warmStart === :auto && (warmStart = _automaticStart(
         L, s, method, ws, rng, startPerturbation))
-    # Without a kept setup the direct methods take the slot's block plan, as
-    # its solve does, so that a fresh start gives what the kept setup gives,
-    # from the Gram matrix the slot keeps (none with the span, whose
-    # quadratic has other groups).
-    systems = _keptSystems(s, method, ws, span)
+    # Without a setup that serves, the direct methods take the slot's block
+    # plan, as its solve does, so that a fresh start gives what the setup
+    # gives, from the Gram matrix the caller's setup keeps (none with the
+    # span, whose quadratic has other groups).
+    systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
     keptGram = systems === nothing && span === nothing &&
                method isa Union{DirectEigen, InertiaCount} ?
-               _slotGram(s) : nothing
+               _keptGram!(setup, s) : nothing
     # Held to equalities, the iterative checks run on the slot's restricted
     # quadratic, kept while it is assembled.
     systems === nothing && (systems = _slotRestricted(L, s, method))
@@ -387,7 +405,7 @@ end
 """
     certificates(L, evalSlot; workspace = 1, roundingUnits = 32,
                  refine = false, refineMethod = L.solveMethod,
-                 refineRounds = 3, wall = nothing)
+                 refineRounds = 3, setup = nothing, wall = <setup's span>)
 
 The [`DualCertificates`](@ref) of a solved evaluation slot: the bound D(λ)
 certifies, the raw dual q_λ(x̃) and the correction for the solve's residual
@@ -427,12 +445,16 @@ reporting a dual value"). Where that solve's own residual sets the bound
 and `refineMethod` is conjugate gradients, the residual left is solved
 again in that precision, at most `refineRounds` times and while the bound
 falls (0: never). `refineMethod` takes the wall's span, `wall`, as the
-slot's solve does (`solve!(L, evalSlot)`): at the wall a direct solve
+slot's solve does (`solve!(L, evalSlot)`; by default the span that
+`setup`'s solve took, and none without a setup): at the wall a direct solve
 without the span leaves a residual that sets the refined bound, far above
 the correction it bounds, and conjugate gradients solve with the span
-eliminated, through the setup that the slot's solve kept where it serves
-(a slot on the host whose solve named the same span; otherwise each of
-the refinement's solves makes its own). Where a direct solve's residual
+eliminated, through `setup`, the [`SolveSetup`](@ref) that the slot's
+solve filled, where it serves (a slot on the host whose solve named the
+same span; otherwise each of the refinement's solves makes its own). With
+or without the refinement, `setup` spares the bound on ‖A_λ‖ that the
+certificates of a program held to equalities take, and the refinement's.
+Where a direct solve's residual
 sets a bound
 all the same, A_λ has a direction that is stiff against the rest, and the
 residual's parts along it are solved by a polish instead, a few steps of
@@ -448,7 +470,9 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
                       refine::Bool = false,
                       refineMethod::SolveMethod = L.solveMethod,
                       refineRounds::Integer = 3,
-                      wall::Union{Nothing, AbstractVecOrMat} = nothing
+                      setup::Union{Nothing, SolveSetup} = nothing,
+                      wall::Union{Nothing, AbstractVecOrMat} =
+                          _setupSpan(setup)
                       )::DualCertificates where {T, RealT}
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
@@ -466,11 +490,11 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
     Y = _scaledFields(L, s, ws)
     rawDual = RealT(evaluate(s.quadratic, s.x))
     bounds = _residualBounds(L, s, Y, ws, refine ? refineMethod : nothing,
-                             refineRounds, span; roundingUnits)
+                             refineRounds, span; roundingUnits, setup)
     energy, energyError = refine && K > 0 && s.check !== nothing &&
                           s.check.bracket[1] > 0 ?
                           _refinedEnergy(L, s, s.check.bracket[1];
-                                         roundingUnits) :
+                                         roundingUnits, setup) :
                           (_energy(L, s), bounds.energyError)
     shor = RealT(pair(L.objective, s.x, K == 0 ? nothing : Y))
     g = _gradient!(zeros(RealT, _layoutLength(L)), L, s, Y, ws)
@@ -505,6 +529,19 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
                             residual, factorizationError, stationary.coreRank,
                             stationary, fields, bounds.refinement, s.check)
 end
+
+"""
+    wallSpan(setup)
+
+The wall's span that the solve which filled `setup` took (a
+[`SolveSetup`](@ref); `solve!(L, evalSlot; wall, setup)`): a copy of the
+columns that named it, n × K on the Lagrangian's device, which the
+operations given `setup` take as their `wall` by default. `nothing` where
+that solve named none, kept no setup (conjugate gradients without a span),
+or has not been made.
+"""
+wallSpan(setup::SolveSetup)::Union{Nothing, AbstractMatrix} =
+    _setupSpan(setup)
 
 """
     gradient!(g, L, evalSlot; workspace = 1)
@@ -1114,12 +1151,14 @@ _startBlockSize(method::ShiftInvertDavidson)::Int =
 # onto them, since their part along F is the multipliers' Fη and no error,
 # and each bound takes what the point and the fields being off S leaves
 # uncertain (`_offEqualities!`; developer notes §10, "Equalities"). `wall`:
-# the wall's span for the refinement's direct solve (checked, `_slotWall`).
+# the wall's span for the refinement's direct solve (checked, `_slotWall`);
+# `setup`: the caller's setup of the slot's solve, if any.
 function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
                          Y::AbstractMatrix, workspace::Workspace,
                          refineMethod, refineRounds::Integer,
                          wall::Union{Nothing, AbstractMatrix} = nothing;
-                         roundingUnits::Real = 32
+                         roundingUnits::Real = 32,
+                         setup::Union{Nothing, SolveSetup} = nothing
                          )::NamedTuple where {T, RealT}
     F, K = length(L.families), length(L.μ)
     lower = s.check === nothing ? RealT(NaN) : RealT(s.check.bracket[1])
@@ -1132,7 +1171,7 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
                            view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
     projector = L.projector
     off = projector === nothing ? nothing :
-          _offEqualities!(E, L, s, projector)
+          _offEqualities!(E, L, s, projector, setup)
     errorNorms = RealT.(_columnNorms(E))
     # (Off S by −Ne, the projected point's residual is at most that much
     # larger: ‖P(g + ANe)‖ ≤ ‖Pg‖ + ‖A‖‖Ne‖.)
@@ -1149,8 +1188,10 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
         correction, distance, refinement =
             _refinedBounds(s.quadratic, s.x, lower, refineMethod,
                            refineRounds, wall;
-                           normA = _slotNormBound(L, s), roundingUnits,
-                           setup = _refinementSetup(s, refineMethod, wall))
+                           normA = _slotNormBound(L, s, setup),
+                           roundingUnits,
+                           setup = _refinementSetup(s, refineMethod, wall,
+                                                    setup))
         dualCorrection = min(dualCorrection, _upperBound(RealT, correction))
         displacement = min(displacement, _upperBound(RealT, distance))
     end
@@ -1218,10 +1259,11 @@ end
 # distances ‖Ne‖ of the point and of each field from S and its directions
 # (`distances`, 1 + K), and the bound on ‖A‖ used (`normA`).
 function _offEqualities!(E::AbstractMatrix, L::Lagrangian{T, RealT},
-                         s::_EvalSlot, projector::EqualityProjector
+                         s::_EvalSlot, projector::EqualityProjector,
+                         setup::Union{Nothing, SolveSetup} = nothing
                          )::NamedTuple where {T, RealT}
     K = size(E, 2) - 1
-    normA = RealT(_slotNormBound(L, s))
+    normA = RealT(_slotNormBound(L, s, setup))
     multipliers = _gramSolve(projector, _equalityMeasure(projector, E))
     _subtractEqualities!(E, projector, multipliers)
     step, e = _stepsOntoEqualities(reshape(s.x, :, 1), projector, true)
@@ -1275,8 +1317,8 @@ end
 # (src/solve/wall.jl): at the wall its solve without the span has a residual
 # that sets the bound. Conjugate gradients eliminate it too, by products,
 # and through `setup` where the caller holds a setup with that span on the
-# host (a slot's kept one, `_refinementSetup`), which spares each solve
-# the span's own, K columns.
+# host (that of a slot's solve, `_refinementSetup`), which spares each
+# solve the span's own, K columns.
 #
 # The extended residuals round too, r by about ε_E(‖A‖‖x̃‖ + ‖b‖) in the
 # extended type's ε_E, which A⁻¹ amplifies by up to 1/λ_min: at a wall that
@@ -1432,14 +1474,16 @@ end
 # and the form's own term ϱₖ‖ŷₖ‖ for the second order,
 # (‖rₖ‖ + ϱₖ)/λ_lower for the first.
 function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot, lower::Real;
-                        roundingUnits::Real = 32)::Tuple where {T, RealT}
+                        roundingUnits::Real = 32,
+                        setup::Union{Nothing, SolveSetup} = nothing
+                        )::Tuple where {T, RealT}
     K = length(L.μ)
     host = adapt(Array, s.quadratic)
     TE = _extendedType(T)
     RE = real(TE)
     working = _rowsProjector(host)
     heavy = working === nothing ? _heavyBlocks(host, roundingUnits) : nothing
-    normA = heavy === nothing ? _slotNormBound(L, s) : heavy.normA
+    normA = heavy === nothing ? _slotNormBound(L, s, setup) : heavy.normA
     energy, bound = _extended(T) do
         projector = working === nothing ? nothing : _projectorIn(TE, working)
         Ŷ = _ontoEqualities!(TE.(Array(view(s.Ŷ, :, 1:K))), projector, false)
@@ -1714,24 +1758,26 @@ _keptNormBound(L::Lagrangian, q::Quadratic;
                             plan)
 
 # normBound of an evaluation slot's quadratic likewise, its factored term
-# from the Gram matrix the slot keeps where it keeps one (`_slotGram`): the
-# same value bit for bit, since without couplings, which `_slotGram`
-# requires, the plan's pairs are normBound's. On the block path, the ‖A‖
-# that the slot's direct methods take (`_chunkScales`, the largest of the
-# chunks' factored terms in place of the whole's, equal up to rounding, and
-# with a border plus the border's term, at most twice it): its kept setup's,
+# from the Gram matrix that the caller's setup keeps where it keeps one
+# (`setup`; `_keptGram!`): the same value bit for bit, since without
+# couplings, which `_keptGram!` requires, the plan's pairs are normBound's.
+# On the block path, the ‖A‖ that the slot's direct methods take
+# (`_chunkScales`, the largest of the chunks' factored terms in place of
+# the whole's, equal up to rounding, and with a border plus the border's
+# term, at most twice it): that of the caller's setup of the slot's solve,
 # or formed from the chunks.
-function _slotNormBound(L::Lagrangian, s::_EvalSlot)::Real
+function _slotNormBound(L::Lagrangian, s::_EvalSlot,
+                        setup::Union{Nothing, SolveSetup} = nothing)::Real
     q = _structural(s)
     if _isChunked(s.blockPlan)
         # (A setup with the wall's span holds the same bound,
         # `_wallSpan`.)
-        s.setup isa Union{_ChunkedSetup, _WallSetup} &&
-            return _setupNormA(s.setup)
+        kept = _keptSetup(s, setup)
+        kept isa Union{_ChunkedSetup, _WallSetup} && return _setupNormA(kept)
         return last(_chunkQuadratics(q, s.blockPlan)).normA
     end
     _keepsGram(q) || return _keptNormBound(L, q; plan = s.blockPlan)
-    kept = _slotGram(s)
+    kept = _keptGram!(setup, s)
     kept === nothing && return _keptNormBound(L, q; plan = s.blockPlan)
     RealT = real(eltype(q))
     return RealT(_pointwiseNorm(q) + RealT(kept.factored))
@@ -1762,27 +1808,29 @@ function _gradient!(g::AbstractVector, L::Lagrangian, s::_EvalSlot,
 end
 
 # The solve of `solve!(Z, L, evalSlot, G)` at the slot s, its arguments
-# checked: with the slot's setup for a direct method (with the wall's span
-# `wall`, checked, `_slotWall`), held to equalities by products on its
-# restricted quadratic (`_slotRestricted`), with solve!'s checks, and else
-# `solve!(Z, q, G)`. For a refinement's `correction`, G the errors of
-# solutions, a setup with the span solves the complement's part alone
+# checked: through a direct method's setup, the caller's of the slot's
+# solve (`kept`, a `SolveSetup`) where it serves (`_slotSetup`; with the
+# wall's span `wall`, checked, `_slotWall`), held to equalities by products
+# on its restricted quadratic (`_slotRestricted`), with solve!'s checks,
+# and else `solve!(Z, q, G)`. For a refinement's `correction`, G the errors
+# of solutions, a setup with the span solves the complement's part alone
 # (`_setupCorrection!`, src/solve/wall.jl).
 function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      G::AbstractMatrix, method::SolveMethod, ws::Workspace,
-                     deflation, wall = nothing;
+                     deflation, wall = nothing,
+                     kept::Union{Nothing, SolveSetup} = nothing;
                      correction::Bool = false)::SolveResult
     T = eltype(s.quadratic)
     q = _structural(s)
     if wall !== nothing && method isa ConjugateGradient &&
        _sameDevice(Z, s.x) && _sameDevice(G, s.x)
-        # By products with the span: through the setup the slot's solve
-        # kept, or one made here, whose products the result then counts.
+        # By products with the span: through the setup of the slot's solve,
+        # or one made here, whose products the result then counts.
         _checkSolution(q, Z, G, "Y")
         _checkUnaliased(q, G, Z)
-        setup = _slotSetup(L, s, method, ws, wall)
+        setup = _slotSetup(L, s, method, ws, wall, kept)
         return _wallSolve!(Z, setup, q, G, ws; method, correction,
-                           countSetup = setup !== s.setup,
+                           countSetup = setup !== _keptSetup(s, kept),
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"))
     end
@@ -1800,7 +1848,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
         return solve!(Z, q, G; method, workspace = ws, deflation,
                       plan = s.blockPlan, wall)
-    setup = _slotSetup(L, s, method, ws, wall)
+    setup = _slotSetup(L, s, method, ws, wall, kept)
     try
         setup isa _WallSetup ?
             _splitSolve!(Z, setup, q, G, ws; correction) :
@@ -1825,18 +1873,20 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                        projector === nothing ? 0.0 : Inf)
 end
 
-# The setup of a direct solve with `method` of the solved evaluation slot's
+# The setup of a direct solve with `method` of the evaluation slot's
 # quadratic, by the slot's block plan, with the wall's span `wall` eliminated
-# where one is named (checked, `_slotWall`): the one its solve kept, when
-# the options it factors and partitions with are the same (the status counts
-# aside) and so is the span (`_sameSpan`), and otherwise a new one in the
-# workspace, without the counts of the status (with the span, on S by the
-# slot's projector where the slot is held to equalities).
+# where one is named (checked, `_slotWall`): the one that the caller holds
+# of the slot's solve (`setup`; `_keptSetup`), when the options it factors
+# and partitions with are the same (the status counts aside) and so is the
+# span (`_sameSpan`), and otherwise a new one in the workspace, without the
+# counts of the status (with the span, on S by the slot's projector where
+# the slot is held to equalities).
 function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
                     workspace::Workspace,
-                    wall::Union{Nothing, AbstractMatrix} = nothing
+                    wall::Union{Nothing, AbstractMatrix} = nothing,
+                    setup::Union{Nothing, SolveSetup} = nothing
                     )::Union{_DirectSetup, _ChunkedSetup, _WallSetup}
-    kept = s.setup
+    kept = _keptSetup(s, setup)
     kept !== nothing && _sameSetup(_setupMethod(kept), method) &&
         _sameSpan(kept, wall) && return kept
     q = _structural(s)
@@ -1844,18 +1894,19 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
         return _wallSetup(_withoutStatusCounts(method), q, wall, workspace,
                           s.blockPlan; projector = _slotProjector(L, s))
     return _directSetup(_withoutStatusCounts(method), q, workspace,
-                        s.blockPlan; keptGram = _slotGram(s))
+                        s.blockPlan; keptGram = _keptGram!(setup, s))
 end
 
 # The setup of conjugate gradients with the wall's span `wall` (checked,
-# `_slotWall`) eliminated, of the solved slot's quadratic: the one its
-# solve kept, where that was made with the same span by a method of the
-# same options and to a tolerance at least as tight (`_sameSetup`), and
-# otherwise a new one in the workspace, on S by the slot's projector where
-# the slot is held to equalities.
+# `_slotWall`) eliminated, of the slot's quadratic: the one that the caller
+# holds of the slot's solve (`setup`), where that was made with the same
+# span by a method of the same options and to a tolerance at least as tight
+# (`_sameSetup`), and otherwise a new one in the workspace, on S by the
+# slot's projector where the slot is held to equalities.
 function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
-                    workspace::Workspace, wall::AbstractMatrix)::_WallSetup
-    kept = s.setup
+                    workspace::Workspace, wall::AbstractMatrix,
+                    setup::Union{Nothing, SolveSetup} = nothing)::_WallSetup
+    kept = _keptSetup(s, setup)
     kept isa _WallSetup && _sameSetup(_setupMethod(kept), method) &&
         _sameSpan(kept, wall) && return kept
     q = _structural(s)
@@ -1864,22 +1915,66 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
                       projector = _slotProjector(L, s))
 end
 
-# The setup with the wall's span that the solved slot kept, for the solves
-# of its certificates' refinement by conjugate gradients with that span
-# (`wall`, checked; `_refinedBounds`), which run on the host: the kept
-# setup where the slot's arrays are the host's, its quadratic is not mixed
-# (a mixed slot's setup is its realification's), and the setup serves the
-# method and the span as it would the slot's own solves (`_slotSetup`).
-# Nothing otherwise: the refinement's solves then make their own.
-function _refinementSetup(s::_EvalSlot, method,
-                          wall)::Union{Nothing, _WallSetup}
+# The setup with the wall's span that the caller holds of the slot's solve
+# (`setup`), for the solves of its certificates' refinement by conjugate
+# gradients with that span (`wall`, checked; `_refinedBounds`), which run
+# on the host: that setup where the slot's arrays are the host's, its
+# quadratic is not mixed (a mixed slot's setup is its realification's), and
+# the setup serves the method and the span as it would the slot's own
+# solves (`_slotSetup`). Nothing otherwise: the refinement's solves then
+# make their own.
+function _refinementSetup(s::_EvalSlot, method, wall,
+                          setup::Union{Nothing, SolveSetup}
+                          )::Union{Nothing, _WallSetup}
     (method isa ConjugateGradient && wall !== nothing &&
      s.realification === nothing && s.x isa Array) || return nothing
-    kept = s.setup
+    kept = _keptSetup(s, setup)
     return kept isa _WallSetup{<:_ComplementProducts} &&
            _sameSetup(_setupMethod(kept), method) &&
            _sameSpan(kept, wall) ? kept : nothing
 end
+
+# The setup that a caller's `SolveSetup` holds of the slot as it is
+# assembled now: one made by a solve of this slot (of its quadratic, or of
+# its realification of this assembly) that no assembly has followed.
+# Nothing otherwise, and without a `SolveSetup`.
+function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
+                    )::Union{Nothing, _DirectSetup, _ChunkedSetup,
+                             _WallSetup}
+    setup === nothing && return nothing
+    (setup.quadratic === _structural(s) && setup.assembly == s.assembly) ||
+        return nothing
+    return setup.setup
+end
+
+# What a solve of the slot made (`made`: a setup, or nothing for a solve
+# that keeps none), into the caller's `SolveSetup`, marked as the slot's as
+# it is assembled now.
+function _keepSetup!(setup::SolveSetup, s::_EvalSlot, made)::SolveSetup
+    setup.setup = made
+    setup.quadratic = _structural(s)
+    setup.assembly = s.assembly
+    return setup
+end
+
+# The caller's `SolveSetup` of the slot as it is assembled now among those
+# given (`setups`, entries that are nothing skipped), or nothing: for the
+# operations on every solved slot (the recombinations' refinement,
+# src/qcqp/walls.jl).
+function _setupOf(s::_EvalSlot, setups)::Union{Nothing, SolveSetup}
+    for setup in setups
+        setup === nothing && continue
+        setup.quadratic === _structural(s) && setup.assembly == s.assembly &&
+            return setup
+    end
+    return nothing
+end
+
+# The wall's span that a `SolveSetup`'s solve took, as its columns were
+# named, or nothing: the default span of the operations given the setup
+# (`wallSpan`).
+_setupSpan(setup::SolveSetup)::Union{Nothing, AbstractMatrix} =
+    _setupSpan(setup.setup)
 
 # The wall's span that a direct method, conjugate gradients or the check
 # on the wall's complement (`WallComplement`) takes on evaluation slot
@@ -1935,8 +2030,9 @@ function _slotRestricted(L::Lagrangian, s::_EvalSlot,
 end
 
 
-# The columns from which an evaluation slot keeps its factor groups' Gram
-# matrix across its direct setups (`_slotGram`). Comparing the groups with
+# The columns from which a caller's `SolveSetup` keeps a slot's factor
+# groups' Gram matrix across its direct setups (`_keptGram!`). Comparing the
+# groups with
 # the copies reads every entry of U twice, which at 32 columns costs from
 # half as much as forming the Gram matrix and its eigenvalue again to as
 # much, and at 64 from a third to a half (on the host, n = 10⁴ to 10⁵;
@@ -1946,33 +2042,38 @@ const _KEPT_GRAM_COLUMNS = 64
 
 # The stacked Gram matrix of the slot's factor groups over its block plan's
 # pairs and its factored term (`_KeptGram`), for a direct setup of the slot's
-# quadratic (`_compress`'s `keptGram`): the ones the slot keeps, while the
-# groups' columns and cores are bit for bit those they were formed from; the
-# factored term formed again from the kept Gram matrix where only cores moved
-# (a family's factor, which its multiplier scales); both formed anew
-# otherwise, into the slot's copies. They are formed by the calls the setup
-# makes, so that its results are those of a fresh setup bit for bit, and are
-# checked against the groups at every setup, so that nothing that writes the
-# groups (an assembly, a representative's update, a fold, a write into the
-# Lagrangian's objective) needs to drop them. Nothing where a setup forms no
-# such Gram matrix (rule parts take the coupled systems, pointwise couplings
-# the factor basis, and the block path the chunks') and below
+# quadratic (`_compress`'s `keptGram`): the ones the caller's `SolveSetup`
+# keeps (`setup`; nothing without one, and the setup then forms its own),
+# while the groups' columns and cores are bit for bit those they were formed
+# from; the factored term formed again from the kept Gram matrix where only
+# cores moved (a family's factor, which its multiplier scales); both formed
+# anew otherwise, into the kept copies. They are formed by the calls the
+# setup makes, so that its results are those of a fresh setup bit for bit,
+# and are checked against the groups at every use, so that nothing that
+# writes the groups (an assembly, a representative's update, a fold, a write
+# into the Lagrangian's objective, a solve of another slot with the same
+# `SolveSetup`) needs to drop them. Nothing where a setup forms no such Gram
+# matrix (rule parts take the coupled systems, pointwise couplings the
+# factor basis, and the block path the chunks') and below
 # `_KEPT_GRAM_COLUMNS` columns.
-function _slotGram(s::_EvalSlot)::Union{Nothing, _KeptGram}
+function _keptGram!(setup::Union{Nothing, SolveSetup},
+                    s::_EvalSlot)::Union{Nothing, _KeptGram}
+    setup === nothing && return nothing
     q, plan = _structural(s), s.blockPlan
     groups = q.lowRank
     (_keepsGram(q) && !_isChunked(plan)) || return nothing
-    kept = s.keptGram
+    kept = setup.keptGram
     if kept !== nothing && kept.pairs == plan.pairs &&
+       length(kept.U) == length(groups) &&
        all(isequal(group.U, U) for (group, U) in zip(groups, kept.U))
         all(isequal(group.C, C) for (group, C) in zip(groups, kept.C)) &&
             return kept
         foreach(copyto!, kept.C, (group.C for group in groups))
-        s.keptGram = _KeptGram(kept.U, kept.C, kept.pairs, kept.gram,
-                               _factoredScale(groups, kept.gram))
-        return s.keptGram
+        setup.keptGram = _KeptGram(kept.U, kept.C, kept.pairs, kept.gram,
+                                   _factoredScale(groups, kept.gram))
+        return setup.keptGram
     end
-    if kept === nothing
+    if kept === nothing || !_sameShapes(kept, groups)
         U = [copy(group.U) for group in groups]
         C = [copy(group.C) for group in groups]
     else
@@ -1987,17 +2088,26 @@ function _slotGram(s::_EvalSlot)::Union{Nothing, _KeptGram}
     # goes on as without one, its eigenvalue not taken here first (faer's
     # eigensolver does not converge on infinities, LAPACK's refuses them).
     if !all(isfinite, gram)
-        s.keptGram = nothing
+        setup.keptGram = nothing
         return nothing
     end
-    s.keptGram = _KeptGram(U, C, copy(plan.pairs), gram,
-                           _factoredScale(groups, gram))
-    return s.keptGram
+    setup.keptGram = _KeptGram(U, C, copy(plan.pairs), gram,
+                               _factoredScale(groups, gram))
+    return setup.keptGram
 end
 
-# Whether an evaluation slot keeps the Gram matrix of its quadratic's factor
-# groups (`_slotGram`): from `_KEPT_GRAM_COLUMNS` columns, without rule parts
-# or pointwise couplings.
+# Whether the kept copies have the groups' shapes, so that the groups can be
+# copied into them: a `SolveSetup` may have served another slot, or another
+# Lagrangian, since they were made.
+_sameShapes(kept::_KeptGram, groups)::Bool =
+    length(kept.U) == length(groups) &&
+    all(size(U) == size(group.U) && typeof(U) == typeof(group.U) &&
+        size(C) == size(group.C) && typeof(C) == typeof(group.C)
+        for (group, U, C) in zip(groups, kept.U, kept.C))
+
+# Whether a direct setup of an evaluation slot's quadratic takes a kept Gram
+# matrix of its factor groups (`_keptGram!`): from `_KEPT_GRAM_COLUMNS`
+# columns, without rule parts or pointwise couplings.
 _keepsGram(q::Quadratic)::Bool =
     q.rules === nothing && q.pointwise === nothing &&
     _rank(q.lowRank) >= _KEPT_GRAM_COLUMNS
@@ -2028,23 +2138,22 @@ _sameSetup(a::ConjugateGradient, b::ConjugateGradient)::Bool =
     a.preconditionerColumns === b.preconditionerColumns
 _sameSetup(a::SolveMethod, b::SolveMethod)::Bool = false
 
-# What a direct definite check of the solved evaluation slot starts from,
-# with the wall's span `wall` where it names one (checked, `_slotWall`): its
-# kept setup's (`_setupCheckStart`) where that setup's span is the check's
+# What a direct definite check of an evaluation slot starts from, with the
+# wall's span `wall` where it names one (checked, `_slotWall`), given the
+# setup that the caller holds of the slot's solve (`kept`; `_keptSetup`):
+# that setup's (`_setupCheckStart`) where its span is the check's
 # (`_sameSpan`), or nothing. For the check on the wall's complement, the
 # setup itself where the slot's solve by conjugate gradients eliminated
 # that span, whose corrected span the check shares
 # (`_wallComplementCheck`).
-function _keptSystems(s::_EvalSlot, method::EigenMethod,
-                      workspace::Workspace,
+function _keptSystems(kept, method::EigenMethod, workspace::Workspace,
                       wall::Union{Nothing, AbstractMatrix} = nothing)::Any
-    (s.stage === :solved && s.setup !== nothing) || return nothing
-    _sameSpan(s.setup, wall) || return nothing
+    kept === nothing && return nothing
+    _sameSpan(kept, wall) || return nothing
     method isa WallComplement &&
-        return s.setup isa _WallSetup{<:_ComplementProducts} ? s.setup :
-                                                               nothing
+        return kept isa _WallSetup{<:_ComplementProducts} ? kept : nothing
     method isa Union{DirectEigen, InertiaCount} || return nothing
-    return _setupCheckStart(s.setup, method, workspace)
+    return _setupCheckStart(kept, method, workspace)
 end
 
 # Workspace k's structure for the sums Q(w) = Σⱼ wⱼqⱼ of the Lagrangian's

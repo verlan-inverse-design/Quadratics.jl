@@ -320,23 +320,22 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     # directions it is, and the solve, the Hessian from the columns' solves
     # (`columnsHessian`, helpers.jl) and the check with it are those on S.
     # (The battery at the wall is below.)
-    span, direct = copy(x), DirectSolve(T)
-    walled, walledFields = solve!(L, 1; wall = span, method = direct)
+    span, direct, setup = copy(x), DirectSolve(T), SolveSetup()
+    walled, walledFields = solve!(L, 1; wall = span, method = direct, setup)
     xw, Ŷw = moments(L, 1)
     @test walled.status === walledFields.status === :converged &&
           walled.negativeCount == 0 &&
-          L.evalSlots[1].setup isa Quadratics._WallSetup
+          setup.setup isa Quadratics._WallSetup
     @test relativeError(xw, ref.x) <= 1e3 * condition * ε(T) &&
           relativeError(Ŷw, ref.Ŷ) <= 1e3 * condition * ε(T)
     @test walled.equalityError <= 100 * ε(T) * pointTerms &&
           offDirections(F, Ŷw) <= 100 * ε(T)
-    H = columnsHessian(L, 1; wall = span, method = direct)
+    H = columnsHessian(L, 1; method = direct, setup)
     HScale = maximum(abs(ref.H[i, j]) for i in ref.active, j in ref.active)
     @test maximum(abs(H[i, j] - ref.H[i, j])
                   for i in ref.active, j in ref.active) <=
           1e3 * condition * ε(T) * HScale
-    bracket = definiteCheck!(L, 1; method = DirectEigen(T),
-                             wall = span).bracket
+    bracket = definiteCheck!(L, 1; method = DirectEigen(T), setup).bracket
     @test bracket[1] <= λ <= bracket[2] && definiteness(L, 1) === :verified
     @test offDirections(F, reshape(Array(wallDirection(L, 1)), :, 1)) <=
           100 * ε(T)
@@ -513,7 +512,7 @@ function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
                             check = DirectEigen(T))
     RealT = real(T)
     layout = length(multipliers(L, 1))
-    (; checked, stationary, fields, x, Ŷ, H, active, K, G, solved) =
+    (; checked, stationary, fields, x, Ŷ, H, active, K, G, solved, setup) =
         wallSlotOperations(L, T, to, wall; method, check)
     g = gradient!(zeros(RealT, layout), L, 1)
     ref = exactly(() -> assembledReference(L, 1), T)
@@ -531,7 +530,7 @@ function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
     relative(found, reference) =
         Float64(maximum(abs.(found .- reference) ./ abs.(reference)))
     scale = sqrt.(abs.(diag(exact.H)))
-    return (; checked, stationary, fields, solved, H, x, Ŷ, ref,
+    return (; checked, stationary, fields, solved, H, x, Ŷ, ref, setup,
             λmin = ref.values[1], normA = ref.values[end],
             holds = checked.bracket[1] <= ref.values[1] <= checked.bracket[2],
             xError = relativeError(x, ref.x),
@@ -582,7 +581,7 @@ DEBUGGING &&
             @test r.stationary.negativeCount == (sign > 0 ? 0 : 1) &&
                   r.stationary.status === r.fields.status ===
                   (sign > 0 ? :converged : :notConcave)
-            @test L.evalSlots[1].setup isa Quadratics._WallSetup
+            @test r.setup.setup isa Quadratics._WallSetup
             @test B.name == "CPU" || (r.x isa B.array && r.Ŷ isa B.array)
             @test r.xError <= tol && r.fieldError <= tol &&
                   r.energyError <= tol

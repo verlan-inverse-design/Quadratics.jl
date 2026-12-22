@@ -188,7 +188,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public ConstraintFamily, DiagonalFamily, ProductFamily,
                ScalarConstraint, PointwiseFamily, RuleFamily, LiftedFamily,
                DefinitionFamily
-@compat public Lagrangian, StaleEvalSlotError
+@compat public Lagrangian, StaleEvalSlotError, SolveSetup
 @compat public currentEvalSlot, quadratic, moments, multipliers,
                multiplierIndices, activeMultipliers, labels, definiteness,
                definitenessFailureProbability,
@@ -196,7 +196,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public updateRepresentative!, compress!, addWallSource!,
                removeWallSource!, growWalls!, setWallMagnitudes!, accept!
 @compat public setMultipliers!, assemble!, certificates, DualCertificates,
-               gradient!, errors!, hessianColumns!, directionQuadratic!
+               gradient!, errors!, hessianColumns!, directionQuadratic!,
+               wallSpan
 #   the wall sources recombined without a solve, their Grams and Ritz pairs,
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them

@@ -576,9 +576,7 @@ function addWallSource!(L::Lagrangian, w::AbstractVector;
     push!(L.μ, μ)
     L.wallChanges += 1
     for s in L.evalSlots
-        s.stage === :solved || continue
-        s.stage = :assembled
-        s.setup = nothing            # kept only while the slot is solved
+        s.stage === :solved && (s.stage = :assembled)
     end
     return L
 end
@@ -1191,13 +1189,13 @@ function _invalidate!(s::_EvalSlot)::_EvalSlot
     s.stage = :multipliers
     s.definiteness = :unverified
     s.definitenessFailureProbability = 0.0
-    # The wall direction, the last check, the setup and the restricted
-    # quadratic belong to the quadratic that is about to change; the last
-    # wall direction and the verification's vector stay, as the Davidson
-    # methods' start (definiteCheck!), which certifies nothing.
+    # The wall direction, the last check and the restricted quadratic
+    # belong to the quadratic that is about to change (and a caller's
+    # setup of it, which the next assembly leaves behind: `_keptSetup`);
+    # the last wall direction and the verification's vector stay, as the
+    # Davidson methods' start (definiteCheck!), which certifies nothing.
     s.hasWall = false
     s.check = nothing
-    s.setup = nothing
     s.restricted = nothing
     return s
 end
@@ -1205,7 +1203,7 @@ end
 # A new evaluation slot at the given multipliers: the structure of its sum
 # (`_evalSlotStructure`), its block plan (`blocks`, or one made from its
 # quadratic with the path `blocks`), and its moment factor, with room for the
-# wall sources, and storage of its own for the setup of its solves.
+# wall sources.
 function _newEvalSlot(q₀::Quadratic{T}, families, representatives, into,
                       layout::BlockLayout, multipliers, wallCapacity::Integer,
                       like, blocks::Union{Symbol, BlockPlan}
@@ -1218,8 +1216,7 @@ function _newEvalSlot(q₀::Quadratic{T}, families, representatives, into,
                      _zerosLike(like, T, q₀.n, wallCapacity),
                      _zerosLike(like, T, q₀.n), false, false, nothing,
                      false, nothing, nothing, nothing, :unverified, 0.0,
-                     :multipliers, Workspace(), nothing, 0, -1,
-                     nothing, nothing, nothing)
+                     :multipliers, 0, 0, -1, nothing, nothing)
 end
 
 # The structure of an evaluation slot's sum: copies of the families'

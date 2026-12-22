@@ -29,7 +29,8 @@
 # `normA` and `dMax`, when given, are a larger quadratic's (a block plan's
 # chunk takes the whole quadratic's scales); `keptGram`, the groups' stacked
 # Gram matrix over `pairs` and normBound's factored term from a caller that
-# keeps them (a Lagrangian's evaluation slot, `_slotGram`), or nothing.
+# keeps them (a `SolveSetup` of a Lagrangian's evaluation slot,
+# `_keptGram!`), or nothing.
 #
 # An equality group (`Equalities`) keeps its columns and offsets as they
 # are, with Λ = ∞ for each: the core's reciprocal, which is all the bordered

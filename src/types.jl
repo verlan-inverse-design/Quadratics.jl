@@ -2198,9 +2198,10 @@ end
 # (src/solve/direct.jl): the shifted systems, the factorization of the
 # pointwise part (nothing without couplings) and the compression in its factor
 # basis, the partition into S and S̄ and the bordered system, with the count of
-# negative eigenvalues and the status from the counts. A Lagrangian's
-# evaluation slot keeps the setup of its last solve for its solves of a
-# caller's right-hand sides and its definite checks (src/qcqp/evalSlots.jl).
+# negative eigenvalues and the status from the counts. The solve of a
+# Lagrangian's evaluation slot leaves its setup with the caller
+# (`SolveSetup`) for the slot's solves of a caller's right-hand sides and
+# its definite checks (src/qcqp/evalSlots.jl).
 struct _DirectSetup{SS<:_ShiftedSystems, F, C<:_Compressed, P<:_Partition,
                     B}
     systems::SS
@@ -2380,9 +2381,10 @@ mutable struct _WallProbe{RealT<:Real}
     steps::Int
 end
 
-# What a direct definite check with the wall's span starts from where an
-# evaluation slot's solve kept a setup with the same span (`_setupCheckStart`,
-# src/solve/wall.jl): the span and the complement's structure at the shifts
+# What a direct definite check with the wall's span starts from where the
+# caller holds the setup of an evaluation slot's solve with the same span
+# (`_setupCheckStart`, src/solve/wall.jl): the span and the complement's
+# structure at the shifts
 # for the check's method, sharing what the setup's own holds at every shift.
 struct _WallStart{TS<:_WallSpan, TW<:_WallShifts}
     span::TS
@@ -2887,10 +2889,10 @@ end
 
 # The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
 # pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
-# from it (`_stackedGram`, `_factoredScale`), kept with the slot between the
-# direct setups of its quadratic, with copies of the groups' columns and
-# cores they were formed from, which validate them bit for bit
-# (`_slotGram`, src/qcqp/evalSlots.jl).
+# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
+# `SolveSetup` between the direct setups of the slot's quadratic, with
+# copies of the groups' columns and cores they were formed from, which
+# validate them bit for bit (`_keptGram!`, src/qcqp/evalSlots.jl).
 struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
                  RealT<:Real}
     U::VU                             # each group's columns
@@ -2900,6 +2902,55 @@ struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
     factored::RealT
 end
 
+"""
+    SolveSetup()
+
+What a solve of an evaluation slot of a [`Lagrangian`](@ref) builds that the
+slot's later operations at the same point can use, kept by the caller: a
+slot holds a point, and nothing of how it was solved. `solve!(L, evalSlot;
+setup)` makes its setup in the `SolveSetup` it is given, in storage that
+the `SolveSetup` owns: a direct method's compression, factorization,
+partition and bordered system (each chunk's on the block path), and with
+`wall` those of the quadratic with the span eliminated, the span and its
+Schur complement, by a direct method or by conjugate gradients. The
+operations that reuse a solve then take it by their keyword `setup`:
+`solve!(Z, L, evalSlot, G)`, [`definiteCheck!`](@ref) and
+[`certificates`](@ref), and the recombinations of the wall sources by
+`setups` ([`recombineWallSources!`](@ref)). Such an operation takes the
+wall's span that the setup's solve took, unless it names another by `wall`,
+and builds nothing again that the setup holds, where the setup serves it:
+where the slot is still assembled as it was at that solve, the span is the
+same, and the operation's method compresses and factors as the solve's did
+(conjugate gradients: the same options, to a tolerance no tighter). Where
+it does not serve, the operation makes what it needs in its workspace. Its
+results are those of a fresh setup either way, and only the work differs.
+
+A `SolveSetup` also keeps, across the operations it is given to, the Gram
+matrix of the slot's factor groups (from 64 columns, without rule parts,
+pointwise couplings or a block plan's chunks), which a later setup takes
+where the groups' columns are bit for bit those it was formed from: an
+assembly at other multipliers changes their cores alone.
+
+One `SolveSetup` holds one solve's setup, which the next solve it is given
+to replaces. A program keeps one beside each point whose solve it reuses
+(a dual solve: one for its current point and one for its trial points).
+Without one, `solve!(L, evalSlot)` keeps nothing, and each later operation
+makes what it needs.
+"""
+mutable struct SolveSetup
+    const workspace::Workspace           # the setup's arrays
+    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup}
+    # The quadratic the setup was made for and the count of its slot's
+    # assemblies then (`_EvalSlot`'s `assembly`): the setup serves while
+    # both are the slot's (`_keptSetup`, src/qcqp/evalSlots.jl).
+    quadratic::Union{Nothing, Quadratic}
+    assembly::Int
+    # Valid while its copies match the quadratic's groups, whatever happens
+    # to the slot in between (`_keptGram!`).
+    keptGram::Union{Nothing, _KeptGram}
+    SolveSetup() = new(Workspace(), nothing, nothing, 0, nothing)
+end
+
 # One evaluation slot of a Lagrangian: its multipliers (λ, ν), its copies T_f
 # of the families' structures (nothing for scalar constraints, which enter by
 # their representative), the assembled quadratic, the plan of its sum and the
@@ -2907,13 +2958,11 @@ end
 # moment factor [x Ŷ] with Ŷ allocated for K_max sources (replaced when the
 # capacity grows, `growWalls!`), the wall direction (with the verification's
 # vector that came with it), the results of its last solve and definite
-# check, its definiteness label and its stage; the setup of its last direct
-# solve, valid while it is solved, in storage of its own (by the block
-# plan's chunks where it has several; with the wall's span eliminated where
-# the solve named one, `_WallSetup`), the Gram matrix of its factor groups
-# kept across solves (`_KeptGram`), and, held to equalities, the restricted
-# quadratic of its methods by products, valid while it is assembled. Built
-# and documented in src/qcqp/lagrangian.jl.
+# check, its definiteness label and its stage; and, held to equalities, the
+# restricted quadratic of its methods by products, valid while it is
+# assembled. It holds a point and nothing of how the point was solved: a
+# solve's setup is the caller's (`SolveSetup`). Built and documented in
+# src/qcqp/lagrangian.jl.
 mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
                          M<:AbstractMatrix}
     # λ family by family, instance by instance (M entries), then ν family by
@@ -2948,8 +2997,9 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # (definiteCheck!, src/qcqp/evalSlots.jl); read only under :verified.
     definitenessFailureProbability::Float64
     stage::Symbol           # :multipliers, :assembled or :solved
-    const setupWorkspace::Workspace      # the kept setup's arrays
-    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup}
+    # Assemblies so far: which quadratic it holds, for a caller's
+    # `SolveSetup` to be known as made for it.
+    assembly::Int
     solves::Int                          # solves so far: which fields it holds
     # The Lagrangian's wallChanges when a reset of its quadratic (a
     # representative update, a fold) found the slot solved, −1 for none: its
@@ -2957,12 +3007,9 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # for the cluster test across the reset until the slot is assembled
     # again or the sources change (src/qcqp/lagrangian.jl).
     held::Int
-    # Valid while its copies match the quadratic's groups, whatever happens
-    # to the slot in between: no reset drops it.
-    keptGram::Union{Nothing, _KeptGram}
     # A mixed slot's quadratic realified at its last assembly, on which its
-    # solves, checks and kept setup run (`_structural`, src/qcqp/
-    # evalSlots.jl); nothing for a slot of one field.
+    # solves, checks and setups run (`_structural`, src/qcqp/evalSlots.jl);
+    # nothing for a slot of one field.
     realification::Union{Nothing, Quadratic}
     # Held to equalities, the restricted quadratic of its assembled
     # quadratic, on which its solves and checks by products run: formed at

@@ -682,8 +682,9 @@ DEBUGGING &&
                     1:2)
             assemble!(L, 1)
         end
-        results = solve!(byChunks, 1), solve!(whole, 1)
-        setup = byChunks.evalSlots[1].setup
+        kept = SolveSetup()
+        results = solve!(byChunks, 1; setup = kept), solve!(whole, 1)
+        setup = kept.setup
         @test setup isa Quadratics._ChunkedSetup
         @test [eltype(x) <: Complex for x in setup.quadratics] ==
               (border ? [true, false] : [true, false, true])
@@ -697,7 +698,8 @@ DEBUGGING &&
             @test chunked.coreRank == reference.coreRank
             @test chunked.residual <= 100 * ε(T)
         end
-        H, HWhole = (columnsHessian(L, 1) for L in (byChunks, whole))
+        H, HWhole = columnsHessian(byChunks, 1; setup = kept),
+                    columnsHessian(whole, 1)
         @test norm(H - HWhole) <= 100 * ε(T) * norm(HWhole)
         # A slot's solve of complex columns, which a proper chunk takes as
         # their real and imaginary parts.
@@ -776,16 +778,17 @@ DEBUGGING &&
         check = definiteCheck!(L, 1; wall)
         @test check.bracket[1] <= values[1] <= check.bracket[2] &&
               definiteness(L, 1) === :verified
-        stationary, fields = solve!(L, 1; wall)
+        setup = SolveSetup()
+        stationary, fields = solve!(L, 1; wall, setup)
         @test stationary.status === fields.status === :converged
-        @test L.evalSlots[1].setup isa Quadratics._WallSetup
+        @test setup.setup isa Quadratics._WallSetup
         x, Ŷ = moments(L, 1)
         @test B.name == "CPU" || x isa B.array
-        H = columnsHessian(L, 1; wall)
+        H = columnsHessian(L, 1; setup)
         active = findall(activeMultipliers(L))
         G = hessianColumns!(B.to(zeros(T, 26, length(active) * 3)), L, 1)
         C = B.to(rnd(Xoshiro(4), complex(T), 26, 2))
-        solved = solve!(B.to(zeros(complex(T), 26, 2)), L, 1, C; wall)
+        solved = solve!(B.to(zeros(complex(T), 26, 2)), L, 1, C; setup)
         @test solved.status === :converged
         errors = exactly(T) do
             factored = lu(A)

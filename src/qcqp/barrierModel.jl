@@ -234,7 +234,7 @@ shared state do (manual §6.5).
 BarrierModel
 
 """
-    updateBarrier!(L, evalSlot; workspace = 1)
+    updateBarrier!(L, evalSlot; workspace = 1, setups = ())
 
 The barrier model's update at a wall: from the minimal eigenpair at the
 evaluation slot (assembled), the model, and from the new model the
@@ -273,10 +273,13 @@ Returns a named tuple: whether there was a `wall`, whether it was `covered`,
 whether the direction was `appended` to the memory, the source `replaced`
 (0 for none), the `wallCapacity` the model has `grown` to (0 when it did not
 grow), the packs `dissolved` and `frozen`, the compaction's report
-(`consolidated`), the `anchor` (0 for none), and the slot's `check`. Serial.
+(`consolidated`), the `anchor` (0 for none), and the slot's `check`.
+`setups`: the caller's setups of the solved slots' solves, for the
+refinement of fields that a full model's compaction recombines
+([`recombineWallSources!`](@ref)). Serial.
 """
 function updateBarrier!(L::Lagrangian, evalSlot::Integer;
-                        workspace::Integer = 1)::NamedTuple
+                        workspace::Integer = 1, setups = ())::NamedTuple
     bm = _barrier(L)
     s = _evalSlot(L, evalSlot)
     _workspace(L, workspace)
@@ -298,12 +301,16 @@ function updateBarrier!(L::Lagrangian, evalSlot::Integer;
     anchor = inside(L.current) ? L.current :
              something(findfirst(inside, eachindex(L.evalSlots)), 0)
     observed = _observeWall!(bm, L, anchor == 0 ? evalSlot : anchor,
-                             direction, workspace)
+                             direction, workspace, setups)
     if anchor != 0
-        L.evalSlots[anchor].stage === :solved ||
-            solve!(L, anchor; workspace)
+        # The anchor's solve here keeps its setup for the shares' step.
+        if L.evalSlots[anchor].stage !== :solved
+            setup = SolveSetup()
+            solve!(L, anchor; workspace, setup)
+            setups = (setup,)
+        end
         _sharesSettable(bm, L, anchor) &&
-            recentreWalls!(L, anchor; only = :new, workspace)
+            recentreWalls!(L, anchor; only = :new, workspace, setups)
     end
     return (; wall = true, covered = false, observed..., anchor,
             check = s.check)
@@ -333,7 +340,7 @@ exceeds R⋆ by up to 1/ω there (developer notes §10).
 barrierBudget(L::Lagrangian)::Real = _barrier(L).budget
 
 """
-    recentreWalls!(L, evalSlot; only = :all, workspace = 1)
+    recentreWalls!(L, evalSlot; only = :all, workspace = 1, setups = ())
 
 Re-anchor the wall sources and give each its share of the budget, between
 inner solves, at a solved evaluation slot that is not `:violated` and whose
@@ -356,11 +363,13 @@ S changes, so the dual and its certificates change, but the slot stays
 solved and keeps its label. With `only = :new` it sets the shares of the
 sources added since the last re-centring, once their fields are solved, and
 rotates nothing ([`updateBarrier!`](@ref) takes this step). Weights are
-frozen within an inner solve: re-centre between them only. Returns `L`.
+frozen within an inner solve: re-centre between them only. `setups`: the
+caller's setups of the solved slots' solves, for the refinement of the
+recombined fields ([`recombineWallSources!`](@ref)). Returns `L`.
 """
 function recentreWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                        only::Symbol = :all,
-                        workspace::Integer = 1)::Lagrangian where {T, RealT}
+                        only::Symbol = :all, workspace::Integer = 1,
+                        setups = ())::Lagrangian where {T, RealT}
     bm = _barrier(L)
     only in (:all, :new) || throw(ArgumentError(
         "only is :all or :new; got :$only"))
@@ -405,7 +414,7 @@ function recentreWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
                   [_WallState(bm.states[k].packSize,
                               bm.states[k].constituents, false)
                    for k in packed])
-    ν = _recombineModel!(bm, L, C, factors, states, ws)
+    ν = _recombineModel!(bm, L, C, factors, states, ws, setups)
     # The unit energies of the new sources: θᵢ/νᵢ² for ŵᵢ = Ŵcᵢ/νᵢ with
     # field Ŷcᵢ/νᵢ (cᵢᴴGcᵢ = θᵢ), and the packs' own.
     ε = vcat(θ ./ ν[1:ru] .^ 2, [_unitEnergy(G, k) for k in packed])
@@ -543,9 +552,7 @@ function refreshWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
     copyto!(L.μ, sqrt.(bm.budget ./ K″ ./ ε))
     L.wallChanges += 1
     for slot in L.evalSlots
-        (slot === s || slot.stage !== :solved) && continue
-        slot.stage = :assembled
-        slot.setup = nothing
+        slot !== s && slot.stage === :solved && (slot.stage = :assembled)
     end
     s.fields = _recombinedFields(L, s, ws; inherit = false)
 
@@ -660,7 +667,7 @@ function deflationReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
 end
 
 """
-    truncateWalls!(L, evalSlot; rotate = true, workspace = 1)
+    truncateWalls!(L, evalSlot; rotate = true, workspace = 1, setups = ())
 
 Apply [`deflationReport`](@ref): drop its droppable tail, keeping the other
 candidates, W ← WT with T = V₁ on the unpacked sources (the singular vectors
@@ -668,11 +675,12 @@ kept) and the identity on the packs and protected sources that survive, by
 [`recombineWallSources!`](@ref)'s machinery, the memory's coordinates
 transformed with them. Z loses exactly the dropped outer products, the least
 any truncation to that rank can lose (Eckart–Young). Nothing changes when the
-tail is empty. Returns the report.
+tail is empty. `setups`: as for [`recombineWallSources!`](@ref). Returns the
+report.
 """
 function truncateWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                        rotate::Bool = true, workspace::Integer = 1
-                        )::NamedTuple where {T, RealT}
+                        rotate::Bool = true, workspace::Integer = 1,
+                        setups = ())::NamedTuple where {T, RealT}
     bm = _barrier(L)
     report = deflationReport(L, evalSlot; rotate, workspace)
     bm.lastTail = report.tail
@@ -700,7 +708,8 @@ function truncateWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
         factors[length(kept) + j] = L.μ[k]
         push!(states, bm.states[k])
     end
-    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace))
+    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
+                     setups)
     return report
 end
 
@@ -733,16 +742,18 @@ function packingReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
 end
 
 """
-    packWalls!(L, evalSlot; workspace = 1)
+    packWalls!(L, evalSlot; workspace = 1, setups = ())
 
 Apply [`packingReport`](@ref): each colour class of two or more sources
 becomes one source, their sum W·1 (no solve), and a pack of the sizes of its
 members; its constituents' unit directions are kept in the memory, and its
 internal weights are frozen (each constituent held one share at packing).
-Each pack removes a column from every slot's solve. Returns the report.
+Each pack removes a column from every slot's solve. `setups`: as for
+[`recombineWallSources!`](@ref). Returns the report.
 """
 function packWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                    workspace::Integer = 1)::NamedTuple where {T, RealT}
+                    workspace::Integer = 1,
+                    setups = ())::NamedTuple where {T, RealT}
     bm = _barrier(L)
     report = packingReport(L, evalSlot; workspace)
     bm.lastPackable = report.packable
@@ -768,13 +779,14 @@ function packWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
                 false))
         end
     end
-    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace))
+    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
+                     setups)
     return report
 end
 
 """
     observeWall!(L, evalSlot; direction = wallDirection(L, evalSlot),
-                 workspace = 1)
+                 workspace = 1, setups = ())
 
 The barrier model's update from a wall direction, step 2 of
 [`updateBarrier!`](@ref) without its test of coverage and without solving
@@ -813,11 +825,13 @@ Needs the slot assembled. Returns a named tuple: whether the direction was
 `appended` to the memory, the source `replaced` (0 for none), the
 `wallCapacity` the model has `grown` to (0 when it did not grow), the
 numbers of packs `dissolved` and `frozen`, and the compaction's report
-(`consolidated`, `nothing` without one). Serial.
+(`consolidated`, `nothing` without one). `setups`: the caller's setups of
+the solved slots' solves, for the refinement of fields that a full model's
+compaction recombines ([`recombineWallSources!`](@ref)). Serial.
 """
 function observeWall!(L::Lagrangian, evalSlot::Integer;
                       direction = wallDirection(L, evalSlot),
-                      workspace::Integer = 1)::NamedTuple
+                      workspace::Integer = 1, setups = ())::NamedTuple
     bm = _barrier(L)
     _evalSlot(L, evalSlot)
     _workspace(L, workspace)
@@ -828,7 +842,7 @@ function observeWall!(L::Lagrangian, evalSlot::Integer;
     length(direction) == L.objective.n || throw(DimensionMismatch(
         "the direction has length $(length(direction)); expected n = " *
         "$(L.objective.n)"))
-    return _observeWall!(bm, L, evalSlot, direction, workspace)
+    return _observeWall!(bm, L, evalSlot, direction, workspace, setups)
 end
 
 """
@@ -919,7 +933,7 @@ function observeStep!(L::Lagrangian{T, RealT}, previous::Integer,
 end
 
 """
-    consolidateWalls!(L, evalSlot; pack = false, workspace = 1)
+    consolidateWalls!(L, evalSlot; pack = false, workspace = 1, setups = ())
 
 The merges, at a solved evaluation slot: [`truncateWalls!`](@ref), which
 drops what is negligible; with `pack = true` then [`packWalls!`](@ref),
@@ -929,16 +943,17 @@ program calls it between inner solves, before [`recentreWalls!`](@ref),
 without packing: a pack takes a column from every solve, but it freezes its
 constituents' weights and narrows the moment's factor, so packing is the
 compaction that a full model tries ([`observeWall!`](@ref), which calls
-this with `pack = true`; developer notes §1, "Two merges"). Returns a
-named tuple of the reports: `truncation`, `packing` (`nothing` without it)
-and `memory` (`nothing` when the memory was not consolidated).
+this with `pack = true`; developer notes §1, "Two merges"). `setups`: as
+for [`recombineWallSources!`](@ref). Returns a named tuple of the reports:
+`truncation`, `packing` (`nothing` without it) and `memory` (`nothing` when
+the memory was not consolidated).
 """
 function consolidateWalls!(L::Lagrangian, evalSlot::Integer;
-                           pack::Bool = false,
-                           workspace::Integer = 1)::NamedTuple
+                           pack::Bool = false, workspace::Integer = 1,
+                           setups = ())::NamedTuple
     bm = _barrier(L)
-    truncation = truncateWalls!(L, evalSlot; workspace)
-    packing = pack ? packWalls!(L, evalSlot; workspace) : nothing
+    truncation = truncateWalls!(L, evalSlot; workspace, setups)
+    packing = pack ? packWalls!(L, evalSlot; workspace, setups) : nothing
     options = bm.options
     memory = bm.columns > options.memoryCapacity - options.reserve ?
              consolidateMemory!(L, evalSlot; workspace) : nothing
@@ -1041,7 +1056,8 @@ end
 # memory, the blind spots, the rank-up with the shares.
 function _observeWall!(bm::BarrierModel, L::Lagrangian{T, RealT},
                        evalSlot::Integer, direction::AbstractVector,
-                       workspace::Integer)::NamedTuple where {T, RealT}
+                       workspace::Integer,
+                       setups = ())::NamedTuple where {T, RealT}
     s = L.evalSlots[evalSlot]
     ws = _workspace(L, workspace)
     _sync!(bm, L)
@@ -1061,7 +1077,7 @@ function _observeWall!(bm::BarrierModel, L::Lagrangian{T, RealT},
         # The compaction try, where fields can be read; then growth, where
         # the options allow it; then onFull.
         inside && (consolidated = consolidateWalls!(L, evalSlot; pack = true,
-                                                    workspace))
+                                                    workspace, setups))
         full() && (grown = _growWhenFull!(
             bm, L, "a wall direction found the $(size(L.Ŵ, 2)) wall " *
                    "sources at capacity" *
@@ -1503,11 +1519,11 @@ end
 # states. Returns ν.
 function _recombineModel!(bm::BarrierModel{MT}, L::Lagrangian,
                           C::AbstractMatrix, factors::AbstractVector,
-                          states::AbstractVector,
-                          workspace::Workspace)::Vector where {MT}
+                          states::AbstractVector, workspace::Workspace,
+                          setups = ())::Vector where {MT}
     ν = _recombineSources!(L, C, factors, workspace,
                            bm.options.dependenceTolerance,
-                           bm.options.refineFactor)
+                           bm.options.refineFactor, setups)
     bm.coordinates = multiply(bm.coordinates,
                               MT.(C) ./ transpose(MT.(ν)))
     bm.states = collect(states)
