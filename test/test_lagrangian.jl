@@ -931,8 +931,7 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "families: written blocks and squared differences, \
-          construction and checks" begin
+@testset "families: written blocks, construction and checks" begin
     rng = Xoshiro(320)
     n = 4
     s, t, a = randn(rng, n), randn(rng, n), randn(rng, 2n)
