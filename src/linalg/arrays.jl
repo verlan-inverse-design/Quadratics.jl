@@ -51,6 +51,10 @@ function _allOnHost(arrays::AbstractVector)::Vector{Array}
     end
     for T in unique(eltype(arrays[i]) for i in gathered)
         members = [i for i in gathered if eltype(arrays[i]) === T]
+        if length(members) == 1          # one array: read as it is
+            hosts[only(members)] = Array(_reducible(arrays[only(members)]))
+            continue
+        end
         ranges = _consecutiveRanges([length(arrays[i]) for i in members])
         buffer = similar(_dataArray(arrays[first(members)]), T,
                          last(last(ranges)))

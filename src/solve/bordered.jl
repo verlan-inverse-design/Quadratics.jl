@@ -15,9 +15,11 @@ function _factorTimes!(out::AbstractMatrix, compressed::_Compressed,
         return multiply!(out, only(groups).U, _onDeviceOf(out, coefficients))
     end
     fill!(out, 0)
+    # One transfer for all the groups' rows (developer notes §9, "The direct
+    # methods on many groups"); each group's are a copy made on the device.
+    onDevice = _onDeviceOf(out, coefficients)
     for group in groups
-        _addFactorProduct!(out, layout, group,
-                           _onDeviceOf(out, coefficients[group.columns, :]),
+        _addFactorProduct!(out, layout, group, onDevice[group.columns, :],
                            true)
     end
     return out
@@ -92,6 +94,10 @@ function _weightedGram(compressed::_Compressed, work)::Matrix
     end
     p = length(compressed.Λhost)
     G = zeros(eltype(compressed.prototype), p, p)
+    # The pairs' blocks stay on their device until all are formed, and are
+    # read with one transfer (`_allOnHost`; developer notes §9, "The direct
+    # methods on many groups").
+    pairs, blocks = Tuple{Int, Int}[], AbstractMatrix[]
     for (g, h) in compressed.pairs
         runs = _sharedRuns(layout, groups[g].support, groups[h].support)
         isempty(runs) && continue
@@ -101,10 +107,22 @@ function _weightedGram(compressed::_Compressed, work)::Matrix
             multiply!(block, view(groups[g].U, rowsG, :)',
                       view(work[h], rowsH, :), true, true)
         end
-        blockHost = Array(block)
-        G[groups[g].columns, groups[h].columns] .= blockHost
-        g == h || (G[groups[h].columns, groups[g].columns] .= blockHost')
+        push!(pairs, (g, h))
+        push!(blocks, block)
     end
+    for ((g, h), block) in zip(pairs, _allOnHost(blocks))
+        _placePair!(G, groups[g].columns, groups[h].columns, block, g == h)
+    end
+    return G
+end
+
+# A pair's block of the weighted Gram and, off the diagonal, its mirror.
+# (A function of its own: the blocks read together come without a declared
+# element type, `_allOnHost`.)
+function _placePair!(G::Matrix, columnsG, columnsH, block::Array,
+                     diagonal::Bool)::Matrix
+    G[columnsG, columnsH] .= block
+    diagonal || (G[columnsH, columnsG] .= block')
     return G
 end
 
@@ -701,24 +719,40 @@ function _absWeightedGramTimes(formation::_Formation,
                   for (g, group) in enumerate(groups)]
     runs = [_sharedRuns(layout, group.support, _allBlocks(layout))
             for group in groups]
+    # z crosses to the device once and the groups' parts come back together
+    # (`_allOnHost`): a transfer each way per call, not per group
+    # (developer notes §9, "The direct methods on many groups").
+    zd = _onDeviceOf(d, RealT.(z))
     for (group, A, groupRuns) in zip(groups, magnitudes, runs)
         A .= abs.(group.U)
-        zg = _onDeviceOf(A, RealT.(z[group.columns]))
+        zg = zd[group.columns]
         for (rowsU, rows) in groupRuns
             multiply!(view(y, rows), view(A, rowsU, :), zg, true, true)
         end
     end
     y .*= w
-    out = zeros(RealT, length(z))
+    parts = AbstractVector[]
     for (group, A, groupRuns) in zip(groups, magnitudes, runs)
         part = fill!(similar(A, RealT, size(A, 2)), 0)
         for (rowsU, rows) in groupRuns
             multiply!(part, view(A, rowsU, :)', view(y, rows), true, true)
         end
-        out[group.columns] .= Array(part)
+        push!(parts, part)
+    end
+    out = zeros(RealT, length(z))
+    for (group, part) in zip(groups, _allOnHost(parts))
+        _setEntries!(out, group.columns, part)
     end
     return out
 end
+
+# out[columns] = part, or the rows of a matrix: a function of its own for
+# parts read together, which come without a declared element type
+# (`_allOnHost`).
+_setEntries!(out::Vector, columns, part::Array)::Vector =
+    (out[columns] .= part; out)
+_setEntries!(out::Matrix, rows, part::Array)::Matrix =
+    (out[rows, :] .= part; out)
 
 # |L|ᴴ(|R|z) + |R|ᴴ(|L|z) for a product term's L and R (k × c, on their
 # device) and z ≥ 0 (c, on the host), on the host.
@@ -767,11 +801,19 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
     m + p == 0 && return X
     smallRhs = zeros(promote_type(eltype(rhs), eltype(B)), m + p, size(rhs, 2))
     m > 0 && (smallRhs[1:m, :] .= Array(rhs[S, :]))
+    # The groups' measurements stay on the device until all are taken, and
+    # are read with one transfer (`_allOnHost`).
+    tops = AbstractMatrix[]
     for group in groups
         top = _measure(layout, group, X)
         offsets && (top .+= group.β)
-        smallRhs[m .+ group.columns, :] .= .-Array(top)
+        push!(tops, top)
     end
+    for (group, top) in zip(groups, _allOnHost(tops))
+        _setEntries!(smallRhs, m .+ group.columns, top)
+    end
+    core = view(smallRhs, m+1:m+p, :)
+    core .= .-core
     solution = _smallSolve(system, smallRhs)
     if p > 0
         correction = _scratch(workspace, :factorTimes, X,
