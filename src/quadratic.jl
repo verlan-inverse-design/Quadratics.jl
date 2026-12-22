@@ -454,9 +454,10 @@ optimization variable (the design variable and its auxiliaries):
 The factored part is stored as factor groups: group g keeps U_g on the rows
 of its support only, with its own β_g and C_g, so that A contains U C Uᴴ with
 the stacked U and the block-diagonal core blockdiag(C_g). Groups with the same
-support merge (columns concatenated, cores joined block-diagonally), so there
-is one group per distinct support, in order of first appearance; groups
-without columns are dropped.
+support merge (columns concatenated, cores joined block-diagonally), an
+equality group apart from the others and, in a mixed quadratic, the real
+apart from the complex, so there is one group per distinct support and
+kind, in order of first appearance; groups without columns are dropped.
 
 The constructor copies its arguments, keeping their array types, so a
 quadratic owns its storage and lives on the device its arrays came from;
