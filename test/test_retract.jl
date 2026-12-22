@@ -10,7 +10,7 @@
 # embedding, the quadratic or the Lagrangian itself, bit for bit.
 
 using Quadratics: retract, isMixed, blockField, blockSize, BarrierOptions,
-    setBarrier!, barrierBudget, wallCapacity, barrierModel, setBarrierBudget!,
+    setBarrier!, barrierBudget, wallCapacity, barrierModel, shrinkWalls!,
     barrierReport, PointwiseFamily
 
 # Q̂ of q with the blocks not in `blocks` fixed at v (zero for nothing; v is
@@ -741,7 +741,7 @@ function fourBlockLagrangian(rng, T, B; barrier = true)
     if barrier
         setBarrier!(L, BarrierOptions(; budget = 0.5, memoryCapacity = 8,
                                       reserve = 1))
-        setBarrierBudget!(L, 0.25)
+        shrinkWalls!(L, 0.5)                 # the budget reached: 0.25
     end
     return L, makers, underlying
 end

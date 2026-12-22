@@ -14,8 +14,8 @@
 # operation solves beyond the columns of the sources it keeps but the
 # update's: the recombinations transform the slots' fields
 # (src/qcqp/walls.jl). The memory lives on the host and is touched only at
-# events, a crash or a consolidation; per-step diagnostics are K × K Grams of
-# the fields on the device. The types are in src/types.jl.
+# events, a crash or a consolidation; the report's diagnostics are K × K
+# Grams of the fields on the device. The types are in src/types.jl.
 
 # The rows of the memory transformed at a time (`_transformMemory!`), the
 # product of a view into one buffer of this many rows: speed and the
@@ -26,9 +26,9 @@ const _MEMORY_ROW_BLOCK = 1024
 """
     BarrierOptions(; budget, memoryCapacity = 16, reserve = 2,
                    growthLimit = 0, feasTolerance = √ε, gapTolerance = √ε,
-                   packTolerance = feasTolerance, rigidAngle = 15,
-                   tapiaThreshold = 0.5, memoryType = T, panelColumns = 4,
-                   onFull = :replaceWeakest, slack = false, proactive = false,
+                   packTolerance = feasTolerance, tapiaThreshold = 0.5,
+                   memoryType = T, panelColumns = 4,
+                   onFull = :replaceWeakest, slack = false,
                    memoryTolerance = √ε(memoryType), dependenceTolerance = 100ε,
                    refineFactor = 16, blindSpotFraction = 0.5,
                    coveredFraction = 0.75, eigenMethod = the Lagrangian's)
@@ -40,33 +40,32 @@ the model is built.
 
 - `budget`: the initial R⋆ (required, positive), split in equal shares
   r = R⋆/Σₖpₖ over the sources, a pack of p constituents taking p, and
-  shrunk by the schedule (R⋆ ← ωR⋆, [`shrinkWalls!`](@ref)) or set in place
-  ([`setBarrierBudget!`](@ref)). R⋆ is the energy where the shares are set;
-  the energy R at an inner optimum, up to R⋆/ω, is the gap term and the
-  stopping test (R ≤ ε_gap|D|).
+  shrunk by the schedule (R⋆ ← ωR⋆, [`shrinkWalls!`](@ref)). R⋆ is the
+  energy where the shares are set; the energy R at an inner optimum, up to
+  R⋆/ω, is the gap term and the stopping test (R ≤ ε_gap|D|).
 - `memoryCapacity`, `reserve`: the columns of the memory of wall directions
   (n × `memoryCapacity` on the host), at least `wallCapacity + reserve`, and
   those kept free for crash directions, at least one (the memory is
   consolidated when only the reserve is left).
 - `growthLimit`: the `wallCapacity` up to which the model grows by itself
   when a wall direction finds it full and its compaction try has recovered
-  no room ([`observeWall!`](@ref)): each growth doubles the sources'
+  no room ([`updateBarrier!`](@ref)): each growth doubles the sources'
   capacity, the memory's in proportion ([`growWalls!`](@ref)), with a note
   in the log. 0, the default, never grows: the model then alerts the
   program that it is full, and applies `onFull`.
 - `feasTolerance`, `gapTolerance` (ε_feas, ε_gap; a program passes its own):
   a source or direction is droppable when removing it moves no point error
   by more than ε_feas, and neither the gap term nor R by more than
-  ε_gap|D| ([`deflationReport`](@ref)); `packTolerance` bounds what packing
-  moves the point errors by ([`packingReport`](@ref)).
-- `rigidAngle` (degrees) and `tapiaThreshold`: the cluster test's α⋆
-  ([`observeStep!`](@ref)) and the indicators' threshold.
+  ε_gap|D|; `packTolerance` bounds what packing moves the point errors by
+  ([`consolidateWalls!`](@ref)).
+- `tapiaThreshold`: an indicator of at least this much counts its Ritz
+  value on the optimal face (`faceCount`, [`BarrierReport`](@ref)).
 - `memoryType`: the memory's element type, which may be coarser than the
   Lagrangian's (ComplexF32 for ComplexF64): nothing certified depends on it.
   `memoryTolerance`: a direction whose part outside the memory is at most
   this fraction of its norm lies in it.
-- `panelColumns`: memory columns per transfer to the device in
-  [`consolidateMemory!`](@ref).
+- `panelColumns`: memory columns per transfer to the device when the memory
+  is consolidated ([`consolidateWalls!`](@ref)).
 - `onFull`: what a full model does at a wall direction once its compaction
   try has recovered no room and it may not grow: `:replaceWeakest` removes
   the source whose removal moves the least for the new one, an unsafe drop,
@@ -74,9 +73,7 @@ the model is built.
   throws; and when the sources and the packs' constituents alone fill the
   memory, `:replaceWeakest` freezes packs (their constituents forgotten,
   largest first, with the alert) and `:error` throws.
-- `slack`: compute the majorizer's slack at each re-centring (K products);
-  `proactive`: rank up when the cluster dimension exceeds K, without waiting
-  for a crash (the memory's Rayleigh–Ritz).
+- `slack`: compute the majorizer's slack at each re-centring (K products).
 - `dependenceTolerance`: fields whose scaled Gram has eigenvalues below this
   fraction of its largest are dependent ([`wallRitz`](@ref)).
 - `refineFactor`: a recombination of the sources (a re-centring, a pack)
@@ -100,11 +97,11 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
                         feasTolerance::Union{Nothing, Real} = nothing,
                         gapTolerance::Union{Nothing, Real} = nothing,
                         packTolerance::Union{Nothing, Real} = nothing,
-                        rigidAngle::Real = 15, tapiaThreshold::Real = 0.5,
+                        tapiaThreshold::Real = 0.5,
                         memoryType::Union{Nothing, Type} = nothing,
                         panelColumns::Integer = 4,
                         onFull::Symbol = :replaceWeakest,
-                        slack::Bool = false, proactive::Bool = false,
+                        slack::Bool = false,
                         memoryTolerance::Union{Nothing, Real} = nothing,
                         dependenceTolerance::Union{Nothing, Real} = nothing,
                         refineFactor::Real = 16,
@@ -124,8 +121,6 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
         (feasTolerance, gapTolerance, packTolerance, memoryTolerance,
          dependenceTolerance)) || throw(ArgumentError(
         "the tolerances are finite and nonnegative"))
-    0 < rigidAngle < 90 || throw(ArgumentError(
-        "rigidAngle is in degrees, in (0, 90); got $rigidAngle"))
     0 < tapiaThreshold < 1 || throw(ArgumentError(
         "tapiaThreshold lies in (0, 1); got $tapiaThreshold"))
     panelColumns >= 1 || throw(ArgumentError("panelColumns must be positive"))
@@ -145,9 +140,8 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
         "gives no eigenvector"))
     return BarrierOptions(budget, memoryCapacity, reserve, growthLimit,
                           feasTolerance, gapTolerance, packTolerance,
-                          rigidAngle, tapiaThreshold, memoryType,
-                          panelColumns, onFull, slack, proactive,
-                          memoryTolerance, dependenceTolerance,
+                          tapiaThreshold, memoryType, panelColumns, onFull,
+                          slack, memoryTolerance, dependenceTolerance,
                           Float64(refineFactor), blindSpotFraction,
                           coveredFraction, eigenMethod)
 end
@@ -184,9 +178,9 @@ function setBarrier!(L::Lagrangian{T, RealT},
     resolved = _BarrierOptions{RealT}(
         memoryCapacity, reserve, options.growthLimit, feas,
         RealT(something(options.gapTolerance, sqrt(eps(RealT)))),
-        RealT(something(options.packTolerance, feas)), options.rigidAngle,
+        RealT(something(options.packTolerance, feas)),
         options.tapiaThreshold, options.panelColumns, options.onFull,
-        options.slack, options.proactive,
+        options.slack,
         Float64(something(options.memoryTolerance, sqrt(eps(real(MT))))),
         RealT(something(options.dependenceTolerance, 100 * eps(RealT))),
         options.refineFactor, options.blindSpotFraction,
@@ -194,10 +188,9 @@ function setBarrier!(L::Lagrangian{T, RealT},
     bm = BarrierModel{MT, RealT}(
         zeros(MT, n, memoryCapacity), 0, fill(:none, memoryCapacity),
         fill(NaN, memoryCapacity), zeros(MT, memoryCapacity, 0),
-        _WallState{Matrix{MT}}[], RealT(options.budget), 0, Float64[],
-        Float64[], Float64[], 1.0, false, Float64[], Float64[], -1, NaN, 0,
-        0, 0, Float64[], L.wallChanges, false, 0, 0, nothing, options,
-        resolved)
+        _WallState{Matrix{MT}}[], RealT(options.budget), Float64[],
+        Float64[], 1.0, false, Float64[], Float64[], -1, NaN, 0, Float64[],
+        L.wallChanges, false, 0, 0, options, resolved)
     _adoptSources!(bm, L)
     L.barrier = bm
     return L
@@ -215,15 +208,14 @@ host, n × `memoryCapacity` in `memoryType`, whose first n_E columns are
 orthonormal; the Lagrangian's unit sources as combinations of it, Ŵ = EC
 (the Lagrangian's sources stay authoritative, the coordinates C holding them
 to the memory's precision); the packs; the budget R⋆, split in equal shares;
-and the diagnostics of the cluster test, the indicators and the report.
-Its operations take the Lagrangian: the update at a wall
-([`updateBarrier!`](@ref)), [`recentreWalls!`](@ref),
-[`refreshWalls!`](@ref), [`shrinkWalls!`](@ref) and
-[`setBarrierBudget!`](@ref), [`consolidateWalls!`](@ref) and the reports
-(manual §6.6); when to call each is the program's decision. A model that a
-wall direction finds full tries its compaction, grows where its options
-allow, and otherwise alerts the program, which grows it
-([`observeWall!`](@ref), [`growWalls!`](@ref)).
+and the diagnostics of the indicators and the report. Its operations take
+the Lagrangian: the update at a wall ([`updateBarrier!`](@ref)),
+[`recentreWalls!`](@ref), [`shrinkWalls!`](@ref),
+[`consolidateWalls!`](@ref), [`wallCoverage`](@ref) and the report
+([`barrierReport`](@ref); manual §6.6); when to call each is the program's
+decision. A model that a wall direction finds full tries its compaction,
+grows where its options allow, and otherwise alerts the program, which
+grows it ([`growWalls!`](@ref)).
 
 The model sees changes the program makes to the sources without it
 (`addWallSource!`, `removeWallSource!`, `recombineWallSources!`): at its next
@@ -262,11 +254,29 @@ is the program's decision. The update:
    `coveredFraction` of its weight lies in the span of the sources and of
    the packs' constituents, less the packs' blind weights, the barrier sees
    this wall already (the step overshot) and nothing changes (`covered`;
-   [`wallCoverage`](@ref); a fraction of 1 makes no such test). Otherwise a
-   full model makes room (its compaction try, growth, `onFull`), the
-   direction enters the memory, packs whose blind spot it is are dissolved,
-   the direction becomes a source, and every share goes to R⋆/P for the new
-   P = Σₖpₖ ([`observeWall!`](@ref), the model's own step).
+   [`wallCoverage`](@ref); a fraction of 1 makes no such test). Otherwise
+   the model takes its own step, deciding at the anchor of step 3:
+   - a model at `wallCapacity` makes room by the first of three means that
+     does: its compaction, [`consolidateWalls!`](@ref) with packing, when
+     the anchor is solved and not past the wall; growth, when the options
+     allow it (`growthLimit`: the capacity doubles, [`growWalls!`](@ref),
+     with a note in the log); and `onFull`: the source whose removal moves
+     the least at the anchor is removed, an unsafe drop, with the alert
+     that tells the program to grow the model, or the call throws;
+   - the direction is orthogonalized against the memory, on the host, and
+     appended unless it lies in its span (the memory consolidated first
+     when only the reserve is left; when the sources and the packs'
+     constituents alone leave no room, the model grows where it may, and
+     else packs are frozen, as `onFull` says: a frozen pack keeps its share
+     and its direction, but forgets its constituents and can no longer be
+     dissolved);
+   - every pack whose blind spot the direction is (a blind weight of at
+     least `blindSpotFraction`) is dissolved, room permitting: its
+     constituents return as sources, whose fields step 3's solve takes;
+   - the direction becomes a source with magnitude zero, and every other
+     share goes from R⋆/P₀ to R⋆/P, the magnitudes scaled by √(P₀/P), with
+     P = Σₖpₖ before the update and after it: the energy sums to R⋆ again
+     once step 3 has set the new source's share.
 3. **The Lagrangian's wall sources and fields, from the new model**, at the
    anchor: `anchor`, an assembled slot at a point inside the wall, or by
    default the current slot when it is solved and not past the wall (not
@@ -346,8 +356,8 @@ function updateBarrier!(L::Lagrangian, evalSlot::Integer;
     # A full model decides from the anchor's fields.
     anchor != 0 && L.evalSlots[anchor].stage !== :solved &&
         length(L.μ) >= size(L.Ŵ, 2) && solveAnchor()
-    observed = _observeWall!(bm, L, anchor == 0 ? evalSlot : anchor,
-                             direction, workspace, setups)
+    observed = _observeWall!(L, anchor == 0 ? evalSlot : anchor, direction;
+                             workspace, setups)
     stationary = fields = nothing
     shares = :none
     if anchor != 0
@@ -368,10 +378,10 @@ function Base.show(io::IO, bm::BarrierModel{MT})::Nothing where {MT}
 end
 
 function Base.show(io::IO, r::BarrierReport)::Nothing
-    print(io, "BarrierReport(:", r.diagnosis, ", K = ", r.sources, " of ",
-          r.wallCapacity, ", memory ", r.memoryColumns, " of ",
-          r.memoryCapacity, ", R⋆ = ", r.budget, ", d = ", r.dimension,
-          ", face count ", r.faceCount, ", Pataki's p = ", r.pataki, ")")
+    print(io, "BarrierReport(K = ", r.sources, " of ", r.wallCapacity,
+          ", memory ", r.memoryColumns, " of ", r.memoryCapacity, ", R⋆ = ",
+          r.budget, ", face count ", r.faceCount, ", Pataki's p = ",
+          r.pataki, ")")
 end
 
 """
@@ -475,163 +485,15 @@ function recentreWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
 end
 
 """
-    refreshWalls!(L, evalSlot; trial = :memoryAndFields, workspace = 1)
-
-Re-form the wall sources around the current wall from everything the model
-holds, between inner solves, at a solved evaluation slot that is not
-`:violated` (developer notes §10, "The refresh"). Where
-[`recentreWalls!`](@ref) rotates the sources within their own span, this
-reaches the memory's:
-
-1. Rayleigh–Ritz of A_λ on the trial space: the span of the memory E
-   together with the span of the slot's fields Ŷ (`trial = :memoryAndFields`),
-   or of the memory alone (`trial = :memory`). It costs n_E products, in
-   panels of `panelColumns` columns as [`consolidateMemory!`](@ref)'s; the
-   fields add none, since A_λŶ = Ŵ.
-2. The K lowest Ritz vectors qᵢ become the fields and A_λqᵢ, by K more
-   products, the sources: single sources, the packs dissolved into them, and
-   their fields hold to the products' rounding without a solve. A_λ must be
-   positive on them (their Ritz values, formed again from the vectors in the
-   Lagrangian's type, are all positive), else nothing changes and the call
-   throws.
-3. Equal shares, μᵢ² = r/εᵢ with r = R⋆/K: the budget and K are kept (K
-   falls only when the trial space holds fewer than K independent
-   directions).
-4. The model follows: the memory keeps its bottom Ritz directions where room
-   must be made, takes in the new sources, and the re-centring is recorded as
-   `recentreWalls!` records one (no indicators are formed across a refresh).
-
-With the fields in the trial space, the Ritz values can only fall: by Cauchy
-interlacing each is at most its counterpart on the fields' span, the one
-`recentreWalls!` would reach. On the memory alone they can rise, because the
-memory holds the sources' span, not the fields': the sources A_λqᵢ are a
-step of the power iteration from it. The evaluation slot stays solved, with
-its label; the other solved slots return to `:assembled`, as with
-[`addWallSource!`](@ref).
-
-Returns a named tuple of what moved: `ritzBefore` and `ritzAfter`, the Ritz
-values of A_λ on the fields' span before and after; `angle` and
-`fieldAngle`, the largest principal angles (degrees) between the old and new
-sources' spans and between the old and new fields' spans, which read as
-rounding below about √ε radians; `memoryRitz`, the Ritz values of A_λ on the
-memory alone; the number of `sources`; and the `products`. Serial.
-"""
-function refreshWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                       trial::Symbol = :memoryAndFields,
-                       workspace::Integer = 1)::NamedTuple where {T, RealT}
-    bm = _barrier(L)
-    trial in (:memoryAndFields, :memory) || throw(ArgumentError(
-        "trial is :memoryAndFields or :memory; got :$trial"))
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    _needStage(L, evalSlot, :solved, "refreshWalls!")
-    s.definiteness === :violated && throw(ArgumentError(
-        "evaluation slot $evalSlot is :violated: A_λ has a negative " *
-        "direction there, where no share is defined; refresh at a point " *
-        "inside the wall"))
-    _sync!(bm, L)
-    K, n = length(L.μ), L.objective.n
-    if K == 0
-        _recordRecentring!(bm, Float64[], Float64[])
-        return (; ritzBefore = Float64[], ritzAfter = Float64[], angle = 0.0,
-                fieldAngle = 0.0, memoryRitz = Float64[], sources = 0,
-                products = 0)
-    end
-    options = bm.options
-    tolerance = options.dependenceTolerance
-    Ŵ, Ŷ = view(L.Ŵ, :, 1:K), view(s.Ŷ, :, 1:K)
-    grams = _wallGrams(L, s)
-    G, M, N = grams
-    ritzBefore, _, _, _ = _wallRitz(L, s, 1:K, tolerance, ws; grams,
-                                    residuals = false)
-
-    # The trial space's pencil and its K lowest Ritz vectors Q, on the
-    # device, with their images P = A_λQ by fresh products.
-    nE = bm.columns
-    H, EW, EY = _memoryGrams(bm, L, s, ws; fields = trial === :memoryAndFields)
-    θ₁, C₁ = _trialRitz(bm, H, EW, EY, G, M, trial === :memoryAndFields)
-    K′ = min(K, length(θ₁))
-    Q = workspaceArray(ws, (:barrier, :refreshVectors), L.Ŵ, T, n, K′)
-    P = workspaceArray(ws, (:barrier, :refreshImages), L.Ŵ, T, n, K′)
-    _trialVectors!(Q, bm, L, Ŷ, C₁[:, 1:K′])
-    applyA!(P, s.quadratic, Q)
-    # (With equalities the images' parts on S's directions, where the
-    # sources are kept: the Ritz vectors are their fields just as well.)
-    _ontoEqualities!(P, L.projector, false)
-    hermitian(X) = (X .+ X') ./ 2
-    θ, Z, _ = _ritzPencil(hermitian(Array(multiply(Q', P))),
-                          hermitian(Array(multiply(Q', Q))), tolerance)
-    isempty(θ) || minimum(θ) > 0 || throw(ArgumentError(
-        "a Ritz value of the trial space is $(minimum(θ)) ≤ 0: A_λ is not " *
-        "positive definite there; refresh at a verified point"))
-    K″ = length(θ)
-    K″ > 0 || throw(ArgumentError(
-        "the trial space holds no direction: the memory and the fields are " *
-        "zero to the dependence tolerance"))
-
-    # The new sources PZ and fields QZ, and what moved, before anything is
-    # written.
-    device = _onDeviceOf(L.Ŵ, Matrix{T}(Z))
-    W = workspaceArray(ws, (:barrier, :refreshSources), L.Ŵ, T, n, K″)
-    Y = workspaceArray(ws, (:barrier, :refreshFields), L.Ŵ, T, n, K″)
-    multiply!(W, P, device)
-    multiply!(Y, Q, device)
-    ν = RealT.(_columnNorms(W))
-    all(x -> isfinite(x) && x > 0, ν) || throw(ArgumentError(
-        "a re-formed source is zero or not finite"))
-    Nnew = hermitian(Array(multiply(W', W)))
-    Mnew = hermitian(Array(multiply(Y', Y)))
-    angle = _spanAngle(N, Nnew, Array(multiply(Ŵ', W)), tolerance)
-    fieldAngle = _spanAngle(M, Mnew, Array(multiply(Ŷ', Y)), tolerance)
-
-    # The Lagrangian: the unit sources, the slot's fields, equal shares.
-    inverse = _deviceRow(L.Ŵ, inv.(ν))
-    view(L.Ŵ, :, 1:K″) .= W .* inverse
-    view(s.Ŷ, :, 1:K″) .= Y .* inverse
-    if K″ < K
-        fill!(view(L.Ŵ, :, K″+1:K), 0)
-        foreach(slot -> fill!(view(slot.Ŷ, :, K″+1:K), 0), L.evalSlots)
-    end
-    resize!(L.μ, K″)
-    ε = RealT.(θ) ./ ν .^ 2
-    copyto!(L.μ, sqrt.(bm.budget ./ K″ ./ ε))
-    L.wallChanges += 1
-    for slot in L.evalSlots
-        slot !== s && slot.stage === :solved && (slot.stage = :assembled)
-    end
-    s.fields = _recombinedFields(L, s, ws; inherit = false)
-
-    # The model: room for the new sources among the memory's bottom Ritz
-    # directions, the sources adopted as single ones, and the record.
-    θE, U = hermitianEigen(hermitian(H))
-    room = options.memoryCapacity - options.reserve - K″
-    if nE > room
-        _transformMemory!(bm, U[:, 1:room])
-        bm.origins[1:room] .= :ritz
-        bm.ritzValues[1:room] .= real.(θE[1:room])
-    end
-    _adoptSources!(bm, L)
-    bm.comparable = false
-    bm.dimension, bm.angles = 0, Float64[]
-    μ = L.μ
-    σ = _singularValues(μ .* (Mnew ./ (ν .* transpose(ν))) .* transpose(μ))
-    options.slack && (bm.slack = _majorizerSlack(bm, L, s, ws))
-    _recordRecentring!(bm, Float64.(θ), σ)
-    return (; ritzBefore = Float64.(ritzBefore), ritzAfter = Float64.(θ),
-            angle, fieldAngle, memoryRitz = Float64.(real.(θE)),
-            sources = K″, products = nE + K′)
-end
-
-"""
     shrinkWalls!(L, ω)
 
 Scale the barrier's budget between inner solves: R⋆ ← ωR⋆, so every share
 r ← ωr, and μ ← √ω μ through [`setWallMagnitudes!`](@ref), for a finite
 ω > 0. The schedule shrinks it, ω < 1; ω > 1 raises it in place, the sources
 and the memory kept, as a back-off does (`shrinkWalls!(L, 1/ω)` undoes one
-stage to rounding; [`setBarrierBudget!`](@ref) restores a budget exactly).
-No solve, and no stage or label changes. The indicators are read at the next
-re-centring, when the budget shrank since the last. Returns `L`.
+stage to rounding). No solve, and no stage or label changes. The indicators
+are read at the next re-centring, when the budget shrank since the last.
+Returns `L`.
 """
 function shrinkWalls!(L::Lagrangian{T, RealT},
                       ω::Real)::Lagrangian where {T, RealT}
@@ -647,250 +509,6 @@ function shrinkWalls!(L::Lagrangian{T, RealT},
 end
 
 """
-    setBarrierBudget!(L, R⋆)
-
-Set the barrier's budget in place, between inner solves: every share becomes
-R⋆/Σₖpₖ, and μ ← √(R⋆/R⋆_old) μ through [`setWallMagnitudes!`](@ref), the
-sources and the memory kept. [`barrierBudget`](@ref) then returns `R⋆`
-exactly, so a program that stored a stage's budget restores that stage to
-the last bit. No solve, and no stage or label changes; as with
-[`shrinkWalls!`](@ref), the indicators are read at the next re-centring when
-the budget shrank since the last. Returns `L`.
-"""
-function setBarrierBudget!(L::Lagrangian{T, RealT},
-                           budget::Real)::Lagrangian where {T, RealT}
-    bm = _barrier(L)
-    (isfinite(budget) && budget > 0) || throw(ArgumentError(
-        "the budget R⋆ is finite and positive; got $budget"))
-    _sync!(bm, L)
-    raised = RealT(budget)
-    ω = raised / bm.budget
-    bm.budget = raised
-    setWallMagnitudes!(L, sqrt(ω) .* L.μ)
-    bm.shrinkSince *= ω
-    return L
-end
-
-"""
-    deflationReport(L, evalSlot; rotate = true, workspace = 1)
-
-What removing fields would do, at a solved evaluation slot (developer notes
-§1, "Deflation by fields" and "Two merges"). The candidates are the
-unpacked sources' fields rotated to their singular vectors (or, with
-`rotate = false`, each source on its own) and each pack whole; the sources
-added since the last re-centring are protected. They are scanned from the
-smallest singular value σ, and a prefix of them is droppable when removing
-it together moves no point error of any family by more than
-`feasTolerance`, and neither the gap term λᵀe nor the energy R by more than
-`gapTolerance`·|D| (D the raw dual): Z = YYᴴ is the sum of its columns'
-outer products in any orthonormal recombination, so these moves add. The
-energy alone decides nothing: a small energy with a large error column
-marks a converged rank direction. Returns a named tuple:
-
-- `σ`, `energy`, `errors`, `gap`: per candidate in scan order, its field's
-  norm, its energy, the largest point error it moves (over every family) and
-  what it moves the gap term by;
-- `cumulativeErrors`, `cumulativeGap`, `cumulativeEnergy`: the same for each
-  prefix;
-- `tail`: the longest droppable prefix;
-- `coefficients`: the candidates as combinations of the scaled sources
-  (K × candidates), `sources`: the source each candidate is (0 for a rotated
-  direction), and `dual`: |D|.
-
-It costs one `errors!` call per family with the candidates' fields, and one
-product per field with each active term (the gap term's weights).
-"""
-function deflationReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                         rotate::Bool = true, workspace::Integer = 1
-                         )::NamedTuple where {T, RealT}
-    bm = _barrier(L)
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    _needStage(L, evalSlot, :solved, "deflationReport")
-    _sync!(bm, L)
-    return _deflationReport(bm, L, s, evalSlot, rotate, ws)
-end
-
-"""
-    truncateWalls!(L, evalSlot; rotate = true, workspace = 1, setups = ())
-
-Apply [`deflationReport`](@ref): drop its droppable tail, keeping the other
-candidates, W ← WT with T = V₁ on the unpacked sources (the singular vectors
-kept) and the identity on the packs and protected sources that survive, by
-[`recombineWallSources!`](@ref)'s machinery, the memory's coordinates
-transformed with them. Z loses exactly the dropped outer products, the least
-any truncation to that rank can lose (Eckart–Young). Nothing changes when the
-tail is empty. `setups`: as for [`recombineWallSources!`](@ref). Returns the
-report.
-"""
-function truncateWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                        rotate::Bool = true, workspace::Integer = 1,
-                        setups = ())::NamedTuple where {T, RealT}
-    bm = _barrier(L)
-    report = deflationReport(L, evalSlot; rotate, workspace)
-    bm.lastTail = report.tail
-    report.tail == 0 && return report
-    K = length(L.μ)
-    candidates = size(report.coefficients, 2)
-    kept = report.tail+1:candidates
-    protected = findall(st -> st.fresh, bm.states)
-    C = zeros(T, K, length(kept) + length(protected))
-    factors = ones(RealT, size(C, 2))
-    states = _WallState{Matrix{eltype(bm.memory)}}[]
-    for (j, c) in enumerate(kept)
-        source = report.sources[c]
-        if source == 0                       # a rotated direction, scaled
-            C[:, j] .= L.μ .* view(report.coefficients, :, c)
-            push!(states, _WallState(1, _noConstituents(bm), false))
-        else                                 # a source kept as it is
-            C[source, j] = 1
-            factors[j] = L.μ[source]
-            push!(states, bm.states[source])
-        end
-    end
-    for (j, k) in enumerate(protected)
-        C[k, length(kept) + j] = 1
-        factors[length(kept) + j] = L.μ[k]
-        push!(states, bm.states[k])
-    end
-    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
-                     setups)
-    return report
-end
-
-"""
-    packingReport(L, evalSlot; workspace = 1)
-
-What superposing sources would do, at a solved evaluation slot (developer
-notes §1, "Two merges"): packing sources k and l, wₖ + wₗ with the field
-yₖ + yₗ (no solve), moves every point error by −2Re(yₖᴴA_{f,i}yₗ), the gap
-term by −2Σⱼmⱼ Re(yₖᴴA_jyₗ), the penalized dual by 2Re(μₖμₗGₖₗ) and, when
-the first two vanish, by the objective's cross pairing 2Re(yₖᴴA₀yₗ), a
-constant to first order. Returns a named tuple: `pairings` (2maxᵢ|Re
-yₖᴴA_{f,i}yₗ| over every family, [`crossPairings!`](@ref)), `gap`,
-`energyOffsets` and `valueOffsets` (K × K), the interaction `graph` (an edge
-where `pairings` exceeds `packTolerance` or `gap` exceeds
-`gapTolerance`·|D|), the `colours` of its greedy colouring (DSATUR, with each
-colour class's accumulated pairings and gap moves kept within the same
-bounds, so that a pack of more than two moves no more than one pair may),
-the number of `packable` pairs, and `dual`, |D|. Sources added since the
-last re-centring are never packed.
-"""
-function packingReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                       workspace::Integer = 1)::NamedTuple where {T, RealT}
-    bm = _barrier(L)
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    _needStage(L, evalSlot, :solved, "packingReport")
-    _sync!(bm, L)
-    return _packingReport(bm, L, s, evalSlot, ws)
-end
-
-"""
-    packWalls!(L, evalSlot; workspace = 1, setups = ())
-
-Apply [`packingReport`](@ref): each colour class of two or more sources
-becomes one source, their sum W·1 (no solve), and a pack of the sizes of its
-members; its constituents' unit directions are kept in the memory, and its
-internal weights are frozen (each constituent held one share at packing).
-Each pack removes a column from every slot's solve. `setups`: as for
-[`recombineWallSources!`](@ref). Returns the report.
-"""
-function packWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                    workspace::Integer = 1,
-                    setups = ())::NamedTuple where {T, RealT}
-    bm = _barrier(L)
-    report = packingReport(L, evalSlot; workspace)
-    bm.lastPackable = report.packable
-    K = length(L.μ)
-    classes = [findall(==(c), report.colours) for c in unique(report.colours)]
-    sort!(classes; by = first)
-    any(c -> length(c) >= 2, classes) || return report
-    C = zeros(T, K, length(classes))
-    factors = ones(RealT, length(classes))
-    states = _WallState{Matrix{eltype(bm.memory)}}[]
-    for (j, members) in enumerate(classes)
-        if length(members) == 1
-            k = only(members)
-            C[k, j] = 1
-            factors[j] = L.μ[k]
-            push!(states, bm.states[k])
-        else
-            C[members, j] .= L.μ[members]
-            constituents = reduce(hcat, [_constituentsOf(bm, k)
-                                         for k in members])
-            push!(states, _WallState(
-                sum(k -> bm.states[k].packSize, members), constituents,
-                false))
-        end
-    end
-    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
-                     setups)
-    return report
-end
-
-"""
-    observeWall!(L, evalSlot; direction = wallDirection(L, evalSlot),
-                 workspace = 1, setups = ())
-
-The barrier model's update from a wall direction, step 2 of
-[`updateBarrier!`](@ref) without its test of coverage and without solving
-the fields again (developer notes §10). The evaluation slot is where the
-model decides, the anchor of `updateBarrier!`:
-
-1. when K is at `wallCapacity` the model is full, and makes room by the
-   first of three means that does: its compaction,
-   [`consolidateWalls!`](@ref) with packing, when the slot is solved and not
-   past the wall; growth, when the options allow it (`growthLimit`: the
-   capacity doubles, [`growWalls!`](@ref), with a note in the log); and
-   `onFull`: the source whose removal moves the least at the slot (which
-   must then be solved inside the wall) is removed, an unsafe drop, with
-   the alert that tells the program to grow the model, or the call throws;
-2. the direction is copied to the host and orthogonalized against the memory
-   by classical Gram–Schmidt twice, and appended unless it lies in its span
-   (the memory consolidated first when it must be appended and only the
-   reserve is left; when the sources and the packs' constituents alone
-   leave no room, the model grows where it may, and else packs are frozen
-   first, as `onFull` says: a frozen pack keeps its share and its
-   direction, but forgets its constituents and can no longer be dissolved);
-3. every pack whose blind spot it is, a direction with a blind weight of at
-   least `blindSpotFraction` (its weight in the span of the pack's
-   constituents, times the part of their sight of it that the pack lacks),
-   is dissolved, room permitting: its constituents return as sources, whose
-   fields the next solve takes;
-4. the direction becomes a source with magnitude zero, whose share
-   `recentreWalls!(…; only = :new)` sets once a solve has found its field,
-   and every other share goes from R⋆/P₀ to R⋆/P, the magnitudes scaled by
-   √(P₀/P), with P = Σₖpₖ before the update and after it (P₀/(P₀ + 1) for a
-   direction added, 1 for a source replaced); the energy then sums to R⋆
-   again. The solved slots return to `:assembled`, as with
-   [`addWallSource!`](@ref).
-
-Needs the slot assembled. Returns a named tuple: whether the direction was
-`appended` to the memory, the source `replaced` (0 for none), the
-`wallCapacity` the model has `grown` to (0 when it did not grow), the
-numbers of packs `dissolved` and `frozen`, and the compaction's report
-(`consolidated`, `nothing` without one). `setups`: the caller's setups of
-the solved slots' solves, for the refinement of fields that a full model's
-compaction recombines ([`recombineWallSources!`](@ref)). Serial.
-"""
-function observeWall!(L::Lagrangian, evalSlot::Integer;
-                      direction = wallDirection(L, evalSlot),
-                      workspace::Integer = 1, setups = ())::NamedTuple
-    bm = _barrier(L)
-    _evalSlot(L, evalSlot)
-    _workspace(L, workspace)
-    _needStage(L, evalSlot, :assembled, "observeWall!")
-    direction === nothing && throw(ArgumentError(
-        "evaluation slot $evalSlot has no wall direction; run definiteCheck! " *
-        "with an eigenpair method, or give the direction"))
-    length(direction) == L.objective.n || throw(DimensionMismatch(
-        "the direction has length $(length(direction)); expected n = " *
-        "$(L.objective.n)"))
-    return _observeWall!(bm, L, evalSlot, direction, workspace, setups)
-end
-
-"""
     wallCoverage(L, direction)
 
 The share of a wall direction that the barrier sees already, between 0 and
@@ -903,10 +521,10 @@ model without sources.
 
 It is the test of [`updateBarrier!`](@ref), which adds no source along a
 direction covered to `coveredFraction` or more: the step that met such a
-wall overshot one the barrier knows. [`observeWall!`](@ref) makes no such
-test, and a program that calls it asks here first, with a threshold of its
-own. Changes made to the sources without the model are adopted first, as by
-every operation of the model. Needs a barrier model.
+wall overshot one the barrier knows. A program asks here where it decides
+by a threshold of its own before it updates. Changes made to the sources
+without the model are adopted first, as by every operation of the model.
+Needs a barrier model.
 """
 function wallCoverage(L::Lagrangian, direction::AbstractVector)::Float64
     bm = _barrier(L)
@@ -917,142 +535,67 @@ function wallCoverage(L::Lagrangian, direction::AbstractVector)::Float64
 end
 
 """
-    observeStep!(L, previous, current; workspace = 1)
-
-The cluster test between two accepted points, held by two solved evaluation
-slots (developer notes §1, "Rank: the cluster dimension"): with
-𝒬ⱼ the span of the bottom j Ritz vectors of the fields' span at each point
-([`wallRitz`](@ref)) and O = C_prevᴴ(Ŷ_prevᴴŶ)C ([`slotCrossGram`](@ref)),
-the cosine of the largest principal angle between the two 𝒬ⱼ is
-σ_min(O[1:j, 1:j]), and the cluster dimension is the smallest j whose angle
-is at most `rigidAngle`, or r + 1 > K when none is (r Ritz vectors): the
-levels whose coupling by the step is comparable to their splitting. The test
-depends on the steps by design: near an inner optimum every span is rigid
-and it reads 1, so rank decisions belong at barrier reductions,
-representative updates and crashes.
-
-Across a representative update or a fold, `previous` may be the slot the
-update found solved, which holds its fields at the quadratic before until it
-is assembled again ([`updateRepresentative!`](@ref)), and `current` the new
-quadratic solved in another slot: the test then measures the rotation that
-the update made, at no cost in storage or solves. A slot that holds no
-fields of the current sources, or a `current` slot that is not solved,
-resets the test (0). With the model's `proactive = true`, a dimension above
-K adds the memory's bottom Ritz direction outside the sources as a source,
-with magnitude zero until `recentreWalls!(…; only = :new)`, and the other
-shares shrink by P/(P + 1); the solved slots then return to `:assembled`, as
-at a crash. Returns the dimension.
-"""
-function observeStep!(L::Lagrangian{T, RealT}, previous::Integer,
-                      current::Integer;
-                      workspace::Integer = 1)::Int where {T, RealT}
-    bm = _barrier(L)
-    sp, sc = _evalSlot(L, previous), _evalSlot(L, current)
-    ws = _workspace(L, workspace)
-    _sync!(bm, L)
-    K = length(L.μ)
-    if K == 0 || !_holdsFields(L, sp) || sc.stage !== :solved
-        bm.dimension, bm.angles = 0, Float64[]
-        return 0
-    end
-    tolerance = bm.options.dependenceTolerance
-    # The previous slot's coefficients from the last call when it computed
-    # them for the fields that slot still holds (not solved since, sources
-    # unchanged), else afresh.
-    last = bm.lastStep
-    Cp = last !== nothing && last.slot == previous &&
-         last.solves == sp.solves && last.changes == L.wallChanges ?
-         last.coefficients :
-         _wallRitz(L, sp, 1:K, tolerance, ws; residuals = false)[2]
-    Cc = _wallRitz(L, sc, 1:K, tolerance, ws; residuals = false)[2]
-    bm.lastStep = (slot = Int(current), solves = sc.solves,
-                   changes = L.wallChanges, coefficients = Cc)
-    O = multiply(Cp', multiply(slotCrossGram(L, previous, current), Cc))
-    r = min(size(O)...)
-    angles = [_largestAngle(O[1:j, 1:j]) for j in 1:r]
-    d = something(findfirst(≤(bm.options.rigidAngle), angles), r + 1)
-    bm.dimension, bm.angles = d, angles
-    bm.options.proactive && d > K && K < size(L.Ŵ, 2) &&
-        _proactiveRankUp!(bm, L, current, ws)
-    return d
-end
-
-"""
     consolidateWalls!(L, evalSlot; pack = false, workspace = 1, setups = ())
 
-The merges, at a solved evaluation slot: [`truncateWalls!`](@ref), which
-drops what is negligible; with `pack = true` then [`packWalls!`](@ref),
-which superposes sources that no constraint couples; then
-[`consolidateMemory!`](@ref) when the memory has used its reserve. The
-program calls it between inner solves, before [`recentreWalls!`](@ref),
+The merges, at a solved evaluation slot (developer notes §1, "Deflation by
+fields" and "Two merges"; §10):
+
+1. **The truncation**, which drops what is negligible. The candidates are
+   the unpacked sources' fields rotated to their singular vectors and each
+   pack whole; the sources added since the last re-centring are protected.
+   Scanned from the smallest singular value, the longest prefix is dropped
+   whose removal together moves no point error of any family by more than
+   `feasTolerance`, and neither the gap term λᵀe nor the energy R by more
+   than `gapTolerance`·|D| (D the raw dual). The moment Z = YYᴴ loses
+   exactly the dropped outer products, the least any truncation to that
+   rank can lose (Eckart–Young). It costs one `errors!` call per family and
+   one product per field with each active term.
+2. **The packing**, with `pack = true`, which superposes sources that no
+   constraint couples: the sources of a class whose accumulated pairings
+   with the families' constraints stay within `packTolerance`, and whose
+   moves of the gap term within `gapTolerance`·|D|, become one source,
+   their sum (no solve), a pack of the sizes of its members. Its
+   constituents' unit directions are kept in the memory, and its internal
+   weights are frozen. Sources added since the last re-centring are never
+   packed.
+3. **The memory's consolidation**, when the memory has used its reserve:
+   the span of the sources and of the packs' constituents is kept exactly,
+   and the memory's part orthogonal to it keeps its bottom Ritz directions
+   for the slot's A_λ, up to `memoryCapacity − reserve` columns in all
+   (n_E − K products, in panels of `panelColumns` columns).
+
+The program calls it between inner solves, before [`recentreWalls!`](@ref),
 without packing: a pack takes a column from every solve, but it freezes its
 constituents' weights and narrows the moment's factor, so packing is the
-compaction that a full model tries ([`observeWall!`](@ref), which calls
+compaction that a full model tries ([`updateBarrier!`](@ref), which calls
 this with `pack = true`; developer notes §1, "Two merges"). `setups`: as
-for [`recombineWallSources!`](@ref). Returns a named tuple of the reports:
-`truncation`, `packing` (`nothing` without it) and `memory` (`nothing` when
-the memory was not consolidated).
+for [`recombineWallSources!`](@ref).
+
+Returns a named tuple of the reports. `truncation`: per candidate in scan
+order its field's norm `σ`, its `energy`, the largest point error it moves
+(`errors`) and what it moves the gap term by (`gap`), the same for each
+prefix (`cumulativeErrors`, `cumulativeGap`, `cumulativeEnergy`), the
+dropped `tail`, the candidates as combinations of the scaled sources
+(`coefficients`) with the source each is (`sources`, 0 for a rotated
+direction), and |D| (`dual`). `packing` (`nothing` without it): the K × K
+`pairings`, `gap`, `energyOffsets` and `valueOffsets` of the pairs, the
+interaction `graph`, its `colours` (a pack per class of two or more), the
+number of `packable` pairs and `dual`. `memory` (`nothing` when the memory
+was not consolidated): the columns `kept` for the sources' span, the Ritz
+values `ritz` of the directions kept outside it, and the `products`.
 """
 function consolidateWalls!(L::Lagrangian, evalSlot::Integer;
                            pack::Bool = false, workspace::Integer = 1,
                            setups = ())::NamedTuple
     bm = _barrier(L)
-    truncation = truncateWalls!(L, evalSlot; workspace, setups)
-    packing = pack ? packWalls!(L, evalSlot; workspace, setups) : nothing
+    truncation = _truncateWalls!(L, evalSlot; workspace, setups)
+    packing = pack ? _packWalls!(L, evalSlot; workspace, setups) : nothing
     options = bm.options
     memory = bm.columns > options.memoryCapacity - options.reserve ?
-             consolidateMemory!(L, evalSlot; workspace) : nothing
+             _consolidateMemory!(L, evalSlot; workspace) : nothing
     bm.addedSinceConsolidation = 0
     _withdrawAlert!(bm, L)
     return (; truncation, packing, memory)
-end
-
-"""
-    consolidateMemory!(L, evalSlot; workspace = 1)
-
-Compress the memory, keeping every source exactly (developer notes §10):
-
-1. the span of the current unit sources and of the packs' constituents, in
-   the memory's coordinates, is kept exactly (the aggregate);
-2. the memory's part orthogonal to it, E⊥, goes through Rayleigh–Ritz with
-   the evaluation slot's A_λ: panels of `panelColumns` columns are streamed
-   to the device, multiplied there, and E⊥ᴴA_λE⊥ accumulated on the host;
-3. the memory keeps the aggregate and the bottom Ritz directions of E⊥, up
-   to `memoryCapacity − reserve` columns.
-
-Directions are ranked by Ritz values (products) rather than energies
-(solves), and Rayleigh–Ritz ranks the span's best directions rather than
-stale vectors. It costs n_E − K products, only when the memory fills, and
-needs the slot assembled. Returns a named tuple: the columns `kept` for the
-aggregate, the Ritz values `ritz` of the directions kept outside it (a small
-gap between them and the sources' largest Ritz value says the cluster
-extends beyond K), and the `products`.
-"""
-function consolidateMemory!(L::Lagrangian{T}, evalSlot::Integer;
-                            workspace::Integer = 1)::NamedTuple where {T}
-    bm = _barrier(L)
-    MT = eltype(bm.memory)
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    _needStage(L, evalSlot, :assembled, "consolidateMemory!")
-    _sync!(bm, L)
-    options = bm.options
-    nE = bm.columns
-    keep, complement = _aggregateSplit(bm)
-    rk, m = size(keep, 2), size(complement, 2)
-    room = max(options.memoryCapacity - options.reserve - rk, 0)
-    θ, U = m == 0 || room == 0 ? (Float64[], zeros(MT, m, 0)) :
-                                 _complementRitz(bm, L, s, complement, ws)
-    mkeep = min(length(θ), room)
-    X = mkeep == 0 ? keep : hcat(keep, multiply(complement, U[:, 1:mkeep]))
-    _transformMemory!(bm, X)
-    bm.origins[1:rk] .= :source
-    bm.origins[rk+1:rk+mkeep] .= :ritz
-    bm.ritzValues[1:rk] .= NaN
-    bm.ritzValues[rk+1:rk+mkeep] .= θ[1:mkeep]
-    bm.outsideRitz = Float64.(θ[1:mkeep])
-    return (; kept = rk, ritz = Float64.(θ[1:mkeep]),
-            products = room == 0 ? 0 : m)
 end
 
 """
@@ -1060,12 +603,11 @@ end
 
 The [`BarrierReport`](@ref) of the model: the counts and capacities, the
 budget and share, the energies and the fields' singular values at the
-current evaluation slot when it is solved, the last cluster dimension and its
-angles, the indicators and the face count, Pataki's p for the current number
-of active multipliers, the packs, the slack, the sources added since the last
-consolidation, the memory's last bottom Ritz values outside the sources, the
-times the model grew and the sources it replaced when full, and the
-diagnosis.
+current evaluation slot when it is solved, the indicators and the face
+count, Pataki's p for the current number of active multipliers, the packs,
+the slack, the sources added since the last consolidation, the memory's
+last bottom Ritz values outside the sources, and the times the model grew
+and the sources it replaced when full.
 """
 function barrierReport(L::Lagrangian{T, RealT}
                        )::BarrierReport where {T, RealT}
@@ -1085,24 +627,31 @@ function barrierReport(L::Lagrangian{T, RealT}
     return BarrierReport(
         K, size(L.Ŵ, 2), bm.columns, bm.options.memoryCapacity,
         Float64(bm.budget), Float64(_share(bm)), energies, σ, conditioning,
-        bm.dimension, copy(bm.angles), copy(bm.ritzIndicators),
-        copy(bm.singularIndicators), bm.faceCount,
+        copy(bm.ritzIndicators), copy(bm.singularIndicators), bm.faceCount,
         _patakiRank(m, T <: Complex), [st.packSize for st in bm.states],
         bm.slack, bm.addedSinceConsolidation, copy(bm.outsideRitz),
-        bm.growths, bm.replacements, _diagnosis(bm, L))
+        bm.growths, bm.replacements)
 end
 
 # =============================================================================
 # Helpers
 # =============================================================================
 
-# The model's update from a wall direction (observeWall!, checked): a full
+# The model's own step at a wall direction (step 2 of updateBarrier!, after
+# its test of coverage, which describes it; developer notes §10), deciding
+# at the evaluation slot, the update's anchor, which is assembled: a full
 # model's room (its compaction try, growth, the alert and onFull), the
-# memory, the blind spots, the rank-up with the shares.
-function _observeWall!(bm::BarrierModel, L::Lagrangian{T, RealT},
-                       evalSlot::Integer, direction::AbstractVector,
-                       workspace::Integer,
+# memory, the blind spots, the rank-up with the shares. Returns a named
+# tuple: whether the direction was `appended` to the memory, the source
+# `replaced` (0 for none), the `wallCapacity` the model has `grown` to (0
+# when it did not grow), the numbers of packs `dissolved` and `frozen`, and
+# the compaction's report (`consolidated`, `nothing` without one). `setups`:
+# the caller's setups of the solved slots' solves, for the refinement of
+# fields that a full model's compaction recombines.
+function _observeWall!(L::Lagrangian{T, RealT}, evalSlot::Integer,
+                       direction::AbstractVector; workspace::Integer = 1,
                        setups = ())::NamedTuple where {T, RealT}
+    bm = _barrier(L)
     s = L.evalSlots[evalSlot]
     ws = _workspace(L, workspace)
     _sync!(bm, L)
@@ -1178,7 +727,7 @@ function _observeWall!(bm::BarrierModel, L::Lagrangian{T, RealT},
                         "packs are frozen, their constituents forgotten")
             frozen = _freezePacks!(bm, room())
         end
-        bm.columns >= room() && consolidateMemory!(L, evalSlot; workspace)
+        bm.columns >= room() && _consolidateMemory!(L, evalSlot; workspace)
     end
     coordinates, appended = _absorb!(bm, v, :crash)
     dissolved = _dissolveBlindSpots!(bm, L, coordinates)
@@ -1188,6 +737,195 @@ function _observeWall!(bm::BarrierModel, L::Lagrangian{T, RealT},
     _rescaleShares!(bm, L, P₀)
     bm.addedSinceConsolidation += 1
     return (; appended, replaced, grown, dissolved, frozen, consolidated)
+end
+
+# What removing fields would do, at a solved evaluation slot (developer notes
+# §1, "Deflation by fields" and "Two merges"), which the truncation applies
+# (`_truncateWalls!`). The candidates are the unpacked sources' fields
+# rotated to their singular vectors (or, with `rotate = false`, each source
+# on its own) and each pack whole; the sources added since the last
+# re-centring are protected. They are scanned from the smallest singular
+# value σ, and a prefix of them is droppable when removing it together moves
+# no point error of any family by more than `feasTolerance`, and neither the
+# gap term λᵀe nor the energy R by more than `gapTolerance`·|D| (D the raw
+# dual): Z = YYᴴ is the sum of its columns' outer products in any
+# orthonormal recombination, so these moves add. The energy alone decides
+# nothing: a small energy with a large error column marks a converged rank
+# direction. Returns a named tuple:
+#
+# - `σ`, `energy`, `errors`, `gap`: per candidate in scan order, its field's
+#   norm, its energy, the largest point error it moves (over every family)
+#   and what it moves the gap term by;
+# - `cumulativeErrors`, `cumulativeGap`, `cumulativeEnergy`: the same for
+#   each prefix;
+# - `tail`: the longest droppable prefix;
+# - `coefficients`: the candidates as combinations of the scaled sources
+#   (K × candidates), `sources`: the source each candidate is (0 for a
+#   rotated direction), and `dual`: |D|.
+#
+# It costs one `errors!` call per family with the candidates' fields, and
+# one product per field with each active term (the gap term's weights).
+function _deflationReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
+                          rotate::Bool = true, workspace::Integer = 1
+                          )::NamedTuple where {T, RealT}
+    bm = _barrier(L)
+    s = _evalSlot(L, evalSlot)
+    ws = _workspace(L, workspace)
+    _needStage(L, evalSlot, :solved, "consolidateWalls!")
+    _sync!(bm, L)
+    return _deflationReport(bm, L, s, evalSlot, rotate, ws)
+end
+
+# The truncation (consolidateWalls!): the droppable tail of
+# `_deflationReport` dropped, keeping the other candidates, W ← WT with
+# T = V₁ on the unpacked sources (the singular vectors kept) and the
+# identity on the packs and protected sources that survive, by the
+# recombination's machinery (`_recombineModel!`), the memory's coordinates
+# transformed with them. Z loses exactly the dropped outer products, the
+# least any truncation to that rank can lose (Eckart–Young). Nothing changes
+# when the tail is empty. Returns the report.
+function _truncateWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
+                         rotate::Bool = true, workspace::Integer = 1,
+                         setups = ())::NamedTuple where {T, RealT}
+    bm = _barrier(L)
+    report = _deflationReport(L, evalSlot; rotate, workspace)
+    report.tail == 0 && return report
+    K = length(L.μ)
+    candidates = size(report.coefficients, 2)
+    kept = report.tail+1:candidates
+    protected = findall(st -> st.fresh, bm.states)
+    C = zeros(T, K, length(kept) + length(protected))
+    factors = ones(RealT, size(C, 2))
+    states = _WallState{Matrix{eltype(bm.memory)}}[]
+    for (j, c) in enumerate(kept)
+        source = report.sources[c]
+        if source == 0                       # a rotated direction, scaled
+            C[:, j] .= L.μ .* view(report.coefficients, :, c)
+            push!(states, _WallState(1, _noConstituents(bm), false))
+        else                                 # a source kept as it is
+            C[source, j] = 1
+            factors[j] = L.μ[source]
+            push!(states, bm.states[source])
+        end
+    end
+    for (j, k) in enumerate(protected)
+        C[k, length(kept) + j] = 1
+        factors[length(kept) + j] = L.μ[k]
+        push!(states, bm.states[k])
+    end
+    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
+                     setups)
+    return report
+end
+
+# What superposing sources would do, at a solved evaluation slot (developer
+# notes §1, "Two merges"), which the packing applies (`_packWalls!`):
+# packing sources k and l, wₖ + wₗ with the field yₖ + yₗ (no solve), moves
+# every point error by −2Re(yₖᴴA_{f,i}yₗ), the gap term by
+# −2Σⱼmⱼ Re(yₖᴴA_jyₗ), the penalized dual by 2Re(μₖμₗGₖₗ) and, when the
+# first two vanish, by the objective's cross pairing 2Re(yₖᴴA₀yₗ), a
+# constant to first order. Returns a named tuple: `pairings`
+# (2maxᵢ|Re yₖᴴA_{f,i}yₗ| over every family, `crossPairings!`), `gap`,
+# `energyOffsets` and `valueOffsets` (K × K), the interaction `graph` (an
+# edge where `pairings` exceeds `packTolerance` or `gap` exceeds
+# `gapTolerance`·|D|), the `colours` of its greedy colouring (DSATUR, with
+# each colour class's accumulated pairings and gap moves kept within the
+# same bounds, so that a pack of more than two moves no more than one pair
+# may), the number of `packable` pairs, and `dual`, |D|. Sources added since
+# the last re-centring are never packed.
+function _packingReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
+                        workspace::Integer = 1)::NamedTuple where {T, RealT}
+    bm = _barrier(L)
+    s = _evalSlot(L, evalSlot)
+    ws = _workspace(L, workspace)
+    _needStage(L, evalSlot, :solved, "consolidateWalls!")
+    _sync!(bm, L)
+    return _packingReport(bm, L, s, evalSlot, ws)
+end
+
+# The packing (consolidateWalls! with `pack = true`): each colour class of
+# `_packingReport` of two or more sources becomes one source, their sum W·1
+# (no solve), and a pack of the sizes of its members; its constituents' unit
+# directions are kept in the memory, and its internal weights are frozen
+# (each constituent held one share at packing). Each pack removes a column
+# from every slot's solve. Returns the report.
+function _packWalls!(L::Lagrangian{T, RealT}, evalSlot::Integer;
+                     workspace::Integer = 1,
+                     setups = ())::NamedTuple where {T, RealT}
+    bm = _barrier(L)
+    report = _packingReport(L, evalSlot; workspace)
+    K = length(L.μ)
+    classes = [findall(==(c), report.colours) for c in unique(report.colours)]
+    sort!(classes; by = first)
+    any(c -> length(c) >= 2, classes) || return report
+    C = zeros(T, K, length(classes))
+    factors = ones(RealT, length(classes))
+    states = _WallState{Matrix{eltype(bm.memory)}}[]
+    for (j, members) in enumerate(classes)
+        if length(members) == 1
+            k = only(members)
+            C[k, j] = 1
+            factors[j] = L.μ[k]
+            push!(states, bm.states[k])
+        else
+            C[members, j] .= L.μ[members]
+            constituents = reduce(hcat, [_constituentsOf(bm, k)
+                                         for k in members])
+            push!(states, _WallState(
+                sum(k -> bm.states[k].packSize, members), constituents,
+                false))
+        end
+    end
+    _recombineModel!(bm, L, C, factors, states, _workspace(L, workspace),
+                     setups)
+    return report
+end
+
+# The memory compressed, keeping every source exactly (consolidateWalls!
+# when the memory has used its reserve, and a wall direction that finds
+# only the reserve left; developer notes §10):
+#
+# 1. the span of the current unit sources and of the packs' constituents, in
+#    the memory's coordinates, is kept exactly (the aggregate);
+# 2. the memory's part orthogonal to it, E⊥, goes through Rayleigh–Ritz with
+#    the evaluation slot's A_λ: panels of `panelColumns` columns are
+#    streamed to the device, multiplied there, and E⊥ᴴA_λE⊥ accumulated on
+#    the host;
+# 3. the memory keeps the aggregate and the bottom Ritz directions of E⊥, up
+#    to `memoryCapacity − reserve` columns.
+#
+# Directions are ranked by Ritz values (products) rather than energies
+# (solves), and Rayleigh–Ritz ranks the span's best directions rather than
+# stale vectors. It costs n_E − K products, only when the memory fills, and
+# needs the slot assembled. Returns a named tuple: the columns `kept` for
+# the aggregate, the Ritz values `ritz` of the directions kept outside it (a
+# small gap between them and the sources' largest Ritz value says the
+# cluster extends beyond K), and the `products`.
+function _consolidateMemory!(L::Lagrangian{T}, evalSlot::Integer;
+                             workspace::Integer = 1)::NamedTuple where {T}
+    bm = _barrier(L)
+    MT = eltype(bm.memory)
+    s = _evalSlot(L, evalSlot)
+    ws = _workspace(L, workspace)
+    _needStage(L, evalSlot, :assembled, "consolidateWalls!")
+    _sync!(bm, L)
+    options = bm.options
+    nE = bm.columns
+    keep, complement = _aggregateSplit(bm)
+    rk, m = size(keep, 2), size(complement, 2)
+    room = max(options.memoryCapacity - options.reserve - rk, 0)
+    θ, U = m == 0 || room == 0 ? (Float64[], zeros(MT, m, 0)) :
+                                 _complementRitz(bm, L, s, complement, ws)
+    mkeep = min(length(θ), room)
+    X = mkeep == 0 ? keep : hcat(keep, multiply(complement, U[:, 1:mkeep]))
+    _transformMemory!(bm, X)
+    bm.origins[1:rk] .= :source
+    bm.origins[rk+1:rk+mkeep] .= :ritz
+    bm.ritzValues[1:rk] .= NaN
+    bm.ritzValues[rk+1:rk+mkeep] .= θ[1:mkeep]
+    bm.outsideRitz = Float64.(θ[1:mkeep])
+    return (; kept = rk, ritz = Float64.(θ[1:mkeep]),
+            products = room == 0 ? 0 : m)
 end
 
 # The capacity of the sources that a full model would grow to by itself:
@@ -1403,13 +1141,6 @@ function _singularValues(gram::AbstractMatrix)::Vector{Float64}
     return Float64.(sqrt.(max.(real.(λ), 0)))
 end
 
-# The largest principal angle, in degrees, between two spans whose
-# orthonormal bases have the overlaps O: its cosine is σ_min(O).
-function _largestAngle(O::AbstractMatrix)::Float64
-    λ, _ = hermitianEigen(multiply(O', O))
-    return Float64(acosd(clamp(sqrt(max(real(first(λ)), 0)), 0, 1)))
-end
-
 # Barvinok and Pataki: the largest p with p(p + 1)/2 ≤ m + 1, or p² ≤ m + 1
 # for complex data, m the active multipliers (the homogenizing constraint
 # adds one).
@@ -1419,19 +1150,6 @@ function _patakiRank(m::Integer, complex::Bool)::Int
         p += 1
     end
     return p
-end
-
-function _diagnosis(bm::BarrierModel, L::Lagrangian)::Symbol
-    K, d = length(L.μ), bm.dimension
-    options = bm.options
-    redundant = 0 < d < K && (bm.lastTail > 0 || bm.lastPackable > 0)
-    genuine = K > 0 && d >= K && bm.faceCount >= K
-    full = bm.columns >= options.memoryCapacity - options.reserve ||
-           K >= size(L.Ŵ, 2)
-    redundant && return :redundant
-    genuine && return :genuineRank
-    full && return :memoryFull
-    return :ok
 end
 
 # The alert that the model is full is withdrawn once K is below the
@@ -1459,11 +1177,10 @@ function _alertFull!(bm::BarrierModel, L::Lagrangian, found::String,
         "or the option growthLimit to let it grow by itself" *
         (options.growthLimit > 0 ?
          " (growthLimit = $(options.growthLimit) is reached)." : ".")
-    diagnosis = _diagnosis(bm, L)
     m = count(activeMultipliers(L))
     T = eltype(L.Ŵ)
     @warn "BarrierModel: $found, and neither compaction nor growth made " *
-          "room; $action. $advice Diagnosis :$diagnosis; Barvinok–Pataki's " *
+          "room; $action. $advice Barvinok–Pataki's " *
           "p = $(_patakiRank(m, T <: Complex)) for $m active multipliers " *
           "(a diagnostic, never a cap)."
     return nothing
@@ -1513,7 +1230,7 @@ function _absorb!(bm::BarrierModel{MT}, v::AbstractVector,
     ρ <= options.memoryTolerance && return coordinates, false
     nE < options.memoryCapacity || throw(ArgumentError(
         "the barrier model's memory is full ($nE columns) and the direction " *
-        "lies outside it; consolidate it (consolidateMemory!) or raise " *
+        "lies outside it; consolidate it (consolidateWalls!) or raise " *
         "memoryCapacity"))
     view(bm.memory, :, nE + 1) .= r ./ ρ
     coordinates[nE + 1] = ρ
@@ -1555,7 +1272,6 @@ function _sync!(bm::BarrierModel, L::Lagrangian)::Nothing
     bm.changes == L.wallChanges && return nothing
     _adoptSources!(bm, L)
     bm.comparable = false
-    bm.dimension, bm.angles = 0, Float64[]
     return nothing
 end
 
@@ -1699,22 +1415,20 @@ function _complementRitz(bm::BarrierModel{MT}, L::Lagrangian{T},
     return Float64.(real.(θ)), U
 end
 
-# A_λ (the slot's quadratic) applied to the memory's directions EX, or to
-# the memory's own columns (X = nothing), in panels of `panelColumns`
-# columns: each panel is formed on the host, moved to the device in the
-# Lagrangian's element type and multiplied there, and `visit` is called with
-# the panel's columns, the panel and its product (both on the device, the
-# product in storage the next panel reuses).
+# A_λ (the slot's quadratic) applied to the memory's directions EX, in
+# panels of `panelColumns` columns: each panel is formed on the host, moved
+# to the device in the Lagrangian's element type and multiplied there, and
+# `visit` is called with the panel's columns, the panel and its product
+# (both on the device, the product in storage the next panel reuses).
 function _memoryPanels(visit, bm::BarrierModel, L::Lagrangian{T},
-                       s::_EvalSlot, X::Union{Nothing, AbstractMatrix},
+                       s::_EvalSlot, X::AbstractMatrix,
                        workspace::Workspace)::Nothing where {T}
     nE = bm.columns
     E = view(bm.memory, :, 1:nE)
-    m = X === nothing ? nE : size(X, 2)
+    m = size(X, 2)
     for first in 1:bm.options.panelColumns:m
         columns = first:min(first + bm.options.panelColumns - 1, m)
-        # host, n × p
-        panel = X === nothing ? E[:, columns] : multiply(E, X[:, columns])
+        panel = multiply(E, X[:, columns])          # host, n × p
         device = _onDeviceOf(L.Ŵ, T.(panel))
         product = workspaceArray(workspace, (:barrier, :panel), L.Ŵ, T,
                                  size(device)...)
@@ -1722,86 +1436,6 @@ function _memoryPanels(visit, bm::BarrierModel, L::Lagrangian{T},
         visit(columns, device, product)
     end
     return nothing
-end
-
-# The Grams the refresh's trial space takes from the memory E, by n_E
-# products in panels: H = EᴴA_λE (on the host, in the memory's type) and,
-# with `fields`, EᴴŴ = EᴴA_λŶ and EᴴŶ for the slot's fields (n_E × K, formed
-# on the device in the Lagrangian's type; zero without them).
-function _memoryGrams(bm::BarrierModel{MT}, L::Lagrangian{T}, s::_EvalSlot,
-                      workspace::Workspace;
-                      fields::Bool)::Tuple where {MT, T}
-    nE, K = bm.columns, length(L.μ)
-    E = view(bm.memory, :, 1:nE)
-    Ŵ, Ŷ = view(L.Ŵ, :, 1:K), view(s.Ŷ, :, 1:K)
-    H, EW, EY = zeros(MT, nE, nE), zeros(T, nE, K), zeros(T, nE, K)
-    _memoryPanels(bm, L, s, nothing, workspace) do columns, panel, product
-        H[:, columns] .= multiply(E', MT.(_onHost(product)))
-        fields || return
-        EW[columns, :] .= Array(multiply(panel', Ŵ))
-        EY[columns, :] .= Array(multiply(panel', Ŷ))
-    end
-    return H, EW, EY
-end
-
-# The Ritz pairs of A_λ on the refresh's trial space, from its Grams: the
-# eigenpairs of H = EᴴA_λE for the memory alone (E is orthonormal), or with
-# `fields` the pencil of the basis [E, Ŷ], whose Grams are
-#
-#     [H  EᴴŴ; ŴᴴE  G]   and   [I  EᴴŶ; ŶᴴE  M],
-#
-# since A_λŶ = Ŵ (G = ŴᴴŶ, M = ŶᴴŶ). Its directions below the dependence
-# tolerance are dropped, and those below memoryTolerance², the Gram's scale
-# of a part outside the memory of at most memoryTolerance: a field the
-# memory holds to its precision adds nothing. Returns (θ ascending, the
-# coefficients on E, or on [E, Ŷ]). On the host, in the wider of the two
-# types.
-function _trialRitz(bm::BarrierModel{MT}, H::AbstractMatrix,
-                    EW::AbstractMatrix{T}, EY::AbstractMatrix{T},
-                    G::AbstractMatrix, M::AbstractMatrix,
-                    fields::Bool)::Tuple where {MT, T}
-    PT = promote_type(MT, T)
-    nE = size(H, 1)
-    hermitian(X) = (X .+ X') ./ 2
-    Hp = Matrix{PT}(hermitian(H))
-    if !fields
-        θ, U = hermitianEigen(Hp)
-        return real.(θ), U
-    end
-    Gp = hermitian([Hp PT.(EW); PT.(EW)' PT.(G)])
-    Mp = hermitian([Matrix{PT}(I, nE, nE) PT.(EY); PT.(EY)' PT.(M)])
-    tolerance = max(bm.options.dependenceTolerance,
-                    bm.options.memoryTolerance^2)
-    θ, C, _ = _ritzPencil(Gp, Mp, tolerance)
-    return θ, C
-end
-
-# The trial space's vectors Q = E c_E + Ŷ c_Y on the device, for the
-# coefficients C on [E, Ŷ] (n_E + K rows), or on E alone (n_E rows): the
-# memory's part is formed on the host in the memory's type and moved, the
-# fields' on the device.
-function _trialVectors!(Q::AbstractMatrix, bm::BarrierModel{MT},
-                        L::Lagrangian{T}, Ŷ::AbstractMatrix,
-                        C::AbstractMatrix)::AbstractMatrix where {MT, T}
-    nE = bm.columns
-    E = view(bm.memory, :, 1:nE)
-    Q .= _onDeviceOf(L.Ŵ, T.(multiply(E, Matrix{MT}(C[1:nE, :]))))
-    size(C, 1) > nE &&
-        (Q .+= multiply(Ŷ, _onDeviceOf(L.Ŵ, Matrix{T}(C[nE+1:end, :]))))
-    return Q
-end
-
-# The largest principal angle, in degrees, between the spans of two sets of
-# columns X₁ and X₂, from their Grams X₁ᴴX₁, X₂ᴴX₂ and X₁ᴴX₂: each set
-# orthonormalized on its numerical range (`_gramRange`), and the smaller
-# span measured against the larger.
-function _spanAngle(gram₁::AbstractMatrix, gram₂::AbstractMatrix,
-                    cross::AbstractMatrix, tolerance::Real)::Float64
-    scale₁, B₁ = _gramRange(gram₁, tolerance)
-    scale₂, B₂ = _gramRange(gram₂, tolerance)
-    O = multiply((scale₁ .* B₁)', multiply(cross, scale₂ .* B₂))
-    isempty(O) && return 0.0
-    return _largestAngle(size(O, 2) <= size(O, 1) ? O : Matrix(O'))
 end
 
 # The memory transformed in place, E[:, 1:n_E′] ← E[:, 1:n_E] X (X with
@@ -1835,26 +1469,6 @@ function _transformMemory!(bm::BarrierModel{MT},
     bm.columns = nE′
     bm.origins[nE′+1:end] .= :none
     bm.ritzValues[nE′+1:end] .= NaN
-    return nothing
-end
-
-# The bottom Ritz direction of the memory outside the sources, as a new
-# source (the proactive rank-up), when the memory has such directions.
-function _proactiveRankUp!(bm::BarrierModel, L::Lagrangian{T},
-                           evalSlot::Integer,
-                           workspace::Workspace)::Nothing where {T}
-    s = L.evalSlots[evalSlot]
-    _, complement = _aggregateSplit(bm)
-    size(complement, 2) == 0 && return nothing
-    θ, U = _complementRitz(bm, L, s, complement, workspace)
-    coordinates = zeros(eltype(bm.memory), bm.options.memoryCapacity)
-    coordinates[1:bm.columns] .= multiply(complement, U[:, 1])
-    direction = multiply(view(bm.memory, :, 1:bm.columns),
-                         coordinates[1:bm.columns])
-    P₀ = sum(st -> st.packSize, bm.states; init = 0)
-    _addSource!(bm, L, _onDeviceOf(L.Ŵ, T.(direction)), coordinates)
-    _rescaleShares!(bm, L, P₀)
-    bm.addedSinceConsolidation += 1
     return nothing
 end
 
@@ -1916,6 +1530,9 @@ function _recordRecentring!(bm::BarrierModel, θ::Vector{Float64},
     return nothing
 end
 
+# The deflation's report itself, at a solved slot of a model in step with
+# the sources (the checked form is above; `_weakestSource` takes it without
+# rotation).
 function _deflationReport(bm::BarrierModel, L::Lagrangian{T, RealT},
                           s::_EvalSlot, evalSlot::Integer, rotate::Bool,
                           workspace::Workspace)::NamedTuple where {T, RealT}
@@ -2002,6 +1619,8 @@ function _deflationReport(bm::BarrierModel, L::Lagrangian{T, RealT},
             dual = D)
 end
 
+# The packing's report itself, at a solved slot of a model in step with the
+# sources (the checked form is above).
 function _packingReport(bm::BarrierModel, L::Lagrangian{T, RealT},
                         s::_EvalSlot, evalSlot::Integer,
                         workspace::Workspace)::NamedTuple where {T, RealT}
