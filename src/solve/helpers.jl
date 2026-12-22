@@ -418,6 +418,14 @@ function _orthonormalAgainst(V::AbstractMatrix,
     return new[:, findall(<=(threshold), overlaps)]
 end
 
+# C less its part along the span of the orthonormal columns Z,
+# C ← C − Z(ZᴴC), in place: off the wall's span (src/solve/wall.jl), and a
+# Lanczos vector off its basis.
+function _offSpan!(C::AbstractMatrix, Z::AbstractMatrix)::AbstractMatrix
+    C .-= multiply(Z, multiply(Z', C))
+    return C
+end
+
 # The largest |entry| of VᴴX for unit columns: how far X is from
 # orthogonal to V.
 _overlap(V::AbstractMatrix, X::AbstractMatrix)::Real =

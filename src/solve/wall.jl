@@ -844,12 +844,6 @@ end
 _spanMeasure(setup::_WallSetup, C::AbstractMatrix)::Matrix =
     Array(multiply(setup.V', C))
 
-# C less its part along the span, C ← ΠC, in place.
-function _offSpan!(C::AbstractMatrix, Z::AbstractMatrix)::AbstractMatrix
-    C .-= multiply(Z, multiply(Z', C))
-    return C
-end
-
 # A⁻¹C into X through a setup with the span, for a Lagrangian's slot
 # (`_splitSolve!`, src/solve/hessian.jl): the split solve of the held
 # quadratic's setup for ΠC, projected, and VΘ⁻¹VᴴC; for a refinement's

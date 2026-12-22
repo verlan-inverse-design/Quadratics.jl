@@ -80,8 +80,8 @@ function filteredCertificate(q::Quadratic{T}; lower::Real,
     for j in 1:steps
         w = filter(view(basis, :, j:j))
         push!(α, real(only(Array(multiply(view(basis, :, j:j)', w)))))
-        w .-= multiply(basis, multiply(basis', w))  # twice: orthogonal to
-        w .-= multiply(basis, multiply(basis', w))  # working precision
+        # (Twice: orthogonal to working precision.)
+        _offSpan!(_offSpan!(w, basis), basis)
         j == steps && break
         b = RealT(norm(w))
         b > eps(RealT) * max(abs(α[end]), one(RealT)) || break  # invariant
