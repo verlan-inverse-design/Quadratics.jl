@@ -685,7 +685,8 @@ end
 # λ_min(E − ℓG − BB/(γ − ℓ)) decreases in ℓ below γ, from nonnegative at the
 # 2 × 2 bound of norms, ((θ₁ + γ) − √((γ − θ₁)² + 4‖BB‖))/2, which is lowered
 # until it is (G is the identity only to rounding), to negative at min(θ₁, γ)
-# when BB ≠ 0; bisection between them. −Inf for a γ that is not finite.
+# when BB ≠ 0; bisection between them (`_bisectedBound`). −Inf for a γ that
+# is not finite.
 function _splitBound(θ::AbstractVector{RealT}, G::AbstractMatrix,
                      BB::AbstractMatrix, γ::Real)::RealT where {RealT}
     isfinite(γ) || return RealT(-Inf)
@@ -697,19 +698,29 @@ function _splitBound(θ::AbstractVector{RealT}, G::AbstractMatrix,
     b² = max(_largestEigenvalue(BB), zero(RealT))
     lo = ((θ₁ + γ) - sqrt((γ - θ₁)^2 + 4 * b²)) / 2
     step = max(abs(lo), eps(RealT) * (abs(θ₁) + abs(γ)), floatmin(RealT))
+    return _bisectedBound(ℓ -> bottom(ℓ) >= 0, lo, min(θ₁, γ), step)
+end
+
+# The largest point found where `met` holds, a condition that holds far
+# enough down (`_splitBound`; `_obliqueBound`, src/wallComplement.jl): the
+# guess lo lowered until it is met, by `step` and then by steps that double
+# (200 at most; −Inf where it never is); then hi where it is met there (lo
+# where hi is not above it), and otherwise the bisection of (lo, hi), whose
+# lower end is returned. Every point returned is met, whether or not the
+# condition is monotone.
+function _bisectedBound(met, lo::Real, hi::Real, step::Real)::Real
     for attempt in 1:200
-        bottom(lo) >= 0 && break
+        met(lo) && break
         lo -= step
         step *= 2
     end
-    bottom(lo) >= 0 || return RealT(-Inf)
-    hi = min(θ₁, γ)
+    met(lo) || return oftype(lo, -Inf)
     hi > lo || return lo
-    bottom(hi) >= 0 && return hi
+    met(hi) && return hi
     for iteration in 1:200
         mid = (lo + hi) / 2
         (mid <= lo || mid >= hi) && break
-        bottom(mid) >= 0 ? (lo = mid) : (hi = mid)
+        met(mid) ? (lo = mid) : (hi = mid)
     end
     return lo
 end

@@ -290,9 +290,9 @@ end
 # H̃ with ‖H − H̃‖ ≤ η, δS on S and |μ|δS/‖A‖ on G. Below min(θ_V, ℓ_B),
 # where it is not met (S − μG has a negative eigenvalue above θ_V), from
 # the bound of the 2 × 2 norms, the root of (θ_V − μ)(ℓ_B − μ) = ‖H‖²/λ_min(G)
-# at the top, lowered until it is met, then by bisection, as `_splitBound`.
-# Every μ it returns is met, whether or not the condition is monotone in μ;
-# −Inf where none is found.
+# at the top, lowered until it is met, then by bisection, as `_splitBound`
+# (`_bisectedBound`, src/splitCertificate.jl). Every μ it returns is met,
+# whether or not the condition is monotone in μ; −Inf where none is found.
 function _obliqueBound(blocks::NamedTuple, ℓB::RealT)::RealT where {RealT}
     (; S, G, EE, EP, PP, θV, δS, δG, η) = blocks
     crossing = EP + EP'
@@ -311,18 +311,5 @@ function _obliqueBound(blocks::NamedTuple, ℓB::RealT)::RealT where {RealT}
     lo = ((θV + ℓB) - sqrt((ℓB - θV)^2 + 4b²)) / 2
     lo = min(lo, hi)
     step = max(abs(lo), eps(RealT) * (abs(θV) + abs(ℓB)), floatmin(RealT))
-    for attempt in 1:200
-        met(lo) && break
-        lo -= step
-        step *= 2
-    end
-    met(lo) || return RealT(-Inf)
-    hi > lo || return lo
-    met(hi) && return hi
-    for iteration in 1:200
-        mid = (lo + hi) / 2
-        (mid <= lo || mid >= hi) && break
-        met(mid) ? (lo = mid) : (hi = mid)
-    end
-    return lo
+    return _bisectedBound(met, lo, hi, step)
 end
