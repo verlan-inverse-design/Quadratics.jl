@@ -1426,8 +1426,8 @@ end
         @test result.residual <= 10 * tolerance
         terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
         @test result.equalityError <= 100 * ε(T) * terms
-        asItIs = solve(held; method = ConjugateGradient(T; preconditioner =
-                                                           kind))
+        asItIs = solve(held; method = ConjugateGradient(
+            T; preconditioner = kind, heldPreconditioner = :asIs))
         @test isempty(asItIs.details) && asItIs.status === :converged
         # The fields, and both from one setup.
         W = rnd(rng, T, n, 2)
@@ -1556,7 +1556,8 @@ end
                preconditionerColumns = (; kept = 2, negativeCount = 0))
         # Applied as it is, the same M serves the restricted operator
         # where its count is zero: taken, with no form to name.
-        asIs = ConjugateGradient(T; preconditionerColumns = :positive)
+        asIs = ConjugateGradient(T; heldPreconditioner = :asIs,
+                                 preconditionerColumns = :positive)
         _, setup = applied(asIs, restricted)
         @test setup.columns.kept == 2 && setup.held === nothing
         result = solve(B.to(held); method = asIs)

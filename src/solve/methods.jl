@@ -176,23 +176,24 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   `Inf` deflates nothing.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.
-- `heldPreconditioner = :asIs`: on a quadratic held to equalities
+- `heldPreconditioner = :restricted`: on a quadratic held to equalities
   ([`Equalities`](@ref), or the complement of a wall's span), how the
   preconditioner meets them (developer notes §7, "The preconditioner held
   to the directions"). The iteration runs on the restricted quadratic,
   whose operator is A on the equalities' directions and σ ≥ ‖A‖ on their
-  span. `:asIs` applies the preconditioner M⁻¹ to it as it is.
-  `:restricted` holds M as the operator is held, (PMP)⁺ + Π/σ with P the
-  projector onto the directions and Π = I − P: the inverse of M on the
+  span. `:restricted` holds M as the operator is held, (PMP)⁺ + Π/σ with P
+  the projector onto the directions and Π = I − P: the inverse of M on the
   directions, from one application of M⁻¹ per equality at the set-up and
   thin products after it, whatever M is, so that neither the span nor σ
   enters the iteration. `:projected` applies PM⁻¹P + Π/σ, which keeps the
   two apart as well and needs no set-up, but inverts the compression of
-  M⁻¹ and not of M. Where the set-up of `:restricted` meets columns that
-  are dependent to rounding it takes `:projected`; the result's
-  `details.heldPreconditioner` names the form taken. Without equalities,
-  and where there is no preconditioner to hold (`:none`, or `:auto` on a
-  pointwise part that is not positive definite), it does nothing.
+  M⁻¹ and not of M. `:asIs` applies the preconditioner M⁻¹ to the
+  restricted quadratic as it is. Where the set-up of `:restricted` meets
+  columns that are dependent to rounding it takes `:projected`; the
+  result's `details.heldPreconditioner` names the form taken. Without
+  equalities, and where there is no preconditioner to hold (`:none`, or
+  `:auto` on a pointwise part that is not positive definite), it does
+  nothing.
 - `preconditionerColumns = :none`: the columns of the factored part that
   the preconditioner keeps beside the pointwise part P (developer notes §7,
   "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, with U₁ and Λ₁ columns
@@ -201,7 +202,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   value, with which M ⪰ A; `:stiff` those the deflation calls stiff
   (`stiffness`); a number keeps that many, the positive ones first and the
   larger shares |Λᵢ|‖uᵢ‖² first among them (0: P alone). P enters signed,
-  not as |P|, and M is taken only where a count certifies it positive
+  not as |P|, and M is taken only where counts certify it invertible (no
+  eigenvalue within the direct solve's window of zero) and positive
   definite: of the thinned quadratic's negative eigenvalues, none; and on
   a quadratic held to equalities with `heldPreconditioner = :restricted`,
   on the equalities' directions, where a pointwise part of both signs
@@ -224,7 +226,7 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
-                  heldPreconditioner = :asIs,
+                  heldPreconditioner = :restricted,
                   preconditionerColumns = :none)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,

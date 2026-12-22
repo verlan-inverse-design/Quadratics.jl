@@ -571,13 +571,12 @@ function heldSolverProbe!(findings, seed, q, T; exact = exactOnS(q, T),
     end
     for (name, method) in (
             ("ConjugateGradient", ConjugateGradient(T)),
-            ("ConjugateGradient, restricted", ConjugateGradient(
-                T; heldPreconditioner = :restricted)),
+            ("ConjugateGradient, as is", ConjugateGradient(
+                T; heldPreconditioner = :asIs)),
             ("ConjugateGradient, projected", ConjugateGradient(
                 T; heldPreconditioner = :projected)),
             ("ConjugateGradient, columns", ConjugateGradient(
-                T; heldPreconditioner = :restricted,
-                preconditionerColumns = :positive)))
+                T; preconditionerColumns = :positive)))
         attempt(name, () -> begin
             r = solve(q; method)
             if r.status === :negativeCurvature
@@ -1308,8 +1307,7 @@ function heldWallProbe(seed, T; target = 1e-10)
         complement = opnorm(saddle, 1) * opnorm(inv(saddle), 1)
         for (name, method, allowance) in (
                 ("DirectSolve", DirectSolve(T), 1e6 * ε * complement),
-                ("ConjugateGradient", ConjugateGradient(
-                    T; heldPreconditioner = :restricted),
+                ("ConjugateGradient", ConjugateGradient(T),
                  1e3 * ε^(2 / 3) * complement))
             r = solve(q; method, wall = span)
             r.status === :converged || report(
