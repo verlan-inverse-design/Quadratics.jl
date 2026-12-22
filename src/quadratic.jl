@@ -430,7 +430,8 @@ optimization variable (the design variable and its auxiliaries):
   vectors (n = Σ_{real k} nₖ + 2 Σ_{complex k} nₖ), the element type is
   real, and the parts are given in their fields (per coordinate, or a
   vector or a diagonal on the rows). Without it every block has the field
-  of T. Rule parts are not supported on mixed quadratics yet.
+  of T. Rule parts on a mixed layout: manual §7.6 (a rule over variable
+  fields is not supported there yet).
 - `couplings`: pointwise entries of A between two blocks, a
   [`PointwiseCoupling`](@ref) or a vector of them. The pointwise part of A is
   then P = D + Ξ, and q gains −xᴴΞx = −2 Re Σ conj(x_r) ξ x_c over the coupled

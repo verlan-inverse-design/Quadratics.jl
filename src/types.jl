@@ -29,10 +29,11 @@
 The implementation that a linear algebra routine runs on: [`FaerBackend`](@ref)
 or [`LapackBackend`](@ref) for CPU arrays of machine floats (see
 [`setCPUBackend!`](@ref)), [`DeviceBackend`](@ref) for GPU arrays, or
-[`JuliaBackend`](@ref). Every routine ([`multiply!`](@ref),
-[`innerProduct`](@ref), [`solveLU`](@ref), [`factorLU`](@ref),
-[`choleskySolve`](@ref), [`isPositiveDefinite`](@ref),
-[`hermitianEigen`](@ref), [`hermitianInertia`](@ref)) picks one with
+[`JuliaBackend`](@ref). Every routine ([`multiply`](@ref),
+[`multiply!`](@ref), [`innerProduct`](@ref), [`solveLU`](@ref),
+[`factorLU`](@ref), [`choleskySolve`](@ref), [`isPositiveDefinite`](@ref),
+[`hermitianEigen`](@ref), [`hermitianEigenvalues`](@ref),
+[`hermitianInertia`](@ref)) picks one with
 [`linearAlgebraBackend`](@ref), and also accepts one as its first argument, to
 compare pipelines on the same input.
 """
@@ -205,9 +206,10 @@ end
 
 Thrown by every operation on a quadratic with a block (k, l) labelled
 `:rule` but no rule term for it: a diagonal label without a
-[`RuleTerm`](@ref), or an off-diagonal one (a rule lives on one block, and
-other blocks couple to its ports). Constructors, accessors, `copy`, `adapt`
-and `show` do not throw.
+[`RuleTerm`](@ref), or an off-diagonal one outside the blocks of one rule
+over variable fields (otherwise a rule lives on one block, and other blocks
+couple to its ports). Constructors, accessors, `copy`, `adapt` and `show`
+do not throw.
 """
 struct RuleUndefinedError <: Exception
     k::Int
@@ -1849,10 +1851,12 @@ certificates:
 - `products`: products of A with a single vector; for
   `ShiftInvertDavidson` also the products with a rule block (one per column)
   of its MINRES solves and of the error checks of its rule solves.
-- `negativeCount`: the number of negative eigenvalues of A (direct only;
-  `InertiaCount`: those below −singularTolerance·d_max), otherwise `nothing`,
-  as where the count is not certified (`DirectEigen`: unless the bracket
-  lies at or above 0; developer notes §6, "Certified counts").
+- `negativeCount`: the number of negative eigenvalues of A (the direct
+  methods; `InertiaCount`: those below −singularTolerance·d_max; the
+  Lanczos checks where the structured counts decide their sign,
+  `signCounts`), otherwise `nothing`, as where the count is not certified
+  (`DirectEigen`: unless the bracket lies at or above 0; developer notes
+  §6, "Certified counts").
 - `factorizationError` and `coreRank`: as in [`SolveResult`](@ref).
 - `bracket`: `(lower, upper)`, the bounds on λ_min that the method certifies,
   ±Inf where it certifies none. `DirectEigen`: the bisection bracket, count 0
@@ -1860,7 +1864,8 @@ certificates:
   rounding of its factorization (developer notes §6, "Certified counts"), so
   lower ≤ λ_min < upper to the rounding of the bordered systems' formation;
   around shifts whose counts cannot be certified, the bracket is wider than
-  the tolerance (λ itself, twice, for the trivial structures).
+  the tolerance (λ itself, twice, without a factored part; λ ∓ its
+  rounding without a diagonal, read off a small eigenproblem).
   `PreconditionedLanczos`: below, the shift of the confirming run, under
   which it found no eigenvalue, or the converged shift less the rounding of
   that run's Ritz values where that is lower (developer notes §7; −Inf

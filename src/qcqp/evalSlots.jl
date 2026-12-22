@@ -102,10 +102,10 @@ point; the direct solve ignores it. `wall` names the wall's span for the
 solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
 on the Lagrangian's device that span A_λ's near-null space, such as the
 slot's fields at an earlier point with its wall direction; conjugate
-gradients solve its complement by products. A slot with rule parts, which
-the elimination does not
-hold, refuses it; a slot held to equalities takes it on S, the columns'
-parts on S's directions. On a mixed layout the span is on the realified
+gradients solve its complement by products. On a slot with rule parts the
+methods by products take it and the direct ones refuse it by name; a slot
+held to equalities takes it on S, the columns' parts on S's directions. On
+a mixed layout the span is on the realified
 rows, as the slot's vectors are, and a wall on complex coordinates takes
 both of its realified columns (a direction and i times it: the
 realification's eigenvalue is double).
@@ -248,9 +248,9 @@ product per column. Conjugate gradients solve through `setup` where it
 holds theirs (made with the same options; with a span, to a tolerance no
 tighter), with the space of the directions `deflation` in the place of
 the solve's where they are others, and their result then counts none of
-the set-up's products but those of a space it makes. Otherwise, and for
-any method
-with rule parts or with `Z` or `G` on another device, the solve is
+the set-up's products but those of a space it makes. Otherwise, and for a
+direct method with rule parts or any method with `Z` or `G` on another
+device, the solve is
 `solve!(Z, q, G)` on the slot's quadratic, with a setup of its own and the
 directions `deflation` deflated (as in [`solve`](@ref)). Returns the
 `SolveResult`; `G` is not changed. Needs the evaluation slot assembled.
@@ -551,8 +551,7 @@ The wall's span that the solve which filled `setup` took (a
 [`SolveSetup`](@ref); `solve!(L, evalSlot; wall, setup)`): a copy of the
 columns that named it, n × K on the Lagrangian's device, which the
 operations given `setup` take as their `wall` by default. `nothing` where
-that solve named none, kept no setup (conjugate gradients without a span),
-or has not been made.
+that solve named none or has not been made.
 """
 wallSpan(setup::SolveSetup)::Union{Nothing, AbstractMatrix} =
     _setupSpan(setup)

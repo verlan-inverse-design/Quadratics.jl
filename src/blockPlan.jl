@@ -77,7 +77,8 @@ Pass the plan to [`solve`](@ref), [`solve!`](@ref) and
 [`definiteCheck`](@ref) as `plan`; a call without one makes one with
 `:auto`. A plan is never replaced by the methods, and the methods are what
 they are on any plan: the plan says how the structure splits, the method
-what is computed and to which tolerances. The iterative methods ignore it.
+what is computed and to which tolerances. The iterative checks ignore it,
+and conjugate gradients take it for ‖A‖ alone.
 """
 function blockPlan(q::Quadratic; path::Symbol = :auto,
                    border::Union{Symbol, AbstractVector{<:Integer}} = :auto

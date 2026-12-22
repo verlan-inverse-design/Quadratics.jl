@@ -29,8 +29,9 @@ end
 # The projector of q's equalities (`Equalities`), nothing without any:
 # their Gram matrix G = FᴴF, formed over the groups that share blocks and
 # factored once, on the host, with their offsets φ, read there once. The
-# columns are independent (the methods that hold equalities check it where
-# they take them, `_checkIndependent`).
+# columns are taken as independent: the direct methods check it where they
+# take them (`_checkIndependent`), and so does the public
+# `equalityProjector`; the methods by products do not (the plan, W21).
 function _equalityProjector(q::Quadratic
                             )::Union{Nothing, EqualityProjector}
     groups = _equalityGroups(q)

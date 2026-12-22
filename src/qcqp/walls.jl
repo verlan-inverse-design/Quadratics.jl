@@ -1,9 +1,9 @@
 # The wall sources of a Lagrangian beyond adding, removing and scaling them:
 # recombining them without a solve, the Gram matrices and Ritz pairs of their
-# fields, the cross Gram of two evaluation slots' fields, the cross pairings
-# of the fields with the underlying constraints (developer notes §10, "The
-# barrier model"), and the pairings of the moment's columns with each
-# underlying constraint (developer notes §10, "Pairings per constraint").
+# fields, the cross pairings of the fields with the underlying constraints
+# (developer notes §10, "The barrier model"), and the pairings of the
+# moment's columns with each underlying constraint (developer notes §10,
+# "Pairings per constraint").
 # They are the primitives the barrier model is built on
 # (src/qcqp/barrierModel.jl) and that a dual program's lock-in reads.
 #
