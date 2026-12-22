@@ -336,8 +336,9 @@ _holdsEqualities(::Union{DirectSolve, DirectEigen, InertiaCount})::Bool = true
 # src/solve/restricted.jl.)
 _holdsEqualities(::Union{ConjugateGradient, PreconditionedLanczos,
                          SplitLanczos, CarriedSplit})::Bool = true
-# (The check on the wall's complement, through its inner check, which runs
-# on A itself where q has equalities of its own: src/wallComplement.jl.)
+# (The check on the wall's complement, through its inner check; with the
+# wall's span, a quadratic with equalities of its own takes it on S:
+# src/wallComplement.jl.)
 _holdsEqualities(method::WallComplement)::Bool =
     _holdsEqualities(method.inner)
 

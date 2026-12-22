@@ -1833,7 +1833,7 @@ end
 # live in the workspace; the result is new, as it joins the basis's image NV.
 # Held to the directions of a quadratic's equalities (`_heldCongruence`),
 # ÑX̃: the scaled span taken off the block, the product, the span taken off
-# again, and what was taken off first put back, four thin products more.
+# again, and what was taken off first put back, five thin products more.
 function _applyN(F::_Congruence, X̃, workspace::Workspace)::AbstractMatrix
     F.held === nothing && return _applyCongruence(F, X̃, workspace)
     F̂ = F.held

@@ -218,8 +218,9 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   `preconditioner` names, as without the option; the result's
   `details.preconditionerColumns` holds the number kept and M's count of
   negative eigenvalues where it is taken, and `:refused` where it is not.
-  It is made for the quadratic without its equalities, at every solve;
-  `:none` for `preconditioner`, and rule parts, take none.
+  It is made for the quadratic without its equalities, at every solve (a
+  Lagrangian's slot keeps it with its solve's `SolveSetup`); `:none` for
+  `preconditioner`, and rule parts, take none.
 
 Without stiff columns held, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
