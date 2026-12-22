@@ -2376,19 +2376,17 @@ function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
     drift = abs.(result.lower .- own)
     δ = [2 * sum(view(drift, columns(i))) for i in 1:m]
     β = [2 * sum(view(result.upper, columns(i))) + δ[i] for i in 1:m]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
     status = result.status === :converged && μ > 0 &&
-             any(i -> relative(δ[i], i) > tolerance, 1:m) ? :stagnated :
-             result.status
+             any(i -> _relativeTo(Hm, δ[i], i) > tolerance, 1:m) ?
+             :stagnated : result.status
     bounds = zeros(multipliers)
     bounds[indices] .= β
     residual = maximum(_residuals(R, Z, setup.normA, _columnNorms(G));
                        init = zero(RealT))
     return Hm, HessianReport(:quadrature, status,
                              _diagonalCondition(Hm, Z, G, m), residual,
-                             Float64(maximum(i -> relative(β[i], i), 1:m;
-                                             init = zero(RealT))),
+                             Float64(maximum(i -> _relativeTo(Hm, β[i], i),
+                                             1:m; init = zero(RealT))),
                              bounds, Float64(μ), result.iterations)
 end
 
@@ -2439,12 +2437,10 @@ function _quadratureHessian(setup::_WallSetup{<:_ComplementProducts},
         Hm .+= 2 .* real.(ck' * (ck ./ θ))
     end
     β = report.bounds[indices]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
     return Hm, HessianReport(report.form, report.status, report.cancellation,
                              report.residual,
-                             Float64(maximum(i -> relative(β[i], i), 1:m;
-                                             init = zero(RealT))),
+                             Float64(maximum(i -> _relativeTo(Hm, β[i], i),
+                                             1:m; init = zero(RealT))),
                              report.bounds, report.eigenvalueBound,
                              report.iterations)
 end
@@ -2458,11 +2454,15 @@ function _diagonalCondition(Hm::AbstractMatrix{RealT}, Z::AbstractMatrix,
                             m::Integer)::Float64 where {RealT<:Real}
     magnitudes = _columnAbsDots(Z, G)
     condition = [2 * sum(view(magnitudes, i:m:size(G, 2))) for i in 1:m]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
-    return Float64(maximum(i -> relative(condition[i], i), 1:m;
+    return Float64(maximum(i -> _relativeTo(Hm, condition[i], i), 1:m;
                            init = one(RealT)))
 end
+
+# x relative to the Hessian's diagonal entry Hᵢᵢ, as its reports state a
+# bound or a condition: 0 for x = 0, and Inf where Hᵢᵢ is not positive.
+(_relativeTo(Hm::AbstractMatrix{RealT}, x::Real,
+             i::Integer)::Real) where {RealT<:Real} =
+    iszero(x) ? zero(RealT) : Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
 
 # The solve-based form: every column solved, Z = A⁻¹G, and Σₖ 2 Re GₖᴴZₖ, with
 # the solve's status, residual and iterations and the inner products'
