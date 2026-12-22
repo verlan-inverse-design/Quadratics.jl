@@ -1712,8 +1712,9 @@ end
     # (developer notes §7, "Lanczos's congruence held").
     rng = Xoshiro(8126)
     RealT = real(T)
-    asIs = PreconditionedLanczos(T)
-    method = PreconditionedLanczos(T; heldPreconditioner = :restricted)
+    asIs = PreconditionedLanczos(T; heldPreconditioner = :asIs)
+    method = PreconditionedLanczos(T)
+    @test method.heldPreconditioner === :restricted
     resolution = max(method.tolerance, ε(T))
 
     # Applied as the wrap of today's product, against its dense form, with
