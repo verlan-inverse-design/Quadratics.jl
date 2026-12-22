@@ -1191,9 +1191,7 @@ function _invalidate!(s::_EvalSlot)::_EvalSlot
     s.definitenessFailureProbability = 0.0
     # The wall direction, the last check and the restricted quadratic
     # belong to the quadratic that is about to change (and a caller's
-    # setup of it, which the next assembly leaves behind: `_keptSetup`);
-    # the last wall direction and the verification's vector stay, as the
-    # Davidson methods' start (definiteCheck!), which certifies nothing.
+    # setup of it, which the next assembly leaves behind: `_keptSetup`).
     s.hasWall = false
     s.check = nothing
     s.restricted = nothing
@@ -1214,9 +1212,9 @@ function _newEvalSlot(q₀::Quadratic{T}, families, representatives, into,
     return _EvalSlot(multipliers, copies, quadratic, plan, blocks,
                      _zerosLike(like, T, q₀.n),
                      _zerosLike(like, T, q₀.n, wallCapacity),
-                     _zerosLike(like, T, q₀.n), false, false, nothing,
-                     false, nothing, nothing, nothing, :unverified, 0.0,
-                     :multipliers, 0, 0, -1, nothing, nothing)
+                     _zerosLike(like, T, q₀.n), false, nothing, nothing,
+                     nothing, :unverified, 0.0, :multipliers, 0, 0, -1,
+                     nothing, nothing)
 end
 
 # The structure of an evaluation slot's sum: copies of the families'

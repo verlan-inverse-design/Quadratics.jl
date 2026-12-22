@@ -295,11 +295,12 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "rule Lagrangian: the Davidson methods start from the slot's last \
-          wall direction ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
-    # definiteCheck!'s default start (warmStart = :auto) is the eigenvector
-    # the slot found at its last multipliers, which setMultipliers! keeps for
-    # this, exactly as when passed by hand; a fresh slot has none and starts
+@testset "rule Lagrangian: the Davidson methods start from the last wall \
+          direction ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # definiteCheck!'s default start (warmStart = :auto) is made from the
+    # eigenvector found at the last multipliers, which the caller hands on
+    # (`lastWall`: a slot keeps none across new multipliers), exactly as
+    # when passed as the start by hand; a fresh slot has none and starts
     # as the quadratic alone does; warmStart = nothing starts the method from
     # its own start. The same λ within the method's tolerance and no more
     # products (this instance converges in a few from any start; the saving
@@ -318,7 +319,7 @@ DEBUGGING &&
         setMultipliers!(L, 1, m .* real(T)(1.001))       # nearby
         assemble!(L, 1)
         @test wallDirection(L, 1) === nothing      # no wall at the new point
-        auto = definiteCheck!(L, 1; method)
+        auto = definiteCheck!(L, 1; method, lastWall = previous)
         byHand = definiteCheck!(L, 1; method, warmStart = previous)
         @test byHand.λ == auto.λ && byHand.products == auto.products
         cold = definiteCheck!(L, 1; method, warmStart = nothing)
@@ -341,12 +342,13 @@ DEBUGGING &&
     single = TwoPathDavidson(T; tolerance = 1e-10, blockSize = 1)
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
-    w = Array(copy(definiteCheck!(L, 1; method = single).w))
+    lastWall = copy(definiteCheck!(L, 1; method = single).w)
+    w = Array(lastWall)
     setMultipliers!(L, 1, m .* real(T)(1.001))
     assemble!(L, 1)
     s, ws = L.evalSlots[1], Workspace()
     start(method, ρ) = Array(copy(Quadratics._automaticStart(
-        L, s, method, ws, Xoshiro(0), ρ)))
+        L, s, method, ws, Xoshiro(0), ρ, lastWall)))
     @test norm(start(single, 0.05) - w) ≈ 0.05 * norm(w)
     @test norm(start(ShiftInvertDavidson(T; startMethod = single), 0.1) -
                w) ≈ 0.1 * norm(w)
@@ -354,23 +356,23 @@ DEBUGGING &&
     @test start(single, 0) == reshape(w, :, 1)
     λmin = eigmin(Hermitian(ComplexF64.(denseRuleA(
         adapt(Array, quadratic(L, 1))))))
-    perturbed = definiteCheck!(L, 1; method = single)
+    perturbed = definiteCheck!(L, 1; method = single, lastWall)
     @test perturbed.status === :converged &&
           abs(perturbed.λ - λmin) <= 1e-8 * max(abs(λmin), 1)
 end
 
 DEBUGGING &&
-@testset "rule Lagrangian: the slot carries the verification's vector to \
-          its next check ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+@testset "rule Lagrangian: the verification's vector carried to the next \
+          check ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # Where the slot's eigenvector is the package's own (a package block
     # below the rule block, which a diagonal family moves), the check
-    # verifies the rule side and the slot keeps the verification's vector
-    # (details.ruleVector) across new multipliers: the next check starts
-    # from the wall direction and that vector, as they are (developer notes
-    # §11, "The verification's vector, carried to the next point"), and its
-    # verification takes fewer steps than from the wall direction alone.
-    # ShiftInvertDavidson carries its start's vector; a check without the
-    # vector drops it.
+    # verifies the rule side and its result holds the verification's vector
+    # (details.ruleVector). A program hands it on with the wall direction
+    # (`lastWall`, `ruleVector`): the next point's check starts from both,
+    # as they are (developer notes §11, "The verification's vector, carried
+    # to the next point"), and its verification takes fewer steps than
+    # from the wall direction alone. ShiftInvertDavidson reports its
+    # start's vector; a check that verifies no rule side reports none.
     rng = Xoshiro(723)
     machine = real(T) <: Union{Float32, Float64}
     tolerance = machine ? 1e-10 : 1e-14
@@ -389,20 +391,20 @@ DEBUGGING &&
         last = definiteCheck!(L, 1; method)
         s = L.evalSlots[1]
         @test last.details.verificationSteps >= 1
-        @test s.hasRuleVector &&
-              Array(s.ruleVector) == Array(last.details.ruleVector)
-        @test B.name == "CPU" || s.ruleVector isa B.array
-        w, v = Array(last.w), Array(last.details.ruleVector)
+        @test haskey(last.details, :ruleVector)
+        @test B.name == "CPU" || last.details.ruleVector isa B.array
+        lastWall, ruleVector = copy(last.w), copy(last.details.ruleVector)
+        w, v = Array(lastWall), Array(ruleVector)
         setMultipliers!(L, 1, RealT[1e-2, 0])         # the next point
-        @test wallDirection(L, 1) === nothing && s.hasRuleVector
         assemble!(L, 1)
-        start = Array(Quadratics._automaticStart(L, s, method, Workspace(),
-                                                 Xoshiro(0), 0.05))
-        @test start == hcat(w, v)
+        started(memory...) = Quadratics._automaticStart(
+            L, s, method, Workspace(), Xoshiro(0), 0.05, memory...)
+        @test wallDirection(L, 1) === nothing && started() === nothing
+        @test Array(started(lastWall, ruleVector)) == hcat(w, v)
         values = eigvals(Hermitian(ComplexF64.(denseRuleA(
             adapt(Array, quadratic(L, 1))))))
         λmin, normA = values[1], maximum(abs, values)
-        carried = definiteCheck!(L, 1; method)
+        carried = definiteCheck!(L, 1; method, lastWall, ruleVector)
         alone = definiteCheck!(L, 1; method, warmStart = B.to(w))
         for check in (carried, alone)
             @test check.status === :converged
@@ -411,17 +413,16 @@ DEBUGGING &&
         steps .+= (carried.details.verificationSteps,
                    alone.details.verificationSteps)
         # Shift-and-invert Davidson, started by the two-path method,
-        # carries its start's vector.
-        shifted = definiteCheck!(L, 1; method = ShiftInvertDavidson(
-            T; tolerance))
-        @test s.hasRuleVector ==
-              haskey(shifted.details, :ruleVector) == true
+        # reports its start's vector.
+        shifted = definiteCheck!(L, 1; lastWall, ruleVector,
+                                 method = ShiftInvertDavidson(T; tolerance))
+        @test haskey(shifted.details, :ruleVector)
         @test abs(shifted.λ - λmin) <= 1e-8 * normA
-        # A check that finds an eigenvector without the vector drops it.
-        definiteCheck!(L, 1; method = PreconditionedLanczos())
-        @test !s.hasRuleVector
-        @test size(Quadratics._automaticStart(L, s, method, Workspace(),
-                                              Xoshiro(0), 0.05), 2) == 1
+        # A check that verifies no rule side reports no vector, and the
+        # start from its eigenvector is that vector alone.
+        plain = definiteCheck!(L, 1; method = PreconditionedLanczos())
+        @test !haskey(plain.details, :ruleVector)
+        @test size(started(copy(plain.w)), 2) == 1
     end
     @test steps[1] < steps[2]
 end

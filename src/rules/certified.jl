@@ -38,8 +38,9 @@ certified (`:verified`), a negative eigenvalue the search missed is found,
 and a lower end at or below zero under a positive λ certifies neither sign
 (`:unverified`, as the search alone). `iterations` and `products` are both
 stages', and `details` holds the search's own (a `TwoPathDavidson`'s
-`verificationSteps`, `ruleMargin` and `ruleVector`, which a Lagrangian's
-evaluation slot keeps as a start), `searchProducts`, the certificate's
+`verificationSteps`, `ruleMargin` and `ruleVector`, which a program hands
+to its next check as a start, `definiteCheck!`'s `ruleVector`),
+`searchProducts`, the certificate's
 result or report as `certificate` (`nothing` where the search's λ stood), a
 split certificate's `split`, by which [`certificates`](@ref) bounds the
 dual's correction, and `failureProbability`. Either stage may be another

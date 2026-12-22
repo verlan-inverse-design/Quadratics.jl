@@ -1885,7 +1885,7 @@ certificates:
   `TwoPathDavidson`, where it verified the rule side under a vector of the
   other blocks alone: `verificationSteps`, `ruleMargin` and `ruleVector`,
   the verification's vector (a start for the next point's check beside the
-  eigenvector, which a Lagrangian's evaluation slot keeps for this).
+  eigenvector: `ruleVector` and `lastWall` of a slot's `definiteCheck!`).
   `CertifiedDavidson`: its search's details, `searchProducts`, the
   certificate's result or report as `certificate` (`nothing` where the
   search's λ decided), a split certificate's `split`, and
@@ -2985,9 +2985,9 @@ end
 # their representative), the assembled quadratic, the plan of its sum and the
 # block plan of its direct methods (the Lagrangian's slots share one), the
 # moment factor [x Ŷ] with Ŷ allocated for K_max sources (replaced when the
-# capacity grows, `growWalls!`), the wall direction (with the verification's
-# vector that came with it), the results of its last solve and definite
-# check, its definiteness label and its stage; and, held to equalities, the
+# capacity grows, `growWalls!`), the wall direction, the results of its
+# last solve and definite check, its definiteness label and its stage; and,
+# held to equalities, the
 # restricted quadratic of its methods by products, valid while it is
 # assembled. It holds a point and nothing of how the point was solved: a
 # solve's setup is the caller's (`SolveSetup`). Built and documented in
@@ -3003,19 +3003,12 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     const blockPlan::BlockPlan
     const x::V
     Ŷ::M
+    # The wall direction found by a check or a solve of this slot at its
+    # multipliers as they are, while hasWall: new multipliers drop it (a
+    # program remembers it for its next check, `lastWall` of
+    # definiteCheck!, src/qcqp/evalSlots.jl).
     const wall::V
     hasWall::Bool
-    # The wall direction holds the last one found by a check or a solve of
-    # this slot, at any multipliers: the Davidson methods' default start
-    # (definiteCheck!, src/qcqp/evalSlots.jl). New multipliers keep it.
-    hasLastWall::Bool
-    # Beside it, the vector of the verification of the rule side that the
-    # check which found it made (TwoPathDavidson's `details.ruleVector`),
-    # the second vector of that start: in storage of the slot's own,
-    # allocated at the first, valid while hasRuleVector. New multipliers keep
-    # it too (`_keepRuleVector!`, src/qcqp/evalSlots.jl).
-    ruleVector::Union{Nothing, V}
-    hasRuleVector::Bool
     stationary::Union{Nothing, SolveResult}
     fields::Union{Nothing, SolveResult}
     check::Union{Nothing, EigenResult}

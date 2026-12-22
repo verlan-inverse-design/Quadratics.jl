@@ -3793,10 +3793,12 @@ DEBUGGING &&
           from the wall direction alone ($(B.name), $T)" for B in BACKENDS,
           T in B.eltypes
     # No check of a quadratic without rule parts verifies a rule side, so
-    # the slot keeps no verification's vector (developer notes §11, "The
-    # verification's vector, carried to the next point"): the default start
-    # of a Davidson method stays the last wall direction, bit for bit the
-    # start by hand.
+    # its result holds no verification's vector (developer notes §11, "The
+    # verification's vector, carried to the next point"): what a program
+    # remembers of it is the wall direction alone, and the automatic start
+    # of a Davidson method from that (`lastWall`) is, bit for bit, the
+    # start by hand. The slot itself remembers nothing across a change of
+    # its multipliers.
     rng = Xoshiro(318)
     n = 12
     objective = Quadratic{T}(n; b = rnd(rng, T, n),
@@ -3813,14 +3815,15 @@ DEBUGGING &&
     assemble!(L, 1)
     last = definiteCheck!(L, 1; method)
     s = L.evalSlots[1]
-    @test !s.hasRuleVector && s.ruleVector === nothing
+    @test !haskey(last.details, :ruleVector)
     w = copy(last.w)
     setMultipliers!(L, 1, real(T)[0.55, 0])
     assemble!(L, 1)
-    @test Array(Quadratics._automaticStart(L, s, method, Workspace(),
-                                           Xoshiro(0), 0.05)) ==
-          reshape(Array(w), :, 1)
-    auto = definiteCheck!(L, 1; method)
+    start(memory...) = Quadratics._automaticStart(
+        L, s, method, Workspace(), Xoshiro(0), 0.05, memory...)
+    @test wallDirection(L, 1) === nothing && start() === nothing
+    @test Array(start(w)) == reshape(Array(w), :, 1)
+    auto = definiteCheck!(L, 1; method, lastWall = w)
     λ, products, eigenvector = auto.λ, auto.products, Array(auto.w)
     byHand = definiteCheck!(L, 1; method, warmStart = w)
     @test byHand.λ == λ && byHand.products == products &&
