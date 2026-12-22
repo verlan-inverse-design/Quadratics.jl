@@ -89,6 +89,63 @@ function denseSDPDual(W; t = 1.0, tEnd = 1e-13)
     return sum(λ), λ
 end
 
+# The Max-Cut form translated by a and shifted by a constant, in the
+# element type T: max (x − a)ᴴW(x − a) − shift subject to |xᵢ − aᵢ|² = 1.
+# Its dual is Σλ − shift on diag(λ) − W ≻ 0, the SDP's dual shifted,
+# attained at x = a whatever λ, so that its value is 0 where `shift` is the
+# SDP's value. At the multipliers λ, inside the wall, it is given K sources
+# A_λQR, Q the K lowest eigenvectors of the dense A_λ = diag(λ) − W and R a
+# random mixing: their fields span those eigenvectors, the face's and the
+# next ones. Slot 1 is solved and checked. Returns the Lagrangian and a.
+function shiftedCut(rng, T, to, W, λ, shift; K)
+    n = size(W, 1)
+    a = rnd(rng, T, n) ./ 2
+    F = eigen(Symmetric(W))
+    objective = Quadratic{T}(n; c = real(dot(a, W * a)) - shift,
+                             b = -(W * a),
+                             lowRank = LowRank(F.vectors,
+                                               Matrix(Diagonal(-F.values))))
+    families = [DiagonalFamily{T}(1 .- abs2.(a), a, ones(n);
+                                  label = :equality,
+                                  weights = Float64.(1:n .== i)) for i in 1:n]
+    L = Lagrangian(to(objective), families; multipliers = λ,
+                   wallCapacity = K + 1)
+    A = Diagonal(λ) - W
+    sources = A * eigen(Symmetric(A)).vectors[:, 1:K] * rnd(rng, T, K, K)
+    foreach(w -> addWallSource!(L, to(Vector{T}(w))), eachcol(sources))
+    solved!(L, 1)
+    definiteCheck!(L, 1)
+    return L, a
+end
+
+# The field rule's droppable tail at slot 1 from dense quantities on the
+# host: the candidates are the eigenvectors of YᴴY for the scaled fields Y,
+# from the smallest; a prefix is droppable when the largest point error it
+# moves, maxᵢ Σⱼ|yⱼᵢ|² for the constraints |xᵢ − aᵢ|² = 1, is within
+# `feas`, and its Σσ² is within τ of 1 + ‖a‖² + Σσ² over every candidate,
+# with the square norms as they are and with each at the share R⋆/K, where
+# it is (R⋆/K)σ²/Rₖ for the candidate's energy Rₖ = vᴴ(WᴴY)v. Returns the
+# tail with the candidates' square norms and those at an equal share, each
+# over its trace.
+function fieldTail(L, a, τ, feas)
+    Ŵ, μ = wallSources(L)
+    Y = scaledFields(L, 1)
+    σ², V = eigen(Hermitian(Y' * Y))
+    candidates = Y * V
+    energy = real.(diag(V' * ((Array(Ŵ) .* transpose(μ))' * Y) * V))
+    shared = barrierBudget(L) / length(μ) .* σ² ./ energy
+    trace(squares) = 1 + sum(abs2, a) + sum(squares)
+    tail = 0
+    while tail < length(σ²) &&
+          maximum(sum(abs2, candidates[:, 1:tail+1]; dims = 2)) <= feas &&
+          sum(σ²[1:tail+1]) <= τ * trace(σ²) &&
+          sum(shared[1:tail+1]) <= τ * trace(shared)
+        tail += 1
+    end
+    return (; tail, shares = σ² ./ trace(σ²),
+            equalShares = shared ./ trace(shared))
+end
+
 # A dual program's inner minimization: damped Newton on the penalized dual
 # with frozen sources and magnitudes, on three evaluation slots: the current
 # point k, the trial, and the last trial past the wall. A trial whose solve
@@ -1005,6 +1062,121 @@ DEBUGGING &&
     # rotate = false: the candidates are the sources.
     single = deflationReport(L, 1; rotate = false)
     @test sort(single.sources) == [1, 2]
+end
+
+DEBUGGING &&
+@testset "the truncation's allowance, a switch: off by default; on a \
+          program of value 0 the floor and the fields' share drop what \
+          lies beyond the dense face ($(B.name), $T)" for B in BACKENDS,
+                                                          T in B.eltypes
+    # The option: off by default, and its values and parameters checked.
+    @test BarrierOptions(budget = 1).allowance === :dual
+    refused(; options...) =
+        @test_throws ArgumentError BarrierOptions(; budget = 1, options...)
+    refused(allowance = :energy)
+    refused(allowance = :floor)
+    refused(dualFloor = 1)
+    refused(allowance = :floor, dualFloor = -1)
+    refused(allowance = :floor, dualFloor = Inf)
+    refused(allowance = :field)
+    refused(fieldTolerance = 1e-6)
+    refused(allowance = :floor, dualFloor = 1, fieldTolerance = 1e-6)
+    refused(allowance = :field, fieldTolerance = 1)
+    refused(allowance = :field, fieldTolerance = -1e-6)
+    refused(allowance = :field, fieldTolerance = NaN)
+    # A Max-Cut relaxation shifted to the value 0, at multipliers inside
+    # the wall. The dense face, from the data alone: the eigenvectors of
+    # diag(λ) − W below its spectrum's gap, three of them.
+    n, K, face = 12, 5, 3
+    _, _, W = maxCutInstance(Xoshiro(3), n)
+    value, _ = denseSDPDual(W)
+    _, λ = denseSDPDual(W; tEnd = 1e-9)
+    θ, N = eigen(Symmetric(Diagonal(λ) - W))
+    @test 0 < 1e6 * θ[face] < θ[face+1]
+    N = N[:, 1:face]
+    onFace(Y) = [sum(abs2, N' * y) / sum(abs2, y) for y in eachcol(Y)]
+    # Five sources whose fields span the face and two directions beyond
+    # it, at equal shares of a budget that puts the face's fields at
+    # square norms of order one: the model at a solve's end.
+    feas, gap = 1e-6, 1e-7
+    options = (; budget = K * θ[face], memoryCapacity = 10,
+               feasTolerance = feas, gapTolerance = gap)
+    L, a = shiftedCut(Xoshiro(41), T, B.to, W, λ, value; K)
+    bm = attach!(L; options...)
+    @test bm.options.allowance === :dual && bm.options.dualFloor == 0 &&
+          bm.options.fieldTolerance == 0
+    recentreWalls!(L, 1)
+    reportWith(L; changes...) = (attach!(L; options..., changes...);
+                                 deflationReport(L, 1))
+    # Off: the two candidates beyond the face are scanned first and move
+    # no point error past ε_feas, and the allowance ε_gap|D| refuses them,
+    # |D| being of the order of the sources' energy.
+    off = deflationReport(L, 1)
+    @test (onFace(scaledFields(L, 1) * off.coefficients) .< 0.5) ==
+          [true, true, false, false, false]
+    @test off.cumulativeErrors[2] < feas / 100 < feas < off.errors[3]
+    @test off.dual < 10 * certificates(L, 1).energy
+    @test off.cumulativeEnergy[1] > 1e3 * gap * off.dual
+    @test off.tail == 0
+    # The same sources on the same program at its own value, the SDP's:
+    # the rule as it is drops the two.
+    control, _ = shiftedCut(Xoshiro(41), T, B.to, W, λ, 0.0; K)
+    attach!(control; options...)
+    recentreWalls!(control, 1)
+    @test deflationReport(control, 1).tail == 2
+    # A floor under |D|, at the program's scale, does on the program of
+    # value 0 what the rule does on the control; a floor of 0 is the rule
+    # as it is.
+    @test reportWith(L; allowance = :floor, dualFloor = value).tail == 2
+    @test reportWith(L; allowance = :floor, dualFloor = 0).tail == 0
+    # The fields' share of the moment's trace: at the experiment's two
+    # thresholds the two candidates beyond the face go and none of it,
+    # whose fields the point errors' test holds whatever τ; around the
+    # candidates' shares the tail is the dense rule's.
+    dense = fieldTail(L, a, 1e-6, feas)
+    @test dense.tail == 2 && dense.shares[2] < 1e-8 < 1e-2 < dense.shares[3]
+    one = sqrt(dense.shares[1] * (dense.shares[1] + dense.shares[2]))
+    for (τ, tail) in ((1e-6, 2), (1e-4, 2), (0.5, 2), (one, 1),
+                      (dense.shares[1] / 4, 0), (0, 0))
+        report = reportWith(L; allowance = :field, fieldTolerance = τ)
+        @test report.tail == tail == fieldTail(L, a, τ, feas).tail
+        @test count(onFace(scaledFields(L, 1) *
+                           report.coefficients[:, 1:tail]) .>= 0.5) == 0
+    end
+    # Without the point errors' test a share of a half takes two fields of
+    # the face: that test is what holds them at a loose τ.
+    loose = reportWith(L; allowance = :field, fieldTolerance = 0.5,
+                       feasTolerance = 1e10)
+    @test loose.tail == fieldTail(L, a, 0.5, 1e10).tail > 2
+    # The equal share: with the two sources beyond the face at a hundredth
+    # of their magnitudes, as within an inner solve, their fields as they
+    # are pass a threshold that their fields at an equal share do not.
+    μ = copy(wallSources(L)[2])
+    μ[onFace(scaledFields(L, 1)) .< 0.5] ./= 100
+    setWallMagnitudes!(L, μ)
+    low = fieldTail(L, a, dense.shares[1] / 4, feas)
+    @test sum(low.shares[1:2]) < dense.shares[1] / 400 &&
+          low.equalShares[1] > dense.shares[1] / 2 && low.tail == 0
+    @test reportWith(L; allowance = :field,
+                     fieldTolerance = dense.shares[1] / 4).tail == 0
+    @test reportWith(L; allowance = :field, fieldTolerance = 1e-6).tail ==
+          2 == fieldTail(L, a, 1e-6, feas).tail
+    # The truncation under the rule: the two go, and the fields kept are
+    # the face.
+    @test truncateWalls!(L, 1).tail == 2 && length(wallSources(L)[2]) == face
+    kept = Matrix(qr(scaledFields(L, 1)).Q)[:, 1:face]
+    @test opnorm(N - kept * (kept' * N)) < 1e-6
+    # A pack of p constituents holds p shares: its square norm at an equal
+    # share is p·r/ρ; a field of norm zero stays zero, and one whose
+    # energy is not positive stays as it is.
+    RealT = real(T)
+    model = barrierModel(L)
+    model.states[1] = Quadratics._WallState(2, model.states[1].constituents,
+                                            false)
+    r = barrierBudget(L) / (face + 1)
+    @test Quadratics._equalShareSquares(
+        model, RealT[2, 3, 0, 5], RealT[1, 6, 0, -1], [1, 0, 2, 3]) ≈
+          [2 * r * 4, r * 9 / 6, 0, 25]
 end
 
 DEBUGGING &&
