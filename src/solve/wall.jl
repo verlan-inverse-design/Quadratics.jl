@@ -1023,7 +1023,9 @@ end
 # q's own equalities, from a caller that holds it; and `deflation`, the
 # caller's directions, checked, is deflated by the solves on the
 # complement. Where the span's own solve is not finite, Θ is not a number,
-# which the solves read as a singular A.
+# which the solves read as a singular A. The span's own solve makes what
+# the complement's solves share (`_CGKept`, in a workspace of its own
+# within `workspace`), and the setup keeps it for those after.
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::Union{Nothing, BlockPlan};
@@ -1037,8 +1039,9 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
     (; Z, ΠW) = span
     K = size(Z, 2)
     XW = similar(ΠW)
+    kept = _cgKept(method, workspace)
     solved = _heldSolve!(method, quadratic, XW, ΠW, workspace; deflation,
-                         restricted)
+                         restricted, kept)
     schur = all(isfinite, _columnNorms(XW)) ?
             _wallSchur(span, XW, zero(RealT)) : nothing
     V, θ, offsets = schur === nothing ?
@@ -1051,7 +1054,7 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
          solved.products), solved.direction,
         schur === nothing ? Inf : Float64(sqrt(schur.ρ²)),
         schur === nothing ? 0.0 : Float64(schur.allowance),
-        K + solved.products + (schur === nothing ? 0 : K))
+        K + solved.products + (schur === nothing ? 0 : K), kept)
     return _WallSetup(inner, quadratic, span, V, θ, offsets, nothing,
                       nothing, solved.status)
 end
@@ -1076,7 +1079,10 @@ end
 # `countSetup`, the set-up's products are counted: for the first solve
 # through a setup. For a refinement's `correction`, W the errors of
 # solutions, the complement's part alone, as the direct setup's
-# (`_setupCorrection!`): the held quadratic's own solve and result.
+# (`_setupCorrection!`): the held quadratic's own solve and result. The
+# complement's solves share what the setup keeps of their set-up
+# (`_CGKept`), where the method's options are those it was made for
+# (`_servesCG`).
 function _wallSolve!(Xout::AbstractVecOrMat,
                      setup::_WallSetup{<:_ComplementProducts},
                      q::Quadratic{T}, W, workspace::Workspace;
@@ -1086,9 +1092,10 @@ function _wallSolve!(Xout::AbstractVecOrMat,
                      correction::Bool = false)::SolveResult where {T}
     (; inner, quadratic, span, V, θ) = setup
     (; restricted) = inner
+    kept = _servesCG(inner.kept, method) ? inner.kept : nothing
     correction &&
         return _heldSolve!(method, quadratic, Xout, W, workspace; deflation,
-                           restricted)
+                           restricted, kept)
     X = _asMatrix(Xout)
     Wmatrix = _columns(q, W)
     offsets = W === nothing
@@ -1103,7 +1110,7 @@ function _wallSolve!(Xout::AbstractVecOrMat,
                            (; wall = found))
     end
     complement = _heldSolve!(method, quadratic, Xout, W, workspace;
-                             deflation, restricted)
+                             deflation, restricted, kept)
     # The span's part, its coefficients from the right-hand side.
     rhs = offsets ? _asMatrix(_explicitLinear!(
               _scratch(workspace, :wallRhs, _prototype(q), T, q.n), q)) :

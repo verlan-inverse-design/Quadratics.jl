@@ -1175,6 +1175,67 @@ end
     @test L.evalSlots[1].restricted === nothing
 end
 
+@testset "a slot on S by products: conjugate gradients' set-up kept with \
+          the solve's setup, bit for bit ($(B.name), $T, preconditioner \
+          :$form)" for B in BACKENDS, T in machineTypes(B), form in HELD_FORMS
+    # Held to equalities, what the solves of a slot share of their set-up
+    # goes into the caller's setup, as without them (test_lagrangian.jl,
+    # the testset of the same name): the preconditioner held to the
+    # directions, and where a column is stiff on S its structure with the
+    # equalities. The slot's later solves through it are those of a call
+    # that makes its own, bit for bit, in no more products.
+    rng = Xoshiro(8214)
+    n = 9
+    @testset "weights to $weights, columns $(method.preconditionerColumns)" for
+            (weights, held) in ((40, 0), (2^30, 1)),
+            method in (ConjugateGradient(T; heldPreconditioner = form),
+                       ConjugateGradient(T; heldPreconditioner = form,
+                                         preconditionerColumns = :positive))
+
+        s = Float64.(rand(rng, 1:weights, n))
+        v = floor(sum(s) / 2) + 1
+        objective = Quadratic{T}(n; lowRank = [
+            LowRank(T.(s), T(-v)),
+            Equalities(rnd(rng, T, n, 2), rnd(rng, T, 2))])
+        L = Lagrangian(B.to(objective),
+                       [binaryFamily(T, n; weights = 0.5 .+ rand(rng, n))];
+                       multipliers = [1.0], wallCapacity = 2)
+        foreach(μ -> addWallSource!(L, B.to(rnd(rng, T, n)); μ), (0.3, 0.1))
+        assemble!(L, 1)
+        slot, setup = L.evalSlots[1], SolveSetup()
+        stationary, fields = solve!(L, 1; method, setup)
+        @test stationary.status === fields.status === :converged
+        @test get(stationary.details, :stiffColumns, 0) == held
+        kept = setup.setup
+        @test kept isa Quadratics._CGKept && kept.asked &&
+              (kept.stiff !== nothing) == (held > 0)
+        x, Ŷ = copy.(Array.(moments(L, 1)))
+        again = solve!(L, 1; method)
+        @test isequal(Array(moments(L, 1)[1]), x) &&
+              isequal(Array(moments(L, 1)[2]), Ŷ) &&
+              all(a.iterations == b.iterations && a.products == b.products
+                  for (a, b) in zip(again, (stationary, fields)))
+        G = B.to(rnd(rng, T, n, 3))
+        loose = Quadratics._withFields(method;
+                                       tolerance = 1e3 * method.tolerance)
+        for solver in (method, loose)
+            r = keptAgainstFresh(L, G, setup; method = solver)
+            @test r.same && r.kept.status === :converged
+            @test r.kept.products <= r.fresh.products
+            held > 0 && @test r.kept.products < r.fresh.products
+        end
+        # Other directions to deflate: the same set-up with their space.
+        deflation = B.to(rnd(rng, T, n, 1))
+        r = keptAgainstFresh(L, G, setup; method, deflation)
+        @test r.same && r.kept.products <= r.fresh.products
+        served = keptAgainstFresh(L, G, setup; method, deflation)
+        @test served.same && served.kept.products < r.kept.products
+        @test keptAgainstFresh(L, G, setup; method).same
+        assemble!(L, 1)
+        @test Quadratics._servingKept(slot, setup, method) === nothing
+    end
+end
+
 # =============================================================================
 # What is refused
 # =============================================================================

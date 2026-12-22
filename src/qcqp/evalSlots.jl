@@ -119,7 +119,10 @@ system, each chunk's on the block path; with `wall`, those of the quadratic
 with the span eliminated, and the span's Schur complement), and that of
 conjugate gradients with `wall` (the span's basis, the quadratic held to
 its complement with its restricted quadratic, and the span's Schur
-complement). The slot's later operations at this point then take it by
+complement), and what their solves without one share (the stiff columns'
+coarse system and the preconditioner's set-up, which the solves of a
+caller's right-hand sides then make no more). The slot's later operations
+at this point then take it by
 their own `setup`, and build none of it again where it serves them: the
 solve of a caller's right-hand sides (`solve!(Z, L, evalSlot, G)`: the
 Hessian's columns, for instance), the direct definite checks and the check
@@ -174,28 +177,31 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
         # quadratic, kept from one call to the next while it is assembled.
+        # What the solves share of their set-up is the caller's to keep.
         deflation = _checkDeflation(q, deflation, "solve!")
+        made = _newKept(method, setup)
         if K == 0
             stationary = _heldSolve!(method, q, s.x, nothing, ws; deflation,
-                                     restricted)
+                                     restricted, kept = made)
             fields = nothing
         else
             stationary, fields = _heldSolveBoth!(
                 method, q, s.x, view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K), ws;
-                deflation, restricted)
+                deflation, restricted, kept = made)
         end
     else
         # The slot's plan spares the iterative methods planning q again for
         # ‖A‖ (a mixed slot's is its realification's business).
         plan = isMixed(q) ? nothing : s.blockPlan
+        made = _newKept(method, setup)
         if K == 0
-            stationary = solve!(s.x, q; method, workspace = ws, deflation,
-                                plan)
+            stationary = _solveEntry!(s.x, nothing, q, nothing, method, ws,
+                                      deflation, plan, nothing; kept = made)
             fields = nothing
         else
-            stationary, fields = solve!(s.x, view(s.Ŷ, :, 1:K), q,
-                                        view(L.Ŵ, :, 1:K); method,
-                                        workspace = ws, deflation, plan)
+            stationary, fields = _solveEntry!(
+                s.x, view(s.Ŷ, :, 1:K), q, view(L.Ŵ, :, 1:K), method, ws,
+                deflation, plan, nothing; kept = made)
         end
     end
     setup === nothing || _keepSetup!(setup, s, made)
@@ -239,14 +245,16 @@ reads (developer notes §10). With `wall` the split is that of the quadratic wit
 the span eliminated, and the span's part comes from its Schur complement.
 The status is `:converged`, or `:singular` where the solution is not finite,
 and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
-product per column. Conjugate gradients with a span solve through `setup`
-where it holds theirs (made with the same options, to a tolerance no
-tighter), and their result then counts none of the set-up's products. Any
-other iterative solve, and any method with rule parts or with `Z` or `G`
-on another device, is `solve!(Z, q, G)` on the slot's quadratic, with a
-setup of its own and the directions `deflation` deflated (as in
-[`solve`](@ref)). Returns the `SolveResult`; `G` is not changed. Needs the
-evaluation slot assembled.
+product per column. Conjugate gradients solve through `setup` where it
+holds theirs (made with the same options; with a span, to a tolerance no
+tighter), with the space of the directions `deflation` in the place of
+the solve's where they are others, and their result then counts none of
+the set-up's products but those of a space it makes. Otherwise, and for
+any method
+with rule parts or with `Z` or `G` on another device, the solve is
+`solve!(Z, q, G)` on the slot's quadratic, with a setup of its own and the
+directions `deflation` deflated (as in [`solve`](@ref)). Returns the
+`SolveResult`; `G` is not changed. Needs the evaluation slot assembled.
 """
 function solve!(Z::AbstractMatrix, L::Lagrangian{T}, evalSlot::Integer,
                 G::AbstractMatrix; workspace::Integer = 1,
@@ -1842,7 +1850,17 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         return _heldSolve!(method, q, Z, G, ws;
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"),
-                           restricted)
+                           restricted,
+                           kept = _servingKept(s, kept, method))
+    end
+    if method isa ConjugateGradient && wall === nothing &&
+       _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+        # By products without a span: through what the slot's solve left
+        # of its set-up, where the caller holds it and it serves.
+        serving = _servingKept(s, kept, method)
+        serving === nothing ||
+            return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
+                                s.blockPlan, nothing; kept = serving)
     end
     (method isa DirectSolve && q.rules === nothing &&
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
@@ -1940,11 +1958,28 @@ end
 # Nothing otherwise, and without a `SolveSetup`.
 function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
                     )::Union{Nothing, _DirectSetup, _ChunkedSetup,
-                             _WallSetup}
+                             _WallSetup, _CGKept}
     setup === nothing && return nothing
     (setup.quadratic === _structural(s) && setup.assembly == s.assembly) ||
         return nothing
     return setup.setup
+end
+
+# What conjugate gradients' solves of a slot without a span share of their
+# set-up (`_CGKept`, src/solve/iterative.jl), new, in the caller's
+# `SolveSetup`: nothing without one.
+_newKept(method::ConjugateGradient, setup::SolveSetup)::_CGKept =
+    _cgKept(method, setup.workspace)
+_newKept(method, setup)::Nothing = nothing
+
+# That set-up as the caller holds it of the slot's solve (`setup`), where
+# it serves a solve by `method`: the slot assembled as at that solve, and
+# the method's options those it was made for (`_servesCG`). Nothing
+# otherwise.
+function _servingKept(s::_EvalSlot, setup::Union{Nothing, SolveSetup},
+                      method)::Union{Nothing, _CGKept}
+    kept = _keptSetup(s, setup)
+    return _servesCG(kept, method) ? kept : nothing
 end
 
 # What a solve of the slot made (`made`: a setup, or nothing for a solve

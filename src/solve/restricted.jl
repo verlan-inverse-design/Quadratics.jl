@@ -197,23 +197,27 @@ end
 # restricted quadratic where the caller keeps it (a Lagrangian's evaluation
 # slot), is formed here when nothing; the results are the same either way,
 # its products with the pointwise part counted as when it is formed.
+# `kept`: what a caller keeps of conjugate gradients' set-up from one call
+# to the next (`_CGKept`, src/solve/iterative.jl), or nothing.
 function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
-                     restricted::Union{Nothing, _Restricted} = nothing
-                     )::SolveResult
+                     restricted::Union{Nothing, _Restricted} = nothing,
+                     kept::Union{Nothing, _CGKept} = nothing)::SolveResult
     # The stiff columns are held with the equalities (`_stiffHeld`,
     # src/solve/iterative.jl).
-    stiff = method isa ConjugateGradient ? _stiffHeld(method, q, nothing) :
-                                           nothing
+    stiff, made = method isa ConjugateGradient ?
+                  _keptStiff!(kept, method, q, nothing) : (nothing, false)
     stiff === nothing ||
         return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
-                                deflation, countSetup = true)
-    restricted === nothing && (restricted = _restricted(q))
+                                deflation, countSetup = made,
+                                kept = _innerKept!(kept))
+    restricted === nothing && (restricted = _keptRestricted!(kept, q))
     Wmatrix = _columns(q, W)
     inner = _solve!(method, restricted.quadratic, X,
                     _onDirections(restricted, Wmatrix), workspace;
                     deflation = _onDirections(restricted, deflation),
-                    _heldKeyword(method, restricted)...)
+                    _heldKeyword(method, restricted)...,
+                    _keptKeyword(method, _innerKept!(kept))...)
     return _heldResult(inner, q, restricted, X, Wmatrix, workspace,
                        restricted.products)
 end
@@ -222,21 +226,26 @@ end
 function _heldSolveBoth!(method::SolveMethod, q::Quadratic,
                          x::AbstractVecOrMat, Y::AbstractVecOrMat, W,
                          workspace::Workspace; deflation = nothing,
-                         restricted::Union{Nothing, _Restricted} = nothing
+                         restricted::Union{Nothing, _Restricted} = nothing,
+                         kept::Union{Nothing, _CGKept} = nothing
                          )::Tuple{SolveResult, SolveResult}
-    stiff = method isa ConjugateGradient ? _stiffHeld(method, q, nothing) :
-                                           nothing
-    stiff === nothing ||
+    stiff, made = method isa ConjugateGradient ?
+                  _keptStiff!(kept, method, q, nothing) : (nothing, false)
+    if stiff !== nothing
+        inner = _innerKept!(kept)
         return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;
-                                deflation, countSetup = true),
-               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation)
-    restricted === nothing && (restricted = _restricted(q))
+                                deflation, countSetup = made, kept = inner),
+               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation,
+                                kept = inner)
+    end
+    restricted === nothing && (restricted = _keptRestricted!(kept, q))
     Wmatrix = _columns(q, W)
     point, fields = _solveBoth!(
         method, restricted.quadratic, x, Y,
         _onDirections(restricted, Wmatrix), workspace;
         deflation = _onDirections(restricted, deflation),
-        _heldKeyword(method, restricted)...)
+        _heldKeyword(method, restricted)...,
+        _keptKeyword(method, _innerKept!(kept))...)
     return _heldResult(point, q, restricted, x, nothing, workspace,
                        restricted.products),
            _heldResult(fields, q, restricted, Y, Wmatrix, workspace, 0)

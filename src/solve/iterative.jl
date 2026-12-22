@@ -13,24 +13,31 @@
 # src/solve/restricted.jl, which comes back here as `held` with that
 # quadratic for q where the method holds its preconditioner to the
 # equalities' directions. With the wall's span, `wall`, checked: the span
-# eliminated and its complement solved by products, src/solve/wall.jl.)
+# eliminated and its complement solved by products, src/solve/wall.jl.
+# `kept`: what a caller keeps of these solves' set-up from one call to the
+# next, `_CGKept`, made for this method, or nothing; "The set-up kept",
+# below.)
 function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  workspace::Workspace; deflation = nothing,
                  plan = nothing,
                  held::Union{Nothing, _Restricted} = nothing,
-                 wall = nothing)::SolveResult
+                 wall = nothing,
+                 kept::Union{Nothing, _CGKept} = nothing)::SolveResult
     wall === nothing ||
         return _wallSolve!(X, _wallSetup(method, q, wall, workspace, plan;
                                          deflation),
                            q, W, workspace; countSetup = true)
     _hasEqualities(q) &&
-        return _heldSolve!(method, q, X, W, workspace; deflation)
+        return _heldSolve!(method, q, X, W, workspace; deflation, kept)
     # The stiff columns are held as equalities (`_stiffHeld`).
-    stiff = held === nothing ? _stiffHeld(method, q, plan) : nothing
+    stiff, made = held === nothing ? _keptStiff!(kept, method, q, plan) :
+                                     (nothing, false)
     stiff === nothing ||
         return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
-                                deflation, countSetup = true)
-    return _cgSolve!(X, _cgSetup(method, q, workspace; deflation, plan, held),
+                                deflation, countSetup = made,
+                                kept = _innerKept!(kept))
+    return _cgSolve!(X, _keptCGSetup!(kept, method, q, workspace; deflation,
+                                      plan, held),
                      method, q, W, workspace)
 end
 
@@ -40,7 +47,9 @@ end
 function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      workspace::Workspace; deflation = nothing, plan = nothing,
                      held::Union{Nothing, _Restricted} = nothing,
-                     wall = nothing)::Tuple{SolveResult, SolveResult}
+                     wall = nothing,
+                     kept::Union{Nothing, _CGKept} = nothing
+                     )::Tuple{SolveResult, SolveResult}
     if wall !== nothing
         # One setup with the span for both (src/solve/wall.jl).
         setup = _wallSetup(method, q, wall, workspace, plan; deflation)
@@ -49,16 +58,139 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                _wallSolve!(Y, setup, q, W, workspace)
     end
     _hasEqualities(q) &&
-        return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation)
-    stiff = held === nothing ? _stiffHeld(method, q, plan) : nothing
-    stiff === nothing ||
+        return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation,
+                               kept)
+    stiff, made = held === nothing ? _keptStiff!(kept, method, q, plan) :
+                                     (nothing, false)
+    if stiff !== nothing
+        inner = _innerKept!(kept)
         return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;
-                                deflation, countSetup = true),
-               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation)
-    setup = _cgSetup(method, q, workspace; deflation, plan, held)
+                                deflation, countSetup = made, kept = inner),
+               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation,
+                                kept = inner)
+    end
+    setup = _keptCGSetup!(kept, method, q, workspace; deflation, plan, held)
     return _cgSolve!(x, setup, method, q, nothing, workspace),
            _cgSolve!(Y, setup, method, q, W, workspace)
 end
+
+# -----------------------------------------------------------------------------
+# The set-up kept
+# -----------------------------------------------------------------------------
+#
+# What conjugate gradients' solves of one quadratic share is made by the
+# first of them and kept where a caller keeps it (`_CGKept`): the stiff
+# columns' structure, the restricted quadratic of a quadratic held to
+# equalities, and the iteration's set-up, which each call made again (the
+# coarse system of the stiff columns, and with `preconditionerColumns` a
+# direct setup of the thinned quadratic, at every solve of a caller's
+# right-hand sides). The directions a caller deflates enter the iteration's
+# set-up through their space alone, which other directions replace
+# (`_keptCGSetup!`): a dual program's change from one point to the next,
+# and the preconditioner stays. The solutions are those of a call that
+# makes its own, bit for bit; a result counts the products of the parts
+# its call made, the deflation space's among them.
+
+# A new `_CGKept` for the solves of one quadratic by `method`, its set-up
+# to be made in a workspace of its own within `storage`.
+_cgKept(method::ConjugateGradient, storage::Workspace)::_CGKept =
+    _CGKept(_subWorkspace(storage, :cgKept), method, false, nothing, nothing,
+            nothing, nothing, nothing)
+
+# Whether a kept set-up serves a solve by `method`: what the set-up reads
+# of the method is the same (the tolerance and the iterations' limit are
+# the iteration's alone).
+function _servesCG(kept::_CGKept, method::ConjugateGradient)::Bool
+    a = kept.method
+    return a.preconditioner === method.preconditioner &&
+           a.pointwise == method.pointwise &&
+           a.stiffness == method.stiffness &&
+           a.coreTolerance == method.coreTolerance &&
+           a.heldPreconditioner === method.heldPreconditioner &&
+           a.preconditionerColumns === method.preconditionerColumns &&
+           a.curvatureTolerance == method.curvatureTolerance
+end
+_servesCG(kept, method)::Bool = false
+_sameDirections(a, b)::Bool =
+    a === nothing ? b === nothing :
+    b !== nothing && size(a) == size(b) && isequal(a, b)
+
+# The stiff columns' structure of q (`_stiffHeld`) and whether this call
+# made it, whose products are then the call's to count: from `kept` where a
+# caller keeps the set-up, made at the first call.
+function _keptStiff!(kept::Union{Nothing, _CGKept},
+                     method::ConjugateGradient, q::Quadratic,
+                     plan)::Tuple{Any, Bool}
+    kept === nothing && return _stiffHeld(method, q, plan), true
+    kept.asked && return kept.stiff, false
+    kept.stiff = _stiffHeld(method, q, plan)
+    kept.asked = true
+    return kept.stiff, true
+end
+
+# The iteration's set-up of q (`_cgSetup`): from `kept` where a caller
+# keeps it, made at the first call, in the kept set-up's own storage. For
+# other directions to deflate than those it was made with, the same set-up
+# with their space in the place of the old one, which is what a set-up made
+# anew holds: nothing else of it reads the directions.
+function _keptCGSetup!(kept::Union{Nothing, _CGKept},
+                       method::ConjugateGradient, q::Quadratic,
+                       workspace::Workspace; deflation = nothing,
+                       options...)::_CGSetup
+    kept === nothing &&
+        return _cgSetup(method, q, workspace; deflation, options...)
+    if kept.setup === nothing
+        kept.setup = _cgSetup(method, q, kept.workspace; deflation,
+                              options...)
+    elseif _sameDirections(kept.deflation, deflation)
+        # (Its space's products are the call's that made it.)
+        (; normA, factor, Minv, rules, held, columns) = kept.setup
+        return _CGSetup(normA, factor, Minv, rules, kept.setup.deflation, 0,
+                        held, columns)
+    else
+        (; normA, factor, Minv, rules, held, columns) = kept.setup
+        space, products = _deflationSpace(method, q, normA, deflation)
+        kept.setup = _CGSetup(normA, factor, Minv, rules, space, products,
+                              held, columns)
+    end
+    kept.deflation = deflation === nothing ? nothing : copy(deflation)
+    return kept.setup
+end
+
+# The restricted quadratic of q, held to equalities, where no caller holds
+# it: from `kept` where a caller keeps the set-up, formed at the first
+# call.
+function _keptRestricted!(kept::Union{Nothing, _CGKept},
+                          q::Quadratic)::_Restricted
+    kept === nothing && return _restricted(q)
+    kept.restricted === nothing && (kept.restricted = _restricted(q))
+    return kept.restricted
+end
+
+# What `kept` keeps of the solve that a solve of its quadratic calls, on
+# the restricted quadratic of one held to equalities (the stiff columns
+# among them): nothing where nothing is kept.
+function _innerKept!(kept::Union{Nothing, _CGKept})::Union{Nothing, _CGKept}
+    kept === nothing && return nothing
+    kept.inner === nothing &&
+        (kept.inner = _CGKept(_subWorkspace(kept.workspace, :inner),
+                              kept.method, false, nothing, nothing, nothing,
+                              nothing, nothing))
+    return kept.inner
+end
+
+# A kept set-up as the keyword of the solves that take one: conjugate
+# gradients'.
+_keptKeyword(method, kept)::NamedTuple = (;)
+_keptKeyword(::ConjugateGradient, kept::_CGKept)::NamedTuple = (; kept)
+
+# What a Lagrangian's evaluation slot reads of a kept set-up, as of a
+# direct solve's (src/qcqp/evalSlots.jl): its method; no span; and nothing
+# for a direct check to start from.
+_setupMethod(kept::_CGKept)::SolveMethod = kept.method
+_sameSpan(::_CGKept, wall)::Bool = wall === nothing
+_setupSpan(::_CGKept)::Nothing = nothing
+_setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 
 # What the right-hand sides share (`_CGSetup`): ‖A‖, the preconditioner,
 # with couplings T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization at 0, and the deflation
@@ -995,7 +1127,9 @@ end
 function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                           method::ConjugateGradient, q::Quadratic{T}, W,
                           workspace::Workspace; deflation = nothing,
-                          countSetup::Bool = false)::SolveResult where {T}
+                          countSetup::Bool = false,
+                          kept::Union{Nothing, _CGKept} = nothing
+                          )::SolveResult where {T}
     if haskey(held, :negative)
         X = fill!(_asMatrix(Xout), 0)
         offsets = W === nothing
@@ -1050,7 +1184,7 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                     restricted.quadratic, Y, _onDirections(restricted, Rheld),
                     _subWorkspace(workspace, :stiffHeld);
                     deflation = _onDirections(restricted, deflation),
-                    _heldKeyword(method, restricted)...)
+                    _heldKeyword(method, restricted)..., kept)
     _ontoEqualities!(Y, restricted.projector, false)
     countSetup && (products += restricted.products)
     # t, and y = y′ + Z̃t.

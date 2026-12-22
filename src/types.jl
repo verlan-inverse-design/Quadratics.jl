@@ -2325,8 +2325,9 @@ end
 # span's Schur complement in the extended precision, below which the sign
 # of one of its eigenvalues is not resolved, and `products` counts the
 # products with A that the set-up took, the host's in the extended
-# precision among them.
-struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV}
+# precision among them. `kept` is what the complement's solves share from
+# one to the next (`_CGKept`): the span's own solve made it.
+struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV, TK}
     method::TM
     restricted::TR
     deflation::TD
@@ -2336,6 +2337,7 @@ struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV}
     coupling::Float64
     allowance::Float64
     products::Int
+    kept::TK
 end
 
 # A solve's setup with the wall's span eliminated (src/solve/wall.jl): the
@@ -2451,6 +2453,30 @@ struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
     F::TF
     V::TV
     spanCore::TS
+end
+
+# What conjugate gradients' solves of one quadratic share from one call to
+# the next, where a caller keeps it (`_cgKept`, src/solve/iterative.jl, "The
+# set-up kept"; a `SolveSetup` of a Lagrangian's evaluation slot, and a
+# setup with the wall's span, `_ComplementProducts`): the storage its
+# set-up is made in, which no solve works in; the method it was made for
+# (`_servesCG`); the stiff columns' structure (`_stiffHeld`: nothing where
+# no column is stiff, once `asked`); the restricted quadratic of a
+# quadratic held to equalities, where no caller holds it; the iteration's
+# set-up (`_CGSetup`), where the iteration runs on this quadratic, with a
+# copy of the caller's directions that its deflation space was made from
+# (`deflation`; other directions take the same set-up with their own
+# space, `_keptCGSetup!`); and the same of the solve it calls on a held
+# quadratic (`inner`). Each part is made by the first solve that needs it.
+mutable struct _CGKept
+    const workspace::Workspace
+    const method::ConjugateGradient
+    asked::Bool
+    stiff::Any
+    restricted::Union{Nothing, _Restricted}
+    setup::Union{Nothing, _CGSetup}
+    deflation::Any
+    inner::Union{Nothing, _CGKept}
 end
 
 # Internal: preconditioned Lanczos.
@@ -2912,7 +2938,9 @@ setup)` makes its setup in the `SolveSetup` it is given, in storage that
 the `SolveSetup` owns: a direct method's compression, factorization,
 partition and bordered system (each chunk's on the block path), and with
 `wall` those of the quadratic with the span eliminated, the span and its
-Schur complement, by a direct method or by conjugate gradients. The
+Schur complement, by a direct method or by conjugate gradients; and
+without a span what conjugate gradients' solves share, the stiff columns'
+coarse system and the preconditioner's set-up. The
 operations that reuse a solve then take it by their keyword `setup`:
 `solve!(Z, L, evalSlot, G)`, [`definiteCheck!`](@ref) and
 [`certificates`](@ref), and the recombinations of the wall sources by
@@ -2921,7 +2949,8 @@ wall's span that the setup's solve took, unless it names another by `wall`,
 and builds nothing again that the setup holds, where the setup serves it:
 where the slot is still assembled as it was at that solve, the span is the
 same, and the operation's method compresses and factors as the solve's did
-(conjugate gradients: the same options, to a tolerance no tighter). Where
+(conjugate gradients: the same options, and with a span a tolerance no
+tighter). Where
 it does not serve, the operation makes what it needs in its workspace. Its
 results are those of a fresh setup either way, and only the work differs.
 
@@ -2939,7 +2968,7 @@ makes what it needs.
 """
 mutable struct SolveSetup
     const workspace::Workspace           # the setup's arrays
-    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup}
+    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup, _CGKept}
     # The quadratic the setup was made for and the count of its slot's
     # assemblies then (`_EvalSlot`'s `assembly`): the setup serves while
     # both are the slot's (`_keptSetup`, src/qcqp/evalSlots.jl).

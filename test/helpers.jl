@@ -491,7 +491,7 @@ const FAMILIES = (:random, :psdWall, :repeated, :badlyScaled, :lagrangian)
 using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
     Equalities,
     PointwiseFamily, ScalarConstraint, StaleEvalSlotError, DualCertificates,
-    SolveSetup, assemble!,
+    SolveSetup, wallSpan, assemble!,
     certificates, gradient!, errors!, pairings!,
     setMultipliers!,
     hessianColumns!, directionQuadratic!,
@@ -771,6 +771,24 @@ function wallSlotOperations(L, T, to, wall; method, check)
     solved = solve!(similar(G), L, 1, G; method, setup)
     return (; checked, stationary, fields, x, Ŷ, H, active, K, G, solved,
             setup)
+end
+
+# The solve of a caller's columns G at slot 1 by `method` through the setup
+# of the slot's solve (`setup`, which names its span) and through one of the
+# call's own with the same span, and whether the two agree: the solutions
+# bit for bit, the statuses, the iterations and the residuals (on LAPACK
+# the residual, from products with other arrays, to an ulp).
+function keptAgainstFresh(L, G, setup; method, options...)
+    RealT = real(eltype(G))
+    kept = solve!(similar(G), L, 1, G; method, setup, options...)
+    fresh = solve!(similar(G), L, 1, G; method, wall = wallSpan(setup),
+                   options...)
+    same = isequal(Array(kept.x), Array(fresh.x)) &&
+           kept.status === fresh.status &&
+           kept.iterations == fresh.iterations &&
+           (isequal(kept.residual, fresh.residual) ||
+            !onFaer() && abs(kept.residual - fresh.residual) <= eps(RealT))
+    return (; kept, fresh, same)
 end
 
 # The underlying constraints of a built-in family, each a quadratic on the

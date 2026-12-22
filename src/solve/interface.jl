@@ -294,9 +294,12 @@ end
 # without fields), as the direct solves take them (`_directSolves!`); with
 # both, from one setup (`_solveBoth!`). The checks, a mixed quadratic's
 # realification as for solve, and the solves into the caller's arrays
-# (`_intoCallerArrays`).
+# (`_intoCallerArrays`). `kept`: what a caller keeps of conjugate
+# gradients' set-up of q from one call to the next (`_CGKept`; a
+# Lagrangian's evaluation slot's solves), or nothing.
 function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
-                      workspace::Workspace, deflation, plan, wall
+                      workspace::Workspace, deflation, plan, wall;
+                      kept = nothing
                       )::Union{SolveResult, Tuple{SolveResult, SolveResult}}
     _checkRules(q, "solve!")
     _checkEqualities(q, method, "solve!")
@@ -312,7 +315,8 @@ function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
     _checkUnaliased(q, W, outputs...)
     W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve!", "W"))
     deflation = _checkDeflation(q, deflation, "solve!")
-    keyword = _wallKeyword(q, method, wall, "solve!")
+    keyword = merge(_wallKeyword(q, method, wall, "solve!"),
+                    _keptKeyword(method, kept))
     return _intoCallerArrays(q, "solve!", outputs...) do X...
         length(X) == 2 ?
             _solveBoth!(method, q, X..., W, workspace; deflation, plan,

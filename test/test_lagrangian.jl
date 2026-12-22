@@ -2285,6 +2285,96 @@ end
     @test real(d' * A * d) < 0
 end
 
+@testset "conjugate gradients' set-up kept with the solve's setup: a slot's \
+          later solves through it, bit for bit ($(B.name), $T)" for
+        B in BACKENDS, T in machineTypes(B)
+    # What conjugate gradients' solves of a slot share goes into the
+    # caller's setup with the slot's solve, and its solves of a caller's
+    # columns go through it (developer notes §7, "The set-up kept"): the
+    # stiff columns' structure, the preconditioner's set-up, and with a span
+    # the complement's. On a slot whose factor is regular, on subset sum's,
+    # whose column s is stiff and held as an equality, and on one at a wall
+    # with its span eliminated: the solutions are those of a call that
+    # makes its own set-up, bit for bit, in no more products.
+    rng = Xoshiro(349)
+    RealT = real(T)
+    n = 24
+    s = Float64.(rand(rng, 1:2^30, n))
+    v = floor(sum(s) / 2) + 1
+    stiff = Lagrangian(B.to(subsetSumObjective(T, s, v)),
+                       [binaryFamily(T, n; weights = 0.5 .+ rand(rng, n))];
+                       multipliers = [1.0], wallCapacity = 2)
+    foreach(μ -> addWallSource!(stiff, B.to(rnd(rng, T, n)); μ), (0.3, 0.1))
+    assemble!(stiff, 1)
+    regular, _ = wallLagrangian(rng, T, B.to; target = 1e-3)
+    walled, w = wallLagrangian(rng, T, B.to; target = 1e-8)
+    cg = ConjugateGradient(T)
+    columns = ConjugateGradient(T; preconditionerColumns = :positive)
+    span = B.to(turned(rng, w, 1e-4))
+    @testset "$name" for (name, L, method, wall, held) in (
+            ("a regular factor", regular, cg, nothing, 0),
+            ("a regular factor, columns kept", regular, columns, nothing, 0),
+            ("a stiff column", stiff, cg, nothing, 1),
+            ("a stiff column, columns kept", stiff, columns, nothing, 1),
+            ("a wall's span", walled, cg, span, 0))
+        slot, setup = L.evalSlots[1], SolveSetup()
+        stationary, fields = solve!(L, 1; method, wall, setup)
+        @test stationary.status === fields.status === :converged
+        @test get(stationary.details, :stiffColumns, 0) == held
+        kept = wall === nothing ? setup.setup : setup.setup.inner.kept
+        @test kept isa Quadratics._CGKept && kept.asked &&
+              (kept.stiff !== nothing) == (held > 0)
+        # The slot's own solve is that of a call without a setup.
+        x, Ŷ = copy.(Array.(moments(L, 1)))
+        again = solve!(L, 1; method, wall)
+        @test isequal(Array(moments(L, 1)[1]), x) &&
+              isequal(Array(moments(L, 1)[2]), Ŷ) &&
+              all(a.iterations == b.iterations && a.products == b.products
+                  for (a, b) in zip(again, (stationary, fields)))
+        # A caller's columns, at the solve's tolerance and at a looser one.
+        G = B.to(rnd(rng, T, n, 3))
+        loose = Quadratics._withFields(method;
+                                       tolerance = 1e3 * method.tolerance)
+        for solver in (method, loose)
+            r = keptAgainstFresh(L, G, setup; method = solver)
+            # (With the span a looser call of its own solves the span to
+            # its own tolerance: another solution, as good as it asks.)
+            @test r.kept.status === :converged &&
+                  (r.same || (wall !== nothing && solver === loose &&
+                              relativeError(Array(r.kept.x),
+                                            Array(r.fresh.x)) <=
+                              1e6 * loose.tolerance))
+            @test r.kept.products <= r.fresh.products
+            (held > 0 || wall !== nothing) &&
+                @test r.kept.products < r.fresh.products
+        end
+        # Other directions to deflate take the same set-up with their own
+        # space, whose products are the call's that makes it: the call
+        # after it counts none of them. The solve's own directions after
+        # them take the set-up back; other options of the set-up take a
+        # set-up of the call's own. Each to the same solution again.
+        deflation = B.to(rnd(rng, T, n, 1))
+        r = keptAgainstFresh(L, G, setup; method, deflation)
+        @test r.same && (held > 0 || wall !== nothing ?
+                         r.kept.products < r.fresh.products :
+                         r.kept.products == r.fresh.products)
+        served = keptAgainstFresh(L, G, setup; method, deflation)
+        @test served.same && served.kept.products < r.kept.products
+        @test keptAgainstFresh(L, G, setup; method).same
+        other = Quadratics._withFields(method; preconditioner = :none)
+        r = keptAgainstFresh(L, G, setup; method = other)
+        @test r.same && r.kept.products == r.fresh.products
+        # An assembly leaves the set-up behind.
+        @test Quadratics._servingKept(slot, setup, method) ===
+              (wall === nothing ? kept : nothing)
+        assemble!(L, 1)
+        @test Quadratics._servingKept(slot, setup, method) === nothing
+        solve!(L, 1; method, wall)
+        r = keptAgainstFresh(L, G, setup; method)
+        @test r.same && r.kept.products == r.fresh.products
+    end
+end
+
 # =============================================================================
 # Definite checks, evaluation slots, stages and labels
 # =============================================================================
