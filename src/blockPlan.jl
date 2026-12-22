@@ -1205,7 +1205,6 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                          countAtZero[] !== nothing ? countAtZero[] :
                          (countAtZero[] = below(σ))
     resolution(x...)::Real = tolerance * max(maximum(abs, x), scales.dMax)
-    resolved(lo, hi)::Bool = hi - lo <= resolution(lo, hi)
     solveAt(rhs, shift)::AbstractMatrix =
         _composedSolve!(similar(rhs, T, size(rhs)...), shift, border,
                         quadratics, plan, q, rhs, false, workspaces,
@@ -1215,49 +1214,26 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
     lo = _widen(lo, -step, σ -> !_noneBelow(counted(σ)))
     hi = _widen(hi, step, σ -> !_someBelow(counted(σ)))
     # The bisection accelerated as where every count refactors
-    # (`_acceleratedBisection`): every composed count refactors every chunk,
-    # and its solve of the current vector gives the next, and the next shift,
-    # its Rayleigh quotient; once that settles, two counts around it close the
-    # bracket. A count that is not certified moves neither end, and the
-    # search bisects the parts of the bracket beside such shifts
-    # (`_nextShift`; developer notes §6, "Certified counts").
-    w = _randomBlock(rng, _prototype(q), T, q.n, 1)
-    w ./= norm(w)
-    ρ = nothing
-    bisections = 0
-    bracket = _CountBracket{RealT}(lo, hi, RealT[])
-    while bisections < method.maxBisections
-        point = _nextShift(bracket, resolved)
-        point === nothing && break
-        σ = (ρ !== nothing && isempty(bracket.uncertain) &&
-             bracket.lo < ρ < bracket.hi) ? ρ : point
+    # (`_acceleratedBisection`, by its search, `_acceleratedSearch`): every
+    # composed count refactors every chunk, and its solve of the current
+    # vector gives the next, and the next shift, its Rayleigh quotient;
+    # once that settles, two counts around it close the bracket. A shift
+    # that cannot be composed takes the whole quadratic's count, without a
+    # solve: the search bisects on. A count that is not certified moves
+    # neither end, and the search bisects the parts of the bracket beside
+    # such shifts (`_nextShift`; developer notes §6, "Certified counts").
+    function structureAt(σ)::Tuple
         shift = shiftAt(σ)
         c = shift === nothing ? _countBelow(wholeSystems(), σ) : shift.count
         reformations[] += c.reformed
-        _record!(bracket, σ, c)
-        bisections += 1
-        ρ = nothing
-        shift === nothing && continue        # the whole quadratic's: bisect
-        y = try
-            solveAt(w, shift)
-        catch err
-            err isa SingularException || rethrow()
-            nothing                          # σ is an eigenvalue to rounding
-        end
-        ρ = _unitStep!(y, w, σ)
-        ρ === nothing && continue
-        w = y
-        δ = RealT(0.45) * resolution(ρ)
-        abs(ρ - σ) <= δ || continue
-        for σc in (ρ - δ, ρ + δ)             # settled: certify around ρ
-            bracket.lo < σc < bracket.hi || continue
-            _record!(bracket, σc, counted(σc))
-            bisections += 1
-        end
+        return c, shift === nothing ? nothing : rhs -> solveAt(rhs, shift)
     end
-    lo, hi = bracket.lo, bracket.hi
-    status = _nextShift(bracket, resolved) === nothing ? :converged :
-                                                         :maxIterations
+    w = _randomBlock(rng, _prototype(q), T, q.n, 1)
+    w ./= norm(w)
+    lo, hi, bisections, w, settled =
+        _acceleratedSearch(RealT, structureAt, counted, resolution, lo, hi,
+                           w, method.maxBisections)
+    status = settled ? :converged : :maxIterations
     λ = (lo + hi) / 2
     negativeCount = _negativeCount(counted(zero(RealT)), lo)
     # With equalities, the eigenvector is a direction of S and its residual

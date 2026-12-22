@@ -753,42 +753,70 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
     T, RealT = eltype(q), real(eltype(q))
     tolerance = RealT(method.tolerance)
     resolution(x...)::Real = tolerance * max(maximum(abs, x), systems.dMax)
-    resolved(a, b)::Bool = b - a <= resolution(a, b)
+    # The structure at σ: its count, and its solve of the current vector
+    # into the other of two workspace arrays. Nothing where a rule block is
+    # singular at σ, exactly, and this elimination has no system there
+    # (developer notes §11, "A rule block singular at the shift": one
+    # coupled to nothing, say, whose eigenvalue the Rayleigh quotient
+    # reached to the last bit).
+    function structureAt(σ)::Union{Nothing, Tuple}
+        factor, compressed, σᵦ = _shifted(systems, σ)
+        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
+        system === nothing && return nothing
+        solve(w)::AbstractMatrix = _shiftedSolve!(
+            _otherIterate(workspace, :rayleighIterate, w,
+                          _shiftedEltype(factor, compressed, w)),
+            factor, compressed, system, q, w, false, workspace)
+        return _tallied(systems, _inertiaCount(compressed, system)), solve
+    end
     w = _randomBlock(rng, _prototype(q), T, q.n, 1)
     w ./= norm(w)
+    return _acceleratedSearch(RealT, structureAt,
+                              σ -> _countBelow(systems, σ), resolution, lo,
+                              hi, w, method.maxBisections)
+end
+
+# The search of `_acceleratedBisection`, on the bracket [lo, hi] from the
+# unit column w, for whoever builds A's structure at a shift (the whole
+# quadratic's shifted systems; a block plan's composition,
+# `_borderedCheck` of src/blockPlan.jl). `structureAt(σ)` gives the count at
+# σ and the solve of that structure, w ↦ (A − σ)⁻¹w (a SingularException
+# from it is σ an eigenvalue to rounding), or nothing in the solve's place
+# for a count that comes without one, after which the search bisects; or
+# nothing at all where there is no structure at σ: the counts on either
+# side of σ then move the bracket, as when the quotient settles, and with
+# neither inside it the bracket is as narrow as the counts resolve.
+# `countAt(σ)` is the count alone, for those and for the counts that close
+# on a settled quotient; `resolution(x…)` the resolution at x; at most
+# `maxCounts` counts. Returns what `_acceleratedBisection` returns.
+function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
+                            lo, hi, w::AbstractMatrix, maxCounts::Integer
+                            )::Tuple{Real, Real, Int, AbstractMatrix,
+                                     Bool} where {RealT<:Real}
+    resolved(a, b)::Bool = b - a <= resolution(a, b)
     ρ = nothing
     counts = 0
     bracket = _CountBracket{RealT}(lo, hi, RealT[])
-    while counts < method.maxBisections
+    while counts < maxCounts
         point = _nextShift(bracket, resolved)
         point === nothing && break
         σ = (ρ !== nothing && isempty(bracket.uncertain) &&
              bracket.lo < ρ < bracket.hi) ? ρ : point
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        if system === nothing
-            # A rule block is singular at σ, exactly, and this elimination
-            # has no system there (developer notes §11, "A rule block
-            # singular at the shift": one coupled to nothing, say, whose
-            # eigenvalue the Rayleigh quotient reached to the last bit). The
-            # counts on either side of σ move the bracket, as when the
-            # quotient settles; with neither inside it, the bracket is as
-            # narrow as the counts resolve.
-            tried = _countsAround!(bracket, systems, σ,
+        ρ = nothing
+        structure = structureAt(σ)
+        if structure === nothing
+            tried = _countsAround!(bracket, countAt, σ,
                                    RealT(0.45) * resolution(σ))
             tried == 0 && break
             counts += tried
-            ρ = nothing
             continue
         end
-        _record!(bracket, σ,
-                 _tallied(systems, _inertiaCount(compressed, system)))
+        count, solve = structure
+        _record!(bracket, σ, count)
         counts += 1
+        solve === nothing && continue
         y = try
-            next = _otherIterate(workspace, :rayleighIterate, w,
-                                 _shiftedEltype(factor, compressed, w))
-            _shiftedSolve!(next, factor, compressed, system, q, w, false,
-                           workspace)
+            solve(w)
         catch err
             err isa SingularException || rethrow()
             nothing                          # σ is an eigenvalue to rounding
@@ -798,20 +826,19 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
         w = y
         δ = RealT(0.45) * resolution(ρ)
         abs(ρ - σ) <= δ || continue
-        counts += _countsAround!(bracket, systems, ρ, δ)    # settled
+        counts += _countsAround!(bracket, countAt, ρ, δ)    # settled
     end
     return bracket.lo, bracket.hi, counts, w,
            _nextShift(bracket, resolved) === nothing
 end
 
-# The counts at σ − δ and σ + δ, each where it lies inside the bracket,
-# recorded in it (`_record!`). Returns the number of counts taken.
-function _countsAround!(bracket::_CountBracket, systems::_ShiftedSystems, σ,
-                        δ)::Int
+# The counts at σ − δ and σ + δ (`countAt`), each where it lies inside the
+# bracket, recorded in it (`_record!`). Returns the number of counts taken.
+function _countsAround!(bracket::_CountBracket, countAt, σ, δ)::Int
     taken = 0
     for σc in (σ - δ, σ + δ)
         bracket.lo < σc < bracket.hi || continue
-        _record!(bracket, σc, _countBelow(systems, σc))
+        _record!(bracket, σc, countAt(σc))
         taken += 1
     end
     return taken
