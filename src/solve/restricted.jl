@@ -347,15 +347,18 @@ end
 # The preconditioner held to the directions
 # =============================================================================
 
-# The restricted quadratic as the keyword of a method whose preconditioner
-# is held to the directions (`heldPreconditioner` of `ConjugateGradient`),
-# or made from the parts of the quadratic it restricts
-# (`preconditionerColumns`): none for a method that applies its
-# preconditioner as it is, or has none.
+# The restricted quadratic as the keyword of a method that reads it: none
+# for a method that applies its preconditioner as it is, or has none.
+# Conjugate gradients always take it. Their set-up holds the
+# preconditioner to the directions as the method says
+# (`heldPreconditioner`, `preconditionerColumns`; as it is, the set-up is
+# the one made without the keyword), and their solve does not search the
+# restricted quadratic for stiff columns: the held quadratic's own search
+# came first (`_heldSolve!`), and the search would compress the group of
+# the equalities' columns, 2m columns on every row, to find none.
 _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
 _heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
-    method.heldPreconditioner === :asIs &&
-    method.preconditionerColumns === :none ? (;) : (; held = restricted)
+    (; held = restricted)
 # (Lanczos's congruence held to the directions, `_heldCongruence`,
 # src/solve/iterative.jl; the split's first run is Lanczos's.)
 _heldKeyword(method::PreconditionedLanczos,
