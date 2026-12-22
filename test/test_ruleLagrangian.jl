@@ -6,12 +6,13 @@
 # beside a plain family on an auxiliary block coupled to the rule's.
 # References: the same program with the rule written as a dense factor group
 # (U = [I G₀ᴴ] with a core of per-pixel diagonal blocks), which the plain
-# direct methods solve and whose Hessian is the energy split; central
-# differences in Double64 and BigFloat; dense eigenvalues. Helpers (rnd,
-# solved!, binaryFamily, randomPortBlocks, denseRuleA, localFamily, …) come
-# from helpers.jl.
+# direct methods solve; central differences in Double64 and BigFloat; dense
+# eigenvalues. The Hessian of either form is the one a program forms from
+# its columns' solves at the slot (`columnsHessian`). Helpers (rnd, solved!,
+# binaryFamily, randomPortBlocks, denseRuleA, localFamily, columnsHessian,
+# …) come from helpers.jl.
 
-using Quadratics: Equalities, hessianReport
+using Quadratics: Equalities
 
 # The program on blocks (m, n₂): the objective (a positive diagonal, a
 # linear part, the group −|sᴴx + β|² across both blocks, a coupling of
@@ -108,40 +109,18 @@ end
     g, gᵍ = gradient!(zeros(real(T), 6), ruled, 1),
             gradient!(zeros(real(T), 6), grouped, 1)
     @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
-    H, Hᵍ = hessian!(zeros(real(T), 6, 6), ruled, 1),
-            hessian!(zeros(real(T), 6, 6), grouped, 1)
-    @test hessianReport(ruled, 1).form === :solve
-    @test hessianReport(grouped, 1).form === :energy
-    # The solve-based form reports the inner products' condition, as the
-    # quadrature does, and shows what it has: no NaN fields.
-    report = hessianReport(ruled, 1)
-    @test isfinite(report.cancellation) && report.cancellation >= 1
-    @test isfinite(report.residual)
-    @test isnan(report.errorBound) && isempty(report.bounds)
-    @test !occursin("NaN", sprint(show, report))
-    @test occursin("HessianReport(form = :solve", sprint(show, report))
+    H, Hᵍ = columnsHessian(ruled, 1), columnsHessian(grouped, 1)
     @test norm(H - Hᵍ) <= tolerance * norm(Hᵍ)
     @test H == H'
     active = findall(activeMultipliers(ruled))
     @test active == [1, 2, 3, 4]
     @test eigmin(Symmetric(Float64.(H[active, active]))) >=
           -1e-12 * norm(Float64.(H))
-    rng = Xoshiro(701)
-    for trial in 1:2
-        v = randn(rng, real(T), 6)
-        Hv = hessianTimes!(zeros(real(T), 6), ruled, 1, v)
-        expected = H * ifelse.(activeMultipliers(ruled), v, zero(real(T)))
-        @test norm(Hv - expected) <= tolerance * norm(H) * norm(v)
-    end
     # The evaluation slot's quadratic is the dense sum of its terms.
     A, Aᵍ = denseRuleA(quadratic(ruled, 1)), denseRuleA(quadratic(grouped, 1))
     @test norm(A - Aᵍ) <= tolerance * norm(Aᵍ)
-    # The Hessian by conjugate gradients: no certified node with rule parts,
-    # so the columns stop on their residuals and the bounds are infinite.
-    Hcg = hessian!(zeros(real(T), 6, 6), ruled, 1;
-                   method = ConjugateGradient(T), tolerance = 1e-10)
-    report = hessianReport(ruled, 1)
-    @test report.form === :quadrature && report.status === :converged
+    # The Hessian from the columns' solves by conjugate gradients.
+    Hcg = columnsHessian(ruled, 1; method = ConjugateGradient(T))
     @test norm(Hcg - H) <= 1e-6 * norm(H)
 end
 
@@ -183,19 +162,11 @@ end
     g, gᵍ = gradient!(zeros(real(T), 6), ruled, 1),
             gradient!(zeros(real(T), 6), grouped, 1)
     @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
-    # The Hessian on S, by quadrature on the restricted quadratic (no
-    # certified node with rule parts), and its products, against the
-    # factor group's energy split on S.
-    H = hessian!(zeros(real(T), 6, 6), ruled, 1; tolerance = 1e-10)
-    Hᵍ = hessian!(zeros(real(T), 6, 6), grouped, 1)
-    report = hessianReport(ruled, 1)
-    @test report.form === :quadrature && report.status === :converged
-    @test hessianReport(grouped, 1).form === :energy
-    @test norm(H - Hᵍ) <= 1e-6 * norm(Hᵍ)
-    v = randn(Xoshiro(731), real(T), 6)
-    Hv = hessianTimes!(zeros(real(T), 6), ruled, 1, v)
-    expected = Hᵍ * ifelse.(activeMultipliers(ruled), v, zero(real(T)))
-    @test norm(Hv - expected) <= tolerance * norm(Hᵍ) * norm(v)
+    # The Hessian on S from its columns' solves, by conjugate gradients on
+    # the restricted quadratic, against the factor group's by the direct
+    # method on S.
+    H, Hᵍ = columnsHessian(ruled, 1), columnsHessian(grouped, 1)
+    @test norm(H - Hᵍ) <= max(tolerance, 1e-6) * norm(Hᵍ)
     # The check, on S, to the direct methods' eigenvalue and label.
     check, checkᵍ = definiteCheck!(ruled, 1), definiteCheck!(grouped, 1)
     scale = normBound(quadratic(grouped, 1))
@@ -228,7 +199,7 @@ DEBUGGING &&
     @test solved!(L, 1).status === :converged
     m = multipliers(L, 1)
     g = gradient!(zeros(T, 6), L, 1)
-    H = hessian!(zeros(T, 6, 6), L, 1)
+    H = columnsHessian(L, 1)
     D̆(mm) = (setMultipliers!(L, 2, mm); solved!(L, 2).penalizedDual)
     gradientAt(mm) = (setMultipliers!(L, 2, mm); solved!(L, 2);
                       gradient!(zeros(T, 6), L, 2))

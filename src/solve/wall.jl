@@ -311,8 +311,8 @@ end
 # check with that span starts from (`_WallStart`): the span and the held
 # quadratic's structure at the shifts for the check's method, from its
 # setup where the two compress alike (`_wallShifts`), else nothing. Its
-# Hessian reads it through `_energySums` and `_splitSolve!` (below, "The
-# span in a Lagrangian's Hessian").
+# solve of a caller's columns goes through `_splitSolve!` (below, "The span
+# in a slot's solve of given columns").
 _setupMethod(setup::_WallSetup)::SolveMethod = _setupMethod(setup.inner)
 _setupZeroShiftError(setup::_WallSetup)::Float64 =
     _setupZeroShiftError(setup.inner)
@@ -815,21 +815,21 @@ function _wallVector(shifts::_WallShifts, span::_WallSpan, q::Quadratic,
 end
 
 # =============================================================================
-# The span in a Lagrangian's Hessian
+# The span in a slot's solve of given columns
 # =============================================================================
 #
-# With A⁻¹ = B⁺ + VΘ⁻¹Vᴴ, the energies of columns G, which the Hessian of a
-# Lagrangian's dual reads (developer notes §10), split along the complement
-# and the span:
+# With A⁻¹ = B⁺ + VΘ⁻¹Vᴴ, the solve of columns C through a setup with the
+# span, which a Lagrangian's evaluation slot makes for a caller's right-hand
+# sides (`solve!(Z, L, k, G)`: the Hessian's columns, developer notes §10,
+# "With the wall's span"), splits along the complement and the span:
 #
-#     GᴴA⁻¹G = (ΠG)ᴴB⁺(ΠG) + (VᴴG)ᴴΘ⁻¹(VᴴG).
+#     A⁻¹C = B⁺(ΠC) + VΘ⁻¹(VᴴC).
 #
-# The first term is the energy split of the held quadratic's setup (three
-# Gram matrices of its bordered system, which the wall does not condition,
-# the span's columns adding nothing to them: their core's reciprocal is
-# zero), and the second a fourth Gram matrix, the columns measured along V
-# and weighted by Θ⁻¹: the part that grows as λ_min⁻¹ at the wall, from the
-# eigenvalues that resolve it.
+# The first term is the split solve of the held quadratic's setup (its
+# bordered system, which the wall does not condition, the span's columns
+# adding nothing to it: their core's reciprocal is zero), and the second
+# the columns measured along V and weighted by Θ⁻¹: the part that grows as
+# λ_min⁻¹ at the wall, from the eigenvalues that resolve it.
 
 # Θ's diagonal for a solve: SingularException where an entry is zero, or
 # not a number (the held quadratic's bordered system singular,
@@ -871,30 +871,6 @@ function _splitSolve!(X::AbstractMatrix, setup::_WallSetup, q::Quadratic,
     _offSpan!(X, span.Z)
     correction || (X .+= multiply(V, _onDeviceOf(X, y)))
     return X
-end
-
-# The sums of the energy Hessian through a setup with the span
-# (`_energySums`, src/qcqp/evalSlots.jl): those of the held quadratic's
-# setup for ΠG, and the span's term cᴴΘ⁻¹c with c = VᴴG, in the signed
-# sums, and cᴴ|Θ|⁻¹c in the magnitudes (equal where the span's part of A is
-# positive definite). G is overwritten. Throws SingularException where the
-# span's part or the held quadratic's bordered system is singular.
-function _energySums(setup::_WallSetup, q::Quadratic{T}, G::AbstractMatrix,
-                     m::Integer, K::Integer,
-                     workspace::Workspace)::NamedTuple where {T}
-    (; inner, quadratic, span) = setup
-    θ = _spanValues(setup)
-    c = _spanMeasure(setup, G)
-    (; Hm, signed, magnitude) =
-        _energySums(inner, quadratic, _offSpan!(G, span.Z), m, K, workspace)
-    for k in 0:K
-        block = k*m+1:(k+1)*m
-        ck = view(c, :, block)
-        Hm .+= 2 .* real.(ck' * (ck ./ θ))
-        signed .+= vec(sum(abs2.(ck) ./ θ; dims = 1))
-        magnitude .+= vec(sum(abs2.(ck) ./ abs.(θ); dims = 1))
-    end
-    return (; Hm, signed, magnitude)
 end
 
 # =============================================================================

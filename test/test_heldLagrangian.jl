@@ -302,8 +302,9 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     # A slot held to equalities takes the wall's span on S (developer
     # notes §6, "The span on S"; refused until 2026-12-20): the elimination
     # is exact for any span, here the slot's own point, whose part on S's
-    # directions it is, and the solve, the Hessian and the check with it
-    # are those on S. (The battery at the wall is below.)
+    # directions it is, and the solve, the Hessian from the columns' solves
+    # (`columnsHessian`, helpers.jl) and the check with it are those on S.
+    # (The battery at the wall is below.)
     span, direct = copy(x), DirectSolve(T)
     walled, walledFields = solve!(L, 1; wall = span, method = direct)
     xw, Ŷw = moments(L, 1)
@@ -314,8 +315,7 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
           relativeError(Ŷw, ref.Ŷ) <= 1e3 * condition * ε(T)
     @test walled.equalityError <= 100 * ε(T) * pointTerms &&
           offDirections(F, Ŷw) <= 100 * ε(T)
-    H = hessian!(zeros(RealT, layout, layout), L, 1; wall = span,
-                 method = direct)
+    H = columnsHessian(L, 1; wall = span, method = direct)
     HScale = maximum(abs(ref.H[i, j]) for i in ref.active, j in ref.active)
     @test maximum(abs(H[i, j] - ref.H[i, j])
                   for i in ref.active, j in ref.active) <=
@@ -394,9 +394,9 @@ end
 # =============================================================================
 
 DEBUGGING &&
-@testset "derivatives on S: the gradient, the Hessian, its products and \
-          its columns' solves ($(B.name), $T)" for B in BACKENDS,
-                                                  T in precisionTypes(B)
+@testset "derivatives on S: the gradient, the Hessian's columns, their \
+          solves and the Hessian from them ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(8202)
     RealT = real(T)
     n = 7
@@ -416,7 +416,9 @@ DEBUGGING &&
     layout = length(m)
     @test active == findall(activeMultipliers(L)) && length(active) == 8
     g = gradient!(zeros(RealT, layout), L, 1)
-    H = hessian!(zeros(RealT, layout, layout), L, 1)
+    # The Hessian as a program forms it, from its columns' solves at the
+    # slot (`columnsHessian`, helpers.jl).
+    H = columnsHessian(L, 1)
     gScale = maximum(i -> abs(ref.g[i]), active)
     HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
     @test maximum(i -> abs(g[i] - ref.g[i]), active) <=
@@ -432,16 +434,8 @@ DEBUGGING &&
     # i9-12900K, beyond the Double64 bound that CI's runners had met).
     @test eigmin(Symmetric(Float64.(H[active, active]))) >=
           -1e3 * condition * max(ε(T), eps(Float64)) * HScale
-    # Matrix-free.
-    for _ in 1:2
-        v = randn(rng, layout)
-        Hv = hessianTimes!(zeros(RealT, layout), L, 1, v)
-        expected = H * ifelse.(activeMultipliers(L), v, 0.0)
-        @test maximum(abs, Hv - expected) <=
-              1e3 * condition * ε(T) * HScale * norm(v)
-    end
     # The columns, and their solves at the slot: on S's directions,
-    # A_S⁺ĝ, and H from them.
+    # A_S⁺ĝ.
     K, count = 2, length(active)
     G = hessianColumns!(B.to(zeros(T, n, count * (1 + K))), L, 1)
     @test B.name == "CPU" || G isa B.array
@@ -453,11 +447,6 @@ DEBUGGING &&
     @test relativeError(Z, ref.inverse * Ĝ) <= 1e3 * condition * ε(T)
     @test offDirections(F, Z) <= 100 * condition * ε(T) &&
           solved.equalityError <= 100 * condition * ε(T) * norm(Array(Z))
-    fromSolves = 2 .* real.(Array(G)' * Array(Z))
-    Hsolved = sum(fromSolves[(k*count+1):(k+1)*count,
-                             (k*count+1):(k+1)*count] for k in 0:K)
-    @test maximum(abs, Hsolved - H[active, active]) <=
-          1e3 * condition * ε(T) * HScale
 end
 
 DEBUGGING &&
@@ -553,10 +542,10 @@ end
 # reduced to S in BigFloat (`assembledReference`), each error relative to
 # the exact value: whether the check's bracket holds λ_min of A_λ on S's
 # directions; the errors of the point, of the fields and of their energies
-# ŵₖᴴŷₖ; of the gradient, of the Hessian on the scale of its diagonal and
-# of its product; of the Hessian's columns; and, for the slot's solve of
+# ŵₖᴴŷₖ; of the gradient; of the Hessian's columns; for the slot's solve of
 # those columns as it has them, of the solutions and of their energies
-# gⱼᴴzⱼ.
+# gⱼᴴzⱼ; and of the Hessian formed from them (`columnsHessian`,
+# helpers.jl), on the scale of its diagonal.
 function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
                             check = DirectEigen(T))
     RealT = real(T)
@@ -566,10 +555,7 @@ function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
     stationary, fields = solve!(L, 1; method, wall)
     x, Ŷ = moments(L, 1)
     g = gradient!(zeros(RealT, layout), L, 1)
-    H = hessian!(zeros(RealT, layout, layout), L, 1; method, wall)
-    report = hessianReport(L, 1)
-    u = RealT.(1:layout) ./ layout
-    Hu = hessianTimes!(zeros(RealT, layout), L, 1, u; method, wall)
+    H = columnsHessian(L, 1; method, wall)
     ref = exactly(() -> assembledReference(L, 1), T)
     active, K = ref.active, length(wallSources(L)[2])
     G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
@@ -588,8 +574,7 @@ function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
     relative(found, reference) =
         Float64(maximum(abs.(found .- reference) ./ abs.(reference)))
     scale = sqrt.(abs.(diag(exact.H)))
-    Hu₀ = exact.H * big.(u[active])
-    return (; checked, stationary, fields, solved, report, H, x, Ŷ, ref,
+    return (; checked, stationary, fields, solved, H, x, Ŷ, ref,
             λmin = ref.values[1], normA = ref.values[end],
             holds = checked.bracket[1] <= ref.values[1] <= checked.bracket[2],
             xError = relativeError(x, ref.x),
@@ -600,27 +585,25 @@ function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
             hessianError = Float64(maximum(
                 abs.(big.(H[active, active]) .- exact.H) ./
                 (scale .* scale'))),
-            productError = Float64(norm(big.(Hu[active]) .- Hu₀) /
-                                   norm(Hu₀)),
             columnError = relativeError(G, exact.columns),
             solveError = max(relativeError(solved.x, exact.Z),
                              relative(exact.gzFound, exact.gz)))
 end
 
 DEBUGGING &&
-@testset "a slot on S at the wall: the solves, the checks, the Hessian \
-          and the refined certificates with the span named, against the \
-          program reduced to S ($(B.name), $T)" for B in BACKENDS,
-                                                    T in precisionTypes(B)
+@testset "a slot on S at the wall: the solves, the checks, the Hessian's \
+          columns and the refined certificates with the span named, \
+          against the program reduced to S ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
     # A_λ on S's directions at the wall, λ_min = ±10³ε of its norm, and the
     # wall's span named (developer notes §6, "The span on S"): every
     # operation of the slot keeps the precision of its type, where the
     # plain solve on S loses that of the wall's 1/λ_min (the point and the
-    # fields to 10⁻⁷ and worse, with a cancellation factor of 10¹⁰ in the
-    # Hessian). The spans: the wall's direction on S; that turned by 10⁻⁶
-    # and by a tenth of a radian toward directions that are none of S's,
-    # which the span drops; with a third of an equality's column added;
-    # and the coarse one beside a column that the wall does not need.
+    # fields to 10⁻⁷ and worse). The spans: the wall's direction on S; that
+    # turned by 10⁻⁶ and by a tenth of a radian toward directions that are
+    # none of S's, which the span drops; with a third of an equality's
+    # column added; and the coarse one beside a column that the wall does
+    # not need.
     rng = Xoshiro(8205)
     tol = tolerance(T)
     for sign in (1, -1)
@@ -646,9 +629,7 @@ DEBUGGING &&
             @test r.xError <= tol && r.fieldError <= tol &&
                   r.energyError <= tol
             @test r.gradientError <= tol && r.columnError <= tol
-            @test r.report.form === :energy && r.report.status === :converged
-            @test r.hessianError <= tol * r.report.cancellation
-            @test r.H == r.H' && r.productError <= tol * r.report.cancellation
+            @test r.hessianError <= tol && r.H == r.H'
             @test r.solved.status === :converged && r.solved.residual <= tol &&
                   r.solveError <= tol
             # The point on S and the fields on its directions, at the size
@@ -966,7 +947,7 @@ end
         @test abs(g[i] - ref.g[i]) <=
               c.gradientError + 1e3 * ε(T) * (abs(ref.g[i]) + 1)
     end
-    H = hessian!(zeros(RealT, length(g), length(g)), E, 1)
+    H = columnsHessian(E, 1)
     HScale = maximum(abs(ref.H[i, j]) for i in ref.active, j in ref.active)
     @test maximum(abs(H[i, j] - ref.H[i, j])
                   for i in ref.active, j in ref.active) <=
@@ -1095,7 +1076,7 @@ end
 # directions (`heldPreconditioner`; its battery is test_equalities.jl's):
 # every claim below is the solve's own, whatever preconditions it.
 @testset "a slot on S by products: conjugate gradients, the split \
-          certificate, the certificates and the Hessian \
+          certificate, the certificates and the Hessian's columns \
           ($(B.name), $T, preconditioner :$form)" for B in BACKENDS,
                                                       T in precisionTypes(B),
                                                       form in HELD_FORMS
@@ -1167,47 +1148,16 @@ end
           r.rawDual - D <= r.dualRounding + r.dualCorrection
     @test norm(big.(Array(x)) - xSlot) <= r.displacement
 
-    # The Hessian by quadrature, its bounds certified by a count of the
-    # restricted quadratic, and without a node; its products, and a solve
-    # at the slot.
+    # The Hessian from the slot's solve of its columns by conjugate
+    # gradients (`columnsHessian`, helpers.jl), to the solve's tolerance,
+    # and a solve at the slot.
     HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
-    H = hessian!(zeros(RealT, layout, layout), L, 1;
-                 eigenMethod = InertiaCount(T))
-    report = hessianReport(L, 1)
-    @test report.form === :quadrature && report.status === :converged &&
-          report.eigenvalueBound > 0 && report.errorBound <= tolerance
-    # The bounds are the quadrature's at the factor it is given, the
-    # slot's own, whose point and fields are conjugate gradients': the
-    # reference's Hessian there, from the slot's moment. Against the
-    # Hessian at the exact point the solve's tolerance shows.
-    atSlot = exactly(T) do
-        W = eltype(ref.A)
-        scaled = scaledFields(L, 1)
-        moment = hcat(vcat(1, W.(Array(x))),
-                      vcat(zeros(W, 1, size(scaled, 2)), W.(scaled)))
-        bodies = Dict(index => (Q̂ⱼ * moment)[2:end, :]
-                      for (index, Q̂ⱼ) in
-                          denseProgram(L, big.(multipliers(L, 1)))[2])
-        Dict((i, j) => 2 * real(tr(bodies[i]' * ref.inverse * bodies[j]))
-             for i in active, j in active)
-    end
-    rounding = 1e3 * condition * ε(T) * HScale * report.cancellation
-    @test all(abs(H[i, j] - atSlot[(i, j)]) <=
-              sqrt(report.bounds[i] * report.bounds[j]) + rounding
-              for i in active, j in active)
+    H = columnsHessian(L, 1)
     @test maximum(abs(H[i, j] - ref.H[i, j]) for i in active, j in active) <=
           1e3 * condition * tolerance * HScale
-    plain = hessian!(zeros(RealT, layout, layout), L, 1)
-    @test hessianReport(L, 1).eigenvalueBound == 0 &&
-          maximum(abs(plain[i, j] - ref.H[i, j])
-                  for i in active, j in active) <=
-          1e3 * condition * tolerance * HScale
-    v = randn(rng, layout)
-    Hv = hessianTimes!(zeros(RealT, layout), L, 1, v)
-    expected = [i in active ? sum(ref.H[i, j] * v[j] for j in active) :
-                              zero(BigFloat) for i in 1:layout]
-    @test maximum(abs, Hv .- expected) <=
-          1e3 * condition * tolerance * HScale * norm(v)
+    # (The draw that the Hessian's product took here until 2026-12-21: the
+    # columns below stay those of before.)
+    randn(rng, layout)
     G = rnd(rng, T, n, 2)
     Z = B.to(zeros(T, n, 2))
     solved = solve!(Z, L, 1, B.to(G))
@@ -1394,20 +1344,15 @@ end
         @test within(check.λ, RealT(ref.values[1]);
                      rtol = 1e3 * condition * ε(T))
         g = gradient!(zeros(RealT, layout), L, 1)
-        H = hessian!(zeros(RealT, layout, layout), L, 1)
-        @test hessianReport(L, 1).form === :energy
+        H = columnsHessian(L, 1)
         @test maximum(i -> abs(g[i] - ref.g[i]), active) <=
               1e3 * condition * ε(T) * max(1, gScale)
         @test maximum(abs(H[i, j] - ref.H[i, j])
                       for i in active, j in active) <=
               1e3 * condition * ε(T) * HScale
         DEBUGGING || continue
-        # The Hessian's products, the refined certificates, and the wall's
-        # span on S, its equalities in the border beside the program's.
-        v = randn(rng, layout)
-        Hv = hessianTimes!(zeros(RealT, layout), L, 1, v)
-        @test maximum(abs, Hv - H * ifelse.(activeMultipliers(L), v, 0.0)) <=
-              1e3 * condition * ε(T) * HScale * norm(v)
+        # The refined certificates, and the wall's span on S, its
+        # equalities in the border beside the program's.
         refined = certificates(L, 1; refine = true)
         @test refined.refined && ref.D <= refined.dual &&
               refined.dualCorrection <= c.dualCorrection
@@ -1422,7 +1367,7 @@ end
         walled = definiteCheck!(L, 1; wall = span)
         @test walled.bracket[1] <= ref.values[1] * (1 + 1e3 * ε(T)) &&
               ref.values[1] <= walled.bracket[2] * (1 + 1e3 * ε(T))
-        Hw = hessian!(zeros(RealT, layout, layout), L, 1; wall = span)
+        Hw = columnsHessian(L, 1; wall = span)
         @test maximum(abs(Hw[i, j] - ref.H[i, j])
                       for i in active, j in active) <=
               1e3 * condition * ε(T) * HScale

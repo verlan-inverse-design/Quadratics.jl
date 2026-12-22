@@ -35,8 +35,8 @@ notes §10).
 
 - **Layout, precision, device.** The layout is the objective's and T its
   element type; every array lives on the objective's device (the families are
-  moved there with `adapt`), and the multipliers, gradients and Hessians are
-  small and live on the host. Each family is converted to T, its
+  moved there with `adapt`), and the multipliers and gradients are small
+  and live on the host. Each family is converted to T, its
   representative and the data of the built-in structures' functions (real
   data to real(T); a caller's own functions keep theirs), and placed by its
   `into`; the family terms stay on their own blocks. The multipliers are
@@ -63,8 +63,9 @@ notes §10).
   λ_{f,1}, a dual-feasible start that the caller provides; every other
   multiplier starts at zero. An instance's λ_{f,i} is inactive until its
   representative is written, and a store's ν_{f,j} until its first fold
-  (always, for a scalar constraint): zero in gradients and Hessians, and left
-  out by [`activeMultipliers`](@ref).
+  (always, for a scalar constraint): zero in gradients, left out by
+  [`activeMultipliers`](@ref), and without columns among the Hessian's
+  ([`hessianColumns!`](@ref)).
 - **Evaluation slots.** `evalSlots` identical evaluation slots hold the
   multipliers, their copies of the families' structures, the assembled
   quadratic with the plan of its sum (built once: updates and folds change
@@ -273,23 +274,6 @@ function Base.show(io::IO, c::DualCertificates)::Nothing
           " residual ", c.residual, ")")
 end
 
-# Each form's fields: the energy split's cancellation; the solve-based
-# form's, with its solve's residual and iterations; and the quadrature's
-# bounds besides.
-function Base.show(io::IO, report::HessianReport)::Nothing
-    print(io, "HessianReport(form = :", report.form, ", status = :",
-          report.status)
-    report.form === :quadrature &&
-        print(io, ", errorBound = ", report.errorBound)
-    print(io, ", cancellation = ", report.cancellation)
-    report.form === :energy ||
-        print(io, ", iterations = ", report.iterations)
-    report.form === :quadrature &&
-        print(io, ", eigenvalueBound = ", report.eigenvalueBound)
-    report.form === :energy || print(io, ", residual = ", report.residual)
-    print(io, ")")
-end
-
 function Base.showerror(io::IO, err::StaleEvalSlotError)::Nothing
     assembled = err.needed === :assembled
     print(io, "StaleEvalSlotError: ", err.operation, " needs evaluation slot ",
@@ -328,7 +312,7 @@ quadratic(L::Lagrangian, evalSlot::Integer)::Quadratic =
     blockPlan(L)
 
 The [`BlockPlan`](@ref) that the direct methods of every evaluation slot of
-`L` follow, its solves, Hessians and checks alike: made at construction from
+`L` follow, its solves and checks alike: made at construction from
 the slots' structure with the path `blockPath` ([`Lagrangian`](@ref)) and
 shared by the slots at every multiplier point.
 """
@@ -464,17 +448,6 @@ The Lagrangian's [`BarrierModel`](@ref), or `nothing` without one (the
 option `barrier`, [`setBarrier!`](@ref)).
 """
 barrierModel(L::Lagrangian)::Union{Nothing, BarrierModel} = L.barrier
-
-"""
-    hessianReport(L, evalSlot)
-
-The [`HessianReport`](@ref) of the evaluation slot's last [`hessian!`](@ref):
-the form it used and its status, with the energy split's cancellation factor
-or the quadrature's bounds; `nothing` before the first.
-"""
-hessianReport(L::Lagrangian,
-              evalSlot::Integer)::Union{Nothing, HessianReport} =
-    _evalSlot(L, evalSlot).hessian
 
 # =============================================================================
 # Operations on shared state (serial)
@@ -1217,14 +1190,12 @@ function _invalidate!(s::_EvalSlot)::_EvalSlot
     s.stage = :multipliers
     s.definiteness = :unverified
     s.definitenessFailureProbability = 0.0
-    # The wall direction, the last check, the Hessian's report, the setup
-    # and the restricted quadratic belong to the quadratic that is about to
-    # change; the last wall direction and the verification's vector stay,
-    # as the Davidson methods' start (definiteCheck!), which certifies
-    # nothing.
+    # The wall direction, the last check, the setup and the restricted
+    # quadratic belong to the quadratic that is about to change; the last
+    # wall direction and the verification's vector stay, as the Davidson
+    # methods' start (definiteCheck!), which certifies nothing.
     s.hasWall = false
     s.check = nothing
-    s.hessian = nothing
     s.setup = nothing
     s.restricted = nothing
     return s
@@ -1246,7 +1217,7 @@ function _newEvalSlot(q₀::Quadratic{T}, families, representatives, into,
                      _zerosLike(like, T, q₀.n, wallCapacity),
                      _zerosLike(like, T, q₀.n), false, false, nothing,
                      false, nothing, nothing, nothing, :unverified, 0.0,
-                     :multipliers, Workspace(), nothing, nothing, 0, -1,
+                     :multipliers, Workspace(), nothing, 0, -1,
                      nothing, nothing, nothing)
 end
 

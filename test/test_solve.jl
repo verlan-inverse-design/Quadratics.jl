@@ -1592,6 +1592,112 @@ DEBUGGING &&
     @test flat.status === :unresolvedCurvature && flat.direction === nothing
 end
 
+DEBUGGING &&
+@testset "conjugate gradients: the curvature split on a column of given \
+          right-hand sides ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A stop on the curvature tells a negative one, which proves A
+    # indefinite, from one within rounding of zero, which proves nothing
+    # (`_curvatureStop`). With v = (1, 1)/√2 and w = (1, −1)/√2:
+    # A = I − vvᵀ is singular along v, where the second direction from
+    # G = (1, 0) points, and A = I + 2wwᵀ − 2vvᵀ is indefinite along v, G's
+    # direction. Both have a unit diagonal, so the Jacobi preconditioner
+    # changes nothing.
+    RealT = real(T)
+    v = RealT[1, 1] ./ sqrt(RealT(2))
+    w = RealT[1, -1] ./ sqrt(RealT(2))
+    singular = Quadratic{T}(2; D = Diagonal(ones(RealT, 2)),
+                            lowRank = LowRank(T.(reshape(v, 2, 1)),
+                                              zeros(T, 1), -ones(RealT, 1, 1)))
+    indefinite = Quadratic{T}(2; D = Diagonal(ones(RealT, 2)),
+                              lowRank = LowRank(T.([w v]), zeros(T, 2),
+                                                RealT[2 0; 0 -2]))
+    method = ConjugateGradient(T)
+    for (q, g, status) in ((singular, T[1, 0], :unresolvedCurvature),
+                           (indefinite, T[1, 1], :negativeCurvature))
+        q, G = B.to(q), B.to(reshape(g, 2, 1))
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace; deflate = false)
+        result = Quadratics._cgIteration!(B.to(zeros(T, 2, 1)), setup,
+                                          method, q, G, workspace)
+        @test result.status === status
+        @test (result.direction === nothing) ==
+              (status === :unresolvedCurvature)
+    end
+end
+
+DEBUGGING &&
+@testset "conjugate gradients: the block of active columns \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Only the active columns are multiplied: a column that stops leaves the
+    # block, and the block's last column takes its place (`_cgIteration!`,
+    # developer notes §10). Solved together, each column gives the results
+    # of the column solved beside a zero column, which is never multiplied
+    # (a last active column goes beside a stale one either way), to
+    # rounding, each iterate in its own column, and the block holds, at each
+    # iteration, the columns that have not stopped yet. The quadratic has
+    # pairs (blocks 1 and 2), chains of three (blocks 3 to 5) and a free
+    # block 6 that U misses, where the preconditioner is A: the two columns
+    # on block 6 stop after one step, while the others iterate.
+    rng = Xoshiro(344)
+    RealT = real(T)
+    k = 8
+    n = 6k
+    d = 1 .+ rand(rng, n)
+    rows(b) = (b - 1)*k+1:b*k
+    ξ(a, b) = T.(0.4 .* sqrt.(d[rows(a)] .* d[rows(b)]) .*
+                 sign.(randn(rng, k)))
+    U = rnd(rng, T, n, 3) .* transpose([0.1, 1.0, 10.0])
+    U[rows(6), :] .= 0
+    q = B.to(Quadratic{T}(n; D = Diagonal(RealT.(d)),
+                          couplings = [PointwiseCoupling(1, 2, ξ(1, 2)),
+                                       PointwiseCoupling(3, 4, ξ(3, 4)),
+                                       PointwiseCoupling(4, 5, ξ(4, 5))],
+                          lowRank = LowRank(U, zeros(T, 3),
+                                            Matrix{RealT}(I, 3, 3)),
+                          blockSizes = fill(k, 6)))
+    onFree = [false, true, false, false, true, false, false]
+    c = length(onFree)
+    G = rnd(rng, T, n, c)
+    G[setdiff(1:n, rows(6)), onFree] .= 0
+    method = ConjugateGradient(T)
+    # The setup in one workspace and the solve in another, whose arrays are
+    # then the solve's alone.
+    function solved(columns)
+        setupWorkspace, solveWorkspace = Workspace(), Workspace()
+        setup = Quadratics._cgSetup(method, q, setupWorkspace)
+        iterates = similar(q.D.diag, T, size(columns)...)
+        solution = Quadratics._cgIteration!(iterates, setup, method, q,
+                                            B.to(columns), solveWorkspace)
+        return solution, Array(iterates), solveWorkspace
+    end
+    result, Z, workspace = solved(G)
+    @test result.status === :converged && result.direction === nothing
+    stopped = zeros(Int, c)
+    for j in 1:c
+        alone, Zalone, _ = solved([G[:, j] zeros(T, n)])
+        @test alone.status === :converged
+        stopped[j] = alone.iterations
+        # On LAPACK the block's products round by its width, and the
+        # iterates drift apart by that rounding over the iterations: there
+        # they agree to the solve's tolerance.
+        @test Z[:, j] ≈ Zalone[:, 1] rtol =
+            onFaer() ? 1e3 * eps(RealT) : 1e3 * method.tolerance
+        @test iszero(Zalone[:, 2])
+    end
+    @test all(stopped[onFree] .== 1) && minimum(stopped[.!onFree]) > 2
+    @test result.iterations == maximum(stopped)
+    # A column is multiplied until it stops (a last one beside a stale one).
+    @test result.products ==
+          sum(max(count(>=(i), stopped), 2) for i in 1:result.iterations)
+    @test Array(applyA(q, B.to(Z))) ≈ G rtol = 1e3 * method.tolerance
+    # The block's arrays in the workspace keep every column, one of each
+    # role, whatever the block's size.
+    blockArrays = [key for key in keys(workspace.arrays)
+                   if first(key) in (:preconditionerInner, :sparseRows)]
+    @test length(blockArrays) == 2 &&
+          all(key -> key[3][2] == c, blockArrays)
+end
+
 # =============================================================================
 # Iterative eigenvalue methods
 # =============================================================================
