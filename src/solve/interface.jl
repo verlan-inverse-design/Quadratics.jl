@@ -104,19 +104,7 @@ function solve(q::Quadratic; method::SolveMethod = _defaultSolveMethod(q),
                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                plan::Union{Nothing, BlockPlan} = nothing,
                wall::Union{Nothing, AbstractVecOrMat} = nothing)::SolveResult
-    _checkRules(q, "solve")
-    _checkEqualities(q, method, "solve")
-    # A mixed quadratic is solved on its realification (src/mixed.jl), whose
-    # vectors are its own, by q's plan (`_mixedPlan`: its chunks' lenses).
-    if isMixed(q)
-        R = _realification(q)
-        return solve(R; method, workspace, deflation, wall,
-                     plan = _mixedPlan(q, R, plan, method))
-    end
-    deflation = _checkDeflation(q, deflation, "solve")
-    return _solve!(method, q, similar(_prototype(q), eltype(q), q.n),
-                   nothing, workspace; deflation, plan,
-                   _wallKeyword(q, method, wall, "solve")...)
+    return _solveEntry(q, nothing, method, workspace, deflation, plan, wall)
 end
 
 function solve(q::Quadratic, W::AbstractVecOrMat;
@@ -125,22 +113,7 @@ function solve(q::Quadratic, W::AbstractVecOrMat;
                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                plan::Union{Nothing, BlockPlan} = nothing,
                wall::Union{Nothing, AbstractVecOrMat} = nothing)::SolveResult
-    _checkRules(q, "solve")
-    _checkEqualities(q, method, "solve")
-    size(W, 1) == q.n || throw(DimensionMismatch(
-        "W has $(size(W, 1)) rows; expected n = $(q.n)"))
-    _checkRealified(q, W)
-    if isMixed(q)
-        R = _realification(q)
-        return solve(R, W; method, workspace, deflation, wall,
-                     plan = _mixedPlan(q, R, plan, method))
-    end
-    W = _matchDevice(_deviceArray(q), W, "solve", "W")
-    deflation = _checkDeflation(q, deflation, "solve")
-    return _solve!(method, q,
-                   similar(W, promote_type(eltype(q), eltype(W)), size(W)),
-                   W, workspace; deflation, plan,
-                   _wallKeyword(q, method, wall, "solve")...)
+    return _solveEntry(q, W, method, workspace, deflation, plan, wall)
 end
 
 """
@@ -176,20 +149,8 @@ function solve!(x::AbstractVector, q::Quadratic;
                 plan::Union{Nothing, BlockPlan} = nothing,
                 wall::Union{Nothing, AbstractVecOrMat} = nothing
                 )::SolveResult
-    _checkRules(q, "solve!")
-    _checkEqualities(q, method, "solve!")
-    if isMixed(q)
-        R = _realification(q)
-        return solve!(x, R; method, workspace, deflation, wall,
-                      plan = _mixedPlan(q, R, plan, method))
-    end
-    _checkSolution(q, x, nothing, "x")
-    _checkUnaliased(q, nothing, x)
-    deflation = _checkDeflation(q, deflation, "solve!")
-    keyword = _wallKeyword(q, method, wall, "solve!")
-    return _intoCallerArrays(q, "solve!", x) do X
-        _solve!(method, q, X, nothing, workspace; deflation, plan, keyword...)
-    end
+    return _solveEntry!(x, nothing, q, nothing, method, workspace, deflation,
+                        plan, wall)
 end
 
 function solve!(Y::AbstractVecOrMat, q::Quadratic, W::AbstractVecOrMat;
@@ -199,22 +160,8 @@ function solve!(Y::AbstractVecOrMat, q::Quadratic, W::AbstractVecOrMat;
                 plan::Union{Nothing, BlockPlan} = nothing,
                 wall::Union{Nothing, AbstractVecOrMat} = nothing
                 )::SolveResult
-    _checkRules(q, "solve!")
-    _checkEqualities(q, method, "solve!")
-    if isMixed(q)
-        _checkRealified(q, W)
-        R = _realification(q)
-        return solve!(Y, R, W; method, workspace, deflation, wall,
-                      plan = _mixedPlan(q, R, plan, method))
-    end
-    _checkSolution(q, Y, W, "Y")
-    _checkUnaliased(q, W, Y)
-    W = _matchDevice(_deviceArray(q), W, "solve!", "W")
-    deflation = _checkDeflation(q, deflation, "solve!")
-    keyword = _wallKeyword(q, method, wall, "solve!")
-    return _intoCallerArrays(q, "solve!", Y) do X
-        _solve!(method, q, X, W, workspace; deflation, plan, keyword...)
-    end
+    return _solveEntry!(nothing, Y, q, W, method, workspace, deflation, plan,
+                        wall)
 end
 
 function solve!(x::AbstractVector, Y::AbstractVecOrMat, q::Quadratic,
@@ -225,24 +172,7 @@ function solve!(x::AbstractVector, Y::AbstractVecOrMat, q::Quadratic,
                 plan::Union{Nothing, BlockPlan} = nothing,
                 wall::Union{Nothing, AbstractVecOrMat} = nothing
                 )::Tuple{SolveResult, SolveResult}
-    _checkRules(q, "solve!")
-    _checkEqualities(q, method, "solve!")
-    if isMixed(q)
-        _checkRealified(q, W)
-        R = _realification(q)
-        return solve!(x, Y, R, W; method, workspace, deflation, wall,
-                      plan = _mixedPlan(q, R, plan, method))
-    end
-    _checkSolution(q, x, nothing, "x")
-    _checkSolution(q, Y, W, "Y")
-    _checkUnaliased(q, W, x, Y)
-    W = _matchDevice(_deviceArray(q), W, "solve!", "W")
-    deflation = _checkDeflation(q, deflation, "solve!")
-    keyword = _wallKeyword(q, method, wall, "solve!")
-    return _intoCallerArrays(q, "solve!", x, Y) do X, Z
-        _solveBoth!(method, q, X, Z, W, workspace; deflation, plan,
-                    keyword...)
-    end
+    return _solveEntry!(x, Y, q, W, method, workspace, deflation, plan, wall)
 end
 
 """
@@ -330,6 +260,66 @@ end
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# The body of solve(q) (`W === nothing`) and of solve(q, W): the checks, in
+# the order of what they refuse, and the solve into a new array on the
+# quadratic's device. A mixed quadratic is solved on its realification
+# (src/mixed.jl), whose vectors are its own, by q's plan (`_mixedPlan`: its
+# chunks' lenses).
+function _solveEntry(q::Quadratic, W, method::SolveMethod,
+                     workspace::Workspace, deflation, plan, wall)::SolveResult
+    _checkRules(q, "solve")
+    _checkEqualities(q, method, "solve")
+    if W !== nothing
+        size(W, 1) == q.n || throw(DimensionMismatch(
+            "W has $(size(W, 1)) rows; expected n = $(q.n)"))
+        _checkRealified(q, W)
+    end
+    if isMixed(q)
+        R = _realification(q)
+        return _solveEntry(R, W, method, workspace, deflation,
+                           _mixedPlan(q, R, plan, method), wall)
+    end
+    W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve", "W"))
+    deflation = _checkDeflation(q, deflation, "solve")
+    X = W === nothing ? similar(_prototype(q), eltype(q), q.n) :
+        similar(W, promote_type(eltype(q), eltype(W)), size(W))
+    return _solve!(method, q, X, W, workspace; deflation, plan,
+                   _wallKeyword(q, method, wall, "solve")...)
+end
+
+# The body of solve! in its three forms: x⊛ into `x` and the fields of `W`
+# into `Y`, either of them nothing for no such solve (and W nothing
+# without fields), as the direct solves take them (`_directSolves!`); with
+# both, from one setup (`_solveBoth!`). The checks, a mixed quadratic's
+# realification as for solve, and the solves into the caller's arrays
+# (`_intoCallerArrays`).
+function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
+                      workspace::Workspace, deflation, plan, wall
+                      )::Union{SolveResult, Tuple{SolveResult, SolveResult}}
+    _checkRules(q, "solve!")
+    _checkEqualities(q, method, "solve!")
+    if isMixed(q)
+        W === nothing || _checkRealified(q, W)
+        R = _realification(q)
+        return _solveEntry!(x, Y, R, W, method, workspace, deflation,
+                            _mixedPlan(q, R, plan, method), wall)
+    end
+    x === nothing || _checkSolution(q, x, nothing, "x")
+    Y === nothing || _checkSolution(q, Y, W, "Y")
+    outputs = Y === nothing ? (x,) : x === nothing ? (Y,) : (x, Y)
+    _checkUnaliased(q, W, outputs...)
+    W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve!", "W"))
+    deflation = _checkDeflation(q, deflation, "solve!")
+    keyword = _wallKeyword(q, method, wall, "solve!")
+    return _intoCallerArrays(q, "solve!", outputs...) do X...
+        length(X) == 2 ?
+            _solveBoth!(method, q, X..., W, workspace; deflation, plan,
+                        keyword...) :
+            _solve!(method, q, X..., W, workspace; deflation, plan,
+                    keyword...)
+    end
+end
 
 # Whether a method holds a quadratic's equalities (`Equalities`): its solve
 # or check is then the one on S = {x : Fᴴx + φ = 0}, with its certificates
