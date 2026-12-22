@@ -70,8 +70,8 @@ end
             @test sameFields(again[1], stationary) &&
                   sameFields(again[2], fields)
         end
-        # Views of one matrix, as a Lagrangian's evaluation slot holds its
-        # moment factor [x Ŷ].
+        # Views of one matrix, a caller's moment factor [x Ŷ] (a
+        # Lagrangian's evaluation slot hands in its fields as a view).
         moments = B.to(zeros(T, q.n, 5))
         viewed = solve!(view(moments, :, 1), view(moments, :, 2:4), q, W;
                         method)
