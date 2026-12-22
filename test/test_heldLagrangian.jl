@@ -496,58 +496,6 @@ end
 # With the wall's span
 # =============================================================================
 
-# A Lagrangian held to equalities whose slot is at the wall of A_λ on S:
-# `wallLagrangian`'s program (test_lagrangian.jl: a diagonal and a factor
-# group on each of six blocks of four, binary families on blocks 2 and 5)
-# with its objective held to `count` equalities on every block, random
-# columns with random offsets, the first family's multiplier −t lowering
-# block 2's diagonal until the least eigenvalue of A_λ on S's directions is
-# sign·target times the largest (Newton's iteration on the concave
-# λ_min(t) of the restriction, in BigFloat). Two wall sources, the first
-# with a share of the wall's direction v. Returns the Lagrangian with slot
-# 1 assembled, and v, a unit direction of S, on the host.
-function heldWallLagrangian(rng, T, to; sign = 1, target = 1e3 * ε(T),
-                            count = 2)
-    RealT = real(T)
-    n, sizes = 24, fill(4, 6)
-    groups = [LowRank(rnd(rng, T, 4, 1), [zero(T)],
-                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
-              for k in 1:6]
-    held = Equalities(rnd(rng, T, n, count), rnd(rng, T, count))
-    objective = Quadratic(n; b = rnd(rng, T, n),
-                          D = Diagonal(RealT.(1 .+ 9 .* rand(rng, n))),
-                          lowRank = [groups; held], blockSizes = sizes)
-    t, v = exactly(T) do
-        on(k) = Diagonal([i in 4k-3:4k for i in 1:n])
-        A₀ = exactSystem(objective)[1] + on(5) / 2
-        F = denseEqualities(objective)[2:end, :]
-        Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, count+1:n]
-        restricted(t) = (M = Z' * (A₀ - t * on(2)) * Z; (M + M') / 2)
-        t = hermitianEigenvalues(JuliaBackend(),
-                                 Hermitian(A₀[5:8, 5:8]))[1]
-        vector = nothing
-        for _ in 1:200
-            values, vectors = hermitianEigen(JuliaBackend(), restricted(t))
-            vector = Z * vectors[:, 1]
-            gap = values[1] - sign * target * values[end]
-            abs(gap) <= target * values[end] / 1e8 && break
-            t += gap / sum(abs2, vector[5:8])
-        end
-        t, vector
-    end
-    # In T's precision: a BigFloat computed at a higher one is rounded by a
-    # sum, not by T's constructor.
-    v = T.(v) .+ zero(T)
-    families = (binaryFamily(T, 4; into = [2]), binaryFamily(T, 4; into = [5]))
-    L = Lagrangian(to(objective), families;
-                   multipliers = [RealT(-t) + zero(RealT), RealT(1 // 2)],
-                   wallCapacity = 2)
-    addWallSource!(L, to(v .+ T(3 // 10) .* rnd(rng, T, n)); μ = 0.7)
-    addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
-    assemble!(L, 1)
-    return L, v
-end
-
 # What slot 1 of a held Lagrangian at the wall gives with the wall's span
 # named (`wall`, or nothing), against its assembled quadratic's program
 # reduced to S in BigFloat (`assembledReference`), each error relative to
@@ -560,20 +508,12 @@ end
 function heldWallSlotErrors(L, T, to, wall; method = DirectSolve(T),
                             check = DirectEigen(T))
     RealT = real(T)
-    n, layout = L.objective.n, length(multipliers(L, 1))
-    assemble!(L, 1)
-    checked = definiteCheck!(L, 1; method = check, wall)
-    stationary, fields = solve!(L, 1; method, wall)
-    x, Ŷ = moments(L, 1)
-    g = gradient!(zeros(RealT, layout), L, 1)
-    H = hessian!(zeros(RealT, layout, layout), L, 1; method, wall)
-    report = hessianReport(L, 1)
+    layout = length(multipliers(L, 1))
     u = RealT.(1:layout) ./ layout
-    Hu = hessianTimes!(zeros(RealT, layout), L, 1, u; method, wall)
+    (; checked, stationary, fields, x, Ŷ, H, report, Hu, active, K, G,
+     solved) = wallSlotOperations(L, T, to, wall, u; method, check)
+    g = gradient!(zeros(RealT, layout), L, 1)
     ref = exactly(() -> assembledReference(L, 1), T)
-    active, K = ref.active, length(wallSources(L)[2])
-    G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
-    solved = solve!(similar(G), L, 1, G; method, wall)
     exact = exactly(T) do
         energy(X, Z) = real.(vec(sum(conj.(X) .* Z; dims = 1)))
         Ŵ, _ = storedSources(L)
@@ -624,7 +564,8 @@ DEBUGGING &&
     rng = Xoshiro(8205)
     tol = tolerance(T)
     for sign in (1, -1)
-        L, v = heldWallLagrangian(rng, T, B.to; sign)
+        L, v = wallLagrangian(rng, T, B.to; sign, equalities = 2,
+                              blockPath = :auto)
         F = denseEqualities(L.objective)[2:end, :]
         coarse = turned(rng, v, 0.1)
         beside = normalize(rnd(rng, T, length(v)))

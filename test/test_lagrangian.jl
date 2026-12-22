@@ -1904,57 +1904,6 @@ DEBUGGING &&
     @test factors[1] < factors[2] < factors[3]
 end
 
-# A Lagrangian whose slot is at the wall: a diagonal and a factor group on
-# each of six blocks of four, with binary families on blocks 2 and 5, the
-# first one's multiplier −t lowering block 2's diagonal until
-# λ_min(A_λ) = sign·target·‖A_λ‖ (Newton's iteration on the concave
-# λ_min(t), in BigFloat, from the t that makes the block's own matrix
-# singular). Without `everyBlock` A_λ is block diagonal: the wall's
-# direction v lies on block 2 alone, which the second family does not
-# touch, and the span's columns, equalities on every block, are the only
-# group there; with it a factor group on every block spreads v over the
-# blocks, and the span's columns stand beside it. Two wall sources, the
-# first with a share of v. Returns the Lagrangian with slot 1 assembled,
-# and v on the host.
-function wallLagrangian(rng, T, to; sign = 1, blockPath = :whole,
-                        everyBlock = false, target = 1e3 * ε(T))
-    RealT = real(T)
-    n, sizes = 24, fill(4, 6)
-    groups = [LowRank(rnd(rng, T, 4, 1), [zero(T)],
-                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
-              for k in 1:6]
-    everyBlock && push!(groups, LowRank(rnd(rng, T, n, 1) ./ 4, [zero(T)],
-                                        ones(T, 1, 1)))
-    objective = Quadratic(n; b = rnd(rng, T, n),
-                          D = Diagonal(RealT.(1 .+ 9 .* rand(rng, n))),
-                          lowRank = groups, blockSizes = sizes)
-    t, v = exactly(T) do
-        on(k) = Diagonal([i in 4k-3:4k for i in 1:n])
-        A₀ = exactSystem(objective)[1] + on(5) / 2
-        t = hermitianEigenvalues(JuliaBackend(),
-                                 Hermitian(A₀[5:8, 5:8]))[1]
-        vectors = nothing
-        for _ in 1:200
-            values, vectors = hermitianEigen(JuliaBackend(), A₀ - t * on(2))
-            gap = values[1] - sign * target * values[end]
-            abs(gap) <= target * values[end] / 1e8 && break
-            t += gap / sum(abs2, vectors[5:8, 1])
-        end
-        t, vectors[:, 1]
-    end
-    # In T's precision: a BigFloat computed at a higher one is rounded by a
-    # sum, not by T's constructor.
-    v = T.(v) .+ zero(T)
-    families = (binaryFamily(T, 4; into = [2]), binaryFamily(T, 4; into = [5]))
-    L = Lagrangian(to(objective), families;
-                   multipliers = [RealT(-t) + zero(RealT), RealT(1 // 2)],
-                   wallCapacity = 2, blockPath)
-    addWallSource!(L, to(v .+ T(3 // 10) .* rnd(rng, T, n)); μ = 0.7)
-    addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
-    assemble!(L, 1)
-    return L, v
-end
-
 # What slot 1 of a Lagrangian at the wall gives with the wall's span named
 # (`wall`, or nothing), on the scale of the exact values in BigFloat from the
 # stored parts: whether the check's bracket holds λ_min, the errors of the
@@ -1963,20 +1912,10 @@ end
 # energies gⱼᴴzⱼ of the slot's solve of the Hessian's columns.
 function wallSlotErrors(L, T, to, wall; method = DirectSolve(T),
                         check = DirectEigen(T))
-    RealT = real(T)
-    F, n = length(L.families), L.objective.n
-    active = findall(activeMultipliers(L))
-    assemble!(L, 1)
-    checked = definiteCheck!(L, 1; method = check, wall)
-    stationary, fields = solve!(L, 1; method, wall)
-    x, Ŷ = moments(L, 1)
-    H = hessian!(zeros(RealT, 2F, 2F), L, 1; method, wall)
-    report = hessianReport(L, 1)
-    u = RealT.(1:2F) ./ F
-    Hu = hessianTimes!(zeros(RealT, 2F), L, 1, u; method, wall)
-    K = length(wallSources(L)[2])
-    G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
-    solved = solve!(similar(G), L, 1, G; method, wall)
+    F = length(L.families)
+    u = real(T).(1:2F) ./ F
+    (; checked, stationary, fields, x, Ŷ, H, report, Hu, active, G, solved) =
+        wallSlotOperations(L, T, to, wall, u; method, check)
     exact = exactly(T) do
         A, b = exactSystem(quadratic(L, 1))
         values = hermitianEigenvalues(JuliaBackend(), A)

@@ -489,6 +489,7 @@ const FAMILIES = (:random, :psdWall, :repeated, :badlyScaled, :lagrangian)
 # =============================================================================
 
 using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
+    Equalities,
     DifferenceFamily, PointwiseFamily, ScalarConstraint, StaleEvalSlotError,
     DualCertificates,
     assemble!,
@@ -651,6 +652,99 @@ end
 # The stored wall sources of a Lagrangian in BigFloat: the unit directions
 # and the magnitudes.
 storedSources(L) = (big.(Array(wallSources(L)[1])), big.(wallSources(L)[2]))
+
+# A Lagrangian whose slot is at the wall: a diagonal and a factor group on
+# each of six blocks of four, with binary families on blocks 2 and 5, the
+# first one's multiplier −t lowering block 2's diagonal until
+# λ_min(A_λ) = sign·target·‖A_λ‖ (Newton's iteration on the concave
+# λ_min(t), in BigFloat, from the t that makes the block's own matrix
+# singular). Without `everyBlock` A_λ is block diagonal: the wall's
+# direction v lies on block 2 alone, which the second family does not
+# touch, and the span's columns, equalities on every block, are the only
+# group there; with it a factor group on every block spreads v over the
+# blocks, and the span's columns stand beside it. With `equalities`, the
+# objective is held to that many equalities on every block, random columns
+# with random offsets, and the wall is that of A_λ on S: the least
+# eigenvalue of A_λ on S's directions against the largest (the iteration
+# on the restriction's λ_min(t)), v a unit direction of S. Two wall
+# sources, the first with a share of v. Returns the Lagrangian with slot 1
+# assembled, and v on the host.
+function wallLagrangian(rng, T, to; sign = 1, blockPath = :whole,
+                        everyBlock = false, target = 1e3 * ε(T),
+                        equalities = 0)
+    RealT = real(T)
+    n, sizes = 24, fill(4, 6)
+    groups = [LowRank(rnd(rng, T, 4, 1), [zero(T)],
+                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
+              for k in 1:6]
+    everyBlock && push!(groups, LowRank(rnd(rng, T, n, 1) ./ 4, [zero(T)],
+                                        ones(T, 1, 1)))
+    equalities > 0 &&
+        (groups = [groups; Equalities(rnd(rng, T, n, equalities),
+                                      rnd(rng, T, equalities))])
+    objective = Quadratic(n; b = rnd(rng, T, n),
+                          D = Diagonal(RealT.(1 .+ 9 .* rand(rng, n))),
+                          lowRank = groups, blockSizes = sizes)
+    t, v = exactly(T) do
+        on(k) = Diagonal([i in 4k-3:4k for i in 1:n])
+        A₀ = exactSystem(objective)[1] + on(5) / 2
+        # A_λ as the wall reads it: itself, or its restriction to S's
+        # directions in an orthonormal basis Z of them.
+        Z, onS = I, identity
+        if equalities > 0
+            F = denseEqualities(objective)[2:end, :]
+            Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, equalities+1:n]
+            onS = A -> (M = Z' * A * Z; (M + M') / 2)
+        end
+        t = hermitianEigenvalues(JuliaBackend(),
+                                 Hermitian(A₀[5:8, 5:8]))[1]
+        vector = nothing
+        for _ in 1:200
+            values, vectors = hermitianEigen(JuliaBackend(),
+                                             onS(A₀ - t * on(2)))
+            vector = Z * vectors[:, 1]
+            gap = values[1] - sign * target * values[end]
+            abs(gap) <= target * values[end] / 1e8 && break
+            t += gap / sum(abs2, vector[5:8])
+        end
+        t, vector
+    end
+    # In T's precision: a BigFloat computed at a higher one is rounded by a
+    # sum, not by T's constructor.
+    v = T.(v) .+ zero(T)
+    families = (binaryFamily(T, 4; into = [2]), binaryFamily(T, 4; into = [5]))
+    L = Lagrangian(to(objective), families;
+                   multipliers = [RealT(-t) + zero(RealT), RealT(1 // 2)],
+                   wallCapacity = 2, blockPath)
+    addWallSource!(L, to(v .+ T(3 // 10) .* rnd(rng, T, n)); μ = 0.7)
+    addWallSource!(L, to(rnd(rng, T, n)); μ = 0.4)
+    assemble!(L, 1)
+    return L, v
+end
+
+# What the batteries on `wall` run on slot 1 of a Lagrangian at the wall,
+# with the wall's span named (`wall`, or nothing), before they measure it
+# (`wallSlotErrors`, and a held Lagrangian's in test_heldLagrangian.jl):
+# the check, the solve and its moments, the Hessian with its report and its
+# product with `u`, and the Hessian's columns G of the active multipliers
+# with the slot's solve of them.
+function wallSlotOperations(L, T, to, wall, u; method, check)
+    RealT = real(T)
+    n, layout = L.objective.n, length(multipliers(L, 1))
+    active = findall(activeMultipliers(L))
+    assemble!(L, 1)
+    checked = definiteCheck!(L, 1; method = check, wall)
+    stationary, fields = solve!(L, 1; method, wall)
+    x, Ŷ = moments(L, 1)
+    H = hessian!(zeros(RealT, layout, layout), L, 1; method, wall)
+    report = hessianReport(L, 1)
+    Hu = hessianTimes!(zeros(RealT, layout), L, 1, u; method, wall)
+    K = length(wallSources(L)[2])
+    G = hessianColumns!(to(zeros(T, n, length(active) * (1 + K))), L, 1)
+    solved = solve!(similar(G), L, 1, G; method, wall)
+    return (; checked, stationary, fields, x, Ŷ, H, report, Hu, active, K, G,
+            solved)
+end
 
 # The underlying constraints of a built-in family, each a quadratic on the
 # family's own blocks built from the family's data: the reference of the
