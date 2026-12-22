@@ -705,7 +705,7 @@ DEBUGGING &&
                          lowRank = LowRank(U, Matrix(Diagonal(RealT[
                              -(1 - δ), 2, 2, 1]))))
     @test Quadratics._heavyBlocks(light, 32) === nothing
-    @test Quadratics._coreBlocks(C) == [[1], [2, 3], [4]]
+    @test Quadratics._coreComponents(C) == [[1], [2, 3], [4]]
     # The residual b − Ax̃ in the extended type: with the block apart its
     # error is the rounding of the rest's terms, where Float64's extended
     # type leaves the whole residual's 10⁸ times above it. (BigFloat's sums
