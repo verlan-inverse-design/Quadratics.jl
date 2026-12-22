@@ -11,7 +11,7 @@
 # from helpers.jl.
 
 using Quadratics: RuleParameter, parameterArrays, ruleWitnesses, Lagrangian,
-    ConstraintFamily, assemble!, certificates, gradient!, hessian!, moments,
+    ConstraintFamily, assemble!, certificates, gradient!, moments,
     multipliers, setMultipliers!, addWallSource!, quadratic, definiteness
 
 # =============================================================================
@@ -559,8 +559,7 @@ end
     g, gᵇ = gradient!(zeros(real(T), k), own, 1),
             gradient!(zeros(real(T), k), builtin, 1)
     @test norm(g - gᵇ) <= tolerance * max(1, norm(gᵇ))
-    H, Hᵇ = hessian!(zeros(real(T), k, k), own, 1),
-            hessian!(zeros(real(T), k, k), builtin, 1)
+    H, Hᵇ = columnsHessian(own, 1), columnsHessian(builtin, 1)
     @test norm(H - Hᵇ) <= tolerance * norm(Hᵇ)
     # The definite checks label the slot as the built-in rule's do.
     for method in (DirectEigen(T), TwoPathDavidson(; tolerance = 1e-10))

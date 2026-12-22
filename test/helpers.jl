@@ -492,15 +492,14 @@ using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
     DifferenceFamily, PointwiseFamily, ScalarConstraint, StaleEvalSlotError,
     DualCertificates,
     assemble!,
-    certificates, gradient!, errors!, pairings!, hessian!, hessianTimes!,
+    certificates, gradient!, errors!, pairings!,
     setMultipliers!,
     hessianColumns!, directionQuadratic!,
     updateRepresentative!, compress!, addWallSource!, removeWallSource!,
     setWallMagnitudes!, accept!, currentEvalSlot, quadratic, moments,
     multipliers, multiplierIndices, activeMultipliers, labels, definiteness,
     definitenessFailureProbability,
-    wallDirection, wallSources, hessianReport, HessianReport, SolveResult,
-    EigenResult
+    wallDirection, wallSources, SolveResult, EigenResult
 
 # The binary constraints xᵢ(1 − xᵢ) = 0 as a family with vector r.
 binaryFamily(T, n; weights = nothing, into = nothing) =
@@ -588,6 +587,36 @@ end
 
 # The scaled fields Y = Ŷ diag(μ) of a solved slot, on the host.
 scaledFields(L, k) = Array(moments(L, k)[2]) .* transpose(wallSources(L)[2])
+
+# The Hessian of the penalized dual D̆ in the global multipliers at a solved
+# evaluation slot, formed as a dual program forms it (developer notes §10,
+# "Products for a dual program"): the columns G of the active multipliers
+# (`hessianColumns!`), their solves at the slot, Z = A_λ⁻¹G
+# (`solve!(Z, L, k, G)`, with `options`: the method, the wall's span, the
+# directions to deflate), and H_ij = 2 Re Σₖ ĝ_{i,k}ᴴz_{j,k}, summed on the
+# host and symmetrized, in the layout of `multipliers` (zero in the rows and
+# columns of inactive multipliers). The tests that need a Hessian to check
+# something else take this one; the package's own forms of it (`hessian!`,
+# `hessianTimes!`) were retired on 2026-12-21.
+function columnsHessian(L, evalSlot; workspace = 1, options...)
+    x, Ŷ = moments(L, evalSlot)
+    active = findall(activeMultipliers(L))
+    m, K = length(active), size(Ŷ, 2)
+    G = hessianColumns!(similar(x, eltype(x), length(x), m * (1 + K)), L,
+                        evalSlot; workspace)
+    Z = solve!(similar(G), L, evalSlot, G; workspace, options...).x
+    G, Z = Array(G), Array(Z)
+    RealT = real(eltype(x))
+    Hm = zeros(RealT, m, m)
+    for k in 0:K
+        block = k*m+1:(k+1)*m
+        Hm .+= 2 .* real.(G[:, block]' * Z[:, block])
+    end
+    layout = length(activeMultipliers(L))
+    H = zeros(RealT, layout, layout)
+    H[active, active] .= (Hm .+ Hm') ./ 2
+    return H
+end
 
 # A program held to equalities, reduced to S, in BigFloat: the dense
 # homogeneous matrix Q̂ of its slot's quadratic and, for each active

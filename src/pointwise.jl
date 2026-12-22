@@ -384,7 +384,8 @@ function _transform!(Y::AbstractVecOrMat, factor::_PointwiseFactor,
     if factor.sparse !== nothing
         rows = structure.sparse.deviceCoordinates
         # `capacity` columns kept, of which X's are used: a caller whose
-        # columns shrink keeps one array (the quadrature's active columns).
+        # columns shrink keeps one array (conjugate gradients' active
+        # columns).
         H = _scratch(workspace, :sparseRows, factor.sparse.d, T, length(rows),
                      max(capacity, size(X, 2)))
         size(H, 2) == size(X, 2) || (H = view(H, :, 1:size(X, 2)))

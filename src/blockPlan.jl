@@ -297,8 +297,8 @@ _setupEltype(setup::_ChunkedSetup, E::AbstractArray)::Type =
 # setup, src/solve/direct.jl): the chunks' method, the largest of their
 # backward errors at σ = 0, and for a direct check the setup itself, from
 # whose chunks' systems the chunks' checks start (`_chunkedCheck`), where
-# every chunk's compression is shared; its Hessian goes through
-# `_energySums` and `_splitSolve!` (below).
+# every chunk's compression is shared; its solve of a caller's columns goes
+# through `_splitSolve!` (below).
 _setupMethod(setup::_ChunkedSetup)::DirectSolve =
     _setupMethod(first(setup.setups))
 _setupZeroShiftError(setup::_ChunkedSetup)::Float64 =
@@ -535,16 +535,10 @@ end
 
 # What a Lagrangian's evaluation slot solves with its chunked setup
 # (src/qcqp/evalSlots.jl), chunk by chunk on the chunk's rows, in tasks: A⁻¹C
-# by the energy split's bordered system (`_splitSolve!`), and the sums of the
-# Hessian's energies (`_energySums`). A is block diagonal over the chunks,
-# so the solve of a column is its chunks' side by side, and GᴴA⁻¹G the sum of
-# the chunks' G_cᴴA_c⁻¹G_c, added in chunk order so that the results do not
-# depend on the tasks. Each chunk's rows of C or G are copied into its run's
-# workspace (`_runWorkspaces`), and C and G are not changed. A chunk's sums
-# cover only the indices whose columns are not zero on its rows (a family's
-# terms lie on the family's blocks), since the others add exactly nothing:
-# a family per chunk makes each chunk's part of the Hessian one entry, where
-# the whole m × m on every chunk would cost the number of chunks times m².
+# by the energy split's bordered system (`_splitSolve!`). A is block
+# diagonal over the chunks, so the solve of a column is its chunks' side by
+# side. Each chunk's rows of C are copied into its run's workspace
+# (`_runWorkspaces`), and C is not changed.
 function _splitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
                       C::AbstractMatrix, workspace::Workspace;
                       overwrite::Bool = false)::AbstractMatrix
@@ -568,41 +562,6 @@ function _splitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
         nothing
     end
     return Z
-end
-
-function _energySums(setup::_ChunkedSetup, q::Quadratic{T}, G::AbstractMatrix,
-                     m::Integer, K::Integer,
-                     workspace::Workspace)::NamedTuple where {T}
-    setup.border === nothing ||
-        return _composedEnergySums(setup, q, G, m, K, workspace)
-    RealT = real(T)
-    (; plan, quadratics, setups) = setup
-    runWorkspace = _runWorkspaces(plan, workspace)
-    parts = _inRuns(plan) do c
-        chunkWorkspace = runWorkspace[c]
-        chunkG = _chunkIn(chunkWorkspace, :hessianRows, G, plan.chunks[c],
-                          quadratics[c])
-        nonzero = vec(Array(any(!iszero, chunkG; dims = 1)))
-        active = [i for i in 1:m if any(nonzero[k*m+i] for k in 0:K)]
-        isempty(active) && return (; active, sums = nothing)
-        columns = [k*m + i for k in 0:K for i in active]
-        selected = _scratch(chunkWorkspace, :hessianColumns, chunkG,
-                            eltype(chunkG), size(chunkG, 1), length(columns))
-        selected .= view(chunkG, :, _indexSet(chunkG, columns))
-        return (; active, sums = _energySums(setups[c], quadratics[c],
-                                             selected, length(active), K,
-                                             chunkWorkspace))
-    end
-    Hm = zeros(RealT, m, m)
-    signed, magnitude = zeros(RealT, m), zeros(RealT, m)
-    for part in parts                       # in chunk order
-        part.sums === nothing && continue
-        (; active, sums) = part
-        view(Hm, active, active) .+= sums.Hm
-        view(signed, active) .+= sums.signed
-        view(magnitude, active) .+= sums.magnitude
-    end
-    return (; Hm, signed, magnitude)
 end
 
 # The chunks' quadratics and the whole quadratic's scales: made at this call
@@ -980,8 +939,8 @@ end
 # (A_c Hermitian) and the loose ones of S̄_L through the diagonal, so that
 # the chunks are solved once, with C′. C′ is formed in workspace storage
 # with fused multiply-adds for each border group of one column, as the
-# energy split's g′ is (`_subtractGroupProduct!`). Returns (C′, x_S, η_b),
-# the last two on the host.
+# energy split's g′ is (`_subtractGroupProduct!`). Returns (C′, x_S), the
+# second on the host.
 function _composedSplit(setup::_ChunkedSetup, C::AbstractMatrix,
                         workspace::Workspace)::NamedTuple
     (; plan, border, shift) = setup
@@ -1019,7 +978,7 @@ function _composedSplit(setup::_ChunkedSetup, C::AbstractMatrix,
     for group in groups
         _subtractGroupProduct!(C′, layout, group, η[group.columns, :])
     end
-    return (; C′, xS, η)
+    return (; C′, xS)
 end
 
 # A⁻¹C into Z through a bordered setup, for a Lagrangian's slot
@@ -1048,77 +1007,6 @@ function _composedSplitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup,
     isempty(shift.system.S) ||
         (view(Z, shift.system.S, :) .= _onDeviceOf(Z, xS))
     return Z
-end
-
-# The sums of the energy Hessian through a bordered setup (`_energySums`):
-# GᴴA⁻¹G = G′ᴴA₀⁻¹G′ + η_bᴴΛ_b⁻¹η_b with G′ = G − Ũ_bη_b (`_composedSplit`),
-# every part a Gram matrix as in the whole quadratic's split (§10): each
-# chunk's energy split of its rows of G′ (`_energySplit!`), the loose
-# coordinates' g′ᴴWg′ on S̄_L and x_SᴴD_Sx_S on S_L, and the border's
-# ηᴴΛ_b⁻¹η. A border reaches every chunk with every column, so the chunks'
-# splits are stacked, their g′ and Wg′ by rows into n × N arrays and their
-# x_S and η with their weights into one host matrix each, and each part is
-# one product, in the stacking's order whatever the tasks: the chunks' sums
-# held apart would take N² each.
-function _composedEnergySums(setup::_ChunkedSetup, q::Quadratic{T},
-                             G::AbstractMatrix, m::Integer, K::Integer,
-                             workspace::Workspace)::NamedTuple where {T}
-    RealT = real(T)
-    (; plan, quadratics, setups, border, shift) = setup
-    (; C′, xS, η) = _composedSplit(setup, G, workspace)
-    system = shift.system
-    P = C′
-    WP = _scratch(workspace, (:borderSplit, :weighted), P, eltype(P),
-                  size(P)...)
-    WP .= system.inverseDiagonal .* P
-    weightSign = _scratch(workspace, (:borderSplit, :absolute), P, RealT,
-                          size(P, 1))
-    weightSign .= abs.(system.inverseDiagonal)
-    runWorkspace = _runWorkspaces(plan, workspace)
-    parts = _inRuns(plan) do c
-        chunk, chunkWorkspace = plan.chunks[c], runWorkspace[c]
-        chunkG = _chunkIn(chunkWorkspace, :hessianRows, P, chunk,
-                          quadratics[c])
-        split = _energySplit!(setups[c], quadratics[c], chunkG,
-                              chunkWorkspace, :hessian; overwrite = true)
-        _chunkOut!(P, chunk, quadratics[c], split.P)
-        _chunkOut!(WP, chunk, quadratics[c], split.WP)
-        _chunkOut!(weightSign, chunk, quadratics[c],
-                   abs.(setups[c].system.inverseDiagonal); weights = true)
-        dS, Λ = setups[c].partition.dS, setups[c].compressed.Λhost
-        _runsComplex(chunk, quadratics[c]) ||
-            return (; split.xS, split.η, dS, Λ)
-        # A proper chunk's coordinates realified, so that the stacks stay
-        # real: each complex entry its real and imaginary parts, with its
-        # weight on both (the Gram matrices below are then the realified
-        # ones, the real parts of the complex).
-        return (; xS = vcat(real.(split.xS), imag.(split.xS)),
-                η = vcat(real.(split.η), imag.(split.η)), dS = vcat(dS, dS),
-                Λ = vcat(Λ, Λ))
-    end
-    xStack = reduce(vcat, (part.xS for part in parts); init = xS)
-    dStack = reduce(vcat, (part.dS for part in parts);
-                    init = Array(border.compressed.d[system.S]))
-    ηStack = reduce(vcat, (part.η for part in parts); init = η)
-    ΛStack = reduce(vcat, (part.Λ for part in parts);
-                    init = border.compressed.Λhost)
-    Hm = zeros(RealT, m, m)
-    signed, magnitude = zeros(RealT, m), zeros(RealT, m)
-    for k in 0:K
-        block = k*m+1:(k+1)*m
-        diagonal = Array(multiply(view(P, :, block)', view(WP, :, block)))
-        coordinates = Matrix(xStack[:, block]' * (dStack .* xStack[:, block]))
-        core = Matrix(ηStack[:, block]' * (ηStack[:, block] ./ ΛStack))
-        Hm .+= 2 .* real.(diagonal .+ coordinates .+ core)
-        signed .+= real.(diag(diagonal) .+ diag(coordinates) .+ diag(core))
-        magnitude .+= vec(Array(sum(weightSign .* abs2.(view(P, :, block));
-                                    dims = 1))) .+
-                      vec(sum(abs.(dStack) .* abs2.(xStack[:, block]);
-                              dims = 1)) .+
-                      vec(sum(abs2.(ηStack[:, block]) ./ abs.(ΛStack);
-                              dims = 1))
-    end
-    return (; Hm, signed, magnitude)
 end
 
 # The count of A's eigenvalues below σ through the composition, each chunk's
@@ -1430,18 +1318,16 @@ end
 
 # X's rows on a chunk from Y, an array of the chunk's quadratic Q at this
 # call (`_chunkIn`'s inverse): a proper chunk's complex coordinates
-# realified, and otherwise Y on the rows; subtracted with `subtract`. With
-# `weights`, Y is a weight per coordinate, on both rows of a proper chunk's.
+# realified, and otherwise Y on the rows; subtracted with `subtract`.
 function _chunkOut!(X::AbstractVecOrMat, chunk::_PlanChunk, Q::Quadratic,
-                    Y::AbstractVecOrMat; subtract::Bool = false,
-                    weights::Bool = false)::Nothing
+                    Y::AbstractVecOrMat; subtract::Bool = false)::Nothing
     if !_runsComplex(chunk, Q)
         subtract ? (_rowView(X, chunk.rows) .-= Y) :
                    (_rowView(X, chunk.rows) .= Y)
         return nothing
     end
     (; reRows, imRows) = chunk.lens
-    re, imaginary = weights ? (Y, Y) : (real.(Y), imag.(Y))
+    re, imaginary = real.(Y), imag.(Y)
     if subtract
         _rowView(X, reRows) .-= re
         _rowView(X, imRows) .-= imaginary

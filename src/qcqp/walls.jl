@@ -623,9 +623,9 @@ end
 # dropping the field Yv moves the gap term λᵀe by, and −2Re(Hλ[k, l]) what
 # packing fields k and l moves it by. Hλ is YᴴA_{Q(m)}Y for the terms' sum
 # Q(m) = Σⱼ mⱼqⱼ at the slot's multipliers, assembled without the objective
-# as hessianTimes! assembles it (`_termSum!`, in that operation's storage),
-# so that a stiff objective does not cancel against the constraints
-# (developer notes §10): one product per field, and unless
+# as a direction's quadratic is (`_termSum!`, in storage of its own, the
+# Lagrangian's `scratch`), so that a stiff objective does not cancel against
+# the constraints (developer notes §10): one product per field, and unless
 # `objective = false` (H₀ is then empty) one with the objective.
 function _termCrossGrams(L::Lagrangian{T}, s::_EvalSlot, Y::AbstractMatrix,
                          workspace::Workspace;

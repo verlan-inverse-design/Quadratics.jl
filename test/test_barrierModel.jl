@@ -90,19 +90,20 @@ function denseSDPDual(W; t = 1.0, tEnd = 1e-13)
 end
 
 # A dual program's inner minimization: damped Newton on the penalized dual
-# with frozen sources and magnitudes, on three evaluation slots: the current
-# point k, the trial, and the last trial past the wall. A trial whose solve
-# alerts that it is past the wall (its label, `:violated`) is refused and the
-# step backtracks; once the line search ends, the barrier model updates at
-# the last trial past the wall, deciding and solving again at the current
-# point (accepted or not). A wall the barrier saw already (`covered`) changes
-# nothing: the step overshot. The sufficient-decrease test allows the
-# rounding of the two values it compares, `valueRounding` of the dual:
-# without it the search stalls where a step's decrease falls under one ulp
-# of the dual, at a gradient of about its square root (2.5 × 10⁻⁶ in point
-# errors on the Max-Cut loop below, or 10⁻¹⁰, by the last bits). Returns the
-# slot of the last point accepted and the number of updates that added
-# sources.
+# (its Hessian from the columns' solves at the slot, `columnsHessian` of
+# helpers.jl) with frozen sources and magnitudes, on three evaluation slots:
+# the current point k, the trial, and the last trial past the wall. A trial
+# whose solve alerts that it is past the wall (its label, `:violated`) is
+# refused and the step backtracks; once the line search ends, the barrier
+# model updates at the last trial past the wall, deciding and solving again
+# at the current point (accepted or not). A wall the barrier saw already
+# (`covered`) changes nothing: the step overshot. The sufficient-decrease
+# test allows the rounding of the two values it compares, `valueRounding` of
+# the dual: without it the search stalls where a step's decrease falls under
+# one ulp of the dual, at a gradient of about its square root (2.5 × 10⁻⁶ in
+# point errors on the Max-Cut loop below, or 10⁻¹⁰, by the last bits).
+# Returns the slot of the last point accepted and the number of updates
+# that added sources.
 function newtonInner!(L, k; iterations = 60, tolerance = 1e-10,
                       valueRounding = 4 * eps())
     m2 = length(multipliers(L, k))
@@ -113,7 +114,7 @@ function newtonInner!(L, k; iterations = 60, tolerance = 1e-10,
         active = activeMultipliers(L)
         g = gradient!(zeros(m2), L, k)[active]
         norm(g) <= tolerance * max(1, abs(c.rawDual)) && return k, updates
-        H = Symmetric(hessian!(zeros(m2, m2), L, k)[active, active])
+        H = Symmetric(columnsHessian(L, k)[active, active])
         step = -((H + 1e-14 * max(opnorm(H), 1) * I) \ g)
         dot(step, g) < 0 || (step = -g)
         α, accepted, outside = 1.0, false, false
@@ -172,7 +173,7 @@ DEBUGGING &&
     assemble!(L, 2)                               # slot 2 left unsolved
     before = certificates(L, 1)
     g = gradient!(zeros(RealT, 12), L, 1)
-    H = hessian!(zeros(RealT, 12, 12), L, 1)
+    H = columnsHessian(L, 1)
     changes = L.wallChanges
     Q = Matrix(qr(rnd(rng, T, 3, 3)).Q)
     recombineWallSources!(L, Q)
@@ -185,7 +186,7 @@ DEBUGGING &&
     end
     @test gradient!(zeros(RealT, 12), L, 1) ≈ g rtol = 1e2 * tol atol =
         1e2 * tol * norm(g)
-    @test hessian!(zeros(RealT, 12, 12), L, 1) ≈ H rtol = 1e3 * tol
+    @test columnsHessian(L, 1) ≈ H rtol = 1e3 * tol
     # The slots keep their stages, labels and kept setups; the fields' record
     # is marked and its residual computed afresh.
     s = L.evalSlots[1]
@@ -703,13 +704,16 @@ DEBUGGING &&
     @test H₀ ≈ Yh' * A₀ * Yh atol = 1e2 * tol * opnorm(A₀) * opnorm(Yh)^2
     # Without the objective: the same Hλ, bit for bit.
     @test Quadratics._termCrossGrams(L, s, Y, ws; objective = false)[1] == Hλ
-    # The sum is assembled in hessianTimes!'s storage, which assembles it
-    # again at every call: its products are the same bits around a report.
-    v = rand(rng, length(m))
-    before = hessianTimes!(zeros(RealT, length(m)), L, 1, v)
+    # The sum is assembled in storage of its own (the Lagrangian's
+    # `scratch`), apart from a direction's quadratic, which stays the
+    # caller's around a report.
+    d = rand(rng, length(m))
+    Qd = directionQuadratic!(L, d)
+    before = homogeneousMatrix(adapt(Array, Qd))
     attach!(L; budget = 1e-2, memoryCapacity = 6)
     report = deflationReport(L, 1)
-    @test hessianTimes!(zeros(RealT, length(m)), L, 1, v) == before
+    @test homogeneousMatrix(adapt(Array, Qd)) == before &&
+          L.scratch[1].quadratic !== Qd
     # The report's gap moves are Hλ's along its candidates.
     V = report.coefficients
     @test report.gap ≈ [real(dot(V[:, j], Hλ * V[:, j])) for j in axes(V, 2)]

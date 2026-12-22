@@ -908,7 +908,7 @@ end
     end
     g, gᵍ = gradient!(zeros(6), ruled, 1), gradient!(zeros(6), grouped, 1)
     @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
-    H, Hᵍ = hessian!(zeros(6, 6), ruled, 1), hessian!(zeros(6, 6), grouped, 1)
+    H, Hᵍ = columnsHessian(ruled, 1), columnsHessian(grouped, 1)
     @test norm(H - Hᵍ) <= tolerance * norm(Hᵍ)
     # The slot's checks: by counts with the improper factorization, from
     # products either way.

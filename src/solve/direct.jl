@@ -34,10 +34,11 @@ end
 
 # solve!(x, q), and with wall sources solve!(x, Y, q, W), by the direct method
 # with its setup built in `setupWorkspace` and returned with the results, for
-# a caller that keeps it: a Lagrangian's evaluation slot, for its Hessian and
-# its definite checks. The arrays must live on the quadratic's device (no copy
-# is made), and the results are those of solve! bit for bit. The slot's
-# Hessian and checks read the whole quadratic's setup as it is, unscaled,
+# a caller that keeps it: a Lagrangian's evaluation slot, for its solves of a
+# caller's right-hand sides and its definite checks. The arrays must live on
+# the quadratic's device (no copy is made), and the results are those of
+# solve! bit for bit. The slot's solves and checks read the whole
+# quadratic's setup as it is, unscaled,
 # with `plan` its whole quadratic's. `norms`, `keptGram` and `projector`
 # (that of q's equalities): what the caller keeps (`_ShiftedSystems`,
 # `_directSolves!`), or nothing (missing for a projector formed here).
@@ -292,9 +293,9 @@ _setupCorrection!(Δ::AbstractMatrix, setup::Union{_DirectSetup, _ChunkedSetup},
 # (zero without couplings); and what a direct definite check of the same
 # quadratic with `method` starts from, the systems of a later call
 # (`_ShiftedSystems(systems, method, workspace)`) where the compression is
-# shared, else nothing. Its Hessian reads it through `_energySums` and
-# `_splitSolve!`. A block plan's chunked setup has its own
-# (src/blockPlan.jl).
+# shared, else nothing. Its solve of a caller's columns goes through
+# `_splitSolve!` (src/solve/hessian.jl). A block plan's chunked setup has
+# its own (src/blockPlan.jl).
 _setupMethod(setup::_DirectSetup)::DirectSolve = setup.systems.method
 _setupZeroShiftError(setup::_DirectSetup)::Float64 =
     setup.factor === nothing ? 0.0 : setup.factor.backwardError

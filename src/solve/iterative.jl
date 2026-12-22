@@ -69,16 +69,16 @@ end
 # held to their directions as the method says (`heldPreconditioner`;
 # `_heldPreconditioner`, src/solve/restricted.jl), where there is one.
 # Where the method keeps columns of the factored part in its
-# preconditioner (`preconditionerColumns`) and `columns` allows it, that
-# preconditioner is made for the quadratic without its equalities and taken
-# where its count allows (`_withColumns`); otherwise, and where it is
-# refused, the pointwise part's serves as it would without the option.
+# preconditioner (`preconditionerColumns`), that preconditioner is made for
+# the quadratic without its equalities and taken where its count allows
+# (`_withColumns`); otherwise, and where it is refused, the pointwise
+# part's serves as it would without the option.
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   workspace::Workspace; deflate::Bool = true,
                   deflation = nothing,
                   plan::Union{Nothing, BlockPlan} = nothing,
-                  held::Union{Nothing, _Restricted} = nothing,
-                  columns::Bool = true)::_CGSetup where {T}
+                  held::Union{Nothing, _Restricted} = nothing
+                  )::_CGSetup where {T}
     RealT = real(T)
     normA = _cgNorm(q, plan)
     # |D| (with couplings, from the factorization at 0) for :diagonal, and
@@ -103,7 +103,7 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                            (nothing, 0)
     # (`asked`: columns asked for; where they are not taken the setup says
     # so, `:refused`, for the solve's details.)
-    asked = columns && method.preconditionerColumns !== :none
+    asked = method.preconditionerColumns !== :none
     bare = _CGSetup(normA, factor, Minv, rules, space, setupProducts,
                     nothing, asked ? :refused : nothing)
     if asked
@@ -282,10 +282,10 @@ _positivePointwise(q::Quadratic, factor)::Bool =
     factor !== nothing ? all(d -> real(d) > 0, factor.d) :
     q.D !== nothing && all(d -> real(d) > 0, q.D.diag)
 
-# Conjugate gradients without a deflation space: the iteration of the
-# Hessian's quadrature (`_quadratureSolve!`) without a node, every column
-# stopping at its own tolerance and only the active ones multiplied
-# (developer notes §7), with the certificates of `_cgResult`.
+# Conjugate gradients without a deflation space: the iteration on the
+# block of active columns (`_cgIteration!`), every column stopping at its
+# own tolerance and only the active ones multiplied (developer notes §7),
+# with the certificates of `_cgResult`.
 function _cgSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
                    method::ConjugateGradient, q::Quadratic{T}, W,
                    workspace::Workspace)::SolveResult where {T}
@@ -301,15 +301,151 @@ function _cgSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
         return _nonFiniteSolve(Xout, setup.factor)
     # X, the caller's array, is the result; the rest is workspace storage.
     X = _asMatrix(Xout)
-    m = size(rhs, 2)
-    run = _quadratureSolve!(X, setup, method, q, rhs, 0, 1:m, 0, workspace;
-                            errors = false)
+    run = _cgIteration!(X, setup, method, q, rhs, workspace)
     # Certificates from the true errors, not the recurrence.
     return _cgResult(Xout, X, q, Wmatrix, setup.normA, rhsNorms, run.status,
                      run.iterations, setup.setupProducts + run.products,
                      run.direction, setup.factor, workspace,
                      _cgDetails(setup))
 end
+
+# Conjugate gradients on A Z = G from Z = 0, column by column. A column
+# stops when its recurrence residual reaches method.tolerance relative to
+# its right-hand side (or is not a number), and every column where rᴴM⁻¹r
+# vanishes; a curvature pᴴAp ≤ curvatureTolerance·‖A‖·‖p‖² stops the
+# iteration (`_curvatureStop`).
+#
+# Only the active columns are multiplied and preconditioned (a last one
+# beside a stale one). They form a block, the first a columns of the
+# workspace's arrays (E, W, P and AP), and a column that stops leaves it for
+# good, the block's last column taking its place (`_leaveBlock!`; developer
+# notes §10, "Only the active columns are multiplied"). Z, the caller's
+# array, holds each column's iterate in its own place. Returns the status,
+# the iterations and products, and the unit direction of a negative
+# curvature (of the first such column of G) or nothing.
+function _cgIteration!(Z::AbstractMatrix, setup::_CGSetup,
+                       method::ConjugateGradient, q::Quadratic{T},
+                       G::AbstractMatrix,
+                       workspace::Workspace)::NamedTuple where {T}
+    RealT = real(T)
+    c = size(G, 2)
+    TZ = _preconditionedEltype(setup, G)
+    fill!(Z, 0)
+    E = copyto!(_scratch(workspace, :recurrenceErrors, G, eltype(G),
+                         size(G)...), G)
+    W = _precondition!(_scratch(workspace, :preconditioned, G, TZ, size(G)...),
+                       E, setup, q, workspace)
+    P = copyto!(_scratch(workspace, :directions, G, TZ, size(G)...), W)
+    AP = _scratch(workspace, :directionProducts, G, TZ, size(G)...)
+    # Each column's state, by its index j.
+    ez = real.(_columnDots(E, W))                # rᴴM⁻¹r
+    rhsNorms = _columnNorms(G)
+    # The block: column order[p] at position p ≤ a, without the columns that
+    # have nothing to solve.
+    order = collect(1:c)
+    idle = findall(j -> !(rhsNorms[j] > 0 && ez[j] > 0), 1:c)
+    # A column with a right-hand side whose rᴴM⁻¹r is not positive has
+    # nothing that the preconditioner resolves (M⁻¹r lost to its rounding,
+    # or an M that is not positive definite on it): it stays as it is, and
+    # the solve is not converged whatever the other columns do.
+    unresolved = any(j -> rhsNorms[j] > 0 && !(ez[j] > 0), 1:c)
+    a = _leaveBlock!(order, c, idle, E, P)
+    Zblock = _blockColumns(Z, order, a)
+    status = a > 0 ? :maxIterations : :converged
+    direction = nothing
+    iterations = products = 0
+    flat = RealT(method.curvatureTolerance * setup.normA)
+    while a > 0 && iterations < method.maxIterations
+        iterations += 1
+        columns = order[1:a]
+        Pb, APb = view(P, :, 1:a), view(AP, :, 1:a)
+        Eb, Wb = view(E, :, 1:a), view(W, :, 1:a)
+        # A single column is multiplied beside a stale one: faer takes one
+        # column through its matrix–vector kernel, which rounds differently
+        # from its products of several, and the iterates would leave the
+        # path they follow in a block (developer notes §10).
+        width = a == 1 && c > 1 ? 2 : a
+        applyA!(view(AP, :, 1:width), q, view(P, :, 1:width))
+        products += width
+        curvature = real.(_columnDots(Pb, APb))
+        # Without a tolerance (flat = 0) the test is the sign alone, and
+        # the lengths cost a reduction and a transfer for nothing.
+        lengths² = iszero(flat) ? nothing : _columnNorms(Pb) .^ 2
+        breakdown = iszero(flat) ? any(curvature .<= 0) :
+                    any(curvature .<= flat .* lengths²)
+        if breakdown
+            # A negative curvature proves A indefinite, one within rounding
+            # of zero proves nothing (`_curvatureStop`).
+            stopLengths² = something(lengths², _columnNorms(Pb) .^ 2)
+            status, direction = _curvatureStop(curvature, stopLengths²,
+                                               trues(a), Pb, flat;
+                                               rank = columns)
+            break
+        end
+        α = ez[columns] ./ curvature
+        stepLength = _deviceRow(Z, α)
+        Zblock .+= Pb .* stepLength
+        Eb .-= APb .* stepLength
+        # As the product: a rule's preconditioner may round one column
+        # apart from several.
+        _precondition!(view(W, :, 1:width), view(E, :, 1:width), setup, q,
+                       workspace; capacity = c)
+        ezNext = real.(_columnDots(Eb, Wb))
+        residualNorms = _columnNorms(Eb)
+        # A column whose rᴴM⁻¹r came to zero stops below; it is resolved
+        # only where its residual is at its tolerance.
+        if any(iszero, ezNext)
+            unresolved |= any(p -> iszero(ezNext[p]) &&
+                                   residualNorms[p] > method.tolerance *
+                                                      rhsNorms[columns[p]],
+                              1:a)
+        end
+        # The positions of the columns that have met their tolerance.
+        stops = Int[]
+        for (p, j) in enumerate(columns)
+            done = iszero(ezNext[p]) ||
+                   !(residualNorms[p] > method.tolerance * rhsNorms[j])
+            done && push!(stops, p)
+        end
+        if length(stops) == a
+            status = :converged
+            break
+        end
+        Pb .= Wb .+ Pb .* _deviceRow(Z, ezNext ./ ez[columns])
+        ez[columns] .= ezNext
+        if !isempty(stops)
+            a = _leaveBlock!(order, a, stops, E, P)
+            Zblock = _blockColumns(Z, order, a)
+        end
+    end
+    status === :converged && unresolved && (status = :unresolvedCurvature)
+    return (; status, iterations, products, direction)
+end
+
+# The block of `_cgIteration!` without the positions `stops` (ascending)
+# among its first a: from the last of them down, each takes the column at
+# the block's last position, with its error and direction (its own are no
+# longer read; W and AP are recomputed before they are), and the block
+# shrinks by one. Returns the new a.
+function _leaveBlock!(order::Vector{Int}, a::Integer,
+                      stops::AbstractVector{<:Integer}, E::AbstractMatrix,
+                      P::AbstractMatrix)::Int
+    for p in Iterators.reverse(stops)
+        if p < a
+            view(E, :, p) .= view(E, :, a)
+            view(P, :, p) .= view(P, :, a)
+            order[p], order[a] = order[a], order[p]
+        end
+        a -= 1
+    end
+    return a
+end
+
+# The columns of Z in the block of `_cgIteration!`, in its order: a strided
+# view while they are contiguous, through device indices otherwise.
+_blockColumns(Z::AbstractMatrix, order::Vector{Int}, a::Integer
+              )::AbstractMatrix =
+    view(Z, :, _indexSet(Z, view(order, 1:a)))
 
 # The result of a conjugate-gradient solve (`_cgSolve!`,
 # `_deflatedCGSolve!`) with its certificates from the true errors of X,
@@ -981,7 +1117,7 @@ end
 # Z = M⁻¹E for the preconditioner of `setup` (`_cgSetup`): E itself without
 # one, |D|⁻¹E, or with couplings T⁻ᴴ|D_T|⁻¹T⁻¹E, the inner factor in the
 # workspace. Its arrays there keep `capacity` columns, of which E's are used,
-# so that a caller whose block of columns shrinks (the quadrature's) keeps
+# so that a caller whose block of columns shrinks (`_cgIteration!`) keeps
 # one of each. On the restricted quadratic of one held to equalities, M
 # held to their directions where the setup holds it (`_preconditionHeld!`,
 # src/solve/restricted.jl), around M⁻¹ as it is.

@@ -830,7 +830,7 @@ end
 # its equilibration. The first call factors B and the system keeps the
 # factorization, so that a system is factored once however many right-hand
 # sides it solves: the refinement steps of a solve, the fields, and for a
-# Lagrangian's slot the Hessian's columns and products (developer notes §6).
+# Lagrangian's slot the Hessian's columns (developer notes §6).
 # A right-hand side of another element type than B's is solved as before,
 # with `solveLU`'s promotion of both. Throws SingularException when B is
 # singular.

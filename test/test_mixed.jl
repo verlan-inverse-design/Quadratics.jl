@@ -700,7 +700,7 @@ DEBUGGING &&
             @test chunked.coreRank == reference.coreRank
             @test chunked.residual <= 100 * ε(T)
         end
-        H, HWhole = (hessian!(zeros(T, 8, 8), L, 1) for L in (byChunks, whole))
+        H, HWhole = (columnsHessian(L, 1) for L in (byChunks, whole))
         @test norm(H - HWhole) <= 100 * ε(T) * norm(HWhole)
         # A slot's solve of complex columns, which a proper chunk takes as
         # their real and imaginary parts.
@@ -784,8 +784,7 @@ DEBUGGING &&
         @test L.evalSlots[1].setup isa Quadratics._WallSetup
         x, Ŷ = moments(L, 1)
         @test B.name == "CPU" || x isa B.array
-        H = hessian!(zeros(T, 8, 8), L, 1; wall)
-        report = hessianReport(L, 1)
+        H = columnsHessian(L, 1; wall)
         active = findall(activeMultipliers(L))
         G = hessianColumns!(B.to(zeros(T, 26, length(active) * 3)), L, 1)
         C = B.to(rnd(Xoshiro(4), complex(T), 26, 2))
@@ -810,7 +809,7 @@ DEBUGGING &&
              columns = relativeError(solved.x, factored \ big.(Array(C))))
         end
         @test errors.x <= tol && errors.energy <= tol
-        @test errors.hessian <= tol * report.cancellation
+        @test errors.hessian <= tol
         @test errors.columns <= tol
     end
 end
@@ -1256,12 +1255,11 @@ DEBUGGING &&
     gc, gm = gradient!(zeros(T, layout), Lc, 1), gradient!(zeros(T, layout),
                                                             Lm, 1)
     @test within(gc, gm; rtol = tol)
-    Hc, Hm = hessian!(zeros(T, layout, layout), Lc, 1),
-             hessian!(zeros(T, layout, layout), Lm, 1)
+    Hc, Hm = columnsHessian(Lc, 1), columnsHessian(Lm, 1)
     @test within(Hc, Hm; rtol = tol)
-    v = rnd(rng, T, layout)
-    @test within(hessianTimes!(zeros(T, layout), Lc, 1, v),
-                 hessianTimes!(zeros(T, layout), Lm, 1, v); rtol = tol)
+    # (The draw that the Hessian's product took here until 2026-12-21: the
+    # vectors below stay those of before.)
+    rnd(rng, T, layout)
     m = count(activeMultipliers(Lc))
     Gc = hessianColumns!(B.to(zeros(complex(T), 5, 2m)), Lc, 1)
     Gm = hessianColumns!(B.to(zeros(T, 10, 2m)), Lm, 1)
@@ -1469,7 +1467,7 @@ end
         @test norm(G[:, m + j] - P[2:end, 2:end] * y) <=
               sqrt(tol) * (1 + norm(G[:, m + j]))
     end
-    H = hessian!(zeros(T, layout, layout), L, 1)
+    H = columnsHessian(L, 1)
     Gb = big.(G)
     HExact = 2 .* (Gb[:, 1:m]' * (A \ Gb[:, 1:m]) +
                    Gb[:, m+1:2m]' * (A \ Gb[:, m+1:2m]))
@@ -1564,8 +1562,7 @@ end
     # The gradient and the Hessian of the penalized dual on S.
     layout = length(multipliers(L, 1))
     g = gradient!(zeros(T, layout), L, 1)
-    H = hessian!(zeros(T, layout, layout), L, 1)
-    @test hessianReport(L, 1).form === (products ? :quadrature : :energy)
+    H = columnsHessian(L, 1)
     gScale = maximum(i -> abs(ref.g[i]), active)
     HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
     @test maximum(i -> abs(g[i] - ref.g[i]), active) <= tol * max(1, gScale)

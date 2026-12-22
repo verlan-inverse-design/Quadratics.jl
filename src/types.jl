@@ -2199,8 +2199,8 @@ end
 # pointwise part (nothing without couplings) and the compression in its factor
 # basis, the partition into S and S̄ and the bordered system, with the count of
 # negative eigenvalues and the status from the counts. A Lagrangian's
-# evaluation slot keeps the setup of its last solve for its Hessian and its
-# definite checks (src/qcqp/evalSlots.jl).
+# evaluation slot keeps the setup of its last solve for its solves of a
+# caller's right-hand sides and its definite checks (src/qcqp/evalSlots.jl).
 struct _DirectSetup{SS<:_ShiftedSystems, F, C<:_Compressed, P<:_Partition,
                     B}
     systems::SS
@@ -2392,19 +2392,18 @@ end
 # Internal: conjugate gradients.
 
 # What the right-hand sides of a conjugate-gradient solve share (`_cgSetup`,
-# src/solve/iterative.jl), and the Hessian's quadrature with them: ‖A‖, the
-# factorization of the pointwise part at 0 (with couplings, for the
-# preconditioner T⁻ᴴ|D_T|⁻¹T⁻¹; nothing otherwise), the inverse entries of
-# the diagonal preconditioner (nothing without one), each rule block's rows
-# and preconditioner (nothing without rules or a preconditioner), the
-# deflation space (nothing when there is nothing to deflate), the products
-# the setup took, on the restricted quadratic of one held to equalities
-# that preconditioner held to their directions (nothing where it is
-# applied as it is), and the preconditioner that keeps columns of the
-# factored part beside the pointwise one, where the method asks for it
-# and it is taken (`_ColumnsPreconditioner`); `:refused` where it asks and
-# the preconditioner is not taken, and nothing where it does not ask: M
-# is then the pointwise part's as above.
+# src/solve/iterative.jl): ‖A‖, the factorization of the pointwise part at
+# 0 (with couplings, for the preconditioner T⁻ᴴ|D_T|⁻¹T⁻¹; nothing
+# otherwise), the inverse entries of the diagonal preconditioner (nothing
+# without one), each rule block's rows and preconditioner (nothing without
+# rules or a preconditioner), the deflation space (nothing when there is
+# nothing to deflate), the products the setup took, on the restricted
+# quadratic of one held to equalities that preconditioner held to their
+# directions (nothing where it is applied as it is), and the preconditioner
+# that keeps columns of the factored part beside the pointwise one, where
+# the method asks for it and it is taken (`_ColumnsPreconditioner`);
+# `:refused` where it asks and the preconditioner is not taken, and nothing
+# where it does not ask: M is then the pointwise part's as above.
 struct _CGSetup{RealT<:Real, F, M, R, S, H, C}
     normA::RealT
     factor::F
@@ -2905,73 +2904,6 @@ end
 # 12. The Lagrangian (src/qcqp/lagrangian.jl, src/qcqp/evalSlots.jl)
 # =============================================================================
 
-"""
-    HessianReport
-
-How the last [`hessian!`](@ref) on an evaluation slot formed its Hessian, and
-what it can say about its accuracy ([`hessianReport`](@ref)):
-
-- `form`: `:energy`, the direct method's energy split, `:quadrature`,
-  conjugate gradients with quadrature bounds (developer notes §10), or
-  `:solve`, the solve-based form GᴴA⁻¹G from one solve with the Hessian's
-  columns, which the direct method takes with rule parts (developer notes
-  §11): exact to the solve's accuracy, but it can lose digits along dominant
-  factored directions, where the energy split does not.
-- `status`: `:converged`; `:singular` when the bordered system or A is
-  singular, `:negativeCurvature` when conjugate gradients find A indefinite,
-  or `:unresolvedCurvature` when they meet a curvature within rounding of
-  zero, which proves nothing either way (H is then NaN); `:maxIterations`
-  when conjugate gradients stop before the bounds meet the tolerance;
-  `:stagnated` when they met it but rounding along stiff factored
-  directions stalled the iterates above it, so that the drift between the
-  recurrence and the true residuals exceeds the tolerance (developer notes
-  §10). H is then the estimate reached.
-- `cancellation`: the factor by which rounding is amplified, the entries'
-  rounding errors being about `cancellation`·ε on the scale of the diagonal.
-  For the energy split, its largest cancellation factor over the active
-  terms, Σ|energies| / |Σ energies| ≥ 1 for each term's diagonal entry, 1
-  when D, Λ and so A are positive definite; it does not see the bordered
-  system's own conditioning, which dependent factored columns can spoil. For
-  the quadrature and the solve-based form, the largest condition of the
-  inner products that form the diagonal, Σ|z|ᴴ|ĝ| / Σ zᴴĝ, large for columns
-  along stiff factored directions, where the solves' z is nearly orthogonal
-  to ĝ (the digits `:solve` can lose there); sums of n terms, they round to
-  about √n times it (developer notes §10). `NaN` for a Hessian that is not
-  finite.
-- `residual`: the largest residual of the solves of the Hessian's columns
-  ĝ, ‖ĝ − A_λz‖/(‖A_λ‖‖z‖ + ‖ĝ‖) from the true residuals; `NaN` for
-  `:energy`, which solves nothing beyond the bordered system.
-- `errorBound`: the relative accuracy of H, τ̂ = maxᵢ βᵢ/Hᵢᵢ, so that
-  |Hᵢⱼ − H⋆ᵢⱼ| ≤ τ̂·√(HᵢᵢHⱼⱼ) for the exact Hessian H⋆, to which the rounding
-  of the inner products adds about √n·`cancellation`·ε; `Inf` when no bound
-  was certified; `NaN` for `:energy` and `:solve`. A bound with `:converged` and
-  `:maxIterations`; with `:stagnated`, an estimate of the accuracy reached
-  (within a factor of three of the errors measured, developer notes §10).
-- `bounds`: the vector β on the multipliers' layout (zero for inactive ones):
-  |H⋆ᵢⱼ − Hᵢⱼ| ≤ √(βᵢβⱼ), so |H⋆ᵢᵢ − Hᵢᵢ| ≤ βᵢ, in the same sense as
-  `errorBound`; H is below H⋆ on the diagonal in exact arithmetic. Empty
-  for `:energy` and `:solve`.
-- `eigenvalueBound`: the lower bound μ on the smallest eigenvalue of the
-  preconditioned A_λ that the bounds rest on (of A_λ itself where the
-  iteration takes no preconditioner), certified by an inertia count; 0 when
-  none was (the bounds are then `Inf`); `NaN` for `:energy` and `:solve`.
-- `iterations`: the conjugate gradients' iterations, or for `:solve` the
-  solve's (`SolveResult`'s `iterations`); 0 for `:energy`.
-
-No certificate depends on the Hessian: it chooses the next multipliers, and
-the dual's certificates are recomputed wherever the step lands.
-"""
-struct HessianReport
-    form::Symbol
-    status::Symbol
-    cancellation::Float64
-    residual::Float64
-    errorBound::Float64
-    bounds::Vector{Float64}
-    eigenvalueBound::Float64
-    iterations::Int
-end
-
 # The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
 # pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
 # from it (`_stackedGram`, `_factoredScale`), kept with the slot between the
@@ -2997,11 +2929,10 @@ end
 # check, its definiteness label and its stage; the setup of its last direct
 # solve, valid while it is solved, in storage of its own (by the block
 # plan's chunks where it has several; with the wall's span eliminated where
-# the solve named one, `_WallSetup`), the report of its last Hessian, the
-# Gram matrix of its factor groups kept across solves (`_KeptGram`), and,
-# held to equalities, the restricted quadratic of its methods by products,
-# valid while it is assembled. Built and documented in
-# src/qcqp/lagrangian.jl.
+# the solve named one, `_WallSetup`), the Gram matrix of its factor groups
+# kept across solves (`_KeptGram`), and, held to equalities, the restricted
+# quadratic of its methods by products, valid while it is assembled. Built
+# and documented in src/qcqp/lagrangian.jl.
 mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
                          M<:AbstractMatrix}
     # λ family by family, instance by instance (M entries), then ν family by
@@ -3038,7 +2969,6 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     stage::Symbol           # :multipliers, :assembled or :solved
     const setupWorkspace::Workspace      # the kept setup's arrays
     setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup}
-    hessian::Union{Nothing, HessianReport}
     solves::Int                          # solves so far: which fields it holds
     # The Lagrangian's wallChanges when a reset of its quadratic (a
     # representative update, a fold) found the slot solved, −1 for none: its
@@ -3054,8 +2984,8 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # evalSlots.jl); nothing for a slot of one field.
     realification::Union{Nothing, Quadratic}
     # Held to equalities, the restricted quadratic of its assembled
-    # quadratic, on which its solves, checks and Hessian by products run:
-    # formed at the first of them after an assembly and kept until the next
+    # quadratic, on which its solves and checks by products run: formed at
+    # the first of them after an assembly and kept until the next
     # (`_slotRestricted`, src/qcqp/evalSlots.jl); nothing until then.
     restricted::Union{Nothing, _Restricted}
 end
@@ -3063,8 +2993,9 @@ end
 # What a workspace keeps for a sum Q(v) = Σⱼ vⱼqⱼ of the Lagrangian's terms:
 # copies of the families' structures and a quadratic of the evaluation
 # slots' structure without the objective, into which the sum is assembled.
-# hessianTimes! keeps one, directionQuadratic! another, which it returns,
-# and underlyingQuadratic! a third, for the sum over the underlying
+# The weighted cross Grams of the fields keep one (`_termCrossGrams`,
+# src/qcqp/walls.jl), directionQuadratic! another, which it returns, and
+# underlyingQuadratic! a third, for the sum over the underlying
 # constraints, which it returns.
 struct _WorkspaceScratch{Q<:Quadratic}
     copies::Vector{Union{Nothing, Quadratic}}
@@ -3081,9 +3012,9 @@ end
 # Q_{f,1}, …, Q_{f,s_f} of family f, into which its instances fold, laid out
 # alike: M_ν = Σ_f s_f of them), shared by the evaluation slots; the wall
 # sources; the evaluation slots; and the workspaces the caller asked for,
-# each with its scratch for hessianTimes!, for directionQuadratic! and for
-# underlyingQuadratic!. Constructor and documentation:
-# src/qcqp/lagrangian.jl.
+# each with its scratch for the fields' weighted cross Grams, for
+# directionQuadratic! and for underlyingQuadratic!. Constructor and
+# documentation: src/qcqp/lagrangian.jl.
 mutable struct Lagrangian{T<:Number, RealT<:Real, Q<:Quadratic, S<:_EvalSlot,
                           M<:AbstractMatrix, SM, EM}
     const objective::Q

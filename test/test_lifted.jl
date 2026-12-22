@@ -371,7 +371,7 @@ end
     @test all(abs(g[i] - ref.g[i]) <=
               c.gradientError + 1e3 * ε(T) * (abs(ref.g[i]) + 1)
               for i in ref.active)
-    H = hessian!(zeros(RealT, length(m), length(m)), L, 1)
+    H = columnsHessian(L, 1)
     HScale = maximum(abs(ref.H[i, j]) for i in ref.active, j in ref.active)
     @test maximum(abs(H[i, j] - ref.H[i, j])
                   for i in ref.active, j in ref.active) <=

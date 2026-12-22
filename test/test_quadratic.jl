@@ -344,17 +344,15 @@ DEBUGGING &&
         RealT = real(T)
         X, Y = rnd(rng, T, n, c), rnd(rng, T, n, c)
         Xd, Yd = B.to(X), B.to(Y)
-        for (f, sums) in ((Quadratics._innerTerm, Quadratics._columnDots),
-                          (Quadratics._absTerm, Quadratics._columnAbsDots))
-            values = sums(Xd, Yd)
-            @test length(values) == c
-            for j in 1:c
-                terms = f.(big.(X[:, j]), big.(Y[:, j]))
-                @test abs(values[j] - sum(terms)) <=
-                      sumUnits(n) * eps(RealT) * sum(abs, terms)
-            end
-            B.name == "CPU" && @test values == vec(sum(f.(X, Y); dims = 1))
+        f = Quadratics._innerTerm
+        values = Quadratics._columnDots(Xd, Yd)
+        @test length(values) == c
+        for j in 1:c
+            terms = f.(big.(X[:, j]), big.(Y[:, j]))
+            @test abs(values[j] - sum(terms)) <=
+                  sumUnits(n) * eps(RealT) * sum(abs, terms)
         end
+        B.name == "CPU" && @test values == vec(sum(f.(X, Y); dims = 1))
         value = innerProduct(Xd, Yd)
         exact = sum(conj.(big.(X)) .* big.(Y))
         @test abs(value - exact) <=

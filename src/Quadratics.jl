@@ -62,7 +62,7 @@ include("solve/direct.jl")         # the direct methods,
 include("solve/compression.jl")    # their compression
 include("solve/bordered.jl")       # and bordered systems,
 include("solve/iterative.jl")      # the iterative methods,
-include("solve/hessian.jl")        # the Hessian's solves,
+include("solve/hessian.jl")        # the solve of the Hessian's columns,
 include("solve/helpers.jl")        # the helpers they share,
 include("solve/restricted.jl")     # equalities by products,
 include("solve/wall.jl")           # and the wall's span eliminated
@@ -192,12 +192,11 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public currentEvalSlot, quadratic, moments, multipliers,
                multiplierIndices, activeMultipliers, labels, definiteness,
                definitenessFailureProbability,
-               wallDirection, wallSources, wallCapacity, hessianReport
+               wallDirection, wallSources, wallCapacity
 @compat public updateRepresentative!, compress!, addWallSource!,
                removeWallSource!, growWalls!, setWallMagnitudes!, accept!
 @compat public setMultipliers!, assemble!, certificates, DualCertificates,
-               gradient!, errors!, hessian!, hessianTimes!, HessianReport,
-               hessianColumns!, directionQuadratic!
+               gradient!, errors!, hessianColumns!, directionQuadratic!
 #   the wall sources recombined without a solve, their Grams and Ritz pairs,
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them

@@ -1,6 +1,7 @@
 # The operations on an evaluation slot of a Lagrangian: setting its
 # multipliers, assembling, solving, the definite check, and computing the
-# certificates, gradients, point errors and Hessians (developer notes §10).
+# certificates, gradients, point errors and the Hessian's columns (developer
+# notes §10).
 #
 # Operations on distinct evaluation slots in distinct workspaces may run
 # concurrently (Threads.@spawn): each touches only its evaluation slot, the
@@ -114,17 +115,18 @@ and keeps its setup with the evaluation slot while it is solved (the
 compression, the factorization of the pointwise part, the partition and the
 bordered system, each chunk's on the block path; with `wall`, those of the
 quadratic with the span eliminated, and the span's Schur complement), in
-storage the slot owns, so that [`hessian!`](@ref), [`hessianTimes!`](@ref),
-the solve for a caller's right-hand sides (`solve!(Z, L, evalSlot, G)`) and
-the direct definite checks build none of it again where they name the same
+storage the slot owns, so that the solve for a caller's right-hand sides
+(`solve!(Z, L, evalSlot, G)`: the Hessian's columns, for instance) and the
+direct definite checks build none of it again where they name the same
 span (the same columns) or, as the solve, none; their results are those of
 a fresh setup. Conjugate gradients with `wall` keep theirs too (the span's
 basis, the quadratic held to its complement with its restricted quadratic,
-and the span's Schur complement): the slot's later solves, Hessian and
-products by conjugate gradients of the same options, to a tolerance no
-tighter, go through it where they name the same span, and so does the
-check on the wall's complement ([`WallComplement`](@ref)), which then
-makes no solve of the span of its own.
+and the span's Schur complement): the slot's later solves by conjugate
+gradients of the same options, to a tolerance no tighter (those of a
+caller's right-hand sides and of the certificates' refinement), go through
+it where they name the same span, and so does the check on the wall's
+complement ([`WallComplement`](@ref)), which then makes no solve of the
+span of its own.
 """
 function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                 method::SolveMethod = L.solveMethod,
@@ -221,9 +223,9 @@ setup, the one its own solve kept when there is one with the same span
 (`wall`, as in `solve!(L, evalSlot)`: the same columns, or none for a solve
 without one; then nothing is compressed, partitioned or factored again but
 the bordered matrix), by the bordered system of the energy split with one
-step of refinement of the split, as [`hessianTimes!`](@ref) does: the
-products gᴴz with columns along the factored directions keep their accuracy
-(developer notes §10). With `wall` the split is that of the quadratic with
+step of refinement of the split: the products gᴴz with columns along the
+factored directions keep their accuracy, which the Hessian formed from them
+reads (developer notes §10). With `wall` the split is that of the quadratic with
 the span eliminated, and the span's part comes from its Schur complement.
 The status is `:converged`, or `:singular` where the solution is not finite,
 and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
@@ -585,219 +587,30 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
 end
 
 """
-    hessian!(H, L, evalSlot; workspace = 1, method = L.solveMethod,
-             tolerance = nothing, eigenMethod = L.eigenMethod,
-             wall = nothing)
+    hessianColumns!(G, L, evalSlot; workspace = 1, multipliers = nothing)
 
-The Hessian of the penalized dual D̆ with respect to the M + M_ν global
-multipliers, into `H` (square, on the host, in the layout of
-[`multipliers`](@ref); zero in the rows and columns of inactive
-multipliers):
+The columns of the Hessian of the penalized dual D̆ with respect to the
+global multipliers, at a solved evaluation slot, into `G` (n × m(1 + K), on
+the Lagrangian's device, of the Lagrangian's element type T or one that
+holds it: complex for a complex Lagrangian), for m multipliers. The Hessian
+is
 
     H_ij = 2 Re Σ_{k=0}^{K} ĝ_{i,k}ᴴ A_λ⁻¹ ĝ_{j,k}.
 
 Term j is q_j, a written representative R_{f,i} or an active store
-Q_{f,j}, and ĝ_{j,k} is the body of Q̂_j f̂_k: with f̂₀ = (1, x), half the
-gradient of q_j at x; with f̂ₖ = (0, μₖŷₖ), −μₖA_jŷₖ. (From
+Q_{f,j}, and ĝ_{j,k} is the body of Q̂_j f̂ₖ: with f̂₀ = (1, x), half the
+gradient of q_j at x; with f̂ₖ = (0, μₖŷₖ), −μₖA_jŷₖ. Column k·m + j of `G`
+holds ĝ_{j,k}, for the j-th multiplier and k = 0, …, K, from `hMul!` on the
+family's rows; rows outside a term's family are zero. The columns are the
+right-hand sides of the moment factor's derivatives (from
 A_λx⊛ = b_λ − U_λC_λβ_λ and A_λyₖ = wₖ: ∂x⊛/∂λ_j = A_λ⁻¹ĝ_{j,0} and
-∂yₖ/∂λ_j = −A_λ⁻¹A_jyₖ.) The columns come from `hMul!` on the family's rows,
-scattered into n rows, 1 + K for each active term, G in the workspace.
-
-A direct method reads A_λ⁻¹ only where H does, by the energy split of the
-bordered system of its solve (developer notes §10): for xⱼ = A_λ⁻¹gⱼ,
-gᵢᴴA_λ⁻¹gⱼ = xᵢᴴA_λxⱼ is summed part by part of A_λ = D + UΛUᴴ as three
-Gram matrices, which no residual, refinement or map back from the factor
-basis follows. Its terms cannot cancel where D and Λ are positive definite,
-and where they can, the largest cancellation factor goes into the report.
-With `wall`, the wall's span as the slot's solve takes it (`solve!(L,
-evalSlot)`), the split is that of the quadratic with the span eliminated,
-on the columns' parts off the span, and the span adds a fourth Gram matrix,
-that of the columns measured along it, weighted by the inverse of its K × K
-Schur complement: the energies that grow as 1/λ_min at the wall come from
-the matrix that resolves it (developer notes §10, "With the wall's span").
-The setup is the one the slot's solve kept where the method and the span
-are the solve's, and otherwise one made for the call.
-With rule parts a direct method takes the solve-based form instead (form
-`:solve`): Z = A_λ⁻¹G by one coupled solve and H = 2 Re Σₖ GₖᴴZₖ (developer
-notes §11).
-
-Conjugate gradients solve for the columns, Z ≈ A_λ⁻¹G, only as far as H
-needs: the error in H is quadratic in the solves' errors, and Gauss
-quadrature brackets it (developer notes §10). H is formed as
-Ĥ = 2 Re Σₖ (ZₖᴴGₖ + RₖᴴZₖ) from the true residuals R = G − A_λZ, which
-H − Ĥ ⪰ 0 misses by the energy of Z's errors, and each column stops once the
-Gauss–Radau bound on that energy meets its share of `tolerance` (default
-`method.tolerance`): |H_ij − Ĥ_ij| ≤ tolerance·√(H_ii H_jj). The bound needs
-a lower bound on the smallest eigenvalue of the preconditioned A_λ (of A_λ
-itself where the iteration takes no preconditioner), which inertia counts
-with the options of a direct `eigenMethod` (`DirectEigen` or `InertiaCount`)
-certify; without one (an iterative `eigenMethod`, or A_λ not certified
-positive definite) the columns stop on their residuals, as in `solve!`, and
-the report's bounds are infinite. A direct method ignores `tolerance` and
-`eigenMethod`. With `wall`, conjugate gradients bracket the energies on the
-span's complement, by the same quadrature on A_λ held to it, and add the
-span's, exact from its Schur complement's eigenvalues; the tolerance is
-relative to the whole entries, so that at the wall, where the span's part
-is nearly all of them, the complement's columns stop early.
-
-H is symmetrized; it is positive semidefinite where A_λ ≻ 0, and singular
+∂yₖ/∂λ_j = A_λ⁻¹ĝ_{j,k}). A program forms the Hessian from their solves at
+the slot, Z = A_λ⁻¹G by `solve!(Z, L, evalSlot, G)`, as
+H_ij = 2 Re Σₖ ĝ_{i,k}ᴴz_{j,k}, and [x Y Z] spans the moment factor and its
+first-order motion in the multipliers (developer notes §10, "Products for a
+dual program"). H is positive semidefinite where A_λ ≻ 0, and singular
 where a representative is parallel to a store (when the folded vector is
-written again, for instance). The evaluation slot keeps the
-[`HessianReport`](@ref), which [`hessianReport`](@ref) returns, with the
-bounds. Needs the evaluation slot solved.
-"""
-function hessian!(H::AbstractMatrix, L::Lagrangian{T, RealT},
-                  evalSlot::Integer; workspace::Integer = 1,
-                  method::SolveMethod = L.solveMethod,
-                  tolerance::Union{Nothing, Real} = nothing,
-                  eigenMethod::EigenMethod = L.eigenMethod,
-                  wall::Union{Nothing, AbstractVecOrMat} = nothing
-                  )::AbstractMatrix where {T, RealT}
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    K, n = length(L.μ), L.objective.n
-    layout = _layoutLength(L)
-    size(H) == (layout, layout) || throw(DimensionMismatch(
-        "H has size $(size(H)); the Hessian is $layout × $layout"))
-    tolerance === nothing || _checkNonnegative(; tolerance)
-    _needStage(L, evalSlot, :solved, "hessian!")
-    span = _slotWall(L, evalSlot, method, wall, "hessian!")
-    terms = _activeTerms(L)
-    m = length(terms)
-    indices = [index for (_, _, index) in terms]
-    G = _hessianColumns!(workspaceArray(ws, (:lagrangian, :hessianG), s.x, T,
-                                        n, m * (1 + K)), L, s, terms, ws)
-    # With rule parts the direct method takes the solve-based form (the
-    # energy split of its coupled systems is not built; developer notes §11).
-    q = _structural(s)
-    _checkEqualities(q, method, "hessian!")
-    Hm, report = method isa DirectSolve && q.rules === nothing ?
-                 _energyHessian(_slotSetup(L, s, method, ws, span), q, G, m,
-                                K, ws) :
-                 method isa DirectSolve ?
-                 _solvedHessian(q, G, m, K, method, ws;
-                                norms = _keptNorms(L, q)) :
-                 span !== nothing ?
-                 _quadratureHessian(_slotSetup(L, s, method, ws, span), q,
-                                    G, m, K, indices, layout, method,
-                                    something(tolerance, method.tolerance),
-                                    eigenMethod, ws) :
-                 _quadratureHessian(q, G, m, K, indices, layout, method,
-                                    something(tolerance, method.tolerance),
-                                    eigenMethod, ws;
-                                    restricted = _slotRestricted(L, s,
-                                                                 method))
-    fill!(H, 0)
-    H[indices, indices] .= (Hm .+ Hm') ./ 2
-    s.hessian = report
-    return H
-end
-
-"""
-    hessianTimes!(Hv, L, evalSlot, v; workspace = 1, method = L.solveMethod,
-                  wall = nothing)
-
-The product of the Hessian of [`hessian!`](@ref) with the vector `v` (M + M_ν
-entries, on the host), matrix-free, for many global multipliers: Σⱼ vⱼĝ_{j,k}
-is the body of Q̂(v)f̂ₖ, with Q(v) = Σⱼ vⱼqⱼ assembled as an evaluation slot
-is, the objective left out, into storage kept per workspace (the sum
-[`directionQuadratic!`](@ref) returns, in storage of its own); one solve
-with 1 + K columns gives the zₖ = A_λ⁻¹Σⱼ vⱼĝ_{j,k}, and
-(Hv)ᵢ = 2 Re Σₖ ĝ_{i,k}ᴴzₖ. A direct method solves by the bordered system of
-the energy split with one step of refinement of the split, which keeps the
-products ĝ_{i,k}ᴴzₖ accurate for columns along the factored directions
-(developer notes §10), and with `wall`, the wall's span as the slot's solve
-takes it, by that of the quadratic with the span eliminated and the span's
-Schur complement, as [`hessian!`](@ref); conjugate gradients with `wall`,
-by the span's elimination with its complement by products, as the slot's
-solve; and an iterative method without it, or a direct one with rule parts
-(developer notes §11), by `solve!`.
-Entries of inactive multipliers are ignored in `v` and zero in `Hv`. Needs
-the evaluation slot solved.
-"""
-function hessianTimes!(Hv::AbstractVector, L::Lagrangian{T},
-                       evalSlot::Integer, v::AbstractVector{<:Real};
-                       workspace::Integer = 1,
-                       method::SolveMethod = L.solveMethod,
-                       wall::Union{Nothing, AbstractVecOrMat} = nothing
-                       )::AbstractVector where {T}
-    s = _evalSlot(L, evalSlot)
-    ws = _workspace(L, workspace)
-    K, n = length(L.μ), L.objective.n
-    layout = _layoutLength(L)
-    length(v) == length(Hv) == layout || throw(DimensionMismatch(
-        "v and Hv have lengths $(length(v)) and $(length(Hv)); the layout " *
-        "has $layout multipliers"))
-    _needStage(L, evalSlot, :solved, "hessianTimes!")
-    span = _slotWall(L, evalSlot, method, wall, "hessianTimes!")
-    # Q(v) in the workspace's structure for it, then Σⱼ vⱼĝ_{j,k} for every k
-    # at once and one solve.
-    Q = _termSum!(_termStructure!(L.scratch, L, workspace), L, v)
-    lifted = _liftedMoments!(L, s, ws)
-    Ĝ = hMul!(Lifted(workspaceArray(ws, (:lagrangian, :directionTop), s.x, T,
-                                    1 + K),
-                     workspaceArray(ws, (:lagrangian, :direction), s.x, T, n,
-                                    1 + K)), Q, lifted)
-    Z = workspaceArray(ws, (:lagrangian, :hessianTimesZ), s.x, T, n, 1 + K)
-    q = _structural(s)
-    _checkEqualities(q, method, "hessianTimes!")
-    if method isa DirectSolve && q.rules === nothing
-        try
-            _splitSolve!(Z, _slotSetup(L, s, method, ws, span), q, Ĝ.body,
-                         ws; overwrite = true)
-        catch err
-            err isa SingularException || rethrow()
-            fill!(Z, NaN)            # A_λ is singular: so is the solve's Z
-        end
-    elseif method isa DirectSolve        # with the rules' kept norms
-        _solve!(method, q, Z, Ĝ.body, ws; norms = _keptNorms(L, q))
-    elseif span !== nothing              # by products, the span eliminated
-        _wallSolve!(Z, _slotSetup(L, s, method, ws, span), q, Ĝ.body, ws;
-                    method)
-    elseif (restricted = _slotRestricted(L, s, method)) !== nothing
-        _heldSolve!(method, q, Z, Ĝ.body, ws; restricted)
-    else
-        solve!(Z, q, Ĝ.body; method, workspace = ws, plan = s.blockPlan)
-    end
-    # (Hv)ᵢ = 2 Re Σₖ ĝ_{i,k}ᴴzₖ, each family's rows of [x Y] read once and
-    # each term's columns formed in the workspace, summed without forming
-    # their products with Z.
-    fill!(Hv, 0)
-    terms = _activeTerms(L)
-    for f in unique(first.(terms))
-        F̂ = _familyLift(L, f, lifted, ws)
-        # A family on coordinates pairs complex coordinates: 2 Re(ĝᴴz) is
-        # the pairing of their realified rows.
-        onCoordinates = _familyOnCoordinates(L, f)
-        S = onCoordinates ? complex(T) : T
-        rows = _blockRowRange(L.objective.layout, L.into[f])
-        Zf = rows === nothing || onCoordinates ?
-             _familyRows(L, f, Z, ws, :hessianTimesZ) : view(Z, rows, :)
-        top = workspaceArray(ws, (:lagrangian, :productTop), s.x, S, 1 + K)
-        columns = workspaceArray(ws, (:lagrangian, :termProduct), s.x, S,
-                                 size(F̂.body)...)
-        for (g, term, index) in terms
-            g == f || continue
-            hMul!(Lifted(top, columns), term, F̂)
-            Hv[index] = 2 * real(_sumOf(_innerTerm, columns, Zf))
-        end
-    end
-    return Hv
-end
-
-"""
-    hessianColumns!(G, L, evalSlot; workspace = 1, multipliers = nothing)
-
-The columns of the Hessian of [`hessian!`](@ref) at a solved evaluation slot,
-into `G` (n × m(1 + K), on the Lagrangian's device, of the Lagrangian's
-element type T or one that holds it: complex for a complex Lagrangian), for m
-multipliers: column k·m + j holds ĝ_{j,k}, the body of Q̂_j f̂ₖ, for the j-th
-multiplier and k = 0, …, K: half the gradient of q_j at x for k = 0, and
-−μₖA_jŷₖ for source k. They are the right-hand sides of the moment factor's
-derivatives, ∂x⊛/∂λ_j = A_λ⁻¹ĝ_{j,0} and ∂yₖ/∂λ_j = A_λ⁻¹ĝ_{j,k}: with
-Z = A_λ⁻¹G, H_ij = 2 Re Σₖ ĝ_{i,k}ᴴz_{j,k}, and [x Y Z] spans the moment
-factor and its first-order motion in the multipliers (developer notes §10,
-"Products for a dual program"). Rows outside a term's family are zero.
+written again, for instance).
 
 `multipliers`, indices into the layout of [`multipliers`](@ref), each
 active, chooses the terms and their order; by default every active multiplier
@@ -2104,9 +1917,9 @@ end
 
 # The wall's span that a direct method, conjugate gradients or the check
 # on the wall's complement (`WallComplement`) takes on evaluation slot
-# `evalSlot` (the keyword `wall` of the slot's solves, checks and
-# Hessians), checked as a quadratic's (`_checkWall`): nothing without one,
-# and for the other methods, which ignore it. On a slot whose quadratic has
+# `evalSlot` (the keyword `wall` of the slot's solves and checks), checked
+# as a quadratic's (`_checkWall`): nothing without one, and for the other
+# methods, which ignore it. On a slot whose quadratic has
 # rule parts the methods by products take it and the direct ones refuse it
 # by name (developer notes §6, "The span's part in the working
 # precision"); a slot held to equalities takes the span on S ("The span on
@@ -2140,11 +1953,10 @@ _slotProjector(L::Lagrangian, s::_EvalSlot
 # §7, "Equalities by products"): formed with the slot's
 # projector (`_slotProjector`) at the first such call after an assembly,
 # and kept with the slot until it is assembled again or its quadratic is
-# reset (`assemble!`, `_invalidate!`), so that the slot's solves, checks,
-# Hessian and solves for a caller's right-hand sides share it; their results
-# are those of one formed for each (with rule parts too, which the
-# restricted quadratic keeps). Nothing without equalities and for another
-# method.
+# reset (`assemble!`, `_invalidate!`), so that the slot's solves, checks
+# and solves for a caller's right-hand sides share it; their results are
+# those of one formed for each (with rule parts too, which the restricted
+# quadratic keeps). Nothing without equalities and for another method.
 function _slotRestricted(L::Lagrangian, s::_EvalSlot,
                          method)::Union{Nothing, _Restricted}
     method isa Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos,
@@ -2270,259 +2082,16 @@ function _keptSystems(s::_EvalSlot, method::EigenMethod,
     return _setupCheckStart(s.setup, method, workspace)
 end
 
-# The Hessian's m × m block Σₖ 2 Re GₖᴴA⁻¹Gₖ by the energy split, and its
-# report: the largest cancellation factor over the terms, each term's
-# Σ|energies| over |Σ energies| in its diagonal entry, summed over the blocks
-# (with W = D_S̄⁻¹ of one sign, |W| is W and its sums are those of the Gram
-# matrices), on the block path over the chunks, and with the wall's span
-# over the complement's split and the span's term (`_energySums`).
-function _energyHessian(setup::Union{_DirectSetup, _ChunkedSetup, _WallSetup},
-                        q::Quadratic{T}, G::AbstractMatrix, m::Integer,
-                        K::Integer, workspace::Workspace
-                        )::Tuple{Matrix, HessianReport} where {T}
-    RealT = real(T)
-    (; Hm, signed, magnitude) = try
-        _energySums(setup, q, G, m, K, workspace)
-    catch err
-        err isa SingularException || rethrow()
-        return fill(RealT(NaN), m, m),
-               HessianReport(:energy, :singular, NaN, NaN, NaN, Float64[],
-                             NaN, 0)
-    end
-    factors = [iszero(total) ? one(RealT) : total / abs(entry)
-               for (total, entry) in zip(magnitude, signed)]
-    status = all(isfinite, Hm) ? :converged : :singular
-    return Hm, HessianReport(:energy, status,
-                             Float64(maximum(factors; init = one(RealT))), NaN,
-                             NaN, Float64[], NaN, 0)
-end
-
-# The sums of the energy Hessian: Hm = Σₖ 2 Re GₖᴴA⁻¹Gₖ, and for each diagonal
-# entry its energies' sum (signed) and the sum of their magnitudes
-# (magnitude), from the energy split of G, which it overwrites. Throws
-# SingularException where the bordered system is singular.
-function _energySums(setup::_DirectSetup, q::Quadratic{T}, G::AbstractMatrix,
-                     m::Integer, K::Integer,
-                     workspace::Workspace)::NamedTuple where {T}
-    RealT = real(T)
-    split = _energySplit!(setup, q, G, workspace, :hessian; overwrite = true)
-    (; P, xS, η) = split
-    dS, Λ = setup.partition.dS, setup.compressed.Λhost
-    absolute = setup.system.negativeRest == 0 ? nothing :
-               vec(Array(sum(abs.(setup.system.inverseDiagonal) .* abs2.(P);
-                             dims = 1)))
-    Hm = zeros(RealT, m, m)
-    signed, magnitude = zeros(RealT, m), zeros(RealT, m)
-    for k in 0:K
-        block = k*m+1:(k+1)*m
-        diagonal, coordinates, core = _energyParts(split, setup, block, block)
-        Hm .+= 2 .* real.(diagonal .+ coordinates .+ core)
-        signed .+= real.(diag(diagonal) .+ diag(coordinates) .+ diag(core))
-        magnitude .+= (absolute === nothing ? real.(diag(diagonal)) :
-                                              absolute[block]) .+
-                      vec(sum(abs.(dS) .* abs2.(xS[:, block]); dims = 1)) .+
-                      vec(sum(abs2.(η[:, block]) ./ abs.(Λ); dims = 1))
-    end
-    return (; Hm, signed, magnitude)
-end
-
-# The Hessian's m × m block by conjugate gradients with quadrature bounds
-# (`_quadratureSolve!`), and its report. Column k·m + i of G belongs to index
-# i, so the 1 + K columns of an index form a group, and the index's diagonal
-# entry H_ii = 2 Σₖ ĝ_{i,k}ᴴA⁻¹ĝ_{i,k} is bracketed to the relative
-# tolerance. With the true residuals R = G − AZ and Z's errors E = A⁻¹R,
-# GᴴA⁻¹G = ZᴴG + RᴴZ + EᴴAE exactly, so the estimate
-# Ĥ = 2 Re Σₖ (ZₖᴴGₖ + RₖᴴZₖ) misses H by 2 Re Σₖ EₖᴴAEₖ ⪰ 0, second order in
-# the errors (GᴴZ alone would miss by RᴴZ, first order, off the diagonal):
-# 0 ≤ H_ii − Ĥ_ii ≤ β_i = 2Σₖ (b_{i,k} + δ_{i,k}) and
-# |H_ij − Ĥ_ij| ≤ √(β_iβ_j), with b the Gauss–Radau bounds and δ the drift
-# |ℓ − ĥ| of each column between its Gauss rule ℓ, from the recurrence, and
-# its own ĥ = Re(zᴴĝ + rᴴz), from the true residual: the two are equal in
-# exact arithmetic, and once rounding along stiff factored directions stalls
-# the iterates while the recurrence goes on, ℓ climbs past H and δ covers
-# what b no longer does (developer notes §10). The report's bounds β are laid
-# out on the multipliers' layout (`indices`), its errorBound is max_i β_i/Ĥ_ii,
-# and its status `:stagnated` where the drift alone exceeds the tolerance.
-# The rounding of the inner products adds about ε times their condition,
-# 2Σₖ|z_{i,k}|ᴴ|ĝ_{i,k}| / Ĥ_ii, whose largest value over the indices is the
-# report's cancellation factor.
-function _quadratureHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
-                            K::Integer, indices::AbstractVector{<:Integer},
-                            multipliers::Integer, method::ConjugateGradient,
-                            tolerance::Real, eigenMethod::EigenMethod,
-                            workspace::Workspace;
-                            restricted::Union{Nothing, _Restricted} = nothing,
-                            held::Union{Nothing, _Restricted} = nothing,
-                            base::Union{Nothing, AbstractVector} = nothing
-                            )::Tuple{Matrix, HessianReport} where {T}
-    RealT = real(T)
-    if _hasEqualities(q)
-        # On S: the same on the restricted quadratic (the slot's, where it
-        # keeps one), the columns on S's directions (src/solve/
-        # restricted.jl), whose energies are those of the constrained
-        # inverse; `held` for a preconditioner held to those directions.
-        restricted === nothing && (restricted = _restricted(q))
-        _ontoEqualities!(G, restricted.projector, false)
-        return _quadratureHessian(restricted.quadratic, G, m, K, indices,
-                                  multipliers, method, tolerance,
-                                  eigenMethod, workspace; base,
-                                  _heldKeyword(method, restricted)...)
-    end
-    # (Its own iteration: the quadrature deflates nothing, §7. The node is
-    # that of the preconditioner as it is, which bounds the held one's
-    # spectrum too: on the directions the two have one quadratic form, and
-    # on the equalities' span the held pencil's eigenvalue is 1.)
-    # (Its node is the pointwise part's: the preconditioner keeps no
-    # columns here, whatever the method asks of its solves.)
-    setup = _cgSetup(method, q, workspace; deflate = false, held,
-                     columns = false)
-    μ = _preconditionedBound(q, setup, eigenMethod, workspace)
-    Z = workspaceArray(workspace, (:lagrangian, :hessianZ), G, T, size(G)...)
-    groups = [mod1(j, m) for j in axes(G, 2)]
-    result = _quadratureSolve!(Z, setup, method, q, G, μ, groups, tolerance,
-                               workspace; base)
-    if result.status in (:negativeCurvature, :unresolvedCurvature)
-        return fill(RealT(NaN), m, m),
-               HessianReport(:quadrature, result.status, NaN, NaN, NaN,
-                             fill(NaN, multipliers), Float64(μ),
-                             result.iterations)
-    end
-    R = result.errors
-    Hm = zeros(RealT, m, m)
-    own = zeros(RealT, size(G, 2))               # each column's ĥ
-    for k in 0:K
-        block = k*m+1:(k+1)*m
-        Zk, Gk, Rk = view(Z, :, block), view(G, :, block), view(R, :, block)
-        energies = Array(multiply(Zk', Gk)) .+ Array(multiply(Rk', Zk))
-        Hm .+= 2 .* real.(energies)
-        own[block] .= real.(diag(energies))
-    end
-    columns(i) = i:m:size(G, 2)
-    drift = abs.(result.lower .- own)
-    δ = [2 * sum(view(drift, columns(i))) for i in 1:m]
-    β = [2 * sum(view(result.upper, columns(i))) + δ[i] for i in 1:m]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
-    status = result.status === :converged && μ > 0 &&
-             any(i -> relative(δ[i], i) > tolerance, 1:m) ? :stagnated :
-             result.status
-    bounds = zeros(multipliers)
-    bounds[indices] .= β
-    residual = maximum(_residuals(R, Z, setup.normA, _columnNorms(G));
-                       init = zero(RealT))
-    return Hm, HessianReport(:quadrature, status,
-                             _diagonalCondition(Hm, Z, G, m), residual,
-                             Float64(maximum(i -> relative(β[i], i), 1:m;
-                                             init = zero(RealT))),
-                             bounds, Float64(μ), result.iterations)
-end
-
-# The same through a setup of conjugate gradients with the wall's span
-# (`_wallSetup`, src/solve/wall.jl): with A⁻¹ = B⁺ + VΘ⁻¹Vᴴ the energies
-# split,
-#
-#     GᴴA⁻¹G = (ΠG)ᴴB⁺(ΠG) + (VᴴG)ᴴΘ⁻¹(VᴴG),
-#
-# the complement's by the quadrature on the held quadratic, whose spectrum
-# lies above the wall's, and the span's from its eigenvalues, exactly. The
-# span's term is each index's `base` in the quadrature's stop, so that the
-# tolerance is relative to the whole entry: at the wall, where the span's
-# term is nearly all of it, the complement's columns stop early. The
-# bounds are the complement's (the span's term carries none), and the
-# report's errorBound is relative to the whole entries; its node,
-# residual, cancellation and iterations are the complement's. A span whose
-# Θ is not positive gives no energies: a Hessian of NaN, with the status
-# `:negativeCurvature` for a negative entry and `:singular` for a zero or
-# one that is not a number. G is overwritten.
-function _quadratureHessian(setup::_WallSetup{<:_ComplementProducts},
-                            q::Quadratic{T}, G::AbstractMatrix, m::Integer,
-                            K::Integer, indices::AbstractVector{<:Integer},
-                            multipliers::Integer, method::ConjugateGradient,
-                            tolerance::Real, eigenMethod::EigenMethod,
-                            workspace::Workspace
-                            )::Tuple{Matrix, HessianReport} where {T}
-    RealT = real(T)
-    (; inner, quadratic, θ) = setup
-    proper = all(x -> isfinite(x) && !iszero(x), θ)
-    if !proper || any(<(0), θ)
-        return fill(RealT(NaN), m, m),
-               HessianReport(:quadrature,
-                             proper ? :negativeCurvature : :singular, NaN,
-                             NaN, NaN, fill(NaN, multipliers), 0.0, 0)
-    end
-    c = _spanMeasure(setup, G)
-    spanEnergies = vec(sum(abs2.(c) ./ θ; dims = 1))
-    base = [sum(view(spanEnergies, i:m:size(G, 2))) for i in 1:m]
-    Hm, report = _quadratureHessian(quadratic, G, m, K, indices, multipliers,
-                                    method, tolerance, eigenMethod,
-                                    workspace; restricted = inner.restricted,
-                                    base)
-    report.status in (:negativeCurvature, :unresolvedCurvature) &&
-        return Hm, report
-    for k in 0:K
-        ck = view(c, :, k*m+1:(k+1)*m)
-        Hm .+= 2 .* real.(ck' * (ck ./ θ))
-    end
-    β = report.bounds[indices]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
-    return Hm, HessianReport(report.form, report.status, report.cancellation,
-                             report.residual,
-                             Float64(maximum(i -> relative(β[i], i), 1:m;
-                                             init = zero(RealT))),
-                             report.bounds, report.eigenvalueBound,
-                             report.iterations)
-end
-
-# The largest condition of the inner products that form H's diagonal from
-# the solves Z = A⁻¹G of its columns (m multipliers, column km + i for field
-# k): Σ|z|ᴴ|ĝ| over multiplier i's columns, twice, relative to Hᵢᵢ (0 where
-# every product is zero, Inf where Hᵢᵢ is not positive), and at least 1.
-function _diagonalCondition(Hm::AbstractMatrix{RealT}, Z::AbstractMatrix,
-                            G::AbstractMatrix,
-                            m::Integer)::Float64 where {RealT<:Real}
-    magnitudes = _columnAbsDots(Z, G)
-    condition = [2 * sum(view(magnitudes, i:m:size(G, 2))) for i in 1:m]
-    relative(x, i) = iszero(x) ? zero(RealT) :
-                     Hm[i, i] > 0 ? x / Hm[i, i] : RealT(Inf)
-    return Float64(maximum(i -> relative(condition[i], i), 1:m;
-                           init = one(RealT)))
-end
-
-# The solve-based form: every column solved, Z = A⁻¹G, and Σₖ 2 Re GₖᴴZₖ, with
-# the solve's status, residual and iterations and the inner products'
-# condition in a report of form :solve. It is hessian!'s form for a direct
-# method with rule parts (developer notes §11), and the reference of the
-# tests and experiments.
-function _solvedHessian(q::Quadratic{T}, G::AbstractMatrix, m::Integer,
-                        K::Integer, method::SolveMethod, workspace::Workspace;
-                        norms = nothing
-                        )::Tuple{Matrix, HessianReport} where {T}
-    Z = workspaceArray(workspace, (:lagrangian, :hessianZ), G, T, size(G)...)
-    # A direct method with the rules' kept norms (`norms`, from a Lagrangian).
-    result = method isa DirectSolve ?
-             _solve!(method, q, Z, G, workspace; norms) :
-             solve!(Z, q, G; method, workspace)
-    Hm = zeros(real(T), m, m)
-    for k in 0:K
-        columns = k*m+1:(k+1)*m
-        Hm .+= 2 .* real.(Array(multiply(view(G, :, columns)',
-                                         view(Z, :, columns))))
-    end
-    cancellation = all(isfinite, Hm) ? _diagonalCondition(Hm, Z, G, m) : NaN
-    return Hm, HessianReport(:solve, result.status, cancellation,
-                             result.residual, NaN, Float64[], NaN,
-                             result.iterations)
-end
-
 # Workspace k's structure for the sums Q(w) = Σⱼ wⱼqⱼ of the Lagrangian's
-# terms (`_termSum!`), kept in `store` (the Lagrangian's `scratch` for
-# hessianTimes!, its `directionScratch` for directionQuadratic!, so that the
-# quadratic one returns outlives the other's calls): the evaluation slots'
-# structure with an empty quadratic in the objective's place, so that the
-# sum holds the families' parts only. Built at its first use, by the task
-# using workspace k only, so concurrent tasks in distinct workspaces do not
-# race.
+# terms (`_termSum!`), kept in `store` (the Lagrangian's `scratch` for the
+# weighted cross Grams of its fields, `_termCrossGrams` of
+# src/qcqp/walls.jl; its `directionScratch` for directionQuadratic!, so
+# that the quadratic that one returns outlives the other's calls; its
+# `underlyingScratch` for underlyingQuadratic!, which sums into it itself):
+# the evaluation slots' structure with an empty quadratic in the objective's
+# place, so that the sum holds the families' parts only. Built at its first
+# use, by the task using workspace k only, so concurrent tasks in distinct
+# workspaces do not race.
 function _termStructure!(store::Vector, L::Lagrangian{T},
                          k::Integer)::_WorkspaceScratch where {T}
     _workspace(L, k)
