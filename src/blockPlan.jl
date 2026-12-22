@@ -1244,11 +1244,8 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
             err isa SingularException || rethrow()
             nothing                          # σ is an eigenvalue to rounding
         end
-        # (Scaled: ‖y‖² can underflow or overflow.)
-        yNorm = y === nothing ? zero(RealT) : RealT(norm(y))
-        (isfinite(yNorm) && yNorm > 0) || continue
-        y ./= yNorm
-        ρ = σ + real(only(_columnDots(y, w))) / yNorm
+        ρ = _unitStep!(y, w, σ)
+        ρ === nothing && continue
         w = y
         δ = RealT(0.45) * resolution(ρ)
         abs(ρ - σ) <= δ || continue

@@ -655,13 +655,11 @@ function _complementStep!(probe::_WallProbe{RealT}, solve,
     w = probe.iterate
     w === nothing && return nothing
     y = solve(w)
-    y === nothing && return nothing
-    yNorm = RealT(norm(y))
-    (isfinite(yNorm) && yNorm > 0) || return nothing
-    y ./= yNorm
+    quotient = _unitStep!(y, w, ν)
+    quotient === nothing && return nothing
     probe.iterate = y
     probe.steps += 1
-    return ν + RealT(real(only(_columnDots(y, w)))) / yNorm
+    return quotient
 end
 
 # The start of the complement's iterate: a random unit column off the span

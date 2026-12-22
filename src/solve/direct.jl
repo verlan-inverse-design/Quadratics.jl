@@ -800,14 +800,8 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
             err isa SingularException || rethrow()
             nothing                          # σ is an eigenvalue to rounding
         end
-        # (Scaled: ‖y‖² can underflow or overflow.)
-        yNorm = y === nothing ? zero(RealT) : RealT(norm(y))
-        if !(isfinite(yNorm) && yNorm > 0)
-            ρ = nothing
-            continue
-        end
-        y ./= yNorm
-        ρ = σ + real(only(_columnDots(y, w))) / yNorm  # yᴴw/‖y‖², y unit now
+        ρ = _unitStep!(y, w, σ)
+        ρ === nothing && continue
         w = y
         δ = RealT(0.45) * resolution(ρ)
         abs(ρ - σ) <= δ || continue
@@ -889,6 +883,21 @@ function _systemOrNothing(systems::_ShiftedSystems, factor, compressed, σᵦ,
         err isa SingularException || rethrow()
         return nothing
     end
+end
+
+# A step of inverse iteration read from its solve y = (A − σ)⁻¹w of a unit
+# column w: y is scaled to a unit column, in place, and its Rayleigh
+# quotient σ + Re(yᴴw)/‖y‖² returned, from the solve rather than a product
+# with A (‖y‖ first: ‖y‖² can underflow or overflow). Nothing, y left as it
+# is, where y is nothing (σ an eigenvalue to rounding: a solve that failed)
+# or its norm is zero or not finite.
+function _unitStep!(y, w::AbstractMatrix,
+                    σ::RealT)::Union{Nothing, RealT} where {RealT<:Real}
+    y === nothing && return nothing
+    yNorm = RealT(norm(y))
+    (isfinite(yNorm) && yNorm > 0) || return nothing
+    y ./= yNorm
+    return σ + real(only(_columnDots(y, w))) / yNorm
 end
 
 # Of the two workspace arrays that `role` alternates between for the
