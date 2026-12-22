@@ -2752,7 +2752,7 @@ const DefinitionFamily{T} = ConstraintFamily{<:Quadratic{T},
 """
     BarrierReport
 
-The state of a [`BarrierModel`](@ref) and its diagnosis
+The state of a [`BarrierModel`](@ref) and its diagnostics
 ([`barrierReport`](@ref)), in the notation of the developer notes, §10:
 
 - `sources`, `wallCapacity`: K and the Lagrangian's capacity;
@@ -2761,10 +2761,6 @@ The state of a [`BarrierModel`](@ref) and its diagnosis
 - `energies`: Rₖ = μₖ²ŵₖᴴŷₖ per source at the current evaluation slot when
   it is solved (empty otherwise); `singularValues`: the fields' singular
   values there, ascending, and `conditioning` σ_min/σ_max (NaN without).
-- `dimension`: the last cluster dimension d of [`observeStep!`](@ref) (0
-  before the first measurement, K + 1 or more when no bottom subspace of at
-  most K Ritz vectors moved rigidly), with its `angles` in degrees, the
-  largest principal angle of each bottom subspace.
 - `ritzIndicators`, `singularIndicators`: the Tapia indicators ρₖ (→ 1 on
   the optimal face) and ςₖ (→ 1 off it) of the last re-centring that could
   compare with the one before, and `faceCount`, the number of ρₖ at least the
@@ -2779,14 +2775,9 @@ The state of a [`BarrierModel`](@ref) and its diagnosis
   `outsideRitz`: the bottom Ritz values of the memory outside the sources at
   the last memory consolidation.
 - `growths`, `replacements`: what the model did when a wall direction found
-  it full after its compaction try ([`observeWall!`](@ref)), since it was
+  it full after its compaction try ([`updateBarrier!`](@ref)), since it was
   built: the times it grew, and the sources it replaced, each an unsafe
   drop (a model that replaces sources is too small: grow it).
-- `diagnosis`: `:redundant` (d < K, with a droppable tail or packable pairs
-  at the last compaction: compaction should recover room), `:genuineRank`
-  (d ≥ K and a face count of at least K: the capacities should grow),
-  `:memoryFull` (the memory or the Lagrangian at capacity without either
-  explanation), or `:ok`.
 """
 struct BarrierReport
     sources::Int
@@ -2798,8 +2789,6 @@ struct BarrierReport
     energies::Vector{Float64}
     singularValues::Vector{Float64}
     conditioning::Float64
-    dimension::Int
-    angles::Vector{Float64}
     ritzIndicators::Vector{Float64}
     singularIndicators::Vector{Float64}
     faceCount::Int
@@ -2810,7 +2799,6 @@ struct BarrierReport
     outsideRitz::Vector{Float64}
     growths::Int
     replacements::Int
-    diagnosis::Symbol
 end
 
 # Per wall source of a BarrierModel: the size p of its pack (1 when
@@ -2835,13 +2823,11 @@ struct BarrierOptions
     feasTolerance::Union{Nothing, Real}
     gapTolerance::Union{Nothing, Real}
     packTolerance::Union{Nothing, Real}
-    rigidAngle::Float64
     tapiaThreshold::Float64
     memoryType::Union{Nothing, Type}
     panelColumns::Int
     onFull::Symbol
     slack::Bool
-    proactive::Bool
     memoryTolerance::Union{Nothing, Real}
     dependenceTolerance::Union{Nothing, Real}
     refineFactor::Float64
@@ -2859,12 +2845,10 @@ struct _BarrierOptions{R<:Real}
     feasTolerance::R
     gapTolerance::R
     packTolerance::R
-    rigidAngle::Float64                  # degrees
     tapiaThreshold::Float64
     panelColumns::Int
     onFull::Symbol
     slack::Bool
-    proactive::Bool
     memoryTolerance::Float64
     dependenceTolerance::R
     refineFactor::Float64
@@ -2878,8 +2862,8 @@ end
 # (n × capacity, the first `columns` orthonormal), with per column its origin
 # and its last Ritz value; the coordinates C of the unit sources, Ŵ = EC
 # (capacity × K, zero beyond the memory's columns); the per-source states;
-# the budget R⋆; what the cluster test, the indicators, the reports and the
-# alert keep; and the options as given. The memory's arrays and the options
+# the budget R⋆; what the indicators, the report and the alert keep; and
+# the options as given. The memory's arrays and the options
 # are replaced when the model grows (`growWalls!`). Built by `setBarrier!`
 # (src/qcqp/barrierModel.jl).
 mutable struct BarrierModel{MT<:Number, RealT<:Real}
@@ -2890,8 +2874,6 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
     coordinates::Matrix{MT}              # C, capacity × K
     states::Vector{_WallState{Matrix{MT}}}
     budget::RealT                        # R⋆
-    dimension::Int                       # the last d (0: none yet)
-    angles::Vector{Float64}
     lastRitz::Vector{Float64}            # θ at the last re-centring
     lastSingular::Vector{Float64}        # σ at the last re-centring
     shrinkSince::Float64                 # Πω since the last re-centring
@@ -2900,8 +2882,6 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
     singularIndicators::Vector{Float64}
     faceCount::Int
     slack::Float64
-    lastTail::Int                        # at the last consolidation
-    lastPackable::Int
     addedSinceConsolidation::Int
     outsideRitz::Vector{Float64}
     changes::Int                         # L.wallChanges after the last sync
@@ -2910,9 +2890,6 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
     warned::Bool
     growths::Int
     replacements::Int
-    # The current slot of the last cluster test, with what its Ritz
-    # coefficients were computed at, for the next test to reuse.
-    lastStep::Union{Nothing, NamedTuple}
     configuration::Any                   # the BarrierOptions given
     options::_BarrierOptions{RealT}
 end
@@ -3031,12 +3008,6 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # `SolveSetup` to be known as made for it.
     assembly::Int
     solves::Int                          # solves so far: which fields it holds
-    # The Lagrangian's wallChanges when a reset of its quadratic (a
-    # representative update, a fold) found the slot solved, −1 for none: its
-    # fields stay those of the current sources at the quadratic before, held
-    # for the cluster test across the reset until the slot is assembled
-    # again or the sources change (src/qcqp/lagrangian.jl).
-    held::Int
     # A mixed slot's quadratic realified at its last assembly, on which its
     # solves, checks and setups run (`_structural`, src/qcqp/evalSlots.jl);
     # nothing for a slot of one field.

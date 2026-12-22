@@ -128,28 +128,6 @@ function wallRitz(L::Lagrangian{T, RealT}, evalSlot::Integer;
 end
 
 """
-    slotCrossGram(L, evalSlot₁, evalSlot₂)
-
-ŶᴴŶ′ between the fields Ŷ of `evalSlot₁` and Ŷ′ of `evalSlot₂`, K × K on
-the host: the overlaps from which the barrier model follows the bottom Ritz
-subspaces from one accepted point to the next. Both slots must hold fields
-of the current sources: solved, which makes their fields those of the same
-sources (every change of the sources either leaves a slot unsolved or
-transforms its fields), or found solved by a representative update or a
-fold and not assembled since, its fields those of the quadratic before
-([`updateRepresentative!`](@ref)).
-"""
-function slotCrossGram(L::Lagrangian{T}, evalSlot₁::Integer,
-                       evalSlot₂::Integer)::Matrix{T} where {T}
-    s₁, s₂ = _evalSlot(L, evalSlot₁), _evalSlot(L, evalSlot₂)
-    _needFields(L, evalSlot₁, "slotCrossGram")
-    _needFields(L, evalSlot₂, "slotCrossGram")
-    K = length(L.μ)
-    K == 0 && return zeros(T, 0, 0)
-    return Array(multiply(view(s₁.Ŷ, :, 1:K)', view(s₂.Ŷ, :, 1:K)))
-end
-
-"""
     crossPairings!(P, L, evalSlot, f; workspace = 1, fields = nothing)
 
 The cross pairings of the fields with family f's underlying constraints at a
@@ -359,16 +337,15 @@ end
 
 # The record of fields that a recombination formed: the normwise residual
 # ‖ŵₖ − A_λŷₖ‖/(‖A_λ‖‖ŷₖ‖ + 1), its largest over the sources, computed afresh;
-# the status `:recombined`, unless the solve's was not `:converged` (with
-# `inherit = false` whatever the solve's was: fields that products formed,
-# refreshWalls!, owe it nothing); the solve's counts and factorization
-# error, which belong to A_λ. With `refineFactor`, the fields whose residual
-# exceeds that factor times the record's before (`s.fields`, the solve's or
-# the last recombination's) are refined first (`_refineFields!`), and the
-# refinement's iterations and products are the record's. `setup`: the
-# caller's setup of the slot's solve, if any.
+# the status `:recombined`, unless the solve's was not `:converged`; the
+# solve's counts and factorization error, which belong to A_λ. With
+# `refineFactor`, the fields whose residual exceeds that factor times the
+# record's before (`s.fields`, the solve's or the last recombination's) are
+# refined first (`_refineFields!`), and the refinement's iterations and
+# products are the record's. `setup`: the caller's setup of the slot's
+# solve, if any.
 function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
-                           workspace::Workspace; inherit::Bool = true,
+                           workspace::Workspace;
                            refineFactor::Union{Nothing, Real} = nothing,
                            setup::Union{Nothing, SolveSetup} = nothing
                            )::SolveResult where {T}
@@ -394,8 +371,8 @@ function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
                                    products + refinement.products
         end
     end
-    status = !inherit || old === nothing || old.status === :converged ?
-             :recombined : old.status
+    status = old === nothing || old.status === :converged ? :recombined :
+                                                             old.status
     return SolveResult(Ŷ, status, Float64(maximum(residuals)), iterations,
                        products, nothing,
                        old === nothing ? nothing : old.negativeCount,
@@ -572,17 +549,6 @@ function _padRows(C::AbstractMatrix{T}, sources::AbstractVector{<:Integer},
     padded = zeros(T, K, size(C, 2))
     padded[sources, :] .= C
     return padded
-end
-
-# That slot `evalSlot` holds fields of the current sources (`_holdsFields`:
-# solved, or held across a reset of the quadratic), or the error that says it
-# must be solved.
-function _needFields(L::Lagrangian, evalSlot::Integer,
-                     operation::String)::Nothing
-    s = L.evalSlots[evalSlot]
-    _holdsFields(L, s) ||
-        throw(StaleEvalSlotError(evalSlot, s.stage, :solved, operation))
-    return nothing
 end
 
 function _checkSources(L::Lagrangian,

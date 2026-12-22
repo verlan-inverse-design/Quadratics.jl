@@ -202,8 +202,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them
 #                                                         src/qcqp/walls.jl
-@compat public recombineWallSources!, wallGrams, wallRitz, slotCrossGram,
-               crossPairings!, pairings!
+@compat public recombineWallSources!, wallGrams, wallRitz, crossPairings!,
+               pairings!
 #   the full dual, in the underlying multipliers: the quadratic of a
 #   direction in them, the derivative of a family's point errors along a
 #   motion of the moment's factor, and the norms of their gradients there
@@ -215,11 +215,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   rank (barrierModel, the accessor, in src/qcqp/lagrangian.jl)
 #                                                 src/qcqp/barrierModel.jl
 @compat public BarrierOptions, BarrierModel, BarrierReport, setBarrier!,
-               barrierModel, updateBarrier!, recentreWalls!, refreshWalls!,
-               shrinkWalls!, barrierBudget, setBarrierBudget!,
-               deflationReport, truncateWalls!, packingReport, packWalls!,
-               observeWall!, observeStep!, wallCoverage, consolidateWalls!,
-               consolidateMemory!, barrierReport
+               barrierModel, updateBarrier!, recentreWalls!, shrinkWalls!,
+               barrierBudget, wallCoverage, consolidateWalls!, barrierReport
 
 # Moving a quadratic, or any array, between host and device: Adapt.adapt,
 # reachable as Quadratics.adapt (the methods for this module's types are
