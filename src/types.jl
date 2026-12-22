@@ -2326,8 +2326,13 @@ end
 # of one of its eigenvalues is not resolved, and `products` counts the
 # products with A that the set-up took, the host's in the extended
 # precision among them. `kept` is what the complement's solves share from
-# one to the next (`_CGKept`): the span's own solve made it.
-struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV, TK}
+# one to the next (`_CGKept`): the span's own solve made it. `stiff` is the
+# stiff columns' structure of the quadratic the setup was asked for
+# (`_stiffHeld`, src/solve/iterative.jl), where it has stiff columns to
+# hold: the setup is then that of the quadratic which holds them, the span
+# on their directions, and a solve holds them first ("Stiff columns
+# first", src/solve/wall.jl); nothing otherwise.
+struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV, TK, TS}
     method::TM
     restricted::TR
     deflation::TD
@@ -2338,6 +2343,7 @@ struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV, TK}
     allowance::Float64
     products::Int
     kept::TK
+    stiff::TS
 end
 
 # A solve's setup with the wall's span eliminated (src/solve/wall.jl): the

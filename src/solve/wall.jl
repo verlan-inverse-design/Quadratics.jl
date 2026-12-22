@@ -1022,6 +1022,25 @@ end
 # on the span, the relative error of any solve on the complement at that
 # tolerance. The tolerance is the caller's lever, and ‖r‖_F is reported
 # (`details.wall.coupling`).
+#
+# Stiff columns first. The wall's vectors are orthogonal to a stiff column
+# u by cancellation, and in the working precision a column of V keeps
+# ε‖u‖ along it: V's measure of a right-hand side that holds the column's
+# offset, u·cβ, is then off by ε‖u‖c|β|, which Θ⁻¹ multiplies, and S̃ and
+# every product AṼ round at the column's scale (the direct methods take V
+# in the extended precision for this: developer notes §6, "A stiff
+# direction beside the span"). So where A has stiff columns to hold
+# (`_stiffHeld`, src/solve/iterative.jl), they are held first, as the
+# solve without a span holds them, and the span is eliminated on the
+# quadratic that holds them, on their directions: the wall's vectors,
+# which have nothing along the stiff columns to rounding, lose nothing by
+# it, and no product of the elimination passes through a stiff column.
+# The setup is then that of the held quadratic (`inner.stiff` the stiff
+# columns' structure), and a solve is the stiff columns' own
+# (`_stiffHeldSolve!`) with the span's elimination for its inner solve:
+# the stationary point from the point where the stiff arguments vanish,
+# its right-hand side formed without the stiff terms (developer notes §7,
+# "The wall's span by products").
 
 # The setup of conjugate gradients with the span of `wall`'s columns
 # eliminated: a `_WallSetup` whose complement is solved by products
@@ -1033,11 +1052,41 @@ end
 # which the solves read as a singular A. The span's own solve makes what
 # the complement's solves share (`_CGKept`, in a workspace of its own
 # within `workspace`), and the setup keeps it for those after.
+#
+# The stiff columns are looked for here, once: with a structure to hold
+# them, the setup is the held quadratic's ("Stiff columns first", above),
+# whose solves look for none; without any, the complement's solves look
+# for none either (no column is stiff on the span's complement that is
+# not stiff as given); and where the search ends on a direction of
+# negative curvature, the complement's solves find it again on the span's
+# complement, as they did.
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::Union{Nothing, BlockPlan};
                     projector = _equalityProjector(q),
                     deflation = nothing)::_WallSetup where {T}
+    stiff = _stiffHeld(method, q, plan; projector)
+    if stiff !== nothing && !haskey(stiff, :negative)
+        within = _withFields(method; stiffness = Inf)
+        return _spanSetup(method, within, stiff.quadratic, wall, workspace,
+                          nothing, stiff.restricted.projector, deflation,
+                          _cgKept(within, workspace), stiff)
+    end
+    kept = _cgKept(method, workspace)
+    stiff === nothing && (kept.asked = true)
+    return _spanSetup(method, method, q, wall, workspace, plan, projector,
+                      deflation, kept, nothing)
+end
+
+# The setup of `_wallSetup` for the quadratic q that the span is eliminated
+# on (the caller's, or the one that holds its stiff columns, `stiff` their
+# structure), by `method` (the caller's `given`, or that method without a
+# search for stiff columns), with `kept` for what its solves share.
+function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
+                    q::Quadratic{T}, wall::AbstractMatrix,
+                    workspace::Workspace,
+                    plan::Union{Nothing, BlockPlan}, projector, deflation,
+                    kept::_CGKept, stiff)::_WallSetup where {T}
     RealT = real(T)
     span = _wallSpan(q, wall, nothing, projector; gram = false,
                      normA = _cgNorm(q, plan))
@@ -1046,7 +1095,6 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
     (; Z, ΠW) = span
     K = size(Z, 2)
     XW = similar(ΠW)
-    kept = _cgKept(method, workspace)
     solved = _heldSolve!(method, quadratic, XW, ΠW, workspace; deflation,
                          restricted, kept)
     schur = all(isfinite, _columnNorms(XW)) ?
@@ -1056,12 +1104,12 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     _wallDiagonalized(span, schur, T)
     # Its products with A: AZ, the span's solve, and AṼ on the host.
     inner = _ComplementProducts(
-        method, restricted, deflation,
+        given, restricted, deflation,
         (; solved.status, solved.residual, solved.iterations,
          solved.products), solved.direction,
         schur === nothing ? Inf : Float64(sqrt(schur.ρ²)),
         schur === nothing ? 0.0 : Float64(schur.allowance),
-        K + solved.products + (schur === nothing ? 0 : K), kept)
+        K + solved.products + (schur === nothing ? 0 : K), kept, stiff)
     return _WallSetup(inner, quadratic, span, V, θ, offsets, nothing,
                       nothing, solved.status)
 end
@@ -1090,7 +1138,28 @@ end
 # complement's solves share what the setup keeps of their set-up
 # (`_CGKept`), where the method's options are those it was made for
 # (`_servesCG`).
+#
+# Where the setup holds q's stiff columns (`inner.stiff`; "Stiff columns
+# first", above), the solve is theirs, `_stiffHeldSolve!`, whose inner
+# solve is the elimination on the quadratic that holds them (`_spanSolve!`
+# of that quadratic, by the method without a search for stiff columns).
 function _wallSolve!(Xout::AbstractVecOrMat,
+                     setup::_WallSetup{<:_ComplementProducts},
+                     q::Quadratic, W, workspace::Workspace;
+                     method::ConjugateGradient = setup.inner.method,
+                     deflation = setup.inner.deflation,
+                     countSetup::Bool = false,
+                     correction::Bool = false)::SolveResult
+    stiff = setup.inner.stiff
+    stiff === nothing &&
+        return _spanSolve!(Xout, setup, q, W, workspace; method, deflation,
+                           countSetup, correction)
+    return _stiffHeldSolve!(Xout, stiff, method, q, W, workspace; deflation,
+                            countSetup, wall = setup, correction)
+end
+
+# `_wallSolve!` for the quadratic q that the setup's span is eliminated on.
+function _spanSolve!(Xout::AbstractVecOrMat,
                      setup::_WallSetup{<:_ComplementProducts},
                      q::Quadratic{T}, W, workspace::Workspace;
                      method::ConjugateGradient = setup.inner.method,

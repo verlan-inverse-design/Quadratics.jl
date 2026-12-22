@@ -2357,6 +2357,122 @@ DEBUGGING &&
           real(d' * A * d) < 0
 end
 
+@testset "conjugate gradients with the wall's span beside a stiff \
+          column: $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # A stiff column beside the span (developer notes §7, "The wall's span
+    # by products": stiff columns first). The wall's vectors are orthogonal
+    # to the column by cancellation, so that a span's part formed from
+    # products with A, or measured against a right-hand side that holds the
+    # column's offset, rounds at the column's scale: until 2026-12-22 the
+    # solve returned `:converged` beside a stationary point off by 10⁻² at
+    # a weight of 10¹⁴ and by all of itself above. The stiff columns are
+    # held first and the span eliminated on the quadratic that holds them:
+    # the errors are those of a solve on the complement without the column,
+    # at any weight.
+    n = 60
+    RealT = real(T)
+    λs = [1e-9, 3e-9]
+    planted(extra = []) = (r = Xoshiro(933);
+                           plantedQuadratic(r, T, n, λs; extra,
+                                            b = rnd(r, T, n),
+                                            β = rnd(r, T, 3)))
+    base, V = planted()
+    condition = exactly(T) do
+        values = hermitianEigenvalues(JuliaBackend(), exactSystem(base)[1])
+        Float64(values[end] / values[3])
+    end
+    @test condition < 10
+    rng = Xoshiro(934)
+    W = rnd(rng, T, n, 3)
+    Wd = B.to(W)
+    # The column: off the wall's vectors, which keeps the wall where it
+    # was planted, with an offset of its own size.
+    direction = rnd(rng, T, n)
+    direction .-= V * (V' * direction)
+    direction ./= norm(direction)
+    for weight in (1e10, 1e20), turn in (1e-3, 1e-1)
+        u = T.(RealT(sqrt(weight)) .* direction)
+        q, _ = planted([LowRank(u, T(sqrt(weight) / 2))])
+        exact = exactly(T) do
+            A, b = exactSystem(q)
+            (; A, x = A \ b, Y = A \ big.(W))
+        end
+        q = B.to(q)
+        method = ConjugateGradient(T)
+        allowed = 1e3 * condition * method.tolerance
+        span = V .+ T.(turn .* rnd(rng, T, n, 2))
+        wall = B.to(span)
+        point = solve(q; method, wall)
+        fields = solve(q, Wd; method, wall)
+        @test point.status === fields.status === :converged
+        @test B.name == "CPU" ||
+              (fields.x isa B.array && point.x isa B.array)
+        @test relativeError(point.x, exact.x) <= allowed &&
+              relativeError(fields.x, exact.Y) <= allowed
+        # The column is held where it is stiff for the type (10¹⁰ is not
+        # in twice the working precision, whose solve meets it as it is).
+        held = haskey(point.details, :stiffColumns)
+        @test held == haskey(fields.details, :stiffColumns) ==
+              (weight > 10 / sqrt(ε(T)))
+        @test !held || point.details.stiffColumns == 1
+        # Θ is the span's Schur complement's spectrum at its own precision:
+        # of the span taken off the stiff column, where that is held.
+        found = fields.details.wall
+        θ = exactly(T) do
+            off = !held ? big.(span) :
+                  big.(span) .- big.(direction) *
+                                (big.(direction)' * big.(span))
+            Z = Matrix(qr(off).Q)[:, 1:2]
+            S = inv(Z' * (exact.A \ Z))
+            hermitianEigenvalues(JuliaBackend(), (S .+ S') ./ 2)
+        end
+        @test found.rank == 2 && found.spanSolve.status === :converged
+        @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-8
+        # Both from one setup, and a caller's directions deflated.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
+        both = solve!(x!, Y!, q, Wd; method, wall)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x!, exact.x) <= allowed &&
+              relativeError(Y!, exact.Y) <= allowed
+        deflated = solve(q, Wd; method, wall,
+                         deflation = B.to(rnd(rng, T, n, 2)))
+        @test deflated.status === :converged &&
+              relativeError(deflated.x, exact.Y) <= allowed
+    end
+    # Beyond the wall, the stiff column beside it: Θ's negative entry is
+    # the verdict, and the direction one of A's negative curvature.
+    u = T.(RealT(1e7) .* direction)
+    method = ConjugateGradient(T)
+    beyond(extra) = (r = Xoshiro(935);
+                     plantedQuadratic(r, T, n, [-1e-6, 1e-9]; extra))
+    _, Vb = beyond([])
+    off = rnd(rng, T, n)
+    off .-= Vb * (Vb' * off)
+    stiff = LowRank(T.(RealT(1e7) .* off ./ norm(off)), T(1e7))
+    q, _ = beyond([stiff])
+    A = exactSystem(q)[1]
+    result = solve(B.to(q), Wd; method,
+                   wall = B.to(Vb .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature &&
+          minimum(result.details.wall.θ) < 0
+    @test B.name == "CPU" || result.direction isa B.array
+    d = big.(Array(result.direction))
+    @test within(Float64(norm(d)), 1.0; rtol = 100ε(T)) &&
+          real(d' * A * d) < 0
+    # A stiff column of negative core: the direction it gives, as without
+    # the span.
+    negative = LowRank(reshape(T.(RealT(1e7) .* off ./ norm(off)), :, 1),
+                       fill(-one(RealT), 1, 1))
+    q, _ = beyond([negative])
+    A = exactSystem(q)[1]
+    result = solve(B.to(q), Wd; method,
+                   wall = B.to(Vb .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature
+    d = big.(Array(result.direction))
+    @test real(d' * A * d) < 0
+end
+
 DEBUGGING &&
 @testset "conjugate gradients: a column the preconditioner does not \
           resolve is not converged: $(B.name), $T" for B in BACKENDS,

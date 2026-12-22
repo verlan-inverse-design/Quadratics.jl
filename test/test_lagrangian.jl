@@ -1573,9 +1573,12 @@ DEBUGGING &&
         solve!(L, 1; setup)
         @test Quadratics._keptSetup(slot, other) === nothing &&
               Quadratics._setupOf(slot, (nothing, other, setup)) === setup
-        # Conjugate gradients keep none.
+        # Conjugate gradients keep what their solves share, which is no
+        # direct solve's ("conjugate gradients' set-up kept", below).
         solve!(L, 1; method = ConjugateGradient(T), setup)
-        @test setup.setup === nothing && served() === nothing
+        @test served() isa Quadratics._CGKept &&
+              Quadratics._slotSetup(L, slot, L.solveMethod, Workspace(),
+                                    nothing, setup) !== setup.setup
     end
 end
 
@@ -2027,14 +2030,15 @@ DEBUGGING &&
         # Conjugate gradients eliminate the span too, and fill the setup
         # with one of their own kind, which a direct method's call does not
         # read (the testset by products, below); without a span they keep
-        # none.
+        # what their solves share, no setup of a direct method either.
         cg = ConjugateGradient(T)
         solve!(L, 1; method = cg, wall, setup)
         @test setup.setup isa
               Quadratics._WallSetup{<:Quadratics._ComplementProducts}
         @test serving(wall) !== setup.setup
         solve!(L, 1; method = cg, setup)
-        @test setup.setup === nothing
+        @test setup.setup isa Quadratics._CGKept &&
+              serving(nothing) !== setup.setup
         # What is refused: dependent columns, the wrong rows, and a complex
         # span on a real slot; the slot stays usable.
         @test_throws ArgumentError solve!(L, 1; wall = B.to([v v]))
@@ -2295,7 +2299,10 @@ end
     # the complement's. On a slot whose factor is regular, on subset sum's,
     # whose column s is stiff and held as an equality, and on one at a wall
     # with its span eliminated: the solutions are those of a call that
-    # makes its own set-up, bit for bit, in no more products.
+    # makes its own set-up, bit for bit, in no more products. And on subset
+    # sum's with a span named: the stiff column is then held first and the
+    # span eliminated on the quadratic that holds it ("The wall's span by
+    # products": stiff columns first), whose point is the direct solve's.
     rng = Xoshiro(349)
     RealT = real(T)
     n = 24
@@ -2311,21 +2318,41 @@ end
     cg = ConjugateGradient(T)
     columns = ConjugateGradient(T; preconditionerColumns = :positive)
     span = B.to(turned(rng, w, 1e-4))
+    # A span for subset sum's slot: its fields, as a dual program names
+    # them.
+    solve!(stiff, 1; method = cg)
+    beside = B.to(Matrix(qr(Array(moments(stiff, 1)[2])).Q)[:, 1:2])
+    assemble!(stiff, 1)
     @testset "$name" for (name, L, method, wall, held) in (
             ("a regular factor", regular, cg, nothing, 0),
             ("a regular factor, columns kept", regular, columns, nothing, 0),
             ("a stiff column", stiff, cg, nothing, 1),
             ("a stiff column, columns kept", stiff, columns, nothing, 1),
-            ("a wall's span", walled, cg, span, 0))
+            ("a wall's span", walled, cg, span, 0),
+            ("a stiff column and a wall's span", stiff, cg, beside, 1))
         slot, setup = L.evalSlots[1], SolveSetup()
         stationary, fields = solve!(L, 1; method, wall, setup)
         @test stationary.status === fields.status === :converged
         @test get(stationary.details, :stiffColumns, 0) == held
-        kept = wall === nothing ? setup.setup : setup.setup.inner.kept
+        # What the solves share, and the stiff columns' structure: the
+        # set-up's own, or with a span the setup's, whose solves look for
+        # none.
+        made = setup.setup
+        kept = wall === nothing ? made : made.inner.kept
+        structure = wall === nothing ? kept.stiff : made.inner.stiff
         @test kept isa Quadratics._CGKept && kept.asked &&
-              (kept.stiff !== nothing) == (held > 0)
+              (structure !== nothing) == (held > 0)
         # The slot's own solve is that of a call without a setup.
         x, Ŷ = copy.(Array.(moments(L, 1)))
+        if held > 0 && wall !== nothing
+            direct = solve!(similar(moments(L, 1)[1]),
+                            similar(moments(L, 1)[2]), quadratic(L, 1),
+                            wallSources(L)[1])
+            @test relativeError(x, big.(Array(direct[1].x))) <=
+                  1e3 * method.tolerance &&
+                  relativeError(Ŷ, big.(Array(direct[2].x))) <=
+                  1e3 * method.tolerance
+        end
         again = solve!(L, 1; method, wall)
         @test isequal(Array(moments(L, 1)[1]), x) &&
               isequal(Array(moments(L, 1)[2]), Ŷ) &&

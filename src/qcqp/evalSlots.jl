@@ -2199,8 +2199,12 @@ function _keptSystems(kept, method::EigenMethod, workspace::Workspace,
                       wall::Union{Nothing, AbstractMatrix} = nothing)::Any
     kept === nothing && return nothing
     _sameSpan(kept, wall) || return nothing
+    # (A setup that holds stiff columns is that of the quadratic which
+    # holds them: its span's part is not A's own, and the check makes its
+    # own.)
     method isa WallComplement &&
-        return kept isa _WallSetup{<:_ComplementProducts} ? kept : nothing
+        return kept isa _WallSetup{<:_ComplementProducts} &&
+               kept.inner.stiff === nothing ? kept : nothing
     method isa Union{DirectEigen, InertiaCount} || return nothing
     return _setupCheckStart(kept, method, workspace)
 end
