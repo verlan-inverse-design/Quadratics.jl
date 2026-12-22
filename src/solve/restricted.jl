@@ -248,12 +248,8 @@ function _heldCheck(method::EigenMethod, q::Quadratic{T}, warmStart,
     residual = normA > 0 ? Float64(norm(Aw .- inner.λ .* w) / normA) : 0.0
     details = merge(inner.details,
                     (; equalityError = _equalityError(w, projector, false)))
-    return EigenResult(inner.λ, vec(w), residual, inner.status,
-                       inner.iterations,
-                       inner.products + 1 + restricted.products,
-                       inner.negativeCount, inner.factorizationError,
-                       inner.coreRank, inner.bracket, details,
-                       inner.reformations)
+    return _withFields(inner; w = vec(w), residual, details,
+                       products = inner.products + 1 + restricted.products)
 end
 
 # The columns of X (right-hand sides, a caller's directions, a warm start)

@@ -2193,8 +2193,7 @@ _keepsGram(q::Quadratic)::Bool =
 # The method with `statusCounts = false` and every other option as it is
 # (field by field, so that an option added to DirectSolve is kept too).
 _withoutStatusCounts(method::DirectSolve)::DirectSolve =
-    DirectSolve((name === :statusCounts ? false : getfield(method, name)
-                 for name in fieldnames(DirectSolve))...)
+    _withFields(method; statusCounts = false)
 
 _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.smallDiagonal == b.smallDiagonal &&

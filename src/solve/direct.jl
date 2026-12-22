@@ -1355,10 +1355,8 @@ end
 
 # An eigenvalue result of the quadratic rescaled by 2⁻ᵃ, in q's scale.
 _unscaled(r::EigenResult, a::Integer)::EigenResult =
-    EigenResult(r.λ === nothing ? nothing : ldexp(r.λ, a), r.w, r.residual,
-                r.status, r.iterations, r.products, r.negativeCount,
-                r.factorizationError, r.coreRank, ldexp.(r.bracket, a),
-                r.details, r.reformations)
+    _withFields(r; λ = r.λ === nothing ? nothing : ldexp(r.λ, a),
+                bracket = ldexp.(r.bracket, a))
 
 # Right-hand sides for the quadratic rescaled by 2⁻ᵃ: W·2⁻ᵃ, a copy (nothing
 # for none, and W itself for a = 0).

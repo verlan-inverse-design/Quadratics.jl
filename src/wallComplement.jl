@@ -233,11 +233,8 @@ function _wallComplementFallback(method::WallComplement, q::Quadratic,
     inner = _withCounts(_definiteCheck(method.inner, q, warmStart, rng,
                                        workspace, restricted),
                         iterations, products)
-    details = merge(inner.details, (; wallComplement = (; fallback)))
-    return EigenResult(inner.λ, inner.w, inner.residual, inner.status,
-                       inner.iterations, inner.products, inner.negativeCount,
-                       inner.factorizationError, inner.coreRank,
-                       inner.bracket, details, inner.reformations)
+    return _withFields(inner; details = merge(
+        inner.details, (; wallComplement = (; fallback))))
 end
 
 # The r × r blocks of the bound from the span's basis Z, Ṽ and AṼ (on the
