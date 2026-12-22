@@ -819,25 +819,60 @@ _stiffHeld!(on::Bool)::Bool = (_STIFF_HELD[] = on)
 # the pointwise part with the compression's columns (§6), the stiff ones'
 # cores set to zero, group by group on their supports.
 #
-# Returns that held quadratic with Z̃, C, E and the stiff columns' record
-# (`_stiffColumns`), or nothing: with the switch off, where no column is
-# stiff, where a stiff core is negative (A is then indefinite, which the
-# deflated iteration reports with its direction), and on a quadratic with
-# equalities of its own, rule parts or mixed fields, which keep the
-# deflation.
+# A quadratic held to equalities of its own, Fᴴx + φ = 0, takes the stiff
+# columns into them: y and y′ lie on F's directions, Z̃ = P_FZ(ZᴴP_FZ)⁻¹
+# with P_F their projector, so that Z̃ lies there too with ZᴴZ̃ = I, and the
+# equations are the same with the held system on the directions of F and Z
+# together. Where the stiff columns keep less than √coreTolerance of their
+# square norm on F's directions the equalities hold them already, and the
+# solve is the held one as it is.
+#
+# E is A on Z̃'s span, Z̃ᴴAZ̃, and the held operator its Schur complement,
+# so that A's inertia (on F's directions) is E's plus the held operator's
+# on the complement: a negative eigenvalue of E, as a stiff column of
+# negative core gives, is a negative curvature of A along Z̃v for its
+# vector v, known before any iteration (`negative`, the unit direction).
+#
+# Returns that held quadratic with Z̃, C, E, the stiff columns' record
+# (`_stiffColumns`, of q without its equalities, `bare`) and F's projector;
+# or the direction of negative curvature that E holds, with the record; or
+# nothing: with the switch off, where no column is stiff, where E is
+# singular to coreTolerance, and on a quadratic with rule parts or mixed
+# fields, which keep the deflation.
 function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                     plan::Union{Nothing, BlockPlan}
                     )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
-    (_STIFF_HELD[] && !_hasEqualities(q) && q.rules === nothing &&
-     !isMixed(q)) || return nothing
-    normA = RealT(_cgNorm(q, plan))
-    stiff = _stiffColumns(method, q, normA)
+    (_STIFF_HELD[] && q.rules === nothing && !isMixed(q)) || return nothing
+    equalities = _hasEqualities(q)
+    d = q.D === nothing ? nothing : q.D.diag
+    hard = equalities ? LowRank[group for group in q.lowRank if group.hard] :
+                        LowRank[]
+    soft = equalities ? LowRank[group for group in q.lowRank
+                                if !group.hard] : LowRank[]
+    bare = !equalities ? q :
+           Quadratic{T}(q.n; b = q.b, D = _shiftedDiagonal(q, nothing),
+                        couplings = q.couplings, blockSizes = q.layout.sizes,
+                        lowRank = isempty(soft) ? nothing : soft)
+    normA = equalities ? RealT(normBound(q)) : RealT(_cgNorm(q, plan))
+    stiff = _stiffColumns(method, bare, normA)
     stiff === nothing && return nothing
     (; Z, gramZ, compressed, unit) = stiff
     Λ = compressed.Λhost
-    all(>(0), Λ[stiff.stiff]) || return nothing
-    k = size(Z, 2)
+    # Z̃, on the directions of q's own equalities where it has some.
+    projector = equalities ? _equalityProjector(q) : nothing
+    if equalities
+        onS = _ontoEqualities!(copy(Z), projector, false)
+        gram = Array(multiply(onS', onS))
+        gram = (gram + gram') / 2
+        all(isfinite, gram) || return nothing
+        minimum(hermitianEigen(gram)[1]) >
+            sqrt(method.coreTolerance) * maximum(hermitianEigen(gramZ)[1]) ||
+            return nothing
+        Ztilde = multiply(onS, _onDeviceOf(Z, inv(gram)))
+    else
+        Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
+    end
     # The rest of A as a quadratic: the compression's groups with the stiff
     # columns' cores at zero.
     kept = copy(Λ)
@@ -849,53 +884,94 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
         push!(groups, LowRank(group.U, fill!(similar(group.β), 0), core;
                               support = group.support))
     end
-    d = q.D === nothing ? nothing : q.D.diag
     rest = Quadratic{T}(q.n; D = d, couplings = q.couplings,
                         blockSizes = q.layout.sizes,
                         lowRank = isempty(groups) ? nothing : groups)
-    Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
     C = applyA!(similar(Ztilde), rest, Ztilde)
     E = Array(multiply(Ztilde', C))
     E = (E + E') / 2 + Diagonal(Λ[stiff.stiff] ./ unit^2)
+    all(isfinite, E) || return nothing
+    values, vectors = hermitianEigen(E)
+    level = method.coreTolerance * maximum(abs, values)
+    if minimum(values) < -level
+        v = reshape(eltype(Ztilde).(vectors[:, argmin(values)]), :, 1)
+        negative = vec(multiply(Ztilde, _onDeviceOf(Ztilde, v)))
+        negative ./= sqrt(sum(abs2, negative))
+        return (; negative, stiff, normA, projector)
+    end
+    minimum(values) > level || return nothing
     Einverse = inv(E)
     Einverse = (Einverse + Einverse') / 2
     all(isfinite, Einverse) || return nothing
     push!(groups, LowRank(C, _onDeviceOf(C, -Einverse)))
-    push!(groups, Equalities(Z))
+    # The equalities: q's own with their offsets, and the stiff columns,
+    # beside them with theirs, so that the point of least norm on all of
+    # them is x_p (`_stiffHeldSolve!`).
+    append!(groups, hard)
+    push!(groups, equalities ?
+          Equalities(Z, _onDeviceOf(Z, eltype(Z).(stiff.βZ))) :
+          Equalities(Z))
     quadratic = Quadratic{T}(q.n; D = d, couplings = q.couplings,
                              blockSizes = q.layout.sizes, lowRank = groups)
-    return (; stiff, Ztilde, C, E, quadratic, normA,
+    return (; stiff, Ztilde, C, E, quadratic, normA, bare, projector,
             restricted = _restricted(quadratic))
 end
 
 # solve(q) (`W === nothing`) or solve(q, W) with the stiff columns held as
 # equalities (`_stiffHeld`): the held system solved for y′, t from its own
 # equation, y = y′ + Z̃t. solve(q) starts from x_p, where the stiff columns'
-# factored arguments vanish, and solves for the stationarity error there,
-# formed without the stiff terms, as the deflated solve does
-# (`_deflatedCGSolve!`). The inner solve deflates no stiff column (there is
-# none left) and takes the caller's directions. A direction of negative
-# curvature p of the held operator is one of A's as p − Z̃E⁻¹Cᴴp. The
-# certificates are those of every conjugate-gradient solve, from the true
-# errors of the solution in q (`_cgResult`), and the products are the
-# set-up's (C, the stationarity error and the restricted quadratic's, with
-# `countSetup`), the inner solve's with its own certificate, and this
-# one's; `details.stiffColumns` holds the number of columns held.
+# factored arguments vanish (and q's own equalities hold, where it has
+# some: the point of least norm on all of them), and solves for the
+# stationarity error there, formed without the stiff terms, as the
+# deflated solve does (`_deflatedCGSolve!`). The inner solve deflates no
+# stiff column (there is none left) and takes the caller's directions. A
+# direction of negative curvature p of the held operator is one of A's as
+# p − Z̃E⁻¹Cᴴp. The certificates are those of every conjugate-gradient
+# solve, from the true errors of the solution in q (`_cgResult`; on the
+# directions of q's own equalities, with their error, as `_heldResult`
+# states them), and the products are the set-up's (C, the stationarity
+# error and the restricted quadratic's, with `countSetup`), the inner
+# solve's with its own certificate, and this one's; `details.stiffColumns`
+# holds the number of columns held. Where E holds a direction of negative
+# curvature the solve ends with it before any iteration, as the deflated
+# solve does for a caller's direction (`_negativeCurvatureSolve!`): the
+# solution zero (on q's own equalities, the point of least norm), whose
+# residual is the right-hand side's.
 function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                           method::ConjugateGradient, q::Quadratic{T}, W,
                           workspace::Workspace; deflation = nothing,
                           countSetup::Bool = false)::SolveResult where {T}
-    (; stiff, Ztilde, C, E, quadratic, normA, restricted) = held
+    if haskey(held, :negative)
+        X = fill!(_asMatrix(Xout), 0)
+        offsets = W === nothing
+        _ontoEqualities!(X, held.projector, offsets)
+        errors = _ontoEqualities!(
+            _solveErrors!(_scratch(workspace, :errors, X,
+                                   promote_type(T, eltype(X)), size(X)...),
+                          q, X, _columns(q, W)), held.projector, false)
+        residuals = _residuals(errors, X, held.normA, _columnNorms(errors))
+        k = size(held.stiff.Z, 2)
+        return SolveResult(Xout, :negativeCurvature,
+                           Float64(maximum(residuals; init = 0.0)), 0,
+                           (countSetup ? k : 0) + size(X, 2), held.negative,
+                           nothing, 0.0, nothing,
+                           _equalityError(X, held.projector, offsets), 0,
+                           (; stiffColumns = k))
+    end
+    (; stiff, Ztilde, C, E, normA, bare, projector, restricted) = held
     (; Z, gramZ, βZ) = stiff
     k = size(Z, 2)
     Wmatrix = _columns(q, W)
     X = fill!(_asMatrix(Xout), 0)
     products = countSetup ? k : 0
     if W === nothing
-        multiply!(X, Z, _onDeviceOf(Z, reshape(-solveLU(gramZ, βZ), :, 1)))
+        projector === nothing ?
+            multiply!(X, Z, _onDeviceOf(Z, reshape(-solveLU(gramZ, βZ), :,
+                                                   1))) :
+            _ontoEqualities!(X, restricted.projector, true)
         R = _deflatedRightHandSide!(
             _scratch(workspace, :shiftedRhs, X, promote_type(T, eltype(X)),
-                     size(X)...), q, X, stiff, workspace)
+                     size(X)...), bare, X, stiff, workspace)
         products += 1
         given = _stationaryRightHandSide!(
             _scratch(workspace, :stationaryRhs, _prototype(q), T, q.n), q)
@@ -932,10 +1008,29 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
         multiply!(p, Ztilde, onDevice(E \ Array(multiply(C', p))), -1, true)
         direction = vec(p ./ sqrt(sum(abs2, p)))
     end
-    return _cgResult(Xout, X, q, Wmatrix, normA, rhsNorms, inner.status,
-                     inner.iterations, products + inner.products, direction,
-                     nothing, workspace,
-                     merge(inner.details, (; stiffColumns = k)))
+    details = merge(inner.details, (; stiffColumns = k))
+    products += inner.products
+    projector === nothing &&
+        return _cgResult(Xout, X, q, Wmatrix, normA, rhsNorms, inner.status,
+                         inner.iterations, products, direction, nothing,
+                         workspace, details)
+    # On q's own equalities: the certificates on their directions.
+    offsets = W === nothing
+    _ontoEqualities!(X, projector, offsets)
+    errors = _ontoEqualities!(
+        _solveErrors!(_scratch(workspace, :heldErrors, X,
+                               promote_type(T, eltype(X)), size(X)...),
+                      q, X, Wmatrix), projector, false)
+    residuals = _residuals(errors, X, normA, rhsNorms)
+    finite = all(isfinite, residuals)
+    status = inner.status === :converged && !finite ? :singular :
+             inner.status
+    return SolveResult(Xout, status,
+                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
+                       inner.iterations, products + size(X, 2), direction,
+                       nothing, 0.0, nothing,
+                       finite ? _equalityError(X, projector, offsets) : Inf,
+                       0, details)
 end
 
 # Where a conjugate gradient iteration stops on a direction's curvature

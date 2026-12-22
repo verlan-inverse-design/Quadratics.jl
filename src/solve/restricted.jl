@@ -186,6 +186,13 @@ function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
                      restricted::Union{Nothing, _Restricted} = nothing
                      )::SolveResult
+    # (The experiment's switch: the stiff columns held with the equalities,
+    # `_stiffHeld`, src/solve/iterative.jl.)
+    stiff = method isa ConjugateGradient ? _stiffHeld(method, q, nothing) :
+                                           nothing
+    stiff === nothing ||
+        return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
+                                deflation, countSetup = true)
     restricted === nothing && (restricted = _restricted(q))
     Wmatrix = _columns(q, W)
     inner = _solve!(method, restricted.quadratic, X,
@@ -202,6 +209,12 @@ function _heldSolveBoth!(method::SolveMethod, q::Quadratic,
                          workspace::Workspace; deflation = nothing,
                          restricted::Union{Nothing, _Restricted} = nothing
                          )::Tuple{SolveResult, SolveResult}
+    stiff = method isa ConjugateGradient ? _stiffHeld(method, q, nothing) :
+                                           nothing
+    stiff === nothing ||
+        return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;
+                                deflation, countSetup = true),
+               _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation)
     restricted === nothing && (restricted = _restricted(q))
     Wmatrix = _columns(q, W)
     point, fields = _solveBoth!(

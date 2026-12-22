@@ -2288,18 +2288,71 @@ DEBUGGING &&
         @test kept.status === :converged && kept.iterations <= 2 &&
               kept.iterations <= fields.iterations &&
               relativeError(kept.x, exact.Y) <= allowance
-        # A stiff column of negative core makes A indefinite, which the
-        # deflated iteration reports: the switch leaves it to it.
+        # Held to equalities of its own, the quadratic takes the stiff
+        # columns into them: the solves are those on S, against the
+        # saddle-point system, and the equalities hold.
+        F, φ = rnd(rng, T, n, 2), rnd(rng, T, 2)
+        β = rnd(rng, T, 5)
+        ownGroups(columns) = [LowRank(U, β, core),
+                              Quadratics.Equalities(columns, φ)]
+        qS = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                          lowRank = ownGroups(F))
+        onSExact = exactly(T) do
+            ref = heldReference(qS)
+            (; x = onS(ref), Y = fieldsOnS(ref, W),
+             condition = Float64(ref.values[end-2] / ref.values[1]))
+        end
+        allowanceS = 1e3 * onSExact.condition * cg.tolerance
+        qSd = B.to(qS)
+        pointS, fieldsS = solve(qSd; method = cg), solve(qSd, Wd; method = cg)
+        @test pointS.status === fieldsS.status === :converged
+        @test pointS.details.stiffColumns ==
+              fieldsS.details.stiffColumns == 2
+        @test relativeError(pointS.x, onSExact.x) <= allowanceS &&
+              relativeError(fieldsS.x, onSExact.Y) <= allowanceS
+        @test pointS.equalityError <= 100 * ε(T) &&
+              fieldsS.equalityError <= 100 * ε(T)
+        xS, YS = similar(pointS.x), similar(fieldsS.x)
+        bothS = solve!(xS, YS, qSd, Wd; method = cg)
+        @test bothS[1].status === bothS[2].status === :converged &&
+              relativeError(xS, onSExact.x) <= allowanceS &&
+              relativeError(YS, onSExact.Y) <= allowanceS
+        # A stiff column that the equalities hold already has nothing on
+        # S's directions: the solve is the held one as it is. (The column
+        # is a group of its own, which the compression keeps as it is.)
+        others = [1, 3, 4, 5]
+        spanned = B.to(Quadratic{T}(
+            n; b = rnd(rng, T, n), D = d,
+            lowRank = [LowRank(U[:, others], β[others],
+                               core[others, others]),
+                       LowRank(U[:, 2:2], β[2:2], core[2:2, 2:2]),
+                       Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)]))
+        within_ = solve(spanned, Wd; method = cg)
+        Quadratics._stiffHeld!(false)
+        asItIs = solve(spanned, Wd; method = cg)
+        Quadratics._stiffHeld!(true)
+        @test !haskey(within_.details, :stiffColumns) &&
+              within_.status === asItIs.status &&
+              Array(within_.x) == Array(asItIs.x)
+        # A stiff column of negative core makes A indefinite: the coarse
+        # matrix E holds the direction, which the solve returns before any
+        # iteration, a negative curvature of the stored A. (The deflated
+        # solve converges there, to the saddle's stationary point: its
+        # coarse matrix is invertible, and conjugate gradients' convergence
+        # certifies no definiteness.)
         negative = copy(core)
         negative[2, 2] = -core[2, 2]
-        indefinite = B.to(Quadratic{T}(n; D = d,
-                                       lowRank = LowRank(U, zeros(T, 5),
-                                                         negative)))
-        held = solve(indefinite, Wd; method = cg)
-        Quadratics._stiffHeld!(false)
-        plain = solve(indefinite, Wd; method = cg)
-        @test held.status === plain.status &&
-              !haskey(held.details, :stiffColumns)
+        indefinite = Quadratic{T}(n; D = d,
+                                  lowRank = LowRank(U, zeros(T, 5), negative))
+        held = solve(B.to(indefinite), Wd; method = cg)
+        curvature = exactly(T) do
+            A, _ = exactSystem(indefinite)
+            p = big.(Array(held.direction))
+            Float64(real(p' * A * p))
+        end
+        @test held.status === :negativeCurvature &&
+              held.details.stiffColumns == 2 && held.iterations == 0 &&
+              curvature < 0
     finally
         Quadratics._stiffHeld!(false)
     end
