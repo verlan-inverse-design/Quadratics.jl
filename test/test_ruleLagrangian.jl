@@ -12,7 +12,7 @@
 # binaryFamily, randomPortBlocks, denseRuleA, localFamily, columnsHessian,
 # …) come from helpers.jl.
 
-using Quadratics: Equalities
+using Quadratics: Equalities, WallComplement
 
 # The program on blocks (m, n₂): the objective (a positive diagonal, a
 # linear part, the group −|sᴴx + β|² across both blocks, a coupling of
@@ -175,6 +175,27 @@ end
           10 * PreconditionedLanczos(T).tolerance * scale
     @test abs(checkᵍ.λ - values[1]) <= 1e3 * ε(T) * scale
     @test definiteness(ruled, 1) === definiteness(grouped, 1)
+    # Such a slot takes the wall's span by those methods (the direct ones
+    # refuse it beside rule parts): the same point and fields with the
+    # span eliminated, and the check on its complement at the same
+    # eigenvalue. In the machine types, where the tiers run it on every
+    # backend.
+    if T in machineTypes(B)
+        w = copy(wallDirection(ruled, 1))
+        x₀, Ŷ₀ = Array(x), Array(Ŷ)
+        setup = SolveSetup()
+        stationary, fields = solve!(ruled, 1; wall = w, setup)
+        @test stationary.status === fields.status === :converged
+        @test size(wallSpan(setup)) == (length(w), 1)
+        x, Ŷ = moments(ruled, 1)
+        @test norm(Array(x) - x₀) <= tolerance * norm(x₀)
+        @test norm(Array(Ŷ) - Ŷ₀) <= tolerance * norm(Ŷ₀)
+        onComplement = definiteCheck!(ruled, 1; method = WallComplement(T),
+                                      wall = w)
+        @test onComplement.status === :converged &&
+              abs(onComplement.λ - checkᵍ.λ) <=
+              10 * PreconditionedLanczos(T).tolerance * scale
+    end
     # Those methods are such a program's defaults; a method whose
     # structure does not hold the columns beside rule parts refuses by
     # name, at the Lagrangian already.
@@ -243,7 +264,8 @@ end
                                           :unverified : expected)
         end
         fresh = definiteCheck!(L, 1; method = DirectEigen(T))
-        c = solved!(L, 1)
+        setup = SolveSetup()
+        c = solved!(L, 1; setup)
         @test c.status === :converged
         # The refinement's residuals in twice the working precision need
         # products a rule need not take: refused, whatever the check.
@@ -254,9 +276,10 @@ end
         @test_throws "with rule parts" definiteCheck!(
             L, 1; method = DirectEigen(T), wall = moments(L, 1)[1])
         expected === :violated && @test definiteness(L, 1) === :violated
-        # On the solved slot the direct check starts from the solve's kept
-        # setup, with the result of a fresh start, bit for bit.
-        kept = definiteCheck!(L, 1; method = DirectEigen(T))
+        # On the solved slot the direct check starts from the setup that
+        # the solve left with its caller, with the result of a fresh
+        # start, bit for bit.
+        kept = definiteCheck!(L, 1; method = DirectEigen(T), setup)
         @test kept.λ == fresh.λ && kept.bracket == fresh.bracket
     end
 end
@@ -265,20 +288,25 @@ DEBUGGING &&
 @testset "rule Lagrangian: a rule without a factorization, its counts \
           refused on a solved slot as on an assembled one ($(B.name), $T)" for
           B in BACKENDS, T in B.eltypes
-    # A solved slot keeps its solve's setup, which holds such a rule by
-    # MINRES: the counting methods refuse it there as from the quadratic,
-    # naming the routes that work (until 2026-12-11 the kept route threw a
-    # MethodError inside the counts).
+    # A solve leaves its setup with its caller, and that setup holds such
+    # a rule by MINRES: the counting methods refuse it there as from the
+    # quadratic, naming the routes that work (until 2026-12-11 the kept
+    # route threw a MethodError inside the counts).
     L, = localLagrangians(720, T, B.to; forms = (true,),
                           factorization = false)
     m = multipliers(L, 1)
     m[1:4] .= real(T)[0.25, -0.15, 0.6, 0.1]
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
+    setup = SolveSetup()
     for solved in (false, true)
-        solved && solve!(L, 1)
+        solved && solve!(L, 1; setup)
         for method in (DirectEigen(T), InertiaCount(T))
-            err = try definiteCheck!(L, 1; method) catch caught; caught end
+            err = try
+                definiteCheck!(L, 1; method, setup)
+            catch caught
+                caught
+            end
             @test err isa RuleUnsupportedError &&
                   occursin("SplitLanczos", sprint(showerror, err))
         end

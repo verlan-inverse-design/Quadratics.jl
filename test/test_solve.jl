@@ -662,8 +662,9 @@ end
         end
     end
     # The stiff cases of the testset above (counts certified where the
-    # bordered systems' ...) on the dense path, which leaves them undecided:
-    # with their soft mode named, decided.
+    # bordered systems' ...) on the dense path, which left them undecided
+    # before the counts formed B again: with their soft mode named,
+    # decided too.
     difference(n, i) = [j == i ? 1.0 : j == i + 1 ? -1.0 : 0.0 for j in 1:n]
     for d in (T <: Real ? ([1.75, -0.826, -0.9240006000000001],
                            [-1.39, 0.867, -0.477, 0.972, 1.546,

@@ -1326,7 +1326,8 @@ DEBUGGING &&
 @testset "a slot's solve for the caller's right-hand sides: the kept \
           setup, against the solve of the slot's quadratic ($(B.name), $T)" for
         B in BACKENDS, T in B.eltypes
-    # Z = A_λ⁻¹G for the Hessian's columns: with the slot's kept setup, the
+    # Z = A_λ⁻¹G for the Hessian's columns: through the setup that the
+    # slot's solve left with its caller, the
     # solutions of solve!(Z, q, G), which builds a setup of its own (on a
     # level-one instance of 10⁵ variables, 247 ms against 47), and those of
     # the dense system in BigFloat; the Hessian is 2 Re Σₖ GₖᴴZₖ, here
@@ -1335,14 +1336,15 @@ DEBUGGING &&
     RealT = real(T)
     for (_, L) in hessianInstances(rng, T, B.to)
         assemble!(L, 1)
-        solve!(L, 1)
+        setup = SolveSetup()
+        solve!(L, 1; setup)
         n, K = L.objective.n, length(wallSources(L)[2])
         active = findall(activeMultipliers(L))
         m = length(active)
         G = hessianColumns!(B.to(zeros(T, n, m * (1 + K))), L, 1)
         given = Array(G)
         Z = B.to(zeros(T, n, m * (1 + K)))
-        result = solve!(Z, L, 1, G)
+        result = solve!(Z, L, 1, G; setup)
         @test result isa SolveResult && result.x === Z
         @test result.status === :converged
         @test result.residual <= 1e3 * eps(RealT)
