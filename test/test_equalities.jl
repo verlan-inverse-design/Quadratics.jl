@@ -645,6 +645,114 @@ end
           Quadratics._defaultSolveMethod(B.to(ruled)) isa DirectSolve
 end
 
+# What the stress campaigns held to equalities found (`test_stress.jl`,
+# "held to equalities"; developer notes §9), each on a small instance of
+# its own.
+@testset "equalities: the edges the stress campaigns found \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(8131)
+    RealT = real(T)
+    # A = 0 held to equalities: every eigenvalue on S is zero, with a
+    # direction of S for its vector (no shift has a scale to stand on).
+    n = 5
+    q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
+                          lowRank = Equalities(rnd(rng, T, n, 2),
+                                               rnd(rng, T, 2))))
+    check = definiteCheck(q; method = DirectEigen(T))
+    @test check.status === :converged && iszero(check.λ) &&
+          check.bracket == (zero(RealT), zero(RealT)) &&
+          check.negativeCount == 0 && check.residual == 0
+    @test B.name == "CPU" || check.w isa B.array
+    F = denseEqualities(q)[2:end, :]
+    w = big.(Array(check.w))
+    @test abs(norm(w) - 1) <= 10ε(T) && norm(F' * w) <= 1e3 * ε(T) * norm(F)
+    @test definiteCheck(q; method = InertiaCount(T)).status === :singular &&
+          solve(q).status === :singular
+
+    # A graded diagonal with an equality on its large coordinate: the
+    # restricted quadratic's correction there is zero, its compression
+    # empty, and Lanczos's sign counts take the structure's bound of it.
+    q = B.to(Quadratic{T}(2; D = RealT[1, 1e-12], b = rnd(rng, T, 2),
+                          blockSizes = [1, 1],
+                          lowRank = Equalities(rnd(rng, T, 1), rnd(rng, T);
+                                               support = [1])))
+    for method in (PreconditionedLanczos(T),
+                   PreconditionedLanczos(T; heldPreconditioner = :restricted))
+        check = definiteCheck(q; method)
+        @test check.status === :converged &&
+              abs(check.λ - 1e-12) <= 1e3 * ε(T) &&
+              0 < check.bracket[1] <= 1e-12 <= check.bracket[2] + 1e3 * ε(T)
+    end
+
+    # A preconditioner's columns (stage B): an M that is singular beside a
+    # negative eigenvalue, or zero, has no inverse to apply, and the solve
+    # runs without the columns.
+    pins = zeros(T, 4, 2)
+    pins[2, 1] = pins[4, 2] = 1
+    q = B.to(Quadratic{T}(4; D = RealT[3//2, -1, 3//4, 0], b = rnd(rng, T, 4),
+                          blockSizes = [2, 2],
+                          lowRank = [LowRank(rnd(rng, T, 2, 1) ./ 4,
+                                             zeros(T, 1), ones(T, 1, 1);
+                                             support = [1]),
+                                     Equalities(pins, rnd(rng, T, 2))]))
+    ref = heldReference(q)
+    for heldPreconditioner in (:restricted, :asIs)
+        result = solve(q; method = ConjugateGradient(
+            T; heldPreconditioner, preconditionerColumns = :positive))
+        @test result.status === :converged &&
+              result.details.preconditionerColumns === :refused &&
+              relativeError(result.x, onS(ref)) <=
+              1e3 * ref.condition * ε(T)
+    end
+    q = B.to(Quadratic{T}(4; D = zeros(RealT, 4), b = rnd(rng, T, 4),
+                          lowRank = LowRank(rnd(rng, T, 4, 4), zeros(T, 4),
+                                            Matrix{T}(I, 4, 4))))
+    result = solve(q; method = ConjugateGradient(T;
+                                                 preconditionerColumns = 0))
+    @test result.status === :converged &&
+          result.details.preconditionerColumns === :refused
+
+    # No diagonal, n − 1 columns and one equality, so that every
+    # coordinate is in the small set at 0 and the equality's row of the
+    # bordered matrix is zero within its core: the count at 0 is certified
+    # whatever A's scale beside the equality's column (the equilibration
+    # scales that row to the rows it touches).
+    n = 8
+    U, f = rnd(rng, T, n, n - 1), rnd(rng, T, n)
+    signs = RealT[-1, 1, 1, 1, -1, 1, -1]
+    for scale in (1, 1e60, 1e-60, 1e150)
+        q = B.to(Quadratic{T}(n; lowRank = [
+            LowRank(U, zeros(T, n - 1),
+                    Matrix{T}(Diagonal(RealT(scale) .* signs))),
+            Equalities(f)]))
+        ref = heldReference(q)
+        check = definiteCheck(q; method = DirectEigen(T))
+        @test check.status === :converged &&
+              check.negativeCount == count(<(0), ref.values) &&
+              abs(check.λ - ref.values[1]) <=
+              1e3 * ε(T) * abs(ref.values[1])
+    end
+
+    # Couplings alone on a chain of three coordinates, held to an equality
+    # that leaves the middle one out: the equality's entry of the core is
+    # the difference of two equal terms, zero, and its row takes their
+    # magnitude for its scale, so that its formation's rounding stays at
+    # the rounding of an entry whatever A's scale beside the column's.
+    f, ξ = rnd(rng, T, 2, 1), rnd(rng, T, 2)
+    for scale in (1, 1e-60)
+        chain = [PointwiseCoupling(k, k + 1, [1], [1],
+                                   [RealT(scale) * ξ[k]]) for k in 1:2]
+        q = B.to(Quadratic{T}(3; blockSizes = [1, 1, 1], b = rnd(rng, T, 3),
+                              couplings = chain,
+                              lowRank = Equalities(f; support = [1, 3])))
+        ref = heldReference(q)
+        check = definiteCheck(q; method = DirectEigen(T))
+        @test check.status === :converged &&
+              check.negativeCount == count(<(0), ref.values) &&
+              solve(q).negativeCount == check.negativeCount
+    end
+end
+
 # A quadratic on four blocks that the block path splits, held to equalities
 # that join them: a factor group on each block and one on every block (the
 # border's, group 5), with `coupled` a coupling of blocks 3 and 4 (one

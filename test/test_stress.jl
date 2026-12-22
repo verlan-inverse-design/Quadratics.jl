@@ -19,7 +19,8 @@
 # Julia 1.11 and later (`STRESS_EXTENDED`). Helpers (rnd, levelOne,
 # ruleQuadratic, denseHomogeneous, denseRuleA, …) come from helpers.jl.
 
-using Quadratics: LiftedFamily, DefinitionFamily, realified
+using Quadratics: LiftedFamily, DefinitionFamily, realified, Equalities,
+    equalityCount
 
 struct StressFinding
     kind::String
@@ -102,9 +103,11 @@ end
 # chunks of a block plan (developer notes §6, "Block plans"); with `border`,
 # drawn after the rest, one or two groups over three blocks or more and, on
 # four blocks or more, three groups that share a block with one other block
-# each, the border of a plan (§6, "The border").
+# each, the border of a plan (§6, "The border"). With `equalities`, drawn
+# last so that a seed's quadratic is the same without them, it is held to
+# one or two equality groups (`stressEqualities`).
 function stressQuadratic(rng, T, sizes; scale = 1.0, couple = true,
-                         spread = false, border = false)
+                         spread = false, border = false, equalities = false)
     n, K = sum(sizes), length(sizes)
     mode = rand(rng, 1:7)
     d = mode == 1 ? randn(rng, n) :
@@ -172,10 +175,40 @@ function stressQuadratic(rng, T, sizes; scale = 1.0, couple = true,
             end
         end
     end
-    return Quadratic{T}(n; c = randn(rng), b = rnd(rng, T, n), D,
+    c, b = randn(rng), rnd(rng, T, n)
+    equalities && append!(groups, stressEqualities(rng, T, sizes))
+    return Quadratic{T}(n; c, b, D,
                         lowRank = isempty(groups) ? nothing : groups,
                         blockSizes = sizes,
                         couplings = isempty(couplings) ? nothing : couplings)
+end
+
+# One or two equality groups on blocks of the given sizes, each on a random
+# set of blocks with one or two columns, their offsets random or, one time
+# in three, zero, and one time in three the columns graded over six orders;
+# fewer than n columns in all, and independent: a group that would bring
+# the smallest singular value of the columns, scaled to unit length, under
+# 10⁻³ is left out, as the direct methods would refuse it.
+function stressEqualities(rng, T, sizes)
+    n, K = sum(sizes), length(sizes)
+    starts = cumsum(sizes) .- sizes
+    groups, F = LowRank[], zeros(T, n, 0)
+    for _ in 1:rand(rng, 1:2)
+        support = sort(unique(rand(rng, 1:K, rand(rng, 1:K))))
+        rows = reduce(vcat, (starts[k] .+ (1:sizes[k]) for k in support))
+        m = rand(rng, 1:2)
+        U = rnd(rng, T, length(rows), m)
+        rand(rng, 1:3) == 1 && (U .*= 10.0 .^ (rand(rng, 1, m) .* 6 .- 3))
+        φ = rand(rng, 1:3) == 1 ? zeros(T, m) : rnd(rng, T, m)
+        stacked = hcat(F, zeros(T, n, m))
+        stacked[rows, end-m+1:end] .= U
+        unit = stacked ./ transpose(norm.(eachcol(stacked)))
+        (size(stacked, 2) < n && minimum(svdvals(unit)) >= 1e-3) || continue
+        F = stacked
+        push!(groups, Equalities(U, φ; support = length(support) == K ?
+                                                 nothing : support))
+    end
+    return groups
 end
 
 # Whether |value − reference| ≤ 10³ε·magnitude, entrywise; a zero magnitude
@@ -389,6 +422,181 @@ function solverProbe!(findings, seed, q, T; exact = exactSpectrum(q, T),
     return findings
 end
 
+# The exact system of a quadratic held to equalities, on S: A and the
+# right-hand side from the dense homogeneous matrix, the equalities' F and φ
+# (`denseEqualities`), an orthonormal basis Z of S's directions, the
+# eigenvalues λ of ZᴴAZ in ascending order, ‖A‖, and the tolerance and the
+# counts of `exactSpectrum`, on the directions. `point()` solves the
+# saddle-point system for the maximizer over S and gives it with the
+# system's condition number in the 1-norm, the equalities' columns scaled
+# to unit length (nothing where the restriction is singular to
+# `floor`·‖A‖, 10⁻¹⁰ unless given).
+function exactOnS(q, T)
+    Q, _ = denseHomogeneous(q)
+    F̂ = denseEqualities(q)
+    A, rhs = -Q[2:end, 2:end], Q[2:end, 1]
+    A = (A + A') / 2
+    F, φ = F̂[2:end, :], conj.(F̂[1, :])
+    n, m = size(F)
+    Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, m+1:n]
+    restricted = Z' * A * Z
+    λ = real.(hermitianEigen(JuliaBackend(),
+                             (restricted + restricted') / 2)[1])
+    normA = maximum(abs, real.(hermitianEigen(JuliaBackend(), A)[1]))
+    τ = 1e3 * eps(real(T)) * max(normA, big(floatmin(Float64)))
+    negatives, ambiguous = count(v -> v < -τ, λ), count(v -> abs(v) <= τ, λ)
+    counted(count) = count === nothing ? ambiguous > 0 :
+                     negatives <= count <= negatives + ambiguous
+    function point(; floor = 1e-10)
+        minimum(abs, λ) > floor * normA || return nothing
+        scales = norm.(eachcol(F))
+        Fs = F ./ transpose(scales)
+        K = [A Fs; Fs' zeros(eltype(F), m, m)]
+        x = (K \ [rhs; -φ ./ scales])[1:n]
+        return (; x, condition = opnorm(K, 1) * opnorm(inv(K), 1))
+    end
+    return (; A, rhs, F, φ, Z, λ, normA, τ, negatives, ambiguous, counted,
+            point)
+end
+
+# The solvers and definite checks of a quadratic held to equalities against
+# its exact system on S (`exactOnS`), as `solverProbe!` has them on the
+# whole space: the direct ones on the block plan `plan` (the default's
+# where none is given), and those by products with the switches that hold
+# a preconditioner or a congruence to S's directions (developer notes §7,
+# "The preconditioner held to the directions", "Columns in the
+# preconditioner", "Lanczos's congruence held"). A vector a method returns
+# is checked to be a direction of S, to the rounding of its terms.
+function heldSolverProbe!(findings, seed, q, T; exact = exactOnS(q, T),
+                          plan = nothing)
+    report(kind, detail) = push!(findings, StressFinding(kind, seed, detail))
+    (; A, rhs, F, φ, Z, λ, normA, τ, negatives, ambiguous, counted) = exact
+    λmin = λ[1]
+    ε = eps(real(T))
+    bound = big(normBound(q))
+    tiny = big(floatmin(Float64))
+    attempt(name, check) = try
+        check()
+    catch err
+        report("$name threw", first(sprint(showerror, err), 200))
+    end
+    # (Against the columns' lengths times the vector's: entry by entry the
+    # terms of a column on one row are themselves at rounding.)
+    columnNorms = norm.(eachcol(F))
+    function onDirections(name, w)
+        off = maximum(abs.(F' * w) ./ max.(columnNorms .* norm(w), tiny))
+        off <= 1e3 * ε ||
+            report("$name's vector off S's directions", detail("%.3e", off))
+    end
+    attempt("DirectEigen", () -> begin
+        r = definiteCheck(q; method = DirectEigen(T), plan)
+        lo, hi = big.(r.bracket)
+        (lo <= λmin + τ && hi >= λmin - τ) || report(
+            "DirectEigen's bracket misses λ_min on S",
+            detail("(%.17g, %.17g), λ_min %.17g, ‖A‖ %.3e", r.bracket[1],
+                     r.bracket[2], λmin, normA))
+        counted(r.negativeCount) || report(
+            "DirectEigen's negativeCount on S",
+            "$(r.negativeCount) for $negatives (+$ambiguous unresolved)")
+        r.status === :converged ||
+            report("DirectEigen's status", string(r.status))
+        w = big.(Array(r.w))
+        onDirections("DirectEigen", w)
+        residual = norm(Z' * (A * w - big(r.λ) * w)) / max(bound, tiny)
+        residual <= 1e4 * ε + 10 * big(r.residual) || report(
+            "DirectEigen's residual on S understated",
+            detail("%.3e reported, %.3e", r.residual, residual))
+    end)
+    attempt("InertiaCount", () -> begin
+        r = definiteCheck(q; method = InertiaCount(T), plan)
+        r.status === :definite && λmin < -τ && report(
+            "InertiaCount :definite with λ_min < 0 on S",
+            detail("%.3e", λmin))
+        r.status === :notConcave && λmin > τ && report(
+            "InertiaCount :notConcave with λ_min > 0 on S",
+            detail("%.3e", λmin))
+        r.status === :notConcave && !counted(r.negativeCount) && report(
+            "InertiaCount's negativeCount on S",
+            "$(r.negativeCount) for $negatives (+$ambiguous unresolved)")
+    end)
+    solved = exact.point()
+    condition = solved === nothing ? big(Inf) : solved.condition
+    function pointError(name, r, allowance)
+        x = big.(Array(r.x))
+        error = norm(x - solved.x) / max(norm(solved.x), big(1e-300))
+        error <= allowance || report(
+            "$name's error on S",
+            detail("%.3e at condition %.3e, residual %.3e, :%s", error,
+                     condition, r.residual, r.status))
+        off = maximum(abs.(F' * x .+ φ) ./
+                      max.(columnNorms .* norm(x) .+ abs.(φ), tiny))
+        off <= 1e3 * ε ||
+            report("$name's point off S", detail("%.3e", off))
+    end
+    attempt("DirectSolve", () -> begin
+        r = solve(q; method = DirectSolve(T), plan)
+        (r.negativeCount === nothing || counted(r.negativeCount)) || report(
+            "DirectSolve's negativeCount on S",
+            "$(r.negativeCount) for $negatives (+$ambiguous unresolved)")
+        condition < 1e10 || return
+        pointError("DirectSolve", r, 1e4 * ε * condition)
+        r.status === :singular && condition < 1e6 && report(
+            "DirectSolve :singular on S at a modest condition",
+            detail("%.3e", condition))
+    end)
+    # (The restricted operator of a zero A is 1 on the equalities' span,
+    # and its rounding that of 1.)
+    scale = iszero(bound) ? one(bound) : bound
+    resolvable = max(big(ε)^(2 // 3), 100ε) * scale
+    product = 1e2 * ε * scale
+    for (name, method) in (
+            ("Lanczos", PreconditionedLanczos(T)),
+            ("Lanczos, held", PreconditionedLanczos(
+                T; heldPreconditioner = :restricted)))
+        attempt(name, () -> begin
+            r = definiteCheck(q; method)
+            big(r.λ) >= λmin - τ - product || report(
+                "$name's λ below λ_min on S",
+                detail("%.17g < %.17g", r.λ, λmin))
+            r.status === :converged && big(r.λ) - λmin > 10 * resolvable &&
+                report("$name converged above λ_min on S",
+                       detail("%.10g for %.10g, ‖A‖ %.3e", r.λ, λmin, normA))
+            lo, hi = big.(r.bracket)
+            (lo <= λmin + 10 * resolvable && hi >= λmin - τ - product) ||
+                report("$name's bracket misses λ_min on S",
+                       detail("(%.10g, %.10g) for %.10g, :%s", r.bracket[1],
+                                r.bracket[2], λmin, r.status))
+            r.w === nothing || onDirections(name, big.(Array(r.w)))
+        end)
+    end
+    for (name, method) in (
+            ("ConjugateGradient", ConjugateGradient(T)),
+            ("ConjugateGradient, restricted", ConjugateGradient(
+                T; heldPreconditioner = :restricted)),
+            ("ConjugateGradient, projected", ConjugateGradient(
+                T; heldPreconditioner = :projected)),
+            ("ConjugateGradient, columns", ConjugateGradient(
+                T; heldPreconditioner = :restricted,
+                preconditionerColumns = :positive)))
+        attempt(name, () -> begin
+            r = solve(q; method)
+            if r.status === :negativeCurvature
+                p = big.(Array(r.direction))
+                onDirections(name, p)
+                real(dot(p, A * p)) < τ || report(
+                    "$name's direction of negative curvature has none",
+                    detail("%.3e", real(dot(p, A * p))))
+                λmin < τ || report(
+                    "$name :negativeCurvature on an A definite on S",
+                    detail("λ_min %.3e", λmin))
+            elseif r.status === :converged && condition < 1e6 && λmin > τ
+                pointError(name, r, 1e3 * condition * ε^(2 / 3))
+            end
+        end)
+    end
+    return findings
+end
+
 function stressProbe(seed, T; scale = 1.0, couple = true)
     rng = Xoshiro(seed)
     q = stressQuadratic(rng, T, stressSizes(rng, rand(rng, 1:10)); scale,
@@ -396,6 +604,18 @@ function stressProbe(seed, T; scale = 1.0, couple = true)
     findings = StressFinding[]
     foundationProbe!(findings, seed, rng, q, T)
     solverProbe!(findings, seed, q, T)
+    return findings
+end
+
+# The same held to equalities (`stressEqualities`): the solvers and checks
+# on S (`heldSolverProbe!`). A draw that leaves no equality (columns too
+# near dependence) has nothing to probe.
+function heldStressProbe(seed, T; scale = 1.0, couple = true)
+    rng = Xoshiro(seed)
+    q = stressQuadratic(rng, T, stressSizes(rng, rand(rng, 2:10)); scale,
+                        couple, equalities = true)
+    findings = StressFinding[]
+    equalityCount(q) > 0 && heldSolverProbe!(findings, seed, q, T)
     return findings
 end
 
@@ -411,6 +631,20 @@ end
     findings = stressCampaign(seed -> stressProbe(seed, T; options...),
                               1:count)
     printFindings(findings, label)
+    @test isempty(findings)
+end
+
+@testset "stress: random quadratics held to equalities, $label" for
+        (label, T, options) in (
+            ("Float64", Float64, (;)),
+            ("ComplexF64", ComplexF64, (;)),
+            ("Float64 scaled by 10⁶⁰", Float64, (; scale = 1e60)),
+            ("Float64 scaled by 10⁻⁶⁰", Float64, (; scale = 1e-60)),
+            ("Float64 without couplings", Float64, (; couple = false)))
+    count = STRESS_EXTENDED || T <: Real ? STRESS_COUNT : STRESS_COUNT ÷ 2
+    findings = stressCampaign(seed -> heldStressProbe(seed, T; options...),
+                              1:count)
+    printFindings(findings, "held to equalities, " * label)
     @test isempty(findings)
 end
 
@@ -637,6 +871,57 @@ end
     count = STRESS_EXTENDED || T <: Real ? STRESS_COUNT : STRESS_COUNT ÷ 2
     findings = stressCampaign(seed -> blockStressProbe(seed, T), 1:count)
     printFindings(findings, "many groups on many blocks, $T")
+    @test isempty(findings)
+end
+
+# The same held to equalities, on the block path (developer notes §6,
+# "Equalities on the block path"): asked for, the plan sets the equality
+# groups aside in its border, and the direct methods there give what the
+# exact system on S gives (`heldSolverProbe!`) and what the whole path
+# gives.
+function heldBlockStressProbe(seed, T)
+    rng = Xoshiro(seed)
+    K = rand(rng, 3:8)
+    sizes = rand(rng, 1:4, K)
+    q = stressQuadratic(rng, T, sizes; spread = true, border = isodd(seed),
+                        equalities = true)
+    findings = StressFinding[]
+    equalityCount(q) > 0 || return findings
+    report(kind, detail) = push!(findings, StressFinding(kind, seed, detail))
+    exact = exactOnS(q, T)
+    plan = blockPlan(q; path = seed % 4 in (2, 3) ? :grouped : :blocks)
+    whole = blockPlan(q; path = :whole)
+    heldSolverProbe!(findings, seed, q, T; exact, plan)
+    ε = eps(real(T))
+    normA = normBound(q)
+    eigen, reference = definiteCheck(q; plan), definiteCheck(q; plan = whole)
+    abs(eigen.λ - reference.λ) <= 1e3 * ε * normA || report(
+        "the block path's λ_min on S", detail("%.17g for %.17g, ‖A‖ %.3e",
+                                               eigen.λ, reference.λ, normA))
+    resolved = abs(reference.λ) > 1e6 * ε * normA
+    counts = definiteCheck(q; method = InertiaCount(T), plan)
+    wholeCounts = definiteCheck(q; method = InertiaCount(T), plan = whole)
+    resolved && counts.status !== wholeCounts.status && report(
+        "the block path's InertiaCount on S", "$(counts.status) for " *
+                                              "$(wholeCounts.status)")
+    x, y = solve(q; plan), solve(q; plan = whole)
+    solved = exact.point()
+    if resolved && solved !== nothing && y.status === :converged
+        x.status === :converged ||
+            report("the block path's solve status on S", string(x.status))
+        error = norm(Array(x.x) - Array(y.x)) / max(norm(Array(y.x)), 1e-300)
+        error <= 1e4 * ε * solved.condition || report(
+            "the block path's solve on S",
+            detail("%.3e at condition %.3e", error, solved.condition))
+    end
+    return findings
+end
+
+@testset "stress: many groups on many blocks, held to equalities, $T" for
+        T in (Float64, ComplexF64)
+    count = STRESS_EXTENDED || T <: Real ? STRESS_COUNT : STRESS_COUNT ÷ 2
+    findings = stressCampaign(seed -> heldBlockStressProbe(seed, T), 1:count)
+    printFindings(findings, "many groups on many blocks, held, $T")
     @test isempty(findings)
 end
 
@@ -881,6 +1166,173 @@ end
         findings = stressCampaign(seed -> wallProbe(seed, Float64; options...),
                                   1:count)
         printFindings(findings, "the wall, $options")
+        @test isempty(findings)
+    end
+end
+
+# Level one's Lagrangian as `wallCase` has it, on n = 4 to 9 coordinates,
+# its objective held to one or two equalities with offsets: the binary
+# family's multiplier is tuned by bisection so that the exact λ_min of A on
+# S's directions is `target`·d_max. Returns the slot's quadratic, its exact
+# system on S (`exactOnS`) and d_max.
+function heldWallCase(seed, T; target = 1e-10)
+    rng = Xoshiro(seed)
+    n = rand(rng, 4:9)
+    s = Float64.(rand(rng, 1:40, n))
+    v = floor(sum(s) / 2) + 1
+    _, families = levelOne(rng, T, s, v; l = 2.0, u = 5.0)
+    m = rand(rng, 1:2)
+    objective = Quadratic{T}(n; lowRank = [
+        LowRank(T.(s), T(-v)),
+        Equalities(rnd(rng, T, n, m), rnd(rng, T, m))])
+    λ = vcat(1.0, 10.0 .^ (rand(rng, 5) .* 10 .- 9))
+    L = Lagrangian(objective, families; multipliers = λ, evalSlots = 1)
+    F = denseEqualities(objective)[2:end, :]
+    Z = (qr(F).Q * Matrix{eltype(F)}(I, n, n))[:, m+1:n]
+    function at(λ₁)
+        multiplier = multipliers(L, 1)
+        multiplier[1] = λ₁
+        setMultipliers!(L, 1, multiplier)
+        assemble!(L, 1)
+        q = quadratic(L, 1)
+        A = -denseHomogeneous(q)[1][2:end, 2:end]
+        restricted = Z' * ((A + A') / 2) * Z
+        values = real.(hermitianEigen(JuliaBackend(),
+                                      (restricted + restricted') / 2)[1])
+        return q, values, maximum(abs, Array(q.D.diag))
+    end
+    lo, hi = -1e3, 1e9
+    for _ in 1:200
+        mid = (lo + hi) / 2
+        (mid == lo || mid == hi) && break
+        _, values, dMax = at(mid)
+        values[1] > target * dMax ? (hi = mid) : (lo = mid)
+    end
+    q, _, dMax = at(hi)
+    return q, exactOnS(q, T), dMax
+end
+
+# The methods on such a quadratic, at the wall of A on S: the direct ones
+# as `wallProbe` has them, with the exact system on S; Lanczos with its
+# congruence as it is and held to the directions; and, the wall's span
+# named (the lowest direction of S turned by 10⁻⁶), the direct check, the
+# check on the wall's complement, and inside the wall the solves, direct
+# and by conjugate gradients with the preconditioner held (developer notes
+# §6, "The span on S"; §7, "The wall's span by products").
+function heldWallProbe(seed, T; target = 1e-10)
+    findings = StressFinding[]
+    report(kind, detail) = push!(findings, StressFinding(kind, seed, detail))
+    q, exact, dMax = heldWallCase(seed, T; target)
+    (; A, Z, λ, normA) = exact
+    ε = eps(real(T))
+    λmin = λ[1]
+    τ = 1e3 * ε * big(dMax)                # the methods' own resolution
+    window = 100 * ε * big(dMax)           # singularTolerance·d_max
+    negatives = count(v -> v < -τ, λ)
+    ambiguous = count(v -> abs(v) <= τ, λ)
+    counted(count) = count === nothing ? ambiguous > 0 :
+                     negatives <= count <= negatives + ambiguous
+    ratio = detail("λ_min/d_max %.3e on S, ‖A‖/d_max %.1e", λmin / dMax,
+                     normA / dMax)
+    r = definiteCheck(q; method = DirectEigen(T))
+    lo, hi = big.(r.bracket)
+    max(lo - λmin, λmin - hi) <= τ || report(
+        "DirectEigen's bracket off by more than 10³ε·d_max on S", ratio)
+    counted(r.negativeCount) ||
+        report("DirectEigen's negativeCount on S", ratio)
+    r = definiteCheck(q; method = InertiaCount(T))
+    r.status === :definite && λmin < window - τ &&
+        report("InertiaCount :definite below its window on S", ratio)
+    r.status === :notConcave && λmin > -window + τ &&
+        report("InertiaCount :notConcave above its window on S", ratio)
+    r.status === :singular && abs(λmin) > window + τ &&
+        report("InertiaCount :singular outside its window on S", ratio)
+    r = solve(q; method = DirectSolve(T))
+    counted(r.negativeCount) ||
+        report("DirectSolve's negativeCount on S", ratio)
+    expected = λmin > window + τ ? :converged :
+               λmin < -window - τ ? :notConcave : nothing
+    (expected === nothing || r.status === expected) ||
+        report("DirectSolve's status on S", "$(r.status), " * ratio)
+    relative(x, exactX) = norm(big.(Array(x)) - exactX) /
+                          max(norm(exactX), big(1e-300))
+    if abs(λmin) > 1e-6 * dMax
+        solved = exact.point(; floor = 0)
+        relative(r.x, solved.x) <= 1e4 * ε * solved.condition || report(
+            "DirectSolve's error on S",
+            detail("%.2e, ", relative(r.x, solved.x)) * ratio)
+    end
+    # (The restricted operator's bound exceeds ‖A‖'s by its correction's.)
+    scale = 2 * big(normBound(q))
+    for (name, method) in (
+            ("Lanczos", PreconditionedLanczos(T)),
+            ("Lanczos, held", PreconditionedLanczos(
+                T; heldPreconditioner = :restricted)))
+        r = definiteCheck(q; method)
+        big(r.λ) >= λmin - 1e3 * ε * scale ||
+            report("$name's λ below λ_min on S", ratio)
+        lo, hi = big.(r.bracket)
+        slack = r.negativeCount === nothing ? 1e3 * ε^(2 / 3) * scale : 0
+        lo <= λmin + τ + slack ||
+            report("$name's bracket's lower end above λ_min on S", ratio)
+        hi >= λmin - 1e3 * ε * scale ||
+            report("$name's bracket's upper end below λ_min on S", ratio)
+    end
+    # With the wall's span named.
+    restricted = Z' * A * Z
+    lowest = hermitianEigen(JuliaBackend(),
+                            (restricted + restricted') / 2)[2][:, 1]
+    span = reshape(turned(Xoshiro(seed), T.(Z * lowest), 1e-6), :, 1)
+    r = definiteCheck(q; method = DirectEigen(T), wall = span)
+    lo, hi = big.(r.bracket)
+    max(lo - λmin, λmin - hi) <= τ || report(
+        "DirectEigen's bracket with the span off by more than 10³ε·d_max",
+        ratio)
+    r = definiteCheck(q; method = WallComplement(T), wall = span)
+    lo, hi = big.(r.bracket)
+    (lo <= λmin + 1e3 * ε * scale && hi >= λmin - 1e3 * ε * scale) || report(
+        "WallComplement's bracket misses λ_min on S",
+        detail("(%.10g, %.10g) for %.10g, :%s, ", r.bracket[1],
+                 r.bracket[2], λmin, r.status) * ratio)
+    # (The span's part is formed from products in twice the working
+    # precision, so that its eigenvalue is resolved to ε²‖A‖, 8(n + m + 10)
+    # of them: beyond ‖A‖/d_max of about 10¹⁵ that passes the window.)
+    if λmin > window + τ && λmin > 1e3 * ε^2 * normA && length(λ) >= 2
+        solved = exact.point(; floor = 0)
+        # The condition of the complement's system, the span held beside
+        # the equalities: the saddle-point matrix of both, columns scaled.
+        held = [exact.F big.(span)]
+        held = held ./ transpose(norm.(eachcol(held)))
+        saddle = [A held; held' zeros(eltype(held), size(held, 2),
+                                      size(held, 2))]
+        complement = opnorm(saddle, 1) * opnorm(inv(saddle), 1)
+        for (name, method, allowance) in (
+                ("DirectSolve", DirectSolve(T), 1e6 * ε * complement),
+                ("ConjugateGradient", ConjugateGradient(
+                    T; heldPreconditioner = :restricted),
+                 1e3 * ε^(2 / 3) * complement))
+            r = solve(q; method, wall = span)
+            r.status === :converged || report(
+                "$name's status with the span on S", "$(r.status), " * ratio)
+            relative(r.x, solved.x) <= allowance || report(
+                "$name's error with the span on S",
+                detail("%.2e for %.2e, ", relative(r.x, solved.x),
+                         allowance) * ratio)
+        end
+    end
+    return findings
+end
+
+@testset "stress: subset-sum Lagrangians held to equalities, at the wall \
+          on S" begin
+    count = STRESS_EXTENDED ? 40 : 3
+    targets = STRESS_EXTENDED ?
+              (1e-3, 1e-8, 1e-12, 3e-14, 0.0, -3e-14, -1e-12, -1e-8, -1e-3) :
+              (1e-8, 3e-14, 0.0, -3e-14, -1e-8)
+    for target in targets
+        findings = stressCampaign(
+            seed -> heldWallProbe(seed, Float64; target), 1:count)
+        printFindings(findings, "the wall on S, target $target")
         @test isempty(findings)
     end
 end

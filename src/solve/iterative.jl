@@ -163,8 +163,11 @@ end
 #
 # Nothing where there is no such preconditioner: with `:none` for the
 # pointwise part's, with rule parts, without a pointwise part, or where the
-# thinned quadratic's setup certifies no count (a singular M, or a count
-# that the bordered system's inertia does not certify).
+# thinned quadratic's setup does not certify M's count with no eigenvalue
+# within the window of zero (`_clearOfZero`: a singular M, whose inverse
+# nothing applies, or a count that the bordered system's inertia does not
+# certify). M's kept columns reach every block, so M is one quadratic on
+# the whole path, whose shifted systems give those counts.
 function _columnsPreconditioner(method::ConjugateGradient, q::Quadratic{T},
                                 workspace::Workspace
                                 )::Union{Nothing,
@@ -200,12 +203,32 @@ function _columnsPreconditioner(method::ConjugateGradient, q::Quadratic{T},
         lowRank = U₁ === nothing ? nothing :
                   LowRank(U₁, _onDeviceOf(U₁, Matrix(Diagonal(Λ₁)))))
     work = _subWorkspace(workspace, :preconditionerColumns)
-    setup = _directSetup(DirectSolve(T; method.coreTolerance,
-                                     method.pointwise), thinned, work)
-    (setup.negativeCount isa Integer &&
-     setup.status in (:converged, :notConcave)) || return nothing
+    direct = DirectSolve(T; method.coreTolerance, method.pointwise)
+    setup = _directSetup(direct, thinned, work,
+                         blockPlan(thinned; path = :whole))
+    (setup.negativeCount isa Integer && _clearOfZero(setup, direct)) ||
+        return nothing
     return _ColumnsPreconditioner(thinned, setup, length(Λ₁),
                                   Int(setup.negativeCount), work)
+end
+
+# Whether a direct setup certifies that its quadratic M has no eigenvalue
+# within the window of zero (window = singularTolerance·d_max, the direct
+# solve's), so that M⁻¹ exists and M's count of negative eigenvalues is
+# that of every matrix within the window of it. Without negative
+# eigenvalues the status says so (:converged: none below +window). With
+# some, :notConcave says only that one lies below −window, as a solve
+# needs, and another may lie at zero: the counts below −window and
+# +window must both be the count at zero.
+function _clearOfZero(setup::_DirectSetup, method::DirectSolve)::Bool
+    window = oftype(setup.compressed.dMax, method.singularTolerance) *
+             setup.compressed.dMax
+    window > 0 || return false                       # M = 0
+    setup.status === :converged && return true
+    setup.status === :notConcave || return false
+    below = _certainValue(_countBelow(setup.systems, -window))
+    above = _certainValue(_countBelow(setup.systems, window))
+    return below !== nothing && below == above == setup.negativeCount
 end
 
 # The columns of the compression that the preconditioner keeps

@@ -336,6 +336,10 @@ function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
     equalityCount(q) < q.n || throw(ArgumentError(
         "the quadratic's $(equalityCount(q)) equalities leave no " *
         "direction among its n = $(q.n): A on S has no eigenvalue"))
+    # A = 0 (held to equalities, or parts that are all zero): no shift has
+    # a scale to stand on, and a count at a subnormal one would form its
+    # reciprocal.
+    iszero(systems.normA) && return _zeroEigen(systems, rng)
     tolerance = RealT(method.tolerance)
     # The count at 0, which bisection takes first when the bracket holds 0
     # and negativeCount reads at the end, is taken once.
@@ -705,7 +709,8 @@ function _bracket(systems::_ShiftedSystems)::Tuple{Real, Real}
         compressed = last(systems.fixed)
         (; d, Λhost) = compressed
         lo = minimum(d) -
-             max(zero(RealT), -minimum(Λhost)) * _normU²(compressed)
+             max(zero(RealT), -minimum(Λhost; init = zero(RealT))) *
+             _normU²(compressed)
         hi = _hasHardColumns(compressed) ? systems.normA :
              minimum(d .+ _factorDiagonal(compressed))
         positiveCore = count(>(0), Λhost)
@@ -1032,6 +1037,26 @@ function _diagonalEigen(q::Quadratic{T}, compressed::_Compressed{RealT},
     end
     return EigenResult(λ, w, _eigenResidual(q, w, λ, normA), :converged, 0, 1,
                        count(<(0), d), factorizationError, 0, (λ, λ))
+end
+
+# A = 0: every eigenvalue of A is zero, and of A on S with equalities,
+# with any unit vector, or any direction of S, for its vector: a random
+# one, moved onto the directions.
+function _zeroEigen(systems::_ShiftedSystems, rng)::EigenResult
+    q = systems.q
+    T, RealT = eltype(q), real(eltype(q))
+    projector = _equalityProjector(q)
+    w = vec(_randomBlock(rng, _prototype(q), T, q.n, 1))
+    w ./= norm(w)
+    _onDirections(w, projector)
+    details = projector === nothing ? (;) :
+              (; equalityError = _equalityError(reshape(w, :, 1), projector,
+                                                false))
+    return EigenResult(zero(RealT), w, 0.0, :converged, 0, 0, 0,
+                       systems.factorizationError[],
+                       max(systems.coreRank[], 0),
+                       (zero(RealT), zero(RealT)), details,
+                       systems.reformations[])
 end
 
 # No diagonal: A = UΛUᴴ has rank at most p (developer notes §6, "Without a
