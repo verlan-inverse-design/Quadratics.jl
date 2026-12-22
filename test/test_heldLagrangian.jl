@@ -16,8 +16,7 @@ using Quadratics: Equalities, isEquality, equalityCount, equalityErrors,
     equalityProjector, ontoEqualities!, EqualityProjector,
     retract, BarrierOptions, setBarrier!, barrierModel,
     updateBarrier!, recombineWallSources!, wallGrams, wallRitz,
-    recentreWalls!, refreshWalls!, shrinkWalls!, observeWall!, wallCoverage,
-    wallCapacity
+    recentreWalls!, shrinkWalls!, wallCoverage, wallCapacity
 
 # -----------------------------------------------------------------------------
 # Instances and the reference on S
@@ -786,19 +785,6 @@ DEBUGGING &&
     again = updateBarrier!(L, 2)
     @test again.wall && again.covered && length(wallSources(L)[2]) == 3
 
-    # The refresh: its new sources are the images' parts on S's directions,
-    # of which the Ritz vectors are the fields without a solve.
-    refreshed = refreshWalls!(L, 1)
-    @test refreshed.sources == 3 && all(>(0), refreshed.ritzAfter) && kept()
-    @test offDirections(F, moments(L, 1)[2]) <= 100 * conditionF * tol
-    c = certificates(L, 1)
-    ref = exactly(() -> slotReference(L, 1), T)
-    @test L.evalSlots[1].fields.residual <= 100 * tol
-    @test within(c.energy, 1e-2; rtol = 1e2 * tol) &&
-          abs(c.energy - ref.R) <=
-          c.energyError + 1e3 * ref.condition * ε(T) * ref.R
-    x, Ŷ = moments(L, 1)
-    @test relativeError(Ŷ, ref.Ŷ) <= 1e3 * ref.condition * ε(T)
     # The schedule's shrink scales the energy with the budget.
     shrinkWalls!(L, 0.5)
     @test within(certificates(L, 1).energy, 0.5e-2; rtol = 1e2 * tol)
@@ -814,7 +800,7 @@ DEBUGGING &&
     definiteCheck!(L, 1)
     setBarrier!(L, BarrierOptions(budget = 1e-2, memoryCapacity = 7))
     direction = rnd(rng, T, n)
-    observed = observeWall!(L, 1; direction = B.to(direction))
+    observed = Quadratics._observeWall!(L, 1, B.to(direction))
     part = big.(direction) .- F * ((F' * F) \ (F' * big.(direction)))
     model = barrierModel(L)
     @test observed.appended && length(wallSources(L)[2]) == 2
@@ -822,8 +808,7 @@ DEBUGGING &&
           1e3 * conditionF * ε(T)
     @test offDirections(F, model.memory[:, 1:model.columns]) <=
           100 * conditionF * tol
-    @test_throws ArgumentError observeWall!(L, 1;
-                                            direction = B.to(T.(F[:, 2])))
+    @test_throws ArgumentError Quadratics._observeWall!(L, 1, B.to(T.(F[:, 2])))
 end
 
 # =============================================================================
