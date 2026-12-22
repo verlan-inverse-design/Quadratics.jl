@@ -204,11 +204,16 @@ end
           10 * PreconditionedLanczos(T).tolerance * scale
     @test abs(checkᵍ.λ - values[1]) <= 1e3 * ε(T) * scale
     @test definiteness(ruled, 1) === definiteness(grouped, 1)
-    # A method whose structure does not hold the columns beside rule parts
-    # refuses by name, at the Lagrangian already.
+    # Those methods are such a program's defaults; a method whose
+    # structure does not hold the columns beside rule parts refuses by
+    # name, at the Lagrangian already.
     objective, families = localProgram(730, T; equalities = 2)
+    default = Lagrangian(objective, families; multipliers = [0.3, -0.2, 0.5])
+    @test default.solveMethod isa ConjugateGradient &&
+          default.eigenMethod isa PreconditionedLanczos
     @test_throws "the Lanczos checks hold them, by products" Lagrangian(
-        objective, families; multipliers = [0.3, -0.2, 0.5])
+        objective, families; multipliers = [0.3, -0.2, 0.5],
+        solveMethod = DirectSolve(T))
 end
 
 # =============================================================================

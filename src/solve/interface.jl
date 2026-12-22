@@ -51,7 +51,10 @@ the solution with its certificates; `q` is not modified. See
 [`DirectSolve`](@ref) and [`ConjugateGradient`](@ref); pass a
 [`Workspace`](@ref) to reuse storage across calls. The solution lives on the
 quadratic's device, and a `W` elsewhere is copied there, with a warning.
-`solve` is [`solve!`](@ref) into new arrays.
+`solve` is [`solve!`](@ref) into new arrays. Where q is held to equalities
+beside rule parts, which the direct solve refuses, the default method is
+`ConjugateGradient(eltype(q))` (developer notes §7, "Equalities by
+products").
 
 `deflation`, a vector or an n × k matrix, names directions for
 [`ConjugateGradient`](@ref) to deflate besides its stiff columns: the
@@ -96,7 +99,7 @@ eigenvalues θ, that solve's status, residual, iterations and products
 (`coupling`). A negative θ is a negative curvature of A, with its
 direction: the status is then `:negativeCurvature`.
 """
-function solve(q::Quadratic; method::SolveMethod = DirectSolve(eltype(q)),
+function solve(q::Quadratic; method::SolveMethod = _defaultSolveMethod(q),
                workspace::Workspace = Workspace(),
                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                plan::Union{Nothing, BlockPlan} = nothing,
@@ -117,7 +120,7 @@ function solve(q::Quadratic; method::SolveMethod = DirectSolve(eltype(q)),
 end
 
 function solve(q::Quadratic, W::AbstractVecOrMat;
-               method::SolveMethod = DirectSolve(eltype(q)),
+               method::SolveMethod = _defaultSolveMethod(q),
                workspace::Workspace = Workspace(),
                deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                plan::Union{Nothing, BlockPlan} = nothing,
@@ -167,7 +170,7 @@ They should live on the quadratic's device: an array elsewhere receives a
 copy of the solution, formed there, with a warning.
 """
 function solve!(x::AbstractVector, q::Quadratic;
-                method::SolveMethod = DirectSolve(eltype(q)),
+                method::SolveMethod = _defaultSolveMethod(q),
                 workspace::Workspace = Workspace(),
                 deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                 plan::Union{Nothing, BlockPlan} = nothing,
@@ -190,7 +193,7 @@ function solve!(x::AbstractVector, q::Quadratic;
 end
 
 function solve!(Y::AbstractVecOrMat, q::Quadratic, W::AbstractVecOrMat;
-                method::SolveMethod = DirectSolve(eltype(q)),
+                method::SolveMethod = _defaultSolveMethod(q),
                 workspace::Workspace = Workspace(),
                 deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                 plan::Union{Nothing, BlockPlan} = nothing,
@@ -216,7 +219,7 @@ end
 
 function solve!(x::AbstractVector, Y::AbstractVecOrMat, q::Quadratic,
                 W::AbstractVecOrMat;
-                method::SolveMethod = DirectSolve(eltype(q)),
+                method::SolveMethod = _defaultSolveMethod(q),
                 workspace::Workspace = Workspace(),
                 deflation::Union{Nothing, AbstractVecOrMat} = nothing,
                 plan::Union{Nothing, BlockPlan} = nothing,

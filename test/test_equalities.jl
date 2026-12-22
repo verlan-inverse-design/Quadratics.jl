@@ -630,15 +630,19 @@ end
     @test relativeError(solve(held; plan).x, onS(ref)) <=
           1e3 * ref.condition * ε(T)
 
-    # With rule parts the direct methods hold no equalities (the methods
-    # by products do: "equalities beside rule parts, by products").
+    # With rule parts the direct methods hold no equalities; the methods
+    # by products do, and are the defaults there ("equalities beside rule
+    # parts, by products").
     ruled = ruleQuadratic(rng, T)
     only = Quadratic{T}(ruled.n; blockSizes = ruled.layout.sizes,
                         lowRank = Equalities(rnd(rng, T, ruled.n)))
     q = B.to(weightedSum([1, 1], [ruled, only]))
     @test equalityCount(q) == 1 && q.rules !== nothing
-    @test_throws ArgumentError solve(q)
+    @test_throws ArgumentError solve(q; method = DirectSolve(T))
     @test_throws ArgumentError definiteCheck(q; method = InertiaCount(T))
+    @test Quadratics._defaultSolveMethod(q) isa ConjugateGradient &&
+          Quadratics._defaultEigenMethod(q) isa PreconditionedLanczos &&
+          Quadratics._defaultSolveMethod(B.to(ruled)) isa DirectSolve
 end
 
 # A quadratic on four blocks that the block path splits, held to equalities
@@ -1773,6 +1777,11 @@ end
         # Held to the directions beside the rule's own preconditioner, the
         # preconditioner costs no iteration.
         @test counts[2] <= counts[1] + 1
+        # By default, those methods: the same solve and the same check.
+        @test solve(q).iterations ==
+              solve(q; method = ConjugateGradient(T)).iterations &&
+              definiteCheck(q).products ==
+              definiteCheck(q; method = lanczos).products
         # The check: λ_min of A on S, its vector a direction of S.
         scale = normBound(q)
         check = definiteCheck(q; method = lanczos)

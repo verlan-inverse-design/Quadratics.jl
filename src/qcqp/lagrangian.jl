@@ -92,7 +92,10 @@ notes §10).
   rule of the objective or of a family is known only by its products, or
   factors proper parameters only on a complex block of a mixed layout,
   [`CertifiedDavidson`](@ref)`(T)`, certified both ways from products
-  (developer notes §11, "Defaults by structure").
+  (developer notes §11, "Defaults by structure"). Where the objective is
+  held to equalities and it or a family has rule parts, the methods that
+  hold equalities beside them by products are the defaults:
+  `ConjugateGradient(T)` and `PreconditionedLanczos(T)`.
 - **Block plan.** The direct methods of every evaluation slot follow one
   [`BlockPlan`](@ref), made here from the slots' structure with the path
   `blockPath` (`:auto`, `:whole`, `:blocks` or `:grouped`, as for
@@ -125,7 +128,7 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
                     evalSlots::Integer = 2, workspaces::Integer = 1,
                     wallCapacity::Integer = 0,
                     solveMethod::SolveMethod =
-                        DirectSolve(T; statusCounts = false),
+                        _defaultSolveMethod(objective, families),
                     eigenMethod::EigenMethod =
                         _defaultEigenMethod(objective, families),
                     blockPath::Symbol = :auto,

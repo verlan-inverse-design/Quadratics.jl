@@ -188,10 +188,41 @@ end
 # reduced parameter is improper and the forced rows cannot keep it proper
 # within DirectEigen's ruleSchurLimit (§11, "The routes" and "Counts at an
 # improper reduced parameter"; the test of `_checkCountable`). A rule over
-# variable fields takes PreconditionedLanczos so far (`_overFields`).
+# variable fields takes PreconditionedLanczos so far (`_overFields`), and
+# so does a quadratic held to equalities beside rule parts, where the
+# methods by products hold them and the others refuse (`_heldBesideRules`).
 _defaultEigenMethod(q::Quadratic)::EigenMethod =
-    _overFields(q) ? PreconditionedLanczos(eltype(q)) :
+    _overFields(q) || _heldBesideRules(q) ?
+        PreconditionedLanczos(eltype(q)) :
     _countsFail(q) ? CertifiedDavidson(eltype(q)) : DirectEigen(eltype(q))
+
+# The default solve by the structure: the direct solve, and conjugate
+# gradients for a quadratic held to equalities beside rule parts, which
+# the direct solve refuses (developer notes §7, "Equalities by products",
+# beside rule parts; decided by Sean on 2026-12-21).
+_defaultSolveMethod(q::Quadratic)::SolveMethod =
+    _heldBesideRules(q) ? ConjugateGradient(eltype(q)) :
+                          DirectSolve(eltype(q))
+
+# Whether q is held to equalities beside rule parts; for a Lagrangian,
+# whether its objective is, its own rule parts or a family's.
+_heldBesideRules(q::Quadratic)::Bool =
+    _hasEqualities(q) && q.rules !== nothing
+_heldBesideRules(objective::Quadratic, families::AbstractVector)::Bool =
+    _hasEqualities(objective) &&
+    (objective.rules !== nothing ||
+     any(family -> family isa ConstraintFamily &&
+                   family.representative.rules !== nothing, families))
+
+# A Lagrangian's default solve: a direct solve that takes no counts beyond
+# its own at zero, and conjugate gradients where its objective is held to
+# equalities beside rule parts.
+function _defaultSolveMethod(objective::Quadratic{T},
+                             families::AbstractVector
+                             )::SolveMethod where {T}
+    _heldBesideRules(objective, families) && return ConjugateGradient(T)
+    return DirectSolve(T; statusCounts = false)
+end
 
 # Whether q has a rule over variable fields, which only the methods that
 # need its products alone take so far (`_termBlock`): its default check is
@@ -225,7 +256,8 @@ function _defaultEigenMethod(objective::Quadratic{T},
                    blockField(objective, block) === :complex
         end
     end
-    any(((q, _),) -> _overFields(q), placed) &&
+    (any(((q, _),) -> _overFields(q), placed) ||
+     _heldBesideRules(objective, families)) &&
         return PreconditionedLanczos(T)
     return fails ? CertifiedDavidson(T) : DirectEigen(T)
 end
