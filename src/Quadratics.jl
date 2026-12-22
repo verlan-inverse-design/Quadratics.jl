@@ -140,7 +140,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # quadratics), and an array over them as coordinates or realified rows.
 #                                                          src/blocks.jl
 @compat public blockCount, blockRange, blockView, blockSize, blockField,
-               isMixed, realified, coordinates, complexView
+               isMixed, realified, coordinates
 
 # Evaluation: the value q(x), the pairing with the moment matrix of a point and
 # its fields, and the constant and linear coefficient of q as a polynomial,
@@ -201,8 +201,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them
 #                                                         src/qcqp/walls.jl
-@compat public recombineWallSources!, wallGrams, wallRitz, wallRitzVectors,
-               slotCrossGram, crossPairings!, pairings!
+@compat public recombineWallSources!, wallGrams, wallRitz, slotCrossGram,
+               crossPairings!, pairings!
 #   the full dual, in the underlying multipliers: the quadratic of a
 #   direction in them, the derivative of a family's point errors along a
 #   motion of the moment's factor, and the norms of their gradients there

@@ -255,10 +255,6 @@ end
 # only pairs, whose factorization does not depend on σ.
 _shiftInvariant(q::Quadratic)::Bool = q.pointwise.sparse === nothing
 
-# The inertia of D_T (that of P − σ): (i₊, i₋, i₀).
-_inertia(factor::_PointwiseFactor)::NTuple{3, Int} =
-    (count(>(0), factor.d), count(<(0), factor.d), count(iszero, factor.d))
-
 # The element type of T.
 _eltype(factor::_PointwiseFactor)::Type =
     factor.sparse !== nothing ? _eltype(factor.sparse) :

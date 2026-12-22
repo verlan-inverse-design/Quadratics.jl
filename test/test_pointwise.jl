@@ -82,8 +82,8 @@ function checkFactorization(q, σ; method = PointwiseFactorization(),
     @test factor.backwardError <= tolerance
     exact = eigvals(Hermitian(ComplexF64.(P)))
     if minimum(abs, exact) > 1e3 * tolerance * scale
-        @test count(<(0), d) == count(<(0), exact)
-        @test Quadratics._inertia(factor) ==
+        # The inertia of D_T is that of P − σ.
+        @test (count(>(0), d), count(<(0), d), count(iszero, d)) ==
               (count(>(0), exact), count(<(0), exact), 0)
     end
     rng = Xoshiro(1)
@@ -229,7 +229,7 @@ end
                                                           [0.0, 0.2])])
     singular = Quadratics._factorPointwise(zeroColumn, 0.5,
                                            PointwiseFactorization())
-    @test Quadratics._inertia(singular)[3] == 1
+    @test count(iszero, Array(singular.d)) == 1
 end
 
 @testset "pointwise: chunks change nothing" begin

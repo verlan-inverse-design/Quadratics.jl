@@ -616,12 +616,12 @@ Quad.definiteCheck(qs; plan = split).λ ≈
 - A quadratic held to equalities (§2.8) takes the block path with its equality groups in the border, whose system holds their columns as the whole quadratic's does; `border` then names the groups to set aside beside them (an empty vector: the equality groups alone), and where that leaves no split the plan is the whole path's. Its solves, counts and checks are stated on $\mathcal{S}$ as on the whole path. `:auto` keeps such a quadratic whole: ask for `:blocks` or `:grouped`.
 - **!** The iterative methods ignore the plan. A Lagrangian holds one for all its evaluation slots, made when it is constructed (§6.2).
 
-### 4.6 Mixed real and complex quadratics: `fields`, `realified`, `complexView`
+### 4.6 Mixed real and complex quadratics: `fields`, `realified`, `coordinates`
 
 A quadratic may give each block a field of its own, `fields = [:real, :complex, …]`, with `blockSizes` the coordinates of each block: $`\mathbf{x}\in\mathcal{V} = \bigoplus_{k}\mathbb{F}_{k}^{n_{k}}`$, as for a real density beside a complex field.
 Its vectors are real, each complex block *realified*: its $n_{k}$ coordinates interleaved, real and imaginary part side by side, in $2n_{k}$ rows.
 $n$ is their length, the element type is real, and every count is in real dimensions.
-`isMixed(q)` tells such a quadratic, `blockField` and `blockSize` give a block's field and coordinates, `realified(q, z)` and `coordinates(q, x)` convert between coordinates and rows, and `complexView(x, q, k)` is a complex view of block $k$ that writes through.
+`isMixed(q)` tells such a quadratic, `blockField` and `blockSize` give a block's field and coordinates, and `realified(q, z)` and `coordinates(q, x)` convert between coordinates and rows.
 
 ```julia
 qm = Quad.Quadratic(4; blockSizes = [2, 1], fields = [:real, :complex],
@@ -629,7 +629,6 @@ qm = Quad.Quadratic(4; blockSizes = [2, 1], fields = [:real, :complex],
 qm.n, Quad.blockSize(qm, 2)                   # (4, 1): rows, and coordinates
 xm = Quad.solve(qm).x                         # [1.0, 0.0, 0.25, 0.25]
 Quad.coordinates(qm, xm)                      # [1.0, 0.0, 0.25 + 0.25im]
-Quad.complexView(xm, qm, 2)                   # [0.25 + 0.25im], a view of xm
 Quad.evaluate(qm, xm)                         # 1 + |0.5 + 0.5i|²/2 = 1.25
 ```
 
@@ -657,7 +656,7 @@ Quad.definiteCheck(embedded).λ                # -0.2: complex r reaches 1 − 1
 `weightedSum`, `sumPlan` and `embed` take the container's `fields` with its `blockSizes`, and each term's blocks go onto blocks of their field (§4.4): a pure complex term onto complex blocks, where it adds what `realified(q)` would.
 A Lagrangian of a mixed objective takes constraint families of every field, complex ones reading the complex coordinates of their blocks (§6.2).
 
-- **!** A mixed quadratic's vectors are real: pass `realified(q, z)`, not the coordinates `z`, and read a solution with `coordinates` or `complexView`.
+- **!** A mixed quadratic's vectors are real: pass `realified(q, z)`, not the coordinates `z`, and read a solution with `coordinates`.
 - **!** `n` counts rows, two per complex coordinate; `blockSizes` and a coupling's indices count coordinates.
 - **!** Rule parts go on mixed quadratics too, a complex rule on a complex block with couplings to its ports from real blocks: §7.6.
 
@@ -1043,7 +1042,7 @@ The program's other operations:
 - `refreshWalls!(L, k)` re-forms the sources around the current wall from everything the model holds: Rayleigh–Ritz of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the memory together with the slot's fields, at a product per memory column; the $K$ lowest Ritz vectors become the fields and their images the sources ($K$ more products, no solve), as single sources at equal shares, the budget and $K$ kept. Where `recentreWalls!` rotates the sources within their own span, this reaches a wall direction that only the memory holds. It returns what moved: the Ritz values on the fields' span before and after (`ritzBefore`, `ritzAfter`), the largest angles between the old and new sources' spans and fields' spans (`angle`, `fieldAngle`, in degrees), the memory's own Ritz values (`memoryRitz`), and the `sources` and `products`.
 - `consolidateWalls!(L, k)` removes fields whose removal moves no point error past `feasTolerance` and neither the gap term nor $\mathbf{R}$ past `gapTolerance`$\cdot\lvert\mathtt{D}\rvert$ (`truncateWalls!`), and compresses a full memory by Rayleigh–Ritz (`consolidateMemory!`); with `pack = true` it also superposes sources whose fields no constraint couples (`packWalls!`), which is the compaction a full model tries by itself. `deflationReport` and `packingReport` say what truncation and packing would do.
 - `observeWall!(L, k; direction)` is the update's second step without its coverage test, for a direction of the program's choosing: it becomes a source even where the barrier already sees it, and `wallCoverage(L, direction)` is that test for a program that makes it itself, the share of the direction (between 0 and 1) in the span of the sources and of the packs' constituents, less the packs' blind weights; `observeStep!(L, kPrev, k)` measures the cluster dimension between accepted points, and across a representative update or a fold with `kPrev` the slot solved before it (which holds its fields until assembled again) and `k` another, solved after it; `barrierReport(L)` gathers the diagnostics in a `BarrierReport`, among them the times the model grew and the sources it replaced when it was full (`growths`, `replacements`).
-- `wallRitz(L, k)` and `wallRitzVectors(L, k)` give the Ritz pairs of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the fields from inner products alone, and the warm start of the next definite check.
+- `wallRitz(L, k)` gives the Ritz pairs of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the fields from inner products alone: the values `θ` and the coefficients `C` of the Ritz vectors in the fields, $`\hat{\mathbf{Y}}\mathbf{C}`$, an orthonormal basis of that span from the bottom of the spectrum, which is the warm start of the next definite check.
 
 **A full model.**
 A wall direction that is to become a source when the model holds `wallCapacity` of them already finds the model full, and the model makes room by the first of three means that does (`observeWall!`, and so the update):
@@ -1107,7 +1106,8 @@ A dual program's loop, in outline (the inner minimization and the restart are th
 #                                # the last trial past the wall decides at
 #                                # k and solves it again when it adds a
 #                                # source; Quad.observeStep! at acceptances
-#     Quad.definiteCheck!(L, k; warmStart = Quad.wallRitzVectors(L, k))
+#     Ŷ = Quad.moments(L, k)[2]  # the fields' Ritz vectors, Ŷ C: the start
+#     Quad.definiteCheck!(L, k; warmStart = Ŷ * Quad.wallRitz(L, k).C)
 #     if Quad.definiteness(L, k) in (:violated, :singular)
 #         Quad.updateBarrier!(L, k)  # from this check's eigenpair; k past
 #         continue                   # the wall: restart from a verified
@@ -1542,7 +1542,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `InertiaCount` | §3.3 |
 | `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `Double64` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
-| `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates`, `complexView` | §4.6 |
+| `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |
 | `RuleUndefinedError` | §4.3, §8 |
 | `place`, `PlacedQuadratic`, `embed`, `retract` | §4.4, §6.5 |
@@ -1554,7 +1554,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Lagrangian`, `currentEvalSlot`, `quadratic`, `moments`, `multipliers`, `multiplierIndices`, `activeMultipliers`, `labels`, `definiteness`, `definitenessFailureProbability`, `wallDirection`, `wallSources`, `wallCapacity`, `wallGrams`, `slotCrossGram` | §6.2 |
 | `setMultipliers!`, `assemble!`, `certificates`, `DualCertificates`, `gradient!`, `errors!`, `crossPairings!`, `pairings!`, `hessianColumns!`, `solve!` for a slot's right-hand sides, `directionQuadratic!`, `underlyingQuadratic!`, `errorsAlong!`, `gradientNorms!`, `StaleEvalSlotError` | §6.3 |
 | `updateRepresentative!`, `compress!`, `addWallSource!`, `removeWallSource!`, `growWalls!`, `setWallMagnitudes!`, `recombineWallSources!`, `accept!` | §6.5 |
-| `BarrierOptions`, `BarrierModel`, `BarrierReport`, `setBarrier!`, `barrierModel`, `updateBarrier!`, `recentreWalls!`, `refreshWalls!`, `shrinkWalls!`, `barrierBudget`, `setBarrierBudget!`, `observeWall!`, `wallCoverage`, `consolidateWalls!`, `truncateWalls!`, `packWalls!`, `consolidateMemory!`, `deflationReport`, `packingReport`, `observeStep!`, `barrierReport`, `wallRitz`, `wallRitzVectors` | §6.6 |
+| `BarrierOptions`, `BarrierModel`, `BarrierReport`, `setBarrier!`, `barrierModel`, `updateBarrier!`, `recentreWalls!`, `refreshWalls!`, `shrinkWalls!`, `barrierBudget`, `setBarrierBudget!`, `observeWall!`, `wallCoverage`, `consolidateWalls!`, `truncateWalls!`, `packWalls!`, `consolidateMemory!`, `deflationReport`, `packingReport`, `observeStep!`, `barrierReport`, `wallRitz` | §6.6 |
 | `RulePart`, `OperatorRule`, `PortRule`, `RuleParameter`, `DiagonalParameter`, `PortParameter`, `applyRule!`, `applyOperator!`, `portCount`, `applyPort!`, `applyPortAdjoint!`, `ruleNormBound`, `operatorNormBound`, `portNormBound`, `operatorDiagonal`, `portDiagonal`, `portColumnNorms`, `rulePreconditioner`, `hasRuleFactorization`, `ruleFactorization`, `ruleInertia`, `perturbedPivots`, `backwardError`, `ruleWitnesses`, `parameterSize`, `absorbsPorts`, `absorb!`, `combineParameters!`, `parameterArrays`, `DenseRule`, `DensePortRule` | §7.1 |
 | `RuleTerm`, `RuleCouplingError` | §7.2 |
 | `TwoPathDavidson`, `ShiftInvertDavidson`, `CertifiedDavidson`, `FilteredCertificate`, `filteredCertificate`, `CertificateReport`, `RuleUnsupportedError` | §7.3 |

@@ -1194,6 +1194,16 @@ end
 # data, for test_mixed.jl and the stress campaigns.
 include(joinpath(@__DIR__, "mixedReference.jl"))
 
+# Whether the realification R of a mixed quadratic factors its pointwise
+# part with phase-normalized pairs: false without such pairs, and where D
+# made it take the plain structure. R.pointwise.phases.paired then gives
+# the complex coordinates whose pivots the factorization pairs (developer
+# notes §11, "Properness is structural"). The package's own predicate,
+# `_phaseNormalized`, had no caller but these tests, and was retired on
+# 2026-12-21.
+phaseNormalized(R) = R.pointwise isa Quadratics.PointwiseStructure &&
+                     R.pointwise.phases !== nothing
+
 # The reference's data for a battery in T: Float64 data, or for a wider T
 # data with bits beyond Float64's (stored in T, so rounded to it once).
 mixedData(rng, T; kwargs...) =

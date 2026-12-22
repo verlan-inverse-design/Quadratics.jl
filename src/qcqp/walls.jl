@@ -121,30 +121,6 @@ function wallRitz(L::Lagrangian{T, RealT}, evalSlot::Integer;
 end
 
 """
-    wallRitzVectors(L, evalSlot; sources = 1:K, workspace = 1,
-                    dependenceTolerance = 100ε)
-
-The Ritz vectors of [`wallRitz`](@ref), Ŷ C, n × r on the Lagrangian's
-device: an orthonormal basis of the fields' span ordered from the bottom of
-A_λ's spectrum, the warm start of the next definite check (with K > 1, give
-the Davidson methods `blockSize ≥ 2`). A new array.
-"""
-function wallRitzVectors(L::Lagrangian{T, RealT}, evalSlot::Integer;
-                         sources::AbstractVector{<:Integer} = 1:length(L.μ),
-                         workspace::Integer = 1,
-                         dependenceTolerance::Real = 100 * eps(RealT)
-                         )::AbstractMatrix where {T, RealT}
-    s = _evalSlot(L, evalSlot)
-    (; C) = wallRitz(L, evalSlot; sources, workspace, dependenceTolerance)
-    K = length(L.μ)
-    Q = _zerosLike(L.Ŵ, T, L.objective.n, size(C, 2))
-    K == 0 || size(C, 2) == 0 ||
-        multiply!(Q, view(s.Ŷ, :, 1:K),
-                  _onDeviceOf(L.Ŵ, _padRows(C, sources, K)))
-    return Q
-end
-
-"""
     slotCrossGram(L, evalSlot₁, evalSlot₂)
 
 ŶᴴŶ′ between the fields Ŷ of `evalSlot₁` and Ŷ′ of `evalSlot₂`, K × K on
