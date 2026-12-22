@@ -270,6 +270,13 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # The CPU backend, chosen at every load (faer's library may be built after
 # precompilation): the one QUADRATICS_CPU_BACKEND names, and otherwise faer
 # where its library is built and LAPACK where it is not (developer notes §8).
-__init__()::Nothing = (_cpuBackend[] = _cpuBackendFromEnvironment(); nothing)
+# And the arithmetic of a wall's span, an experiment's switch
+# (QUADRATICS_SPAN_PRECISION; src/solve/wall.jl).
+function __init__()::Nothing
+    _cpuBackend[] = _cpuBackendFromEnvironment()
+    _SPAN_PRECISION[] =
+        _spanPrecisionFor(get(ENV, "QUADRATICS_SPAN_PRECISION", ""))
+    return nothing
+end
 
 end # module

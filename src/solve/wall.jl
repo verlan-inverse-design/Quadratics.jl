@@ -32,6 +32,38 @@
 # and the projector onto [F Z]'s complement for Π (developer notes §6, "The
 # span on S").
 
+# The arithmetic of the span's part (developer notes §6, "The span's part in
+# the working precision"): `:extended`, twice the working precision
+# (`_extendedType`), in which the Schur complement S̃, the corrected Ṽ and
+# the residual that refines them are formed from A's products on the host;
+# or `:working`, the working precision itself, which is all that a rule's
+# products give. An experiment's switch (the plan's W21, c): `:extended`
+# unless `_spanPrecision!` or the environment variable
+# `QUADRATICS_SPAN_PRECISION` (read when the module loads) says `working`.
+# A span takes the setting in force when it is made (`_wallSpan`).
+const _SPAN_PRECISION = Ref(:extended)
+
+function _spanPrecision!(kind::Symbol)::Symbol
+    kind in (:extended, :working) || throw(ArgumentError(
+        "the span's precision is :extended or :working; got :$kind"))
+    return _SPAN_PRECISION[] = kind
+end
+
+# The setting from the value of QUADRATICS_SPAN_PRECISION ("" when it is
+# not set).
+function _spanPrecisionFor(value::AbstractString)::Symbol
+    value == "" && return :extended
+    value in ("extended", "working") || error(
+        "QUADRATICS_SPAN_PRECISION must be \"extended\" or \"working\"; " *
+        "got \"$value\"")
+    return Symbol(value)
+end
+
+# The type in which the span of a quadratic of element type T takes its
+# part, by the setting.
+(_spanArithmetic(::Type{T})::Type) where {T} =
+    _SPAN_PRECISION[] === :working ? T : _extendedType(T)
+
 # The span of `wall`'s columns (n × K, on q's device): its orthonormal basis
 # and what the direct methods read of it (`_WallSpan`), with a copy of the
 # columns as given. The bound on ‖A‖ is the one q's own setup takes by the
@@ -56,7 +88,8 @@ function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
     normA = RealT(normA !== nothing ? normA :
                   _isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
                                      normBound(q))
-    basis, origin, complement = _spanOnHost(host, Array(Z))
+    basis, origin, complement = _spanOnHost(host, Array(Z),
+                                            _spanArithmetic(T))
     ZAZ = gram ? _spanGram(host, basis) : basis[1:0, 1:0]
     return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, complement, projector,
                      origin, copy(wall))
@@ -694,7 +727,7 @@ _boundedCount(value::Integer, low::Integer, high::Integer)::_Count =
 function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real)::NamedTuple
     (; Z, basis, host, normA, complement) = span
     T = eltype(Z)
-    TE = _extendedType(T)
+    TE = eltype(basis)
     return _extended(real(T)) do
         RE = real(TE)
         V = basis .- _ontoEqualities!(TE.(Array(Y)), complement, false)
@@ -729,7 +762,7 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
     for round in 1:_WALL_ROUNDS
         ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)))
         ΔY === nothing && return round == 1 ? nothing : schur
-        candidate = _extendedSum(Y₀, Y, ΔY)
+        candidate = _spanSum(span, Y, ΔY)
         refined = _wallSchur(span, candidate, μ)
         if !settled(refined)
             polished = _wallPolish(span, candidate, refined.r, μ)
@@ -759,9 +792,9 @@ const _WALL_ROUNDS = 3
 # structure gains nothing.
 function _wallPolish(span::_WallSpan, Y::AbstractMatrix, r::Matrix,
                      μ::Real)::Union{Nothing, Matrix}
-    (; Z, host, complement) = span
+    (; Z, basis, host, complement) = span
     T = eltype(Z)
-    TE = _extendedType(T)
+    TE = eltype(basis)
     return _extended(real(T)) do
         RE = real(TE)
         # (B − μ)X for columns in the complement of range(Z).
@@ -1217,17 +1250,14 @@ function _wallBasis(q::Quadratic{T}, wall::AbstractMatrix,
     return _ontoEqualities!(Z, projector, false)
 end
 
-# X + Δ in the extended precision, on the host: a solution with its
-# refinement's correction, which the working precision would round. With
-# `like`, a matrix of the working type, X may be in its extended type
-# already (a solution corrected before).
-_extendedSum(X::AbstractMatrix, Δ::AbstractMatrix)::Matrix =
-    _extendedSum(X, X, Δ)
-function _extendedSum(like::AbstractMatrix, X::AbstractMatrix,
-                      Δ::AbstractMatrix)::Matrix
-    T = promote_type(eltype(like), eltype(Δ))
-    TE = _extendedType(T)
-    return _extended(real(T)) do
+# X + Δ in the span's arithmetic, on the host: a solution with its
+# refinement's correction, which the working precision would round where
+# the span's is the extended one. X may be in that arithmetic already (a
+# solution corrected before).
+function _spanSum(span::_WallSpan, X::AbstractMatrix,
+                  Δ::AbstractMatrix)::Matrix
+    TE = eltype(span.basis)
+    return _extended(real(eltype(span.Z))) do
         TE.(Array(X)) .+ TE.(Array(Δ))
     end
 end
@@ -1259,8 +1289,8 @@ end
 #
 # The Gram matrices are formed and factored in the extended precision
 # (`_projectorIn`).
-function _spanOnHost(host::Quadratic{T}, Z::Matrix)::Tuple where {T}
-    TE = _extendedType(T)
+function _spanOnHost(host::Quadratic{T}, Z::Matrix,
+                     ::Type{TE})::Tuple where {T, TE}
     own = _equalityGroups(host)
     span = Equalities(Z; support = collect(1:blockCount(host)))
     return _extended(real(T)) do
@@ -1288,9 +1318,9 @@ _wallPlan(quadratic::Quadratic, plan::BlockPlan)::BlockPlan =
 # and at most as many columns as the quadratic has directions (n, less its
 # equalities), on the quadratic's device (copied there, with a warning, from
 # elsewhere), as an n × K matrix; refused with rule parts, which the
-# elimination does not hold.
-function _checkWall(q::Quadratic, wall, operation::String
-                    )::Union{Nothing, AbstractMatrix}
+# elimination does not hold (`_checkSpanRules`).
+function _checkWall(q::Quadratic, wall, operation::String,
+                    method = nothing)::Union{Nothing, AbstractMatrix}
     wall === nothing && return nothing
     size(wall, 1) == q.n || throw(DimensionMismatch(
         "wall has $(size(wall, 1)) rows; expected n = $(q.n)"))
@@ -1298,8 +1328,27 @@ function _checkWall(q::Quadratic, wall, operation::String
     1 <= size(wall, 2) <= directions || throw(DimensionMismatch(
         "wall has $(size(wall, 2)) columns; expected 1 to $directions, " *
         "the quadratic's directions"))
-    q.rules === nothing || throw(ArgumentError(
-        "$operation: the wall's span is not eliminated with rule parts"))
+    _checkSpanRules(q, method, operation)
     wall = _matchDevice(_deviceArray(q), wall, operation, "wall")
     return wall isa AbstractVector ? reshape(wall, :, 1) : wall
+end
+
+# A quadratic with rule parts takes no wall's span: the span's part is
+# formed from A's products in twice the working precision, which a rule
+# does not give. With the span's part in the working precision (the
+# experiment's switch, `_spanPrecision!`) the methods by products take it,
+# the held quadratic being theirs to hold (developer notes §7,
+# "Equalities by products", beside rule parts); the direct methods refuse
+# still, whose systems of rule parts hold no equalities. `method`:
+# nothing for a caller that names none.
+function _checkSpanRules(q::Quadratic, method, operation::String)::Nothing
+    q.rules === nothing && return nothing
+    _SPAN_PRECISION[] === :working || throw(ArgumentError(
+        "$operation: the wall's span is not eliminated with rule parts"))
+    (method === nothing || _holdsEqualitiesBesideRules(method)) ||
+        throw(ArgumentError(
+            "$operation: $(nameof(typeof(method))) does not eliminate the " *
+            "wall's span with rule parts; ConjugateGradient and " *
+            "WallComplement do, by products"))
+    return nothing
 end

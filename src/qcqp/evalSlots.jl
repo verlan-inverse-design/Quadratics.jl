@@ -2116,11 +2116,12 @@ function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
                    operation::String)::Union{Nothing, AbstractMatrix}
     (wall === nothing || !_takesWall(method)) && return nothing
     q = _evalSlot(L, evalSlot).quadratic
-    q.rules === nothing || throw(ArgumentError(
-        "$operation: evaluation slot $evalSlot does not take the wall's " *
-        "span (wall): its quadratic has rule parts, which the elimination " *
-        "does not hold"))
-    return _checkWall(q, wall, operation)
+    (q.rules === nothing || _SPAN_PRECISION[] === :working) ||
+        throw(ArgumentError(
+            "$operation: evaluation slot $evalSlot does not take the " *
+            "wall's span (wall): its quadratic has rule parts, which the " *
+            "elimination does not hold"))
+    return _checkWall(q, wall, operation, method)
 end
 
 # The quadratic an evaluation slot's solves, checks and setups run on: its

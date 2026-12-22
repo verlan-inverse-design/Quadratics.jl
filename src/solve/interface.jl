@@ -434,7 +434,7 @@ end
 # eliminate it, and none for the others, which ignore it.
 _wallKeyword(q::Quadratic, method, wall, operation::String)::NamedTuple =
     wall === nothing || !_takesWall(method) ? (;) :
-    (; wall = _checkWall(q, wall, operation))
+    (; wall = _checkWall(q, wall, operation, method))
 
 # Whether a method takes the wall's span (`wall`).
 _takesWall(method)::Bool =
