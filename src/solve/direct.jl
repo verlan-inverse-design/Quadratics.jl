@@ -420,19 +420,24 @@ function _definiteCheck(method::InertiaCount, q::Quadratic{T}, warmStart, rng,
                            (zero(RealT), zero(RealT)))
     end
     window = RealT(method.singularTolerance) * systems.dMax
-    above = _countBelow(systems, window)
-    if _noneBelow(above)
-        counts, negativeCount = 1, 0
-        status, bracket = :definite, (window, RealT(Inf))
-    else
-        counts = 2
-        status, bracket, negativeCount =
-            _windowVerdict(above, _countBelow(systems, -window), window)
-    end
+    counts, status, bracket, negativeCount =
+        _inertiaVerdict(σ -> _countBelow(systems, σ), window)
     return EigenResult(nothing, nothing, NaN, status, counts, 0,
                        negativeCount, systems.factorizationError[],
                        systems.coreRank[], bracket, (;),
                        systems.reformations[])
+end
+
+# InertiaCount's verdict from `countAt(σ)`, the count of eigenvalues below a
+# shift: one count below +window, which certifies A ≻ 0 where it finds none
+# (:definite), and a second below −window where it does not
+# (`_windowVerdict`). Returns the number of counts taken, the status, the
+# bracket and the count of negative eigenvalues (nothing where not
+# certified).
+function _inertiaVerdict(countAt, window::RealT)::Tuple where {RealT<:Real}
+    above = countAt(window)
+    _noneBelow(above) && return 1, :definite, (window, RealT(Inf)), 0
+    return (2, _windowVerdict(above, countAt(-window), window)...)
 end
 
 # InertiaCount's verdict where its count below +window does not certify

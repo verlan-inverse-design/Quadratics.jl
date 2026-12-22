@@ -412,11 +412,8 @@ function _wallCheck(method::Union{DirectEigen, InertiaCount},
     (; span, shifts) = start
     if method isa InertiaCount
         window = RealT(method.singularTolerance) * shifts.dMax
-        above = _wallCount(shifts, span, window)
-        taken, (status, ends, negativeCount) =
-            _noneBelow(above) ? (1, (:definite, (window, RealT(Inf)), 0)) :
-            (2, _windowVerdict(above, _wallCount(shifts, span, -window),
-                               window))
+        taken, status, ends, negativeCount =
+            _inertiaVerdict(σ -> _wallCount(shifts, span, σ), window)
         return EigenResult(nothing, nothing, NaN, status, taken, 0,
                            negativeCount, _wallError(shifts),
                            _wallRank(shifts), ends, (;),

@@ -1198,15 +1198,8 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                                (zero(RealT), zero(RealT)))
         end
         window = RealT(method.singularTolerance) * scales.dMax
-        above = below(window)
-        if _noneBelow(above)
-            counts, negativeCount = 1, 0
-            status, bracket = :definite, (window, RealT(Inf))
-        else
-            counts = 2
-            status, bracket, negativeCount =
-                _windowVerdict(above, below(-window), window)
-        end
+        counts, status, bracket, negativeCount =
+            _inertiaVerdict(below, window)
         return EigenResult(nothing, nothing, NaN, status, counts, 0,
                            negativeCount, factorizationError(), coreRank(),
                            bracket, (;), reformations[])

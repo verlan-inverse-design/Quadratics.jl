@@ -147,7 +147,8 @@ _smallPivots(compressed::_Compressed{RealT}, center::Real,
 #     [ D_S − σ   U_S ] [ x_S ]   [ rhs_S                         ]
 #     [ U_Sᴴ      −G  ] [ η   ] = [ −(U_S̄ᴴ(D_S̄ − σ)⁻¹rhs_S̄ + β) ]
 #
-# with G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄, and x_S̄ = (D_S̄ − σ)⁻¹(rhs_S̄ − U_S̄ η).
+# with G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄, and
+# x_S̄ = (D_S̄ − σ)⁻¹(rhs_S̄ − U_S̄ η).
 # U is the stacked U₊ of the factor groups; its weighted Gram matrix is
 # formed from the pairs of groups whose supports share blocks. B is the Schur
 # complement onto (S, core) of H = [D − σ, U; Uᴴ, −Λ⁻¹], whose other Schur
@@ -160,10 +161,10 @@ _smallPivots(compressed::_Compressed{RealT}, center::Real,
 # Λ = ∞ (`_compress`): their corner of the core is zero, the stationarity
 # system is the saddle-point system of A on {x : Fᴴx + φ = 0}, and the same
 # count, the columns among i₊(Λ), is that of the eigenvalues below σ of A
-# restricted to {v : Fᴴv = 0} (developer notes §6, "Equalities"). No division by a small dᵢ − σ
-# ever happens. B is equilibrated by a congruence with a diagonal of powers of
-# two (`_equilibration`), which introduces no rounding and changes neither
-# the solution (rescaled back) nor the inertia.
+# restricted to {v : Fᴴv = 0} (developer notes §6, "Equalities"). No division
+# by a small dᵢ − σ ever happens. B is equilibrated by a congruence with a
+# diagonal of powers of two (`_equilibration`), which introduces no rounding
+# and changes neither the solution (rescaled back) nor the inertia.
 _borderedSystem(compressed::_Compressed, σ::Real, threshold::Real,
                 workspace::Workspace = Workspace();
                 forSolving::Bool = true, pivot::Real = 0)::_BorderedSystem =

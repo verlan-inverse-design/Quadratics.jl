@@ -116,7 +116,8 @@ end
     # The equalities' errors, against the dense columns: Fᴴx + φ at a
     # point, and the homogeneous forms of a lifted array's columns.
     F̂ref = denseEqualities(held)
-    @test size(F̂ref) == (n + 1, 4) && size(denseEqualities(plain)) == (n + 1, 0)
+    @test size(F̂ref) == (n + 1, 4) &&
+          size(denseEqualities(plain)) == (n + 1, 0)
     e = equalityErrors(held, x)
     @test B.name == "CPU" || e isa B.array
     @test eltype(e) == T && length(e) == 4

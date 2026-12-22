@@ -703,7 +703,8 @@ DEBUGGING &&
         tc, Bc = rnd(rng, T, 2), rnd(rng, T, n, 2)
         F̂ = Lifted(B.to(tc), B.to(Bc))
         Fd = vcat(transpose(tc), Bc)
-        @test agree(hPair(q, F̂), real(tr(Q * Fd * Fd')), scaleQ * norm(Fd)^2, T)
+        @test agree(hPair(q, F̂), real(tr(Q * Fd * Fd')),
+                    scaleQ * norm(Fd)^2, T)
         Ĝ = hMul(q, F̂)
         @test dense(Ĝ) ≈ Q * Fd rtol = tol
         @test B.name == "CPU" || Ĝ.body isa B.array
