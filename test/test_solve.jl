@@ -2206,6 +2206,104 @@ DEBUGGING &&
     # by a third of λ_min, and by far more with d′ ≥ 0, away from the wall.
     d′ = RealT.(2 .* rand(rng, n) .- 1)
     for (δ, direction) in ((0.3 * θ, d′), (1e-3, abs.(d′)))
+DEBUGGING &&
+@testset "the wall's span with its part in the working precision: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # The experiment's switch (`_spanPrecision!`; developer notes §6, "The
+    # span's part in the working precision"): the span's Schur complement
+    # and the corrected Ṽ formed in the working precision, where the
+    # default is twice that. A wall planted at 10⁻⁶: with the switch the
+    # solves with the span lose the digits the wall takes, ε‖A‖/λ_min, as a
+    # solve without a span does, and are those of the default without it;
+    # and beside rule parts, where the default refuses a span, the methods
+    # by products take one.
+    @test Quadratics._SPAN_PRECISION[] === :extended &&
+          Quadratics._spanPrecisionFor("") === :extended &&
+          Quadratics._spanPrecisionFor("working") === :working
+    @test_throws ArgumentError Quadratics._spanPrecision!(:half)
+    @test_throws ErrorException Quadratics._spanPrecisionFor("half")
+    rng = Xoshiro(934)
+    n = 60
+    θ = 1e-6
+    q, V = plantedQuadratic(rng, T, n, θ .* [1, 3]; b = rnd(rng, T, n))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; x = A \ b, Y = A \ big.(W), values,
+         lost = Float64(eps(T) * values[end] / values[1]),
+         condition = Float64(values[end] / values[3]))
+    end
+    span = V .+ T.(1e-3 .* rnd(rng, T, n, 2))
+    q, Wd, wall = B.to(q), B.to(W), B.to(span)
+    cg = ConjugateGradient(T)
+    errors = map((:extended, :working)) do precision
+        Quadratics._spanPrecision!(precision)
+        try
+            direct = solve(q, Wd; wall)
+            products = solve(q, Wd; method = cg, wall)
+            check = definiteCheck(q; method = DirectEigen(T), wall)
+            @test direct.status === products.status === :converged
+            @test B.name == "CPU" || direct.x isa B.array
+            @test check.bracket[1] <= exact.values[1] <= check.bracket[2]
+            (relativeError(direct.x, exact.Y),
+             relativeError(products.x, exact.Y))
+        finally
+            Quadratics._spanPrecision!(:extended)
+        end
+    end
+    # Extended: the complement's conditioning alone. Working: what the
+    # wall takes, and no more.
+    @test errors[1][1] <= 1e3 * exact.condition * ε(T) &&
+          errors[1][2] <= 1e3 * exact.condition * cg.tolerance
+    @test all(1e-3 * exact.lost .<= errors[2] .<= 10 * exact.lost)
+
+    # Beside rule parts: a rule quadratic whose two lowest eigenvalues are
+    # moved to θ and 3θ by a factor group on their vectors.
+    base = ruleQuadratic(Xoshiro(8200), T; shift = 8.0)
+    values, vectors = eigen(Hermitian(ComplexF64.(
+        exactly(() -> exactSystem(base)[1], T))))
+    Vr = T <: Real ? T.(real.(vectors[:, 1:2])) : T.(vectors[:, 1:2])
+    core = Matrix(Diagonal(real(T).(θ .* [1, 3] .- values[1:2])))
+    ruled = ruleQuadratic(Xoshiro(8200), T; shift = 8.0,
+                          extra = sizes -> [LowRank(Vr, core)])
+    Wr = rnd(rng, T, ruled.n, 2)
+    exact = exactly(T) do
+        A, _ = exactSystem(ruled)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; Y = A \ big.(Wr), values,
+         lost = Float64(eps(T) * values[end] / values[1]),
+         condition = Float64(values[end] / values[3]))
+    end
+    span = B.to(Vr .+ T.(1e-3 .* rnd(rng, T, ruled.n, 2)))
+    ruled, Wr = B.to(ruled), B.to(Wr)
+    complement = WallComplement(T)
+    # By default a quadratic with rule parts takes no span.
+    @test_throws ArgumentError solve(ruled, Wr; method = cg, wall = span)
+    @test_throws ArgumentError definiteCheck(ruled; method = complement,
+                                             wall = span)
+    Quadratics._spanPrecision!(:working)
+    try
+        fields = solve(ruled, Wr; method = cg, wall = span)
+        @test fields.status === :converged &&
+              fields.details.wall.rank == 2 &&
+              relativeError(fields.x, exact.Y) <=
+              1e3 * exact.condition * cg.tolerance + 10 * exact.lost
+        @test B.name == "CPU" || fields.x isa B.array
+        check = definiteCheck(ruled; method = complement, wall = span)
+        scale = normBound(ruled)
+        @test check.status === :converged &&
+              check.bracket[1] - 1e3 * ε(T) * scale <= exact.values[1] <=
+              check.bracket[2] + 1e3 * ε(T) * scale
+        # The direct methods refuse it there, by name.
+        @test_throws ArgumentError solve(ruled, Wr; wall = span)
+        @test_throws ArgumentError definiteCheck(
+            ruled; method = DirectEigen(T), wall = span)
+    finally
+        Quadratics._spanPrecision!(:extended)
+    end
+end
+
         p = Quadratic{T}(n; D = Diagonal(direction))
         q = weightedSum([one(RealT), RealT(δ)], [q₀, p])
         λmin = exactEigen(q)[1][1]
