@@ -355,6 +355,57 @@ function relativeError(x, reference)
                    difference / norm(reference))
 end
 
+# A quadratic that a block plan splits (developer notes §6, "Block plans"),
+# for the preconditioner that keeps columns of the factored part (§7, "The
+# set-up by the block plan"): forty blocks of six coordinates in clusters
+# of five, a diagonal in [1, 2], a factor group of rank two on each block
+# and one of rank one on each pair of neighbouring blocks of a cluster,
+# all of positive cores; one column of a small negative core on every
+# block (`left`), which `:positive` leaves out; and with `wide`, two
+# columns of positive cores on every block, which a plan sets in its
+# border. `flips` diagonal entries are negative and large, the first
+# coordinate of the second cluster and of those after it, beyond what
+# every column adds there: the pointwise part with any positive columns
+# has exactly that many negative eigenvalues. With `empty` the diagonal is
+# zero on the first block, which fewer positive columns touch than it has
+# coordinates: that matrix is singular. With `faint` it is a quarter of
+# the direct solve's window there, 25ε·d_max: eigenvalues within the
+# window of zero, far enough from it for a count at zero to be certified.
+# Returns the quadratic, its parts (`parts`, `groups`), the number of its
+# columns of positive cores and the flipped coordinates.
+function splitQuadratic(rng, T; wide = false, flips = 0, empty = false,
+                        faint = false)
+    RealT = real(T)
+    blocks, size, per = 40, 6, 5
+    n = blocks * size
+    d = RealT.(1 .+ rand(rng, n))
+    groups = LowRank[]
+    for k in 1:blocks
+        push!(groups, LowRank(rnd(rng, T, size, 2), zeros(T, 2),
+                              Matrix{T}(Diagonal(RealT[3, 2]));
+                              support = [k]))
+    end
+    for k in 1:blocks-1
+        k % per == 0 && continue
+        push!(groups, LowRank(rnd(rng, T, 2 * size, 1), zeros(T, 1),
+                              fill(T(2), 1, 1); support = [k, k + 1]))
+    end
+    wide && push!(groups, LowRank(rnd(rng, T, n, 2) ./ RealT(sqrt(n)),
+                                  zeros(T, 2),
+                                  Matrix{T}(Diagonal(RealT[5, 4]))))
+    left = LowRank(rnd(rng, T, n, 1) ./ RealT(2 * sqrt(n)), zeros(T, 1),
+                   fill(T(-1 // 4), 1, 1))
+    flipped = [1 + (cluster - 1) * per * size for cluster in 2:flips+1]
+    d[flipped] .= RealT.(-1000 .* (1 .+ rand(rng, flips)))
+    empty && (d[1:size] .= 0)
+    faint && (d[1:size] .= 25 * eps(RealT) * maximum(abs, d))
+    parts = (; b = rnd(rng, T, n), D = d, blockSizes = fill(size, blocks))
+    return (; q = Quadratic{T}(n; parts..., lowRank = [groups; left]), parts,
+            groups = [groups; left], left,
+            positive = 2 * blocks + (blocks - blocks ÷ per) + 2 * wide,
+            flipped)
+end
+
 # The pairings of the moment's columns ẑ₀ = (1, x) and ẑₖ = (0, yₖ), the
 # columns of Y, with underlying constraints given as quadratics, densely:
 # Re(ẑₖᴴQ̂ᵢẑₗ) from each constraint's dense homogeneous matrix

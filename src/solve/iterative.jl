@@ -237,9 +237,11 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
     bare = _CGSetup(normA, factor, Minv, rules, space, setupProducts,
                     nothing, asked ? :refused : nothing)
     if asked
-        kept = _columnsPreconditioner(method,
-                                      held === nothing ? q : held.source,
-                                      workspace)
+        # (M is made for the quadratic without its equalities, with that
+        # quadratic's bound on ‖A‖.)
+        source, bound = held === nothing ? (q, normA) :
+                                           (held.source, held.normA)
+        kept = _columnsPreconditioner(method, source, workspace, bound)
         with = kept === nothing ? nothing :
                _withColumns(method, bare, kept, q, held, workspace)
         with === nothing || return with
@@ -306,49 +308,124 @@ end
 # thinned quadratic's setup does not certify M's count with no eigenvalue
 # within the window of zero (`_clearOfZero`: a singular M, whose inverse
 # nothing applies, or a count that the bordered system's inertia does not
-# certify). M's kept columns reach every block, so M is one quadratic on
-# the whole path, whose shifted systems give those counts.
+# certify).
+#
+# The kept columns stay in their groups, each on its group's support, so
+# that the thinned quadratic has q's structure less what it leaves out, and
+# its setup is the direct methods' by the block plan of that structure
+# (`blockPlan`): where q splits into chunks so does M, and M's set-up and
+# each application of its inverse cost what a direct solve of q does. The
+# groups are compressed each on its own (`_groupwiseCompressed`), which is
+# all the choice of columns reads. `normA` is the caller's bound on ‖A‖,
+# q's: the scale of `:stiff`'s test where q has no pointwise norm, as the
+# deflation's test takes it (`_stiffColumns`), and otherwise only stored
+# with the compressions.
+#
+# (Until 2026-12-22 the kept columns were formed on every row as one group,
+# which a plan can only hold whole, a bordered system of the order of all
+# of them; the groups were compressed with the Gram matrix of all their
+# columns stacked and its largest eigenvalue, O(p³) for p columns; and
+# `:stiff`'s scale without a pointwise norm was the kept groups' own
+# factored norm, which a block plan's bound may exceed, up to twice:
+# developer notes §7, "Columns in the preconditioner", has the times.)
 function _columnsPreconditioner(method::ConjugateGradient, q::Quadratic{T},
-                                workspace::Workspace
+                                workspace::Workspace, normA::Real
                                 )::Union{Nothing,
                                          _ColumnsPreconditioner} where {T}
-    RealT = real(T)
     (method.preconditioner !== :none && q.rules === nothing &&
      (q.D !== nothing || q.couplings !== nothing)) || return nothing
     groups = q.lowRank === nothing ? LowRank[] :
              LowRank[group for group in q.lowRank if !group.hard]
     d = q.D === nothing ? nothing : q.D.diag
-    U₁, Λ₁ = nothing, RealT[]
-    if !isempty(groups)
-        factored = Quadratic{T}(q.n; D = d, lowRank = groups,
-                                blockSizes = q.layout.sizes)
-        compressed = _compress(factored, method.coreTolerance;
-                               bracket = false)
-        chosen = _preconditionerColumns(method, compressed, q)
-        if !isempty(chosen)
-            selection = zeros(eltype(compressed.prototype),
-                              length(compressed.Λhost), length(chosen))
-            for (j, i) in enumerate(chosen)
-                selection[i, j] = 1
-            end
-            TU = promote_type(T, eltype(compressed.prototype))
-            U₁ = _factorTimes!(similar(compressed.prototype, TU, q.n,
-                                       length(chosen)), compressed,
-                               selection)
-            Λ₁ = compressed.Λhost[chosen]
-        end
-    end
-    thinned = _withCouplingsOf(
-        q; D = d, lowRank = U₁ === nothing ? nothing :
-                  LowRank(U₁, _onDeviceOf(U₁, Matrix(Diagonal(Λ₁)))))
+    kept = _keptColumns(method, q, groups, normA)
+    thinned = _withCouplingsOf(q; D = d, lowRank = isempty(kept.groups) ?
+                                                   nothing : kept.groups)
     work = _subWorkspace(workspace, :preconditionerColumns)
     direct = DirectSolve(T; method.coreTolerance, method.pointwise)
-    setup = _directSetup(direct, thinned, work,
-                         blockPlan(thinned; path = :whole))
-    (setup.negativeCount isa Integer && _clearOfZero(setup, direct)) ||
-        return nothing
-    return _ColumnsPreconditioner(thinned, setup, length(Λ₁),
+    setup = _directSetup(direct, thinned, work, blockPlan(thinned))
+    (setup.negativeCount isa Integer &&
+     _clearOfZero(setup, direct, thinned, work)) || return nothing
+    return _ColumnsPreconditioner(thinned, setup, length(kept.chosen),
                                   Int(setup.negativeCount), work)
+end
+
+# The columns at most that one call of the compression takes of the groups
+# compressed each on its own (`_groupwiseCompressed`): the Gram matrix a
+# call forms is of that order, where one call for every group forms it of
+# the order of all their columns. The results do not depend on it.
+const _COMPRESSION_BATCH = 256
+
+# The factor groups `groups` of q, each compressed on its own as the direct
+# methods compress it (`_compress`, developer notes §6), for a caller that
+# reads the groups' columns and their core values and nothing between two
+# groups: consecutive groups in batches of `_COMPRESSION_BATCH` columns at
+# most, each batch over the pairs (g, g) alone and with the scales given,
+# so that neither the Gram matrix of every group's columns stacked (p × p)
+# nor its largest eigenvalue (O(p³)) is formed. A group's columns and
+# values are those of the compression of all the groups at once, bit for
+# bit: a group is reduced and factored from its own block of that matrix.
+# Returns the groups that keep columns, each as (support, U, Λ): its
+# columns on the rows of its support, on the groups' device, and their
+# core values on the host.
+function _groupwiseCompressed(q::Quadratic{T}, groups::AbstractVector,
+                              coreTolerance::Real,
+                              normA::Real)::Vector{NamedTuple} where {T}
+    RealT = real(T)
+    pieces = NamedTuple[]
+    isempty(groups) && return pieces
+    d = q.D === nothing ? _zerosLike(_prototype(q), RealT, q.n) : q.D.diag
+    largest = _maxAbs(d)
+    dMax = largest > 0 ? largest : RealT(normA)
+    prototype = _zerosLike(first(groups).U, T, q.n, 0)
+    start = 1
+    while start <= length(groups)
+        stop, columns = start, size(groups[start].U, 2)
+        while stop < length(groups) &&
+              columns + size(groups[stop + 1].U, 2) <= _COMPRESSION_BATCH
+            stop += 1
+            columns += size(groups[stop].U, 2)
+        end
+        batch = groups[start:stop]
+        compressed = _compress(q.layout, d, batch, largest, coreTolerance,
+                               prototype; normA = RealT(normA), dMax,
+                               bracket = false,
+                               pairs = [(g, g) for g in eachindex(batch)])
+        for group in compressed.groups
+            push!(pieces, (; group.support, group.U,
+                           Λ = compressed.Λhost[group.columns]))
+        end
+        start = stop + 1
+    end
+    return pieces
+end
+
+# The columns of q's factor groups `groups` that the preconditioner keeps
+# (`_columnsPreconditioner`): `groups`, the factor groups of the thinned
+# quadratic, each the kept columns of one group's compression on that
+# group's support with their core values; `chosen`, the kept columns'
+# positions in the compressions' core values stacked; and those values,
+# `core`.
+function _keptColumns(method::ConjugateGradient, q::Quadratic{T},
+                      groups::AbstractVector,
+                      normA::Real)::NamedTuple where {T}
+    RealT = real(T)
+    pieces = _groupwiseCompressed(q, groups, method.coreTolerance, normA)
+    ends = cumsum(Int[length(piece.Λ) for piece in pieces])
+    ranges = [stop-length(piece.Λ)+1:stop
+              for (piece, stop) in zip(pieces, ends)]
+    Λ = reduce(vcat, [piece.Λ for piece in pieces]; init = RealT[])
+    chosen = _preconditionerColumns(method, Λ, pieces, ranges, q, normA)
+    kept = LowRank[]
+    for (piece, range) in zip(pieces, ranges)
+        lo = searchsortedfirst(chosen, first(range))
+        hi = searchsortedlast(chosen, last(range))
+        mine = chosen[lo:hi] .- (first(range) - 1)
+        isempty(mine) && continue
+        U = length(mine) == length(range) ? piece.U : piece.U[:, mine]
+        push!(kept, LowRank(U, _onDeviceOf(U, Matrix(Diagonal(
+            piece.Λ[mine]))); support = piece.support))
+    end
+    return (; groups = kept, chosen, core = Λ)
 end
 
 # Whether a direct setup certifies that its quadratic M has no eigenvalue
@@ -358,8 +435,10 @@ end
 # eigenvalues the status says so (:converged: none below +window). With
 # some, :notConcave says only that one lies below −window, as a solve
 # needs, and another may lie at zero: the counts below −window and
-# +window must both be the count at zero.
-function _clearOfZero(setup::_DirectSetup, method::DirectSolve)::Bool
+# +window must both be the count at zero. `q` is M, and `workspace` the
+# setup's.
+function _clearOfZero(setup::_DirectSetup, method::DirectSolve,
+                      q::Quadratic, workspace::Workspace)::Bool
     window = oftype(setup.compressed.dMax, method.singularTolerance) *
              setup.compressed.dMax
     window > 0 || return false                       # M = 0
@@ -370,25 +449,50 @@ function _clearOfZero(setup::_DirectSetup, method::DirectSolve)::Bool
     return below !== nothing && below == above == setup.negativeCount
 end
 
-# The columns of the compression that the preconditioner keeps
-# (`_columnsPreconditioner`), by the method's rule, as positions in the
-# stacked core.
-function _preconditionerColumns(method::ConjugateGradient,
-                                compressed::_Compressed,
-                                q::Quadratic{T})::Vector{Int} where {T}
+# The same of a setup by a block plan's chunks, whose window is the whole
+# quadratic's on every chunk. Without a border M is its chunks side by
+# side, and clear of zero where each of them is (the composed status hides
+# a chunk singular at zero beside one with a negative eigenvalue). With a
+# border the two counts are the composition's (`_composedCount`), as the
+# setup's own status takes them.
+function _clearOfZero(setup::_ChunkedSetup, method::DirectSolve,
+                      q::Quadratic, workspace::Workspace)::Bool
+    window = oftype(setup.scales.dMax, method.singularTolerance) *
+             setup.scales.dMax
+    window > 0 || return false                       # M = 0
+    setup.status === :converged && return true
+    setup.status === :notConcave || return false
+    setup.border === nothing &&
+        return all(c -> _clearOfZero(setup.setups[c], method,
+                                     setup.quadratics[c],
+                                     setup.workspaces[c]),
+                   eachindex(setup.setups))
+    count(σ)::Union{Nothing, Int} = _certainValue(_composedCount(
+        setup.border, setup.quadratics, setup.plan, method, setup.scales, σ,
+        c -> setup.setups[c].systems,
+        _subWorkspace(workspace, :clearOfZero), q))
+    below, above = count(-window), count(window)
+    return below !== nothing && below == above == setup.negativeCount
+end
+
+# The columns of the groups' compressions that the preconditioner keeps
+# (`_columnsPreconditioner`), by the method's rule, as sorted positions in
+# the core values stacked, Λ: those of `pieces[g]` (`_groupwiseCompressed`)
+# at `ranges[g]`.
+function _preconditionerColumns(method::ConjugateGradient, Λ::Vector,
+                                pieces::AbstractVector,
+                                ranges::AbstractVector, q::Quadratic{T},
+                                normA::Real)::Vector{Int} where {T}
     RealT = real(T)
     rule = method.preconditionerColumns
-    Λ = compressed.Λhost
     rule === :positive && return findall(>(0), Λ)
     weights = zeros(RealT, length(Λ))
-    for group in compressed.groups
-        weights[group.columns] .= abs.(Λ[group.columns]) .*
-                                  _columnNorms(group.U) .^ 2
+    for (piece, range) in zip(pieces, ranges)
+        weights[range] .= abs.(piece.Λ) .* _columnNorms(piece.U) .^ 2
     end
     if rule === :stiff
         pointwiseNorm = _pointwiseNorm(q)
-        dScale = pointwiseNorm > 0 ? pointwiseNorm :
-                 RealT(compressed.normA)
+        dScale = pointwiseNorm > 0 ? pointwiseNorm : RealT(normA)
         return findall(>=(RealT(method.stiffness) * dScale), weights)
     end
     # A number of columns: the positive ones first, by share among them.
@@ -895,11 +999,18 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     RealT = real(T)
     (isfinite(method.stiffness) && q.lowRank !== nothing &&
      q.rules === nothing) || return nothing
-    compressed = _compress(q, method.coreTolerance; bracket = false)
-    p = length(compressed.Λhost)
-    p == 0 && return nothing
     pointwiseNorm = _pointwiseNorm(q)
     dScale = pointwiseNorm > 0 ? pointwiseNorm : RealT(normA)
+    # The compression with the scales given, the caller's bound on ‖A‖ and
+    # the test's d_max: it decides nothing by them (each decision is
+    # relative to its own group's scale, developer notes §6) and nothing
+    # here reads them back, where finding them takes the largest
+    # eigenvalue of the Gram matrix of every column stacked, O(p³) for p
+    # columns (all but 0.1 s of 6 s at p = 3 700: developer notes §7).
+    compressed = _compress(q, method.coreTolerance; bracket = false,
+                           normA = RealT(normA), dMax = dScale)
+    p = length(compressed.Λhost)
+    p == 0 && return nothing
     weights, norms = zeros(RealT, p), zeros(RealT, p)
     offsets = zeros(eltype(compressed.prototype), p)
     for group in compressed.groups

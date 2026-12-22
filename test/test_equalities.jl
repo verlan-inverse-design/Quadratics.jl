@@ -1620,6 +1620,47 @@ end
     end
 end
 
+@testset "equalities: columns in the preconditioner of a held quadratic \
+          that a block plan splits ($(B.name), $T)" for B in BACKENDS,
+                                                        T in machineTypes(B)
+    # M is made for the quadratic without its equalities (developer notes
+    # §7, "Columns in the preconditioner") and split as that quadratic's
+    # structure is ("The set-up by the block plan"). Three large negative
+    # diagonal entries, each on a coordinate that an equality fixes: M has
+    # three negative eigenvalues, counted through its plan's border, and
+    # none on the directions, where it is taken; applied as it is, it is
+    # refused.
+    rng = Xoshiro(6127)
+    tolerance = ConjugateGradient(T).tolerance
+    host = splitQuadratic(rng, T; wide = true, flips = 3)
+    n = host.q.n
+    F = zeros(T, n, 3)
+    for (j, i) in enumerate(host.flipped)
+        F[i, j] = 1
+    end
+    held = Quadratic{T}(n; host.parts...,
+                        lowRank = [host.groups; Equalities(F)])
+    # The maximizer on S by the saddle-point matrix of the stored parts.
+    x, κ = exactly(T) do
+        A, b = exactSystem(host.q)
+        K = [A big.(F); big.(F)' zeros(eltype(A), 3, 3)]
+        (K \ [b; zeros(eltype(A), 3)])[1:n], cond(ComplexF64.(K))
+    end
+    @test 0 < κ < Inf
+    method = ConjugateGradient(T; preconditionerColumns = :positive)
+    result = solve(B.to(held); method)
+    @test result.status === :converged && result.iterations <= 4 &&
+          relativeError(result.x, x) <= 1e3 * κ * tolerance
+    @test result.details ==
+          (; heldPreconditioner = :restricted,
+           preconditionerColumns = (; kept = host.positive,
+                                    negativeCount = 3))
+    asIs = ConjugateGradient(T; heldPreconditioner = :asIs,
+                             preconditionerColumns = :positive)
+    @test solve(B.to(held); method = asIs).details.preconditionerColumns ===
+          :refused
+end
+
 @testset "equalities: the Lanczos checks on S \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(8122)

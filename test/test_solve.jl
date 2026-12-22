@@ -1624,6 +1624,79 @@ DEBUGGING &&
                                                      -1)
 end
 
+@testset "conjugate gradients: columns in the preconditioner of a \
+          quadratic that a block plan splits: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # The kept columns stay in their groups, so that the thinned
+    # quadratic's setup is the direct methods' by its block plan (developer
+    # notes §7, "The set-up by the block plan"): by chunks, with a border
+    # where columns on every block are kept (`wide`). M⁻¹ and the solve
+    # against the stored parts; M's count where the diagonal has large
+    # negative entries, each in a chunk of its own, by the chunks' counts
+    # or through the border; and no preconditioner where M is singular (a
+    # zero diagonal on a block that fewer columns touch than it has
+    # coordinates) or has eigenvalues within the window of zero (a faint
+    # one there), alone or beside the negative entries.
+    rng = Xoshiro(6113)
+    tolerance = ConjugateGradient(T).tolerance
+    method = ConjugateGradient(T; preconditionerColumns = :positive)
+    package(host) = Quadratics._columnsPreconditioner(
+        method, B.to(host.q), Workspace(), normBound(host.q))
+    condition(M) = (values = eigvals(Hermitian(ComplexF64.(M)));
+                    values[end] / values[1])
+    for wide in (false, true)
+        host = splitQuadratic(rng, T; wide)
+        q, n = B.to(host.q), host.q.n
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace)
+        kept = setup.columns
+        @test kept.setup isa Quadratics._ChunkedSetup &&
+              (kept.setup.border !== nothing) == wide
+        @test kept.kept == host.positive && kept.negativeCount == 0
+        E = B.to(rnd(rng, T, n, 3))
+        Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
+        Quadratics._precondition!(Z, E, setup, q, workspace)
+        @test B.name == "CPU" || Z isa B.array
+        # M is A less the column left out.
+        x, exact, κA, κM = exactly(T) do
+            A, b = exactSystem(host.q)
+            U, C = big.(host.left.U), big.(host.left.C)
+            M = A .- U * C * U'
+            A \ b, M \ big.(Array(E)), condition(A), condition(M)
+        end
+        @test 0 < κA < Inf && 0 < κM < Inf
+        @test relativeError(Z, exact) <= 1e3 * ε(T) * κM
+        result = solve(q; method)
+        @test result.status === :converged && result.iterations <= 4 &&
+              relativeError(result.x, x) <= 1e3 * κA * tolerance
+        @test result.details.preconditionerColumns ==
+              (; kept = host.positive, negativeCount = 0)
+        flipped = package(splitQuadratic(rng, T; wide, flips = 3))
+        @test flipped.setup isa Quadratics._ChunkedSetup &&
+              flipped.setup.status === :notConcave &&
+              flipped.negativeCount == 3
+        @test package(splitQuadratic(rng, T; wide, empty = true)) === nothing
+        @test package(splitQuadratic(rng, T; wide, flips = 3,
+                                     empty = true)) === nothing
+        faint = splitQuadratic(rng, T; wide, flips = 3, faint = true)
+        @test package(faint) === nothing
+        if !wide
+            # Only the chunks' own counts refuse it: M's setup has the
+            # count, the faint chunk's certified, and the composed status
+            # is the negative chunks', which says nothing of that one.
+            M = Quadratic{T}(n; faint.parts...,
+                             lowRank = faint.groups[1:end-1])
+            direct = DirectSolve(T; method.coreTolerance, method.pointwise)
+            setup = Quadratics._directSetup(direct, B.to(M), Workspace(),
+                                            blockPlan(M))
+            @test setup isa Quadratics._ChunkedSetup &&
+                  setup.border === nothing &&
+                  setup.status === :notConcave && setup.negativeCount == 3
+            @test first(setup.setups).status === :singular
+        end
+    end
+end
+
 DEBUGGING &&
 @testset "conjugate gradients: a curvature's sign, resolved or not \
           ($(B.name))" for B in REAL_BACKENDS
