@@ -7,10 +7,11 @@
 using Quadratics: underlyingQuadratic!, errorsAlong!, gradientNorms!,
     retract
 
-# A program on three blocks of m coordinates with a family of every built-in
-# structure, placed out of order, and its Lagrangian inside the wall with K
-# sources, solved; with `opaque`, the families but the scalar constraint
-# behind OpaqueErrors, which no closed form knows.
+# A program on three blocks of m coordinates with a diagonal family, two
+# product families, a pointwise family and a scalar constraint, placed out
+# of order, and its Lagrangian inside the wall with K sources, solved; with
+# `opaque`, the families but the scalar constraint behind OpaqueErrors,
+# which no closed form knows.
 function underlyingInstance(rng, T, B; m = 3, K = 2, opaque = false)
     RealT = real(T)
     sizes, N = [m, m, m], 3m
@@ -28,9 +29,6 @@ function underlyingInstance(rng, T, B; m = 3, K = 2, opaque = false)
         ProductFamily(rnd(rng, T, m), rnd(rng, T, m), rnd(rng, T, 2m),
                       rnd(rng, T); label = :equality, blockSizes = [m, m],
                       written = [2], into = [3, 1]),
-        DifferenceFamily{T}(sizes, [((1, 1), (2, 2)), ((2, 1), (3, 3)),
-                                    ((1, 2), (3, 1)), ((1, 3), (2, 3))];
-                            into = [2, 3, 1]),
         PointwiseFamily(m; fields = [field, field], c = rnd(rng, RealT, m),
                         b = [rnd(rng, T, m), rnd(rng, T, m)],
                         d = [rnd(rng, RealT, m), rnd(rng, RealT, m)],
@@ -48,10 +46,10 @@ function underlyingInstance(rng, T, B; m = 3, K = 2, opaque = false)
                               count = family.count, label = family.label,
                               fixedColumns = family.fixedColumns,
                               into = family.into)
-             for family in families[1:5]]; families[6]]
+             for family in families[1:4]]; families[5]]
     end
     L = Lagrangian(B.to(objective), families;
-                   multipliers = [0.1, 0.05, 0.05, 0.1, 0.05, 0.02],
+                   multipliers = [0.1, 0.05, 0.05, 0.05, 0.02],
                    evalSlots = 1, wallCapacity = K)
     foreach(_ -> addWallSource!(L, B.to(rnd(rng, T, N));
                                 μ = 0.1 + 0.3 * rand(rng)), 1:K)
@@ -235,10 +233,9 @@ end
     rng = Xoshiro(77)
     Z = rnd(rng, T, N, 1 + K)
     pooled = Float64[]
-    for f in 1:5
+    for f in 1:4
         count = L.families[f].count
         @test !(opaque.families[f] isa Union{DiagonalFamily, ProductFamily,
-                                             DifferenceFamily,
                                              PointwiseFamily})
         constraints = denseUnderlying(opaque, f, L)
         reference = exactly(() -> denseAlong(constraints, x, Y, Z), T)

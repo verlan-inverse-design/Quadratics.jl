@@ -636,10 +636,10 @@ end
 # family of each built-in structure, over one block or several placed out
 # of order: a diagonal family on block 2 given in another element type, a
 # product family written on block 3 with its fixed side on blocks 1 and 3,
-# squared differences on blocks 4 and 2, a pointwise family on 2 and 4 and
-# a scalar constraint on 3 and 1. Returns the objective, the families'
-# makers (weights ↦ family) and their underlying constraints, the makers
-# with unit weights.
+# squared differences on blocks 4 and 2 (a pointwise family of ones), a
+# pointwise family with every datum on 2 and 4 and a scalar constraint on 3
+# and 1. Returns the objective, the families' makers (weights ↦ family) and
+# their underlying constraints, the makers with unit weights.
 function fourBlockProgram(rng, T)
     RealT = real(T)
     sizes, n = [3, 2, 4, 2], 11
@@ -673,10 +673,15 @@ function fourBlockProgram(rng, T)
     product(r) = ProductFamily{T}(s₂, t₂, a₂, T(3 // 10);
                                   label = :inequality, blockSizes = [3, 4],
                                   written = [2], into = [1, 3], weights = r)
-    pairs = [((1, 1), (2, 2)), ((1, 2), (2, 1))]
-    difference(r) = DifferenceFamily{T}([2, 2], pairs; into = [4, 2],
-                                        weights = r)
     fields = T <: Complex ? [:complex, :complex] : [:real, :real]
+    # −|uᵢ − vᵢ|² for the coordinates of two blocks: a pointwise family of
+    # ones (a `DifferenceFamily` until that structure was retired on
+    # 2026-12-21).
+    difference(r) = PointwiseFamily{T}(2; fields,
+                                       d = [RealT(1), RealT(1)],
+                                       couplings = [(1, 2) => -ones(T, 2)],
+                                       label = :equality, into = [4, 2],
+                                       weights = r)
     c₄, b₄, ξ₄ = rnd(rng, RealT, 2), [rnd(rng, T, 2), rnd(rng, T, 2)],
                  rnd(rng, T, 2) ./ 4
     pointwise(r) = PointwiseFamily{T}(2; fields, c = c₄, b = b₄,
@@ -772,10 +777,11 @@ end
 # a real one on block 4, couplings between neighbours and between the real
 # blocks), A ≻ 0 by a margin; and families of each kind: a real diagonal
 # family on block 1 (on rows), a complex one on block 3, complex squared
-# differences on blocks 3 and 2, a complex product family on blocks 2 and 3
-# (these three on coordinates), a mixed pointwise family on blocks 3 and 4
-# and a mixed scalar constraint on blocks 4 and 2 (on rows). Returns what
-# fourBlockProgram returns, and the families' counts n_f.
+# differences on blocks 3 and 2 (a pointwise family of ones), a complex
+# product family on blocks 2 and 3 (these three on coordinates), a mixed
+# pointwise family on blocks 3 and 4 and a mixed scalar constraint on
+# blocks 4 and 2 (on rows). Returns what fourBlockProgram returns, and the
+# families' counts n_f.
 function mixedProgram(rng, T)
     C = complex(T)
     sizes, fields = [2, 2, 2, 2], [:real, :complex, :complex, :real]
@@ -801,9 +807,13 @@ function mixedProgram(rng, T)
     complexDiagonal(r) = DiagonalFamily{C}(-ones(T, 2), b₂, ones(T, 2);
                                            label = :inequality, into = [3],
                                            weights = r)
-    pairs = [((1, 1), (2, 2)), ((1, 2), (2, 1))]
-    difference(r) = DifferenceFamily{C}([2, 2], pairs; into = [3, 2],
-                                        weights = r)
+    # −|uᵢ − vᵢ|² for the coordinates of the two complex blocks: a pointwise
+    # family of ones (a `DifferenceFamily` until 2026-12-21).
+    difference(r) = PointwiseFamily{C}(2; fields = [:complex, :complex],
+                                       d = [T(1), T(1)],
+                                       couplings = [(1, 2) => -ones(C, 2)],
+                                       label = :equality, into = [3, 2],
+                                       weights = r)
     s, t, a = rnd(rng, C, 2), rnd(rng, C, 2), rnd(rng, C, 4)
     product(r) = ProductFamily{C}(s, t, a, C(1 // 2); label = :equality,
                                   blockSizes = [2, 2], written = [1],

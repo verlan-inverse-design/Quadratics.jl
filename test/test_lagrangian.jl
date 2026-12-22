@@ -14,14 +14,16 @@
 # -----------------------------------------------------------------------------
 
 # Level two of subset sum (subSetSum-playground's design notes §6): the
-# variable V = [x; y¹; …; yⁿ], n + 1 blocks of n, and the families of its
+# variable V = [x; y¹; …; yⁿ], n + 1 blocks of n, and the program of its
 # developer notes' §6: the binary family on x, the lifted binaries
-# (yⁱⱼ)² = yⁱⱼ on each yⁱ, the duplicates (yⁱⱼ − yʲᵢ)² = 0 and
-# (yⁱᵢ − xᵢ)² = 0, absorption (xᵢ − 1)yⁱⱼ = 0 and the pivots
+# (yⁱⱼ)² = yⁱⱼ on each yⁱ, absorption (xᵢ − 1)yⁱⱼ = 0 and the pivots
 # yⁱⱼ(yⁱₖ − xₖ) = 0, the products written on yⁱ with their fixed sides on x
-# and yⁱ. Returns the objective on x, the families, and each family's
-# underlying constraints built one by one on the whole layout (the
-# reference).
+# and yⁱ; and the duplicates yⁱⱼ = yʲᵢ and yⁱᵢ = xᵢ, the lift's linear
+# identities, as equalities that the objective is held to, one group per
+# identity on its two blocks (until 2026-12-21 a family of their squares,
+# `DifferenceFamily`, a structure retired then). Returns the objective on
+# x, held to the identities, the families, and each family's underlying
+# constraints built one by one on the whole layout (the reference).
 function levelTwo(rng, T, s, v)
     n = length(s)
     RealT = real(T)
@@ -30,8 +32,18 @@ function levelTwo(rng, T, s, v)
     offset(k) = (k - 1) * n
     unit(k, i) = (u = zeros(T, N); u[offset(k)+i] = 1; u)
     weights(m) = RealT.(0.5 .+ rand(rng, m))
-    objective = Quadratic{T}(N; blockSizes = sizes, lowRank = LowRank(
-        T.(s), T(-v); support = [1]))
+    # The duplicates: an identity on its two blocks, +1 at one end and −1
+    # at the other.
+    pairs = vcat([((1 + i, j), (1 + j, i)) for i in 1:n for j in i+1:n],
+                 [((1, i), (1 + i, i)) for i in 1:n])
+    function held(pair)
+        (k₁, i₁), (k₂, i₂) = sort(collect(pair))
+        column = zeros(T, 2n)
+        column[i₁], column[n + i₂] = 1, -1
+        return Quadratics.Equalities(column; support = [k₁, k₂])
+    end
+    objective = Quadratic{T}(N; blockSizes = sizes, lowRank = [
+        LowRank(T.(s), T(-v); support = [1]); held.(pairs)])
     families, references = ConstraintFamily[], Vector{Vector{Any}}()
     diagonal(k, i) = Quadratic{T}(N; b = unit(k, i) ./ 2,
                                   D = real.(unit(k, i)))
@@ -42,14 +54,9 @@ function levelTwo(rng, T, s, v)
                                        weights = weights(n), into = [k]))
         push!(references, [diagonal(k, i) for i in 1:n])
     end
-    # The duplicates.
-    pairs = vcat([((1 + i, j), (1 + j, i)) for i in 1:n for j in i+1:n],
-                 [((1, i), (1 + i, i)) for i in 1:n])
-    push!(families, DifferenceFamily{T}(sizes, pairs;
-                                        weights = weights(length(pairs))))
-    push!(references,
-          [Quadratic{T}(N; lowRank = LowRank(unit(a...) .- unit(b...)))
-           for (a, b) in pairs])
+    # (The draw of the weights of the duplicates' squares, a family here
+    # until 2026-12-21: the families below keep their weights.)
+    weights(length(pairs))
     # Absorption, then the pivots: products written on yⁱ.
     product(i, aₓ, aᵧ, α) = ProductFamily(
         ones(T, n), zeros(T, n), [aₓ; aᵧ], α; label = :equality,
@@ -924,8 +931,7 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "families: written blocks and squared differences, \
-          construction and checks" begin
+@testset "families: written blocks, construction and checks" begin
     rng = Xoshiro(320)
     n = 4
     s, t, a = randn(rng, n), randn(rng, n), randn(rng, 2n)
@@ -959,50 +965,19 @@ DEBUGGING &&
     @test_throws ArgumentError ProductFamily(s, t, a, 0.3; label = :equality,
                                              blockSizes = [n, n],
                                              written = [3])
-
-    # A coordinate in several pairs (x₁ with both copies), in two rounds.
-    pairs = [((1, 1), (2, 1)), ((1, 1), (3, 1)), ((3, 2), (2, 2))]
-    w = [1.0, 2.0, 4.0]
-    differences = DifferenceFamily([2, 2, 2], pairs; weights = w)
-    R = differences.representative
-    @test differences isa DifferenceFamily{Float64} &&
-          !(differences isa ProductFamily) &&
-          differences.count == 3 &&
-          differences.label === :equality &&
-          differences.fixedColumns === nothing
-    @test R.D.diag == [3.0, 0, 1, 4, 2, 4] &&
-          [(x.k, x.l, x.rows, x.cols, x.ξ) for x in R.couplings] ==
-          [(1, 2, [1], [1], [-1.0]), (1, 3, [1], [1], [-2.0]),
-           (2, 3, [2], [2], [-4.0])]
-    @test length(differences.update!.rounds) == 2
-    @test occursin("DifferenceFamily{Float64}(3 equality constraints",
-                   sprint(show, differences))
-    y = randn(rng, 6)
-    @test evaluate(R, y) ≈
-          -(1.0 * (y[1] - y[3])^2 + 2.0 * (y[1] - y[5])^2 +
-            4.0 * (y[6] - y[4])^2)
-    @test DifferenceFamily{Float32}([2, 2], [((1, 1), (2, 2))]) isa
-          DifferenceFamily{Float32}
-    @test_throws ArgumentError DifferenceFamily([2, 2], [((1, 1), (1, 2))])
-    @test_throws ArgumentError DifferenceFamily([2, 2], [((1, 3), (2, 2))])
-    @test_throws ArgumentError DifferenceFamily([2, 2], [((1, 1), (3, 2))])
-    # Two pairs between the same blocks share a coordinate: not one-to-one.
-    @test_throws ArgumentError DifferenceFamily([2, 2], [((1, 1), (2, 1)),
-                                                         ((1, 1), (2, 2))])
-    @test_throws ArgumentError DifferenceFamily([2, 2], Tuple[])
 end
 
 DEBUGGING &&
-@testset "families: written blocks and squared differences, update, \
-          combine and point errors ($(B.name), $T)" for B in BACKENDS,
-                                                       T in B.eltypes
+@testset "families: written blocks, update, combine and point errors \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(321)
     n = 3
     RealT = real(T)
     s = Float64.(rand(rng, 1:9, n))
     _, families, references = levelTwo(rng, T, s, sum(s) / 2)
-    # The duplicates, absorption of x₂ and a pivot: the new structures.
-    for f in (n + 2, n + 4, 2n + 5)
+    # A pivot on y¹ and one on y²: products written on a block, their fixed
+    # sides on x and that block.
+    for f in (n + 3, 2n + 4)
         family, reference = families[f], references[f]
         M = family.count
         # The representative for r: Σ rᵢqᵢ over the underlying constraints.
@@ -1083,10 +1058,12 @@ if EXTENDED
         s = Float64.(rand(rng, 1:9, n))
         objective, families, references = levelTwo(rng, Float64, s, sum(s) / 2)
         F = length(families)
-        # n_c = n³ + 5n²/2 + 3n/2 underlying constraints.
-        @test F == 1 + n + 1 + n + n^2 &&
-              sum(f -> f.count, families) == n^3 + (5n^2 + 3n) ÷ 2
-        start = [fill(4.0, n + 1); 0.01; fill(0.001, n + n^2)]
+        # n_c = n³ + 2n² + n underlying constraints, and n(n + 1)/2
+        # identities held.
+        @test F == 1 + n + n + n^2 &&
+              sum(f -> f.count, families) == n^3 + 2n^2 + n &&
+              Quadratics.equalityCount(objective) == n * (n + 1) ÷ 2
+        start = [fill(4.0, n + 1); fill(0.001, n + n^2)]
         source = randn(rng, n * (n + 1))
         function life(to)
             L = Lagrangian(to(objective), families; multipliers = start,
@@ -1097,8 +1074,10 @@ if EXTENDED
             x, Ŷ = moments(L, 1)
             E = [Array(errors!(to(zeros(f.count, 2)), L, 1, k))
                  for (k, f) in enumerate(families)]
-            return (; c, x = Array(x), Y = 0.2 .* Array(Ŷ), E,
-                    label = definiteness(L, 1))
+            # The source as the Lagrangian keeps it, its part on the
+            # identities' subspace, with that part's magnitude.
+            return (; c, x = Array(x), Y = wallSources(L)[2][1] .* Array(Ŷ),
+                    E, label = definiteness(L, 1))
         end
         host = life(identity)
         @test host.c.status === :converged && host.label === :verified

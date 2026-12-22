@@ -682,7 +682,7 @@ DEBUGGING &&
         q = B.to(mixedQuadratic(data, T; wrap))
         R = Quadratics._realification(q)
         plain = Quadratics._realification(q; phases = false)
-        @test Quadratics._phaseNormalized(R) &&
+        @test phaseNormalized(R) &&
               length(R.pointwise.phases.paired) == 10
         @test all(Array(R.ruleStructure.properPixels[1]))
         @test plain.ruleStructure.properPixels[1] === nothing

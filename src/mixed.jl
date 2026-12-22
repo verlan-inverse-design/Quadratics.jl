@@ -797,15 +797,6 @@ _phasesHold(phases::_Phases, D::Diagonal)::Bool =
     isempty(phases.checkRe) ||
     all(view(D.diag, phases.checkRe) .== view(D.diag, phases.checkIm))
 
-# Whether the realification R of a mixed quadratic factors its pointwise part
-# with phase-normalized pairs at its call: false without such pairs, and
-# where D made it take the plain structure (`_realifiedPointwise`). With it,
-# R.pointwise.phases.paired gives the complex coordinates (their rows Re)
-# whose pivots the factorization pairs, from which a rule's proper pixels
-# are read (developer notes §11, "Properness is structural").
-_phaseNormalized(R::Quadratic)::Bool =
-    R.pointwise isa PointwiseStructure && R.pointwise.phases !== nothing
-
 # The border of a block plan (`blockPlan(q; border)`) as the realification's
 # groups: each of q's groups is part of the realification's group on its
 # support.

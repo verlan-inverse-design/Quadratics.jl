@@ -11,7 +11,7 @@
 
 using Quadratics: BarrierOptions, BarrierModel, BarrierReport, setBarrier!,
     barrierModel, updateBarrier!, recombineWallSources!, wallGrams, wallRitz,
-    wallRitzVectors, slotCrossGram, crossPairings!, recentreWalls!,
+    slotCrossGram, crossPairings!, recentreWalls!,
     refreshWalls!, shrinkWalls!, barrierBudget, setBarrierBudget!,
     deflationReport, truncateWalls!, packingReport, packWalls!, observeWall!,
     observeStep!, consolidateWalls!, consolidateMemory!, barrierReport,
@@ -317,7 +317,8 @@ DEBUGGING &&
     @test ritz.θ ≈ eigvals(Hermitian(basis' * A * basis)) rtol = 1e2 * tol
     @test ritz.C' * M * ritz.C ≈ I atol = 1e2 * tol
     @test ritz.dependent == 0 && issorted(ritz.θ)
-    Q = Array(wallRitzVectors(L, 1))
+    # The Ritz vectors, Ŷ C: an orthonormal basis of the fields' span.
+    Q = Ŷ * ritz.C
     @test Q' * Q ≈ I atol = 1e2 * tol
     @test ritz.residuals ≈ [norm(Ŵ * ritz.C[:, i] - ritz.θ[i] * Q[:, i])
                             for i in 1:3] rtol = 1e-6 atol = 1e2 * tol

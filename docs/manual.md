@@ -616,12 +616,12 @@ Quad.definiteCheck(qs; plan = split).λ ≈
 - A quadratic held to equalities (§2.8) takes the block path with its equality groups in the border, whose system holds their columns as the whole quadratic's does; `border` then names the groups to set aside beside them (an empty vector: the equality groups alone), and where that leaves no split the plan is the whole path's. Its solves, counts and checks are stated on $\mathcal{S}$ as on the whole path. `:auto` keeps such a quadratic whole: ask for `:blocks` or `:grouped`.
 - **!** The iterative methods ignore the plan. A Lagrangian holds one for all its evaluation slots, made when it is constructed (§6.2).
 
-### 4.6 Mixed real and complex quadratics: `fields`, `realified`, `complexView`
+### 4.6 Mixed real and complex quadratics: `fields`, `realified`, `coordinates`
 
 A quadratic may give each block a field of its own, `fields = [:real, :complex, …]`, with `blockSizes` the coordinates of each block: $`\mathbf{x}\in\mathcal{V} = \bigoplus_{k}\mathbb{F}_{k}^{n_{k}}`$, as for a real density beside a complex field.
 Its vectors are real, each complex block *realified*: its $n_{k}$ coordinates interleaved, real and imaginary part side by side, in $2n_{k}$ rows.
 $n$ is their length, the element type is real, and every count is in real dimensions.
-`isMixed(q)` tells such a quadratic, `blockField` and `blockSize` give a block's field and coordinates, `realified(q, z)` and `coordinates(q, x)` convert between coordinates and rows, and `complexView(x, q, k)` is a complex view of block $k$ that writes through.
+`isMixed(q)` tells such a quadratic, `blockField` and `blockSize` give a block's field and coordinates, and `realified(q, z)` and `coordinates(q, x)` convert between coordinates and rows.
 
 ```julia
 qm = Quad.Quadratic(4; blockSizes = [2, 1], fields = [:real, :complex],
@@ -629,7 +629,6 @@ qm = Quad.Quadratic(4; blockSizes = [2, 1], fields = [:real, :complex],
 qm.n, Quad.blockSize(qm, 2)                   # (4, 1): rows, and coordinates
 xm = Quad.solve(qm).x                         # [1.0, 0.0, 0.25, 0.25]
 Quad.coordinates(qm, xm)                      # [1.0, 0.0, 0.25 + 0.25im]
-Quad.complexView(xm, qm, 2)                   # [0.25 + 0.25im], a view of xm
 Quad.evaluate(qm, xm)                         # 1 + |0.5 + 0.5i|²/2 = 1.25
 ```
 
@@ -657,7 +656,7 @@ Quad.definiteCheck(embedded).λ                # -0.2: complex r reaches 1 − 1
 `weightedSum`, `sumPlan` and `embed` take the container's `fields` with its `blockSizes`, and each term's blocks go onto blocks of their field (§4.4): a pure complex term onto complex blocks, where it adds what `realified(q)` would.
 A Lagrangian of a mixed objective takes constraint families of every field, complex ones reading the complex coordinates of their blocks (§6.2).
 
-- **!** A mixed quadratic's vectors are real: pass `realified(q, z)`, not the coordinates `z`, and read a solution with `coordinates` or `complexView`.
+- **!** A mixed quadratic's vectors are real: pass `realified(q, z)`, not the coordinates `z`, and read a solution with `coordinates`.
 - **!** `n` counts rows, two per complex coordinate; `blockSizes` and a coupling's indices count coordinates.
 - **!** Rule parts go on mixed quadratics too, a complex rule on a complex block with couplings to its ports from real blocks: §7.6.
 
@@ -746,7 +745,6 @@ The multipliers are laid out family by family and instance by instance, $\lambda
 
 - `DiagonalFamily(c₀, b₀, d₀; label, into, weights)`: $n$ pointwise constraints $q_{i}(\mathbf{x}) = c_{0i} + 2\mathrm{Re}(\overline{b_{0i}}x_{i}) - d_{0i}\lvert x_{i}\rvert^{2}$ on one block; the representative for a real vector $\mathbf{r}$ is $\sum_{i}r_{i}q_{i}$ (`weights` sets the first $\mathbf{r}$, ones by default).
 - `ProductFamily(s, t, a, α; label, into, weights, blockSizes, written)`: $q_{i}(\mathbf{x}) = \mathrm{Re}[\overline{(s_{i}x_{i} + t_{i})}(\mathbf{a}^{\dagger}\mathbf{x} + \alpha)]$, each coordinate's affine form times one fixed affine form; the representative is a rank-2 outer product. With `blockSizes` the variable has several blocks, the coordinates $x_{i}$ are those of the `written` blocks (consecutive ones) and $\mathbf{a}$ spans them all: level two's pivots $`y^{i}_{j}(y^{i}_{k} - x_{k}) = 0`$ are written on $`\mathbf{y}^{i}`$ with the fixed side on $\mathbf{x}$ and $`\mathbf{y}^{i}`$.
-- `DifferenceFamily(blockSizes, pairs; label = :equality, into, weights)`: the squared differences $`q_{m}(\mathbf{x}) = -\lvert x_{k}[i] - x_{l}[j]\rvert^{2}`$, one for each pair `((k, i), (l, j))` of coordinates on different blocks $k\neq l$, the moment consistency of a lifting; the representative is a diagonal at both ends of each pair and a pointwise coupling between them (§4.2).
 - `PointwiseFamily(n; fields, c, b, d, couplings, label, into, weights)`: $n$ pointwise constraints on blocks of $n$ coordinates each, constraint $i$ joining the $i$-th coordinates of every block, $q_{i}(\mathbf{x}) = c_{i} + 2\sum_{k}\mathrm{Re}(\overline{b_{ki}}x_{ki}) - \sum_{k}d_{ki}\lvert x_{ki}\rvert^{2} - 2\sum_{(k,l)}\mathrm{Re}(\overline{x_{ki}}\xi_{kl,i}x_{li})$ with $c_{i}$ and $d_{ki}$ real: `fields` gives the blocks' fields, `c` is a vector or one number, `b` and `d` hold one entry per block (a vector or one number, zero by default), and `couplings` the pairs `(k, l) => ξ` of coupled blocks; the representative is $\sum_{i}r_{i}q_{i}$, a diagonal on each block and a pointwise coupling for each pair. Blocks of different fields make the family mixed (§4.6), such as the envelope $M^{2}\rho_{i} - \lvert p_{i}\rvert^{2} \geq 0$ of a real density $\boldsymbol{\rho}$ beside a complex field $\mathbf{p}$, `PointwiseFamily(n; fields = [:real, :complex], b = [M^2 / 2, 0], d = [0, 1], label = :inequality)`; a field of several components takes a block for each.
 - `RuleFamily(rule, Θ; c, b, label, into, weights)`: $n$ constraints on the ports of a port rule (§7.1), one at each of its pixels, on one block of them, $`q_{i}(\mathbf{x}) = c_{i} + 2\mathrm{Re}(\overline{b_{i}}x_{i}) - \sum_{jl}\overline{(\mathbf{L}_{j}\mathbf{x})_{i}}\,\Theta_{i,jl}\,(\mathbf{L}_{l}\mathbf{x})_{i}`$ with $c_{i}$ real and $\boldsymbol{\Theta}$ an $n\times r\times r$ array Hermitian at each pixel, as a `PortParameter`'s blocks are (`c` and `b` a vector or one number, zero by default); the representative is $\sum_{i}r_{i}q_{i}$, the constant $`\sum_{i}r_{i}c_{i}`$, the linear part $`\mathbf{r}\circ\mathbf{b}`$ and the rule term at the parameter $`\mathbf{r}\circ\boldsymbol{\Theta}`$, pixel $i$'s block times $r_{i}$. The local energy constraints $`c_{i} - \mathrm{Re}(\overline{x_{i}}(\mathbf{G}_{0}\mathbf{x})_{i})`$ on the ports $\mathbf{I}$ and $`\mathbf{G}_{0}`$ have $`\Theta_{i,12} = \Theta_{i,21} = \tfrac12`$ (§7.5). Its pairings, their derivatives and its gradient norms have closed forms from the ports' values of the moment's columns, the norms with the Gram of the ports' rows at each pixel, which the family forms once from $(r - 1)n$ adjoint products (developer notes §11, "A rule family and its lifted copies").
 - `LiftedFamily(base, w, w′; blockSizes, at, label, into, weights)`: the lifted copies of the constraints of `base`, a `DiagonalFamily` or a `PointwiseFamily` on real blocks or on complex ones, or a `RuleFamily` of real data, between two columns of a lift's moment. A lift along a direction $\mathbf{w}$ adds to $\mathbf{x}$ the variable field $\mathbf{y} = \mathbf{x}(\mathbf{w}^{\intercal}\mathbf{x})$, and beside the point's column $(1, \mathbf{x})$ the column $`(\mathbf{w}^{\intercal}\mathbf{x}, \mathbf{y})`$; the copy of $`q_{i} = c_{i} + 2\mathbf{b}_{i}^{\intercal}\mathbf{x} - \mathbf{x}^{\intercal}\mathbf{A}_{i}\mathbf{x}`$ between two columns is their pairing under its homogeneous matrix, with the scalars $`\mathbf{w}^{\intercal}\mathbf{x}`$ substituted: for `w = nothing` the point's column with that of `w′`, $`c_{i}t' + \mathbf{b}_{i}^{\intercal}\mathbf{y}' + t'\,\mathbf{b}_{i}^{\intercal}\mathbf{x} - \mathbf{x}^{\intercal}\mathbf{A}_{i}\mathbf{y}'`$ with $`t' = \mathbf{w}'^{\intercal}\mathbf{x}`$; for `w == w′` a field's column with itself, $`c_{i}t^{2} + 2t\,\mathbf{b}_{i}^{\intercal}\mathbf{y} - \mathbf{y}^{\intercal}\mathbf{A}_{i}\mathbf{y}`$; and otherwise two fields' columns, $`c_{i}tt' + t\,\mathbf{b}_{i}^{\intercal}\mathbf{y}' + t'\,\mathbf{b}_{i}^{\intercal}\mathbf{y} - \mathbf{y}^{\intercal}\mathbf{A}_{i}\mathbf{y}'`$. At a lifted point each is the scalars' product times $`q_{i}(\mathbf{x})`$. The family's variable is $\mathbf{x}$, every block of it (`blockSizes`, with `at` the blocks that `base` is on, when $\mathbf{x}$ has more blocks than `base`), then the blocks of `base` in each field; the label is that of `base` for an equality and for a column with itself, and is asked for where a copy of an inequality joins two different columns, whose sign is the scalars' product's (developer notes §10, "Lifted copies"). A `RuleFamily`'s copies keep their terms through the rule as a rule term over their columns' blocks (§7.2): for a field's column with itself the rule on the field's block at $`\mathbf{r}\circ\boldsymbol{\Theta}`$, and otherwise a rule over the two columns' blocks at order $2r$, $`\mathbf{r}\circ\boldsymbol{\Theta}/2`$ between them (the block of `base` must then be $\mathbf{x}$'s last); in a Lagrangian they meet the objective's rule in one rule over $\mathbf{x}$'s block and every field's, which the methods of products take (§7.5).
@@ -757,6 +755,7 @@ The multipliers are laid out family by family and instance by instance, $\lambda
   Two more serve the full dual (§6.3): `errorsAlong!(dE, x, Y, Z)`, the derivative $`2\mathrm{Re}(\hat{\mathbf{g}}_{f,i,k}^{\dagger}\mathbf{z}_{k})`$ of the point errors along a motion $\mathbf{Z}$ of the factor, and `gradientNorms!(N, x, Y)`, the squared norms $`\lVert\hat{\mathbf{g}}_{f,i,k}\rVert^{2}`$; without them the derivative is the polarization of `errors!` and the norms an estimate from eight random motions.
 
 `label` is `:equality` or `:inequality`, and `into` places the family's blocks into the Lagrangian's (as `place` does).
+A lift's linear identities, two entries of the lifted variable that are the same moment, are no family: the objective is held to them (`Equalities`, §2.8 and §6.7). Written as constraints, their squares $`-\lvert x_{k}[i] - x_{l}[j]\rvert^{2} = 0`$, they have no strictly feasible moment, and their multipliers grow without end (a run-off; developer notes §10, "Run-off: an identity left as a constraint"); the family of such squares, `DifferenceFamily`, was retired on 2026-12-21.
 
 ```julia
 n = 3
@@ -764,8 +763,6 @@ binary = Quad.DiagonalFamily(zeros(n), fill(0.5, n), ones(n);
                              label = :equality)      # xᵢ(1 − xᵢ) = 0
 lower = Quad.ProductFamily(ones(n), zeros(n), ones(n), -1.0;
                            label = :inequality)      # xᵢ(1ᵀx − 1) ≥ 0
-duplicates = Quad.DifferenceFamily([n, n], [((1, i), (2, i)) for i in 1:n])
-                                                     # −(xᵢ − yᵢ)² = 0
 between = Quad.ScalarConstraint(Quad.Quadratic(n; lowRank = Quad.LowRank(
     [((ones(n), -1.0), (-ones(n), 2.0))]; weights = [-1]));
     label = :inequality)                             # (1ᵀx − 1)(2 − 1ᵀx) ≥ 0
@@ -776,7 +773,6 @@ w = [1.0, 0.0, 2.0]                                  # a lift along w: y = x(w�
 copies = Quad.LiftedFamily(binary, nothing, w)       # (wᵀx)·xᵢ(1 − xᵢ) = 0
 defined = Quad.DefinitionFamily(w)                   # yᵢ − xᵢ(wᵀx) = 0
 binary isa Quad.DiagonalFamily, binary.count         # (true, 3)
-duplicates.representative.couplings[1].ξ             # [-1.0, -1.0, -1.0]
 Quad.blockField(envelope.representative, 2)          # :complex
 copies.representative.layout.sizes                   # [3, 3]: x, then y
 x = [1.0, 0.0, 1.0]                                  # binary, and wᵀx = 3
@@ -1046,7 +1042,7 @@ The program's other operations:
 - `refreshWalls!(L, k)` re-forms the sources around the current wall from everything the model holds: Rayleigh–Ritz of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the memory together with the slot's fields, at a product per memory column; the $K$ lowest Ritz vectors become the fields and their images the sources ($K$ more products, no solve), as single sources at equal shares, the budget and $K$ kept. Where `recentreWalls!` rotates the sources within their own span, this reaches a wall direction that only the memory holds. It returns what moved: the Ritz values on the fields' span before and after (`ritzBefore`, `ritzAfter`), the largest angles between the old and new sources' spans and fields' spans (`angle`, `fieldAngle`, in degrees), the memory's own Ritz values (`memoryRitz`), and the `sources` and `products`.
 - `consolidateWalls!(L, k)` removes fields whose removal moves no point error past `feasTolerance` and neither the gap term nor $\mathbf{R}$ past `gapTolerance`$\cdot\lvert\mathtt{D}\rvert$ (`truncateWalls!`), and compresses a full memory by Rayleigh–Ritz (`consolidateMemory!`); with `pack = true` it also superposes sources whose fields no constraint couples (`packWalls!`), which is the compaction a full model tries by itself. `deflationReport` and `packingReport` say what truncation and packing would do.
 - `observeWall!(L, k; direction)` is the update's second step without its coverage test, for a direction of the program's choosing: it becomes a source even where the barrier already sees it, and `wallCoverage(L, direction)` is that test for a program that makes it itself, the share of the direction (between 0 and 1) in the span of the sources and of the packs' constituents, less the packs' blind weights; `observeStep!(L, kPrev, k)` measures the cluster dimension between accepted points, and across a representative update or a fold with `kPrev` the slot solved before it (which holds its fields until assembled again) and `k` another, solved after it; `barrierReport(L)` gathers the diagnostics in a `BarrierReport`, among them the times the model grew and the sources it replaced when it was full (`growths`, `replacements`).
-- `wallRitz(L, k)` and `wallRitzVectors(L, k)` give the Ritz pairs of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the fields from inner products alone, and the warm start of the next definite check.
+- `wallRitz(L, k)` gives the Ritz pairs of $`\mathbf{A}_{\boldsymbol{\lambda}}`$ on the span of the fields from inner products alone: the values `θ` and the coefficients `C` of the Ritz vectors in the fields, $`\hat{\mathbf{Y}}\mathbf{C}`$, an orthonormal basis of that span from the bottom of the spectrum, which is the warm start of the next definite check.
 
 **A full model.**
 A wall direction that is to become a source when the model holds `wallCapacity` of them already finds the model full, and the model makes room by the first of three means that does (`observeWall!`, and so the update):
@@ -1110,7 +1106,8 @@ A dual program's loop, in outline (the inner minimization and the restart are th
 #                                # the last trial past the wall decides at
 #                                # k and solves it again when it adds a
 #                                # source; Quad.observeStep! at acceptances
-#     Quad.definiteCheck!(L, k; warmStart = Quad.wallRitzVectors(L, k))
+#     Ŷ = Quad.moments(L, k)[2]  # the fields' Ritz vectors, Ŷ C: the start
+#     Quad.definiteCheck!(L, k; warmStart = Ŷ * Quad.wallRitz(L, k).C)
 #     if Quad.definiteness(L, k) in (:violated, :singular)
 #         Quad.updateBarrier!(L, k)  # from this check's eigenpair; k past
 #         continue                   # the wall: restart from a verified
@@ -1545,7 +1542,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `InertiaCount` | §3.3 |
 | `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `Double64` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
-| `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates`, `complexView` | §4.6 |
+| `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |
 | `RuleUndefinedError` | §4.3, §8 |
 | `place`, `PlacedQuadratic`, `embed`, `retract` | §4.4, §6.5 |
@@ -1553,11 +1550,11 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Workspace`, `workspaceArray` | §5.1 |
 | `solve!`, `definiteCheck!` | §5.2 |
 | `sumPlan`, `SumPlan` | §5.3 |
-| `ConstraintFamily`, `DiagonalFamily`, `ProductFamily`, `DifferenceFamily`, `PointwiseFamily`, `RuleFamily`, `LiftedFamily`, `DefinitionFamily`, `ScalarConstraint` | §6.1 |
+| `ConstraintFamily`, `DiagonalFamily`, `ProductFamily`, `PointwiseFamily`, `RuleFamily`, `LiftedFamily`, `DefinitionFamily`, `ScalarConstraint` | §6.1 |
 | `Lagrangian`, `currentEvalSlot`, `quadratic`, `moments`, `multipliers`, `multiplierIndices`, `activeMultipliers`, `labels`, `definiteness`, `definitenessFailureProbability`, `wallDirection`, `wallSources`, `wallCapacity`, `wallGrams`, `slotCrossGram` | §6.2 |
 | `setMultipliers!`, `assemble!`, `certificates`, `DualCertificates`, `gradient!`, `errors!`, `crossPairings!`, `pairings!`, `hessianColumns!`, `solve!` for a slot's right-hand sides, `directionQuadratic!`, `underlyingQuadratic!`, `errorsAlong!`, `gradientNorms!`, `StaleEvalSlotError` | §6.3 |
 | `updateRepresentative!`, `compress!`, `addWallSource!`, `removeWallSource!`, `growWalls!`, `setWallMagnitudes!`, `recombineWallSources!`, `accept!` | §6.5 |
-| `BarrierOptions`, `BarrierModel`, `BarrierReport`, `setBarrier!`, `barrierModel`, `updateBarrier!`, `recentreWalls!`, `refreshWalls!`, `shrinkWalls!`, `barrierBudget`, `setBarrierBudget!`, `observeWall!`, `wallCoverage`, `consolidateWalls!`, `truncateWalls!`, `packWalls!`, `consolidateMemory!`, `deflationReport`, `packingReport`, `observeStep!`, `barrierReport`, `wallRitz`, `wallRitzVectors` | §6.6 |
+| `BarrierOptions`, `BarrierModel`, `BarrierReport`, `setBarrier!`, `barrierModel`, `updateBarrier!`, `recentreWalls!`, `refreshWalls!`, `shrinkWalls!`, `barrierBudget`, `setBarrierBudget!`, `observeWall!`, `wallCoverage`, `consolidateWalls!`, `truncateWalls!`, `packWalls!`, `consolidateMemory!`, `deflationReport`, `packingReport`, `observeStep!`, `barrierReport`, `wallRitz` | §6.6 |
 | `RulePart`, `OperatorRule`, `PortRule`, `RuleParameter`, `DiagonalParameter`, `PortParameter`, `applyRule!`, `applyOperator!`, `portCount`, `applyPort!`, `applyPortAdjoint!`, `ruleNormBound`, `operatorNormBound`, `portNormBound`, `operatorDiagonal`, `portDiagonal`, `portColumnNorms`, `rulePreconditioner`, `hasRuleFactorization`, `ruleFactorization`, `ruleInertia`, `perturbedPivots`, `backwardError`, `ruleWitnesses`, `parameterSize`, `absorbsPorts`, `absorb!`, `combineParameters!`, `parameterArrays`, `DenseRule`, `DensePortRule` | §7.1 |
 | `RuleTerm`, `RuleCouplingError` | §7.2 |
 | `TwoPathDavidson`, `ShiftInvertDavidson`, `CertifiedDavidson`, `FilteredCertificate`, `filteredCertificate`, `CertificateReport`, `RuleUnsupportedError` | §7.3 |

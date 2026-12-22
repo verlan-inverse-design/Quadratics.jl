@@ -490,8 +490,7 @@ const FAMILIES = (:random, :psdWall, :repeated, :badlyScaled, :lagrangian)
 
 using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
     Equalities,
-    DifferenceFamily, PointwiseFamily, ScalarConstraint, StaleEvalSlotError,
-    DualCertificates,
+    PointwiseFamily, ScalarConstraint, StaleEvalSlotError, DualCertificates,
     assemble!,
     certificates, gradient!, errors!, pairings!,
     setMultipliers!,
@@ -790,11 +789,6 @@ function underlyingConstraints(family)
                     [((conj(errors.s[i]) .* unit(errors.rows[i]), errors.t[i]),
                       (errors.a, errors.α))]; weights = [-1]))
                 for i in 1:family.count]
-    elseif family isa DifferenceFamily
-        a, b = Array(errors.aEnds), Array(errors.bEnds)
-        return [Quadratic{T}(n; blockSizes = sizes,
-                             lowRank = LowRank(unit(a[m]) .- unit(b[m])))
-                for m in 1:family.count]
     elseif family isa PointwiseFamily
         (; c, B, D, pairs, Ξ) = errors
         count = family.count
@@ -1289,6 +1283,16 @@ end
 # which uses nothing of the package) and the package's quadratic of its
 # data, for test_mixed.jl and the stress campaigns.
 include(joinpath(@__DIR__, "mixedReference.jl"))
+
+# Whether the realification R of a mixed quadratic factors its pointwise
+# part with phase-normalized pairs: false without such pairs, and where D
+# made it take the plain structure. R.pointwise.phases.paired then gives
+# the complex coordinates whose pivots the factorization pairs (developer
+# notes §11, "Properness is structural"). The package's own predicate,
+# `_phaseNormalized`, had no caller but these tests, and was retired on
+# 2026-12-21.
+phaseNormalized(R) = R.pointwise isa Quadratics.PointwiseStructure &&
+                     R.pointwise.phases !== nothing
 
 # The reference's data for a battery in T: Float64 data, or for a wider T
 # data with bits beyond Float64's (stored in T, so rounded to it once).

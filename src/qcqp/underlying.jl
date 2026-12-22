@@ -96,12 +96,11 @@ From the family's own `errorsAlong!` when it has one. In closed form for
 the built-in structures, each entry to rounding relative to the terms it
 sums: a `DiagonalFamily` and a `PointwiseFamily` from the coordinates, a
 `ProductFamily` from the 2(1 + K) inner products aᴴx + α, aᴴyₖ and aᴴzₖ and
-entrywise products, a `DifferenceFamily` from the differences at each pair,
-a `ScalarConstraint` from one product with Q̂. Otherwise by the polarization
-of the family's point errors, (E([x Y] + Z diag(t)) − E([x Y] − Z diag(t)))
-over 2t column by column with tₖ the ratio of the factor's column norm to
-the motion's, which rounds at ε times the constraints' terms at those
-factors.
+entrywise products, a `ScalarConstraint` from one product with Q̂. Otherwise
+by the polarization of the family's point errors,
+(E([x Y] + Z diag(t)) − E([x Y] − Z diag(t))) over 2t column by column with
+tₖ the ratio of the factor's column norm to the motion's, which rounds at ε
+times the constraints' terms at those factors.
 
 `fields` (n × K′) and `point` (length n) take the place of the slot's scaled
 fields and its x⊛, as for [`errors!`](@ref) (`dE` is then n_f × (1 + K′) and
@@ -319,33 +318,6 @@ function _gradientNorms!(N::AbstractMatrix, errors::_ProductErrors, family,
     W = view(Y, rows, :)
     view(N, :, 2:1+K) .= (abs2.(s .* W) .* max.(a² .- abs2.(aₚ), 0) .+
                           abs2.(s .* W .* aₚ .+ conj.(s) .* v)) ./ 4
-    return N
-end
-
-# DifferenceFamily: ĝ_{m,k} = −Δ_{m,k}(e_a − e_b) with Δ_{m,k} the difference
-# of the factor's column k at pair m's ends, the point's column included.
-function _errorsAlong!(dE::AbstractMatrix, errors::_DifferenceErrors, family,
-                       x::AbstractVector, Y::AbstractMatrix,
-                       Z::AbstractMatrix,
-                       workspace::Workspace)::AbstractMatrix
-    (; aEnds, bEnds) = errors
-    K = size(Y, 2)
-    view(dE, :, 1) .= -2 .* real.(conj.(view(x, aEnds) .- view(x, bEnds)) .*
-                                  (view(Z, aEnds, 1) .- view(Z, bEnds, 1)))
-    K > 0 && (view(dE, :, 2:1+K) .=
-        -2 .* real.(conj.(view(Y, aEnds, :) .- view(Y, bEnds, :)) .*
-                    (view(Z, aEnds, 2:1+K) .- view(Z, bEnds, 2:1+K))))
-    return dE
-end
-
-function _gradientNorms!(N::AbstractMatrix, errors::_DifferenceErrors, family,
-                         x::AbstractVector, Y::AbstractMatrix,
-                         workspace::Workspace)::AbstractMatrix
-    (; aEnds, bEnds) = errors
-    K = size(Y, 2)
-    view(N, :, 1) .= 2 .* abs2.(view(x, aEnds) .- view(x, bEnds))
-    K > 0 && (view(N, :, 2:1+K) .=
-        2 .* abs2.(view(Y, aEnds, :) .- view(Y, bEnds, :)))
     return N
 end
 

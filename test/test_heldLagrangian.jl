@@ -14,7 +14,7 @@
 
 using Quadratics: Equalities, isEquality, equalityCount, equalityErrors,
     equalityProjector, ontoEqualities!, EqualityProjector,
-    retract, DifferenceFamily, BarrierOptions, setBarrier!, barrierModel,
+    retract, BarrierOptions, setBarrier!, barrierModel,
     updateBarrier!, recombineWallSources!, wallGrams, wallRitz,
     recentreWalls!, refreshWalls!, shrinkWalls!, observeWall!, wallCoverage,
     wallCapacity
@@ -38,13 +38,29 @@ function heldLevelOne(rng, T, to; n = 7, count = 2,
     return L, objective
 end
 
+# The squared differences −|xᵢ − yᵢ|² of the coordinates i in `which` of two
+# blocks of n, with the weights r: a pointwise family of ones on those
+# coordinates and zeros on the others, whose constraints are zero (until
+# 2026-12-21 a `DifferenceFamily` of those pairs, a structure retired then).
+function squaredDifferences(T, n, which, r)
+    RealT = real(T)
+    δ = RealT.(in.(1:n, Ref(which)))
+    weights = ones(RealT, n)
+    weights[which] .= r
+    field = T <: Complex ? :complex : :real
+    return PointwiseFamily{T}(n; fields = [field, field], d = [δ, δ],
+                              couplings = [(1, 2) => -T.(δ)],
+                              label = :equality, weights)
+end
+
 # A lift in miniature: two blocks of n, x and its copy y. Level one is the
 # subset-sum objective on x held to one equality there, with the binary
 # family; the lift adds, to the objective, the identities yᵢ = xᵢ for
 # i ≤ shared (one equality group on both blocks) and y_{n−1} = y_n (one on
 # block 2), and the families on y: its binaries, the products (x₁ − 1)yⱼ on
 # both blocks, written on y, and the squared differences (yᵢ − xᵢ)² for
-# i > shared, soft duplicates beside the identities, on their support.
+# i > shared, soft duplicates beside the identities, on their support
+# (`squaredDifferences`).
 # Returns the layout's sizes, level one's objective and family, the lifted
 # objective and the families the lift adds.
 function liftedPair(rng, T; n = 4, shared = 2)
@@ -65,15 +81,14 @@ function liftedPair(rng, T; n = 4, shared = 2)
         Equalities(basis(n - 1) .- basis(n); support = [2])]
     objective₂ = Quadratic{T}(2n; blockSizes = sizes, lowRank = [
         LowRank(T.(s), T(-v); support = [1]), within, identities...])
-    pairs = [((1, i), (2, i)) for i in shared+1:n]
+    soft = shared+1:n
     added = [binaryFamily(T, n; weights = weights(), into = [2]),
              ProductFamily(ones(T, n), zeros(T, n), [basis(1); zeros(T, n)],
                            T(-1); label = :equality, blockSizes = sizes,
                            written = [2], weights = weights(),
                            into = [1, 2]),
-             DifferenceFamily{T}(sizes, pairs;
-                                 weights = RealT.(0.5 .+ rand(rng,
-                                                              length(pairs))))]
+             squaredDifferences(T, n, soft,
+                                RealT.(0.5 .+ rand(rng, length(soft))))]
     return (; sizes, objective₁, family₁, objective₂, added)
 end
 
@@ -901,8 +916,7 @@ end
     # as a family in the stead of the identities across the blocks.
     squared = Quadratic{T}(2n; blockSizes = sizes, lowRank = [
         objective₂.lowRank[1], objective₂.lowRank[2], objective₂.lowRank[4]])
-    squares = DifferenceFamily{T}(sizes, [((1, 1), (2, 1)), ((1, 2), (2, 2))];
-                                  weights = ones(RealT, 2))
+    squares = squaredDifferences(T, n, 1:2, ones(RealT, 2))
     for ν in (0.0, 1.0, 100.0)
         S = Lagrangian(B.to(squared), [family₁, added..., squares];
                        multipliers = [4.0, 4.0, 0.01, 0.5, ν])

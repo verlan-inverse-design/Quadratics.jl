@@ -149,33 +149,6 @@ end
 
 @doc (@doc realified) coordinates
 
-"""
-    complexView(X, q, k)
-
-Block k of a vector or matrix `X` of q, a complex block, as a complex array
-of its nₖ coordinates ([`blockSize`](@ref)): for a mixed quadratic a view
-that reads the interleaved rows of the block as complex numbers
-(`reinterpret`), so that writing it writes `X`, and for a pure complex
-quadratic the block itself, `blockView(X, q, k)`. Rules, families and a
-user's own code read and write the complex blocks of a mixed quadratic's
-vectors through it (developer notes §3). On a device, a view of a matrix's
-rows reinterpreted is beyond GPUArrays' kernels: there read a matrix's
-coordinates with [`coordinates`](@ref), a copy, as the package's own code
-does.
-"""
-function complexView(X::AbstractVecOrMat, q::Quadratic,
-                     k::Integer)::AbstractVecOrMat
-    blockField(q, k) === :complex || throw(ArgumentError(
-        "block $k is real; read it with blockView"))
-    size(X, 1) == q.n || throw(DimensionMismatch(
-        "X has $(size(X, 1)) rows; expected n = $(q.n)"))
-    isMixed(q) || return blockView(X, q.layout, k)
-    eltype(X) <: Real || throw(ArgumentError(
-        "the vectors of a mixed quadratic are real; got element type " *
-        "$(eltype(X))"))
-    return reinterpret(Complex{eltype(X)}, blockView(X, q.layout, k))
-end
-
 # -----------------------------------------------------------------------------
 # Rule labels
 # -----------------------------------------------------------------------------

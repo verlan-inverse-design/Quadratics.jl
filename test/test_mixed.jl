@@ -5,7 +5,7 @@
 # each battery runs in the real types of a backend's element types
 # (`mixedTypes`).
 
-using Quadratics: blockField, blockSize, complexView, coordinates, isMixed,
+using Quadratics: blockField, blockSize, coordinates, isMixed,
     realified, DenseRule, DiagonalParameter, RuleTerm, crossPairings!,
     pairings!, PointwiseFamily, BarrierOptions, updateBarrier!,
     underlyingQuadratic!, errorsAlong!, gradientNorms!, Equalities,
@@ -105,7 +105,6 @@ DEBUGGING &&
           Array(x)[2:2:end, :] == imag.(z)
     @test Array(coordinates(qc, x)) == z
     @test Array(realified(qc, to(z[:, 1]))) == vec(Array(x[:, 1]))
-    @test complexView(to(z), qc, 2) == to(z)[4:4, :]
     @test_throws DimensionMismatch realified(qc, to(z[1:3, :]))
     @test_throws DimensionMismatch coordinates(qc, to(zeros(7)))
     @test_throws ArgumentError coordinates(qc, to(zeros(ComplexF64, 8)))
@@ -117,7 +116,6 @@ DEBUGGING &&
     @test Array(realified(q, to(xr))) == xr
     @test coordinates(q, to(xr)) isa B.array{Float64} &&
           Array(coordinates(q, to(xr))) == xr
-    @test_throws ArgumentError complexView(to(xr), q, 1)
     err = try
         realified(q, to(ComplexF64[1, 2, 3, 4im]))
     catch e
@@ -504,7 +502,7 @@ DEBUGGING &&
     quadratics = first(Quadratics._chunkQuadratics(R, plan))
     @test [eltype(x) <: Complex for x in quadratics] ==
           [true, false, false, true, false]
-    @test Quadratics._phaseNormalized(quadratics[2])
+    @test phaseNormalized(quadratics[2])
 
     # Counts at shifts between eigenvalues (a constant shift keeps every
     # chunk proper; a proper chunk's eigenvalues are double, so the shifts
@@ -580,8 +578,7 @@ DEBUGGING &&
     chunks = first(Quadratics._chunkQuadratics(Ri, planned))
     @test [eltype(x) <: Complex for x in chunks] ==
           [false, false, false, true, false]
-    @test !Quadratics._phaseNormalized(chunks[1]) &&
-          Quadratics._phaseNormalized(chunks[2])
+    @test !phaseNormalized(chunks[1]) && phaseNormalized(chunks[2])
     Qi, _ = denseMixed(improper)
     exact = -Qi[2:end, 2:end] \ Qi[2:end, 1]
     @test norm(BigFloat.(Array(solve(qi; plan = planned).x)) - exact) <=
@@ -866,7 +863,7 @@ DEBUGGING &&
     # Six coordinates take phases, and the eight of the four complex–complex
     # pairs pair their pivots: eleven real pairs, where the plain structure
     # has the real pair and seven components of three or four rows.
-    @test Quadratics._phaseNormalized(R) && !Quadratics._phaseNormalized(plain)
+    @test phaseNormalized(R) && !phaseNormalized(plain)
     @test length(phases.re) == 6 && length(phases.paired) == 8
     @test Quadratics._pairCount(R.pointwise.pairs) == 11 &&
           R.pointwise.sparse.components == 1
@@ -916,7 +913,7 @@ DEBUGGING &&
     for σ in (λ[1] - 1, (λ[2] + λ[3]) / 2, (λ[14] + λ[15]) / 2)
         shifted = B.to(mixedQuadratic(merge(data, (DRows = fill(-T(σ), n),)),
                                       T))
-        @test Quadratics._phaseNormalized(Quadratics._realification(shifted))
+        @test phaseNormalized(Quadratics._realification(shifted))
         @test definiteCheck(shifted; method = InertiaCount(T)).negativeCount ==
               count(<(σ), λ)
     end
@@ -955,7 +952,7 @@ DEBUGGING &&
     improper = merge(data, (DRows = rows,))
     q₂ = B.to(mixedQuadratic(improper, T))
     R₂ = Quadratics._realification(q₂)
-    @test !Quadratics._phaseNormalized(R₂) &&
+    @test !phaseNormalized(R₂) &&
           Quadratics._realification(q₂).pointwise === R₂.pointwise
     if jlArraysHold(T)
         moved = adapt(JLArray, q₂)
@@ -1186,9 +1183,11 @@ end
 # =============================================================================
 
 # A complex objective on blocks of 3 and 2 coordinates, and complex families
-# of every built-in structure on them: a diagonal family on block 1, squared
-# differences across the blocks, a product family written on block 2, and a
-# scalar constraint.
+# on them: a diagonal family on each block, a product family across the
+# blocks, written on block 2, and a scalar constraint. (The second family
+# was the squared differences across the blocks until their structure,
+# `DifferenceFamily`, was retired on 2026-12-21: it has their two
+# constraints and their place in the layout.)
 function complexProblem(rng, T)
     C, n, sizes = complex(T), 5, [3, 2]
     objective = Quadratic{C}(
@@ -1200,7 +1199,8 @@ function complexProblem(rng, T)
     families = [
         DiagonalFamily{C}(fill(-one(T), 3), rnd(rng, C, 3) ./ 4, ones(T, 3);
                           label = :inequality, into = [1]),
-        DifferenceFamily{C}(sizes, [((1, 1), (2, 2)), ((1, 3), (2, 1))]),
+        DiagonalFamily{C}(zeros(T, 2), fill(C(1 // 4), 2), ones(T, 2);
+                          label = :equality, into = [2]),
         ProductFamily{C}(ones(C, 2), zeros(C, 2), rnd(rng, C, n),
                          C(0.5 + 0.1im); label = :equality,
                          blockSizes = sizes, written = [2]),
