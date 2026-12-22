@@ -200,10 +200,7 @@ function crossPairings!(P::AbstractMatrix, L::Lagrangian{T, RealT},
     ws = _workspace(L, workspace)
     family = _family(L, f)
     columns = fields === nothing ? length(L.μ) : size(fields, 2)
-    fields === nothing || size(fields, 1) == L.objective.n ||
-        throw(DimensionMismatch(
-            "fields has $(size(fields, 1)) rows; expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenFields(L, fields)
     size(P) == (columns, columns) || throw(DimensionMismatch(
         "P has size $(size(P)); the cross pairings are $columns × $columns"))
     _needStage(L, evalSlot, :solved, "crossPairings!")
@@ -281,23 +278,14 @@ function pairings!(P::AbstractArray{<:Real}, L::Lagrangian, evalSlot::Integer,
     ws = _workspace(L, workspace)
     family = _family(L, f)
     columns = fields === nothing ? length(L.μ) : size(fields, 2)
-    fields === nothing || size(fields, 1) == L.objective.n ||
-        throw(DimensionMismatch(
-            "fields has $(size(fields, 1)) rows; expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenFields(L, fields)
     size(P) == (family.count, 1 + columns, 1 + columns) ||
         throw(DimensionMismatch(
             "P has size $(size(P)); family $f's pairings are " *
             "$(family.count) × $(1 + columns) × $(1 + columns)"))
-    point === nothing || length(point) == L.objective.n ||
-        throw(DimensionMismatch(
-            "point has length $(length(point)); expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "pairings!")
-    Y = fields === nothing ? _scaledFields(L, s, ws) :
-                             _matchDevice(s.x, fields, "pairings!", "fields")
-    x = point === nothing ? s.x :
-                            _matchDevice(s.x, point, "pairings!", "point")
+    x, Y = _givenFactor(L, s, ws, fields, point, "pairings!")
     x, Y = _familyRows(L, f, x, Y, ws)
     _sameDevice(P, s.x) && return _familyPairings!(P, family, x, Y, ws)
     _warnDeviceCopy(

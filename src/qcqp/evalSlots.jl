@@ -557,22 +557,13 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
     ws = _workspace(L, workspace)
     family = _family(L, f)
     columns = fields === nothing ? length(L.μ) : size(fields, 2)
-    fields === nothing || size(fields, 1) == L.objective.n ||
-        throw(DimensionMismatch(
-            "fields has $(size(fields, 1)) rows; expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenFields(L, fields)
     size(E) == (family.count, 1 + columns) || throw(DimensionMismatch(
         "E has size $(size(E)); family $f's point errors are " *
         "$(family.count) × $(1 + columns)"))
-    point === nothing || length(point) == L.objective.n ||
-        throw(DimensionMismatch(
-            "point has length $(length(point)); expected n = " *
-            "$(L.objective.n)"))
+    _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "errors!")
-    Y = fields === nothing ? _scaledFields(L, s, ws) :
-                             _matchDevice(s.x, fields, "errors!", "fields")
-    x = point === nothing ? s.x :
-                            _matchDevice(s.x, point, "errors!", "point")
+    x, Y = _givenFactor(L, s, ws, fields, point, "errors!")
     x, Y = _familyRows(L, f, x, Y, ws)
     _sameDevice(E, s.x) && return family.errors!(E, x, Y)
     _warnDeviceCopy(
