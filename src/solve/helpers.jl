@@ -38,6 +38,14 @@ function _equalityProjector(q::Quadratic
     return _groupsProjector(q.layout, groups)
 end
 
+# The projector of q's equalities on its rows: q's own, and for a mixed
+# quadratic its realification's, whose rows are q's (a complex equality
+# there is the two real ones of its real and imaginary parts): what an
+# operation that holds q's vectors as rows projects with, a Lagrangian's
+# and a refinement's among them.
+_rowsProjector(q::Quadratic)::Union{Nothing, EqualityProjector} =
+    _equalityProjector(isMixed(q) ? _realification(q) : q)
+
 # The projector of the equality groups `groups` on `layout`: q's own
 # (`_equalityProjector`), or those a method adds (the wall's span,
 # src/solve/wall.jl).

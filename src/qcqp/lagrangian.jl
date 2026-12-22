@@ -154,15 +154,11 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
     like === nothing && throw(ArgumentError(
         "the objective holds no arrays, so it fixes no device"))
     # The objective's equalities are the program's: every slot is solved and
-    # checked on them, by methods that hold them. (On one field: a mixed
-    # program's certificates on S are not built.)
+    # checked on them, by methods that hold them. (A mixed program's on
+    # its rows, the realification's: `_rowsProjector`.)
     if _hasEqualities(objective)
         _checkEqualities(objective, solveMethod, "Lagrangian")
         _checkEqualities(objective, eigenMethod, "Lagrangian")
-        isMixed(layout) && throw(ArgumentError(
-            "Lagrangian: a mixed objective held to equalities " *
-            "(Equalities) is not held yet; hold them on a real or a " *
-            "complex program"))
     end
 
     # The families on the objective's device, their representatives in T, the
@@ -223,7 +219,7 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
     ruleNorms = _lagrangianRuleNorms(q₀, firsts)
     L = Lagrangian{T, RealT, typeof(q₀), eltype(evalSlotList), typeof(Ŵ),
                    typeof(solveMethod), typeof(eigenMethod)}(
-        q₀, _equalityProjector(q₀), families, counts, offsets,
+        q₀, _rowsProjector(q₀), families, counts, offsets,
         representatives, written, storeCounts, storeOffsets, compressed,
         falses(length(compressed)), into, ruleNorms,
         evalSlotList, 1, [Workspace() for _ in 1:workspaces],

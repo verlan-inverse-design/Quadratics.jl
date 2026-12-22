@@ -947,9 +947,8 @@ DEBUGGING &&
     @test LiftedFamily(squares, w, w′).representative.lowRank === nothing &&
           length(LiftedFamily(squares, w, w′).representative.couplings) == 1
     # Refused: a complex element type for the copies, whose representative
-    # is mixed, and so a Lagrangian without fields; and an objective held to
-    # equalities in a mixed Lagrangian, not built yet (the identities hold at
-    # the quadratic's level, below).
+    # is mixed, and so a Lagrangian without fields. (The lift's identities
+    # are held as equalities in a mixed Lagrangian, below.)
     @test_throws ArgumentError LiftedFamily{ComplexF64}(equality, w, w′)
     @test_throws ArgumentError Lagrangian(
         Quadratic{ComplexF64}(2n; D = ones(2n), blockSizes = [n, n]), point;
@@ -972,7 +971,7 @@ end
 
 DEBUGGING &&
 @testset "the complex lift's identities: zero at lifted points, and held \
-          by a lifted program's quadratic on S" begin
+          by a lifted program's quadratic and by its Lagrangian on S" begin
     rng = Xoshiro(1609)
     C = ComplexF64
     sizes = repeat([2, 3, 3], 3)
@@ -995,8 +994,8 @@ DEBUGGING &&
     objective = realified(Quadratic{C}(
         N; blockSizes = sizes, b = randn(rng, C, N), D = 30 .+ rand(rng, N),
         lowRank = LowRank(randn(rng, C, N), randn(rng, C), 0.5)))
-    L = Lagrangian(objective, families; evalSlots = 1,
-                   multipliers = 0.05 .* randn(rng, length(families)))
+    λ = 0.05 .* randn(rng, length(families))
+    L = Lagrangian(objective, families; evalSlots = 1, multipliers = λ)
     assemble!(L, 1)
     q = quadratic(L, 1)
     identities = Equalities(F; support = collect(4:9))
@@ -1017,14 +1016,29 @@ DEBUGGING &&
     @test maximum(abs, equalityErrors(held, result.x)) <= 1e3 * eps()
     check = definiteCheck(held; method = DirectEigen(Float64))
     @test abs(check.λ - ref.values[1]) <= 1e3 * eps() * normBound(held)
-    # A Lagrangian whose objective is mixed and held to equalities is not
-    # built yet (developer notes §10, "Equalities: the program on S").
-    plain = realified(Quadratic{C}(N; blockSizes = sizes, D = ones(N)))
+    # The same program as a Lagrangian whose mixed objective is held to
+    # the identities (developer notes §10, "Equalities", on mixed layouts):
+    # its slot's quadratic is that quadratic, and its point, its check and
+    # its dual are the program's on S.
     heldObjective = Quadratic{Float64}(
-        2N; D = plain.D, lowRank = identities, blockSizes = sizes,
-        fields = plain.layout.fields)
-    @test_throws ArgumentError Lagrangian(heldObjective, families;
-                                          multipliers = ones(length(families)))
+        objective.n; c = objective.c, b = objective.b, D = objective.D,
+        lowRank = [objective.lowRank; identities], blockSizes = sizes,
+        fields = objective.layout.fields, completeSquares = false)
+    LS = Lagrangian(heldObjective, families; evalSlots = 1, multipliers = λ)
+    c = solved!(LS, 1)
+    slot = quadratic(LS, 1)
+    @test Quadratics.isMixed(slot) && equalityCount(slot) == 4
+    xS, _ = moments(LS, 1)
+    @test c.status === :converged &&
+          relativeError(xS, ref.x) <= 1e3 * ref.condition * eps()
+    @test maximum(abs, equalityErrors(slot, xS)) <= 1e3 * eps()
+    checked = definiteCheck!(LS, 1; method = DirectEigen(Float64))
+    @test abs(checked.λ - ref.values[1]) <= 1e3 * eps() * normBound(held)
+    @test definiteness(LS, 1) ===
+          (ref.values[1] > 0 ? :verified : :violated)
+    c = certificates(LS, 1)
+    @test ref.D <= c.dual &&
+          abs(c.rawDual - ref.D) <= 1e3 * ref.condition * eps() * ref.scale
 end
 
 # =============================================================================

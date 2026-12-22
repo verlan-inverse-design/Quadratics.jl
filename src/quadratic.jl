@@ -243,8 +243,10 @@ every evaluation slot's quadratic), which it forms once and keeps.
 
 The columns must be independent: a set whose Gram matrix, columns scaled to
 unit norm, has an eigenvalue within `tolerance` of zero is refused, as the
-direct methods refuse it. For a quadratic on one field: a mixed quadratic's
-is its realification's, on its rows, and is not built here.
+direct methods refuse it. A mixed quadratic's projector is its
+realification's, on its rows, where a complex equality is the two real
+ones of its real and imaginary parts: it takes real arrays of n rows, as
+the quadratic's vectors are.
 """
 function equalityProjector(q::Quadratic{T};
                            tolerance::Real = 100 * eps(real(T))
@@ -252,10 +254,7 @@ function equalityProjector(q::Quadratic{T};
     _checkRules(q, "equalityProjector")
     _checkNonnegative(; tolerance)
     _hasEqualities(q) || return nothing
-    isMixed(q) && throw(ArgumentError(
-        "equalityProjector: a mixed quadratic's equalities are projected " *
-        "on its realification's rows, which is not built"))
-    projector = _equalityProjector(q)
+    projector = _rowsProjector(q)
     _checkIndependent(projector.gram, projector.columns, tolerance)
     return projector
 end

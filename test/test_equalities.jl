@@ -378,6 +378,19 @@ end
     @test all(abs.(r .- sort([real(complexError), imag(complexError),
                               realError])) .<= tolerance(T))
     @test evaluate(R, x) == evaluate(Quadratics._realification(plain), x)
+    # Its projector is the realification's, on the rows: a vector taken
+    # onto S satisfies the complex equality in both its parts and the real
+    # one, and its directions are those of the three real equalities.
+    projector = equalityProjector(held)
+    @test projector isa EqualityProjector
+    moved = ontoEqualities!(copy(x), projector; offsets = true)
+    @test B.name == "CPU" || moved isa B.array
+    @test maximum(abs, Array(equalityErrors(held, moved))) <= tolerance(T)
+    @test Array(ontoEqualities!(copy(x), held; offsets = true)) ==
+          Array(moved)
+    direction = ontoEqualities!(copy(x), projector)
+    @test maximum(abs, Array(equalityErrors(R, direction)) .-
+                       Array(equalityErrors(R, zero(x)))) <= tolerance(T)
     # A complex quadratic realified: every complex equality two real ones.
     held, plain, _ = heldQuadratic(rng, C)
     M = realified(B.to(held))

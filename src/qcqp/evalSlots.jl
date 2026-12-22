@@ -1508,7 +1508,7 @@ function _refinedBounds(q::Quadratic{T}, x::AbstractVector, lower::Real,
     wall === nothing || (wall = Array(wall))
     TE = _extendedType(T)
     RE = real(TE)
-    working = _equalityProjector(host)
+    working = _rowsProjector(host)
     heavy = working === nothing ? _heavyBlocks(host, roundingUnits) : nothing
     normA = heavy !== nothing ? heavy.normA :
             normA === nothing ? normBound(host) : normA
@@ -1633,7 +1633,7 @@ function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot, lower::Real;
     host = adapt(Array, s.quadratic)
     TE = _extendedType(T)
     RE = real(TE)
-    working = _equalityProjector(host)
+    working = _rowsProjector(host)
     heavy = working === nothing ? _heavyBlocks(host, roundingUnits) : nothing
     normA = heavy === nothing ? _slotNormBound(L, s) : heavy.normA
     energy, bound = _extended(T) do
@@ -2130,7 +2130,8 @@ _structural(s::_EvalSlot)::Quadratic = something(s.realification, s.quadratic)
 # The projector of the equalities of that quadratic: the Lagrangian's, its
 # objective's, whose equality groups every slot's quadratic copies in their
 # order (so it is the one the slot's would give, bit for bit); for a mixed
-# slot, that of its realification, formed here.
+# slot, that of its realification, formed here (the Lagrangian's is the
+# objective's realification's, the same columns).
 _slotProjector(L::Lagrangian, s::_EvalSlot
                )::Union{Nothing, EqualityProjector} =
     s.realification === nothing ? L.projector :

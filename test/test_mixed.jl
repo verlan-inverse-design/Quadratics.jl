@@ -8,7 +8,8 @@
 using Quadratics: blockField, blockSize, complexView, coordinates, isMixed,
     realified, DenseRule, DiagonalParameter, RuleTerm, crossPairings!,
     pairings!, PointwiseFamily, BarrierOptions, updateBarrier!,
-    underlyingQuadratic!, errorsAlong!, gradientNorms!
+    underlyingQuadratic!, errorsAlong!, gradientNorms!, Equalities,
+    equalityCount, equalityErrors, equalityProjector, ontoEqualities!
 
 # =============================================================================
 # Layouts with fields
@@ -1344,19 +1345,22 @@ function envelopeFamily(T, M²)
                             label = :inequality)
 end
 
-# The problem: the objective, the families and their multipliers.
-function densityAndField(rng, T)
+# The problem: the objective, the families and their multipliers. With
+# `equalities` the objective is held to two, with offsets: a complex one on
+# the field's coordinates (two real ones on its rows) and a real one on
+# every row, drawn after the rest.
+function densityAndField(rng, T; equalities = false)
     C, M², fields = complex(T), T(2), [:real, :complex]
-    objective = Quadratic{T}(
-        9; c = T(1 // 10), b = rnd(rng, T, 9),
-        D = vcat(fill(T(1 // 2), 3), fill(T(3 // 2), 3)),
-        lowRank = [LowRank(rnd(rng, C, 6, 1), rnd(rng, C, 1),
-                           fill(T(1 // 2), 1, 1)),
-                   LowRank(rnd(rng, T, 3, 1), rnd(rng, T, 1),
-                           fill(-T(3 // 10), 1, 1); support = [1])],
-        couplings = [PointwiseCoupling(1, 2, [1, 3], [2, 1],
-                                       C[0.2 - 0.1im, 0.1im])],
-        blockSizes = [3, 3], fields)
+    b = rnd(rng, T, 9)
+    groups = LowRank[LowRank(rnd(rng, C, 6, 1), rnd(rng, C, 1),
+                             fill(T(1 // 2), 1, 1)),
+                     LowRank(rnd(rng, T, 3, 1), rnd(rng, T, 1),
+                             fill(-T(3 // 10), 1, 1); support = [1])]
+    parts = (; c = T(1 // 10), b,
+             D = vcat(fill(T(1 // 2), 3), fill(T(3 // 2), 3)),
+             couplings = [PointwiseCoupling(1, 2, [1, 3], [2, 1],
+                                            C[0.2 - 0.1im, 0.1im])],
+             blockSizes = [3, 3], fields)
     families = [
         DiagonalFamily{T}(zeros(T, 3), fill(T(1 // 2), 3), ones(T, 3);
                           label = :equality, into = [1]),
@@ -1373,6 +1377,10 @@ function densityAndField(rng, T)
                            d = [T(1 // 4), T(1 // 2)],
                            couplings = [(1, 2) => rnd(rng, C, 3) ./ 4],
                            label = :equality)]
+    equalities && append!(groups, [
+        Equalities(rnd(rng, C, 3, 1), rnd(rng, C, 1) ./ 4; support = [2]),
+        Equalities(rnd(rng, T, 9, 1), rnd(rng, T, 1) ./ 4)])
+    objective = Quadratic{T}(9; parts..., lowRank = groups)
     return objective, families, T[3 // 10, 3 // 5, 2 // 5, 1 // 5, 1 // 10]
 end
 
@@ -1466,6 +1474,110 @@ end
     HExact = 2 .* (Gb[:, 1:m]' * (A \ Gb[:, 1:m]) +
                    Gb[:, m+1:2m]' * (A \ Gb[:, m+1:2m]))
     @test norm(H[1:m, 1:m] - HExact) <= sqrt(tol) * norm(HExact)
+end
+
+# The dense pieces of `densityAndField`'s Lagrangian, realified, each on the
+# rows of its blocks (ρ on rows 1:3, p on rows 4:9), the objective's first
+# and then each family's representative's, with their sum at the
+# multipliers λ: homogeneous matrices in BigFloat.
+function densityPieces(L, λ)
+    pieces, Q = Matrix{BigFloat}[], zeros(BigFloat, 10, 10)
+    quadratics = [L.objective; L.representatives[1:5]]
+    for (q, rows, weight) in zip(quadratics, (1:9, 1:3, 4:9, 1:9, 1:9, 1:9),
+                                 [one(eltype(λ)); λ])
+        host = adapt(Array, q)
+        P, _ = denseHomogeneous(isMixed(host) ?
+                                Quadratics._realification(host) :
+                                realified(host))
+        indices = vcat(1, 1 .+ rows)
+        piece = zeros(BigFloat, 10, 10)
+        piece[indices, indices] .= P
+        push!(pieces, piece)
+        Q .+= big(weight) .* piece
+    end
+    return pieces, Q
+end
+
+@testset "a mixed Lagrangian held to equalities, against the program on S \
+          ($(B.name), $T, $(products ? "by products" : "direct"))" for
+        B in BACKENDS, T in mixedTypes(B),
+        products in (DEBUGGING ? (false, true) : (false,))
+    # The program above with its objective held to a complex equality on
+    # the field and a real one on every row (developer notes §10,
+    # "Equalities", on mixed layouts): the Lagrangian holds them on the
+    # realified rows, three real equalities, by its direct methods and by
+    # products. Against the dense sum of the realified pieces reduced to S
+    # (`programOnS`, helpers.jl): the point and the field, the equalities
+    # at the point, the dual and its bound, the check, the gradient, the
+    # Hessian and the refined certificates.
+    rng = Xoshiro(43)
+    objective, families, λ = densityAndField(rng, T; equalities = true)
+    lanczos = PreconditionedLanczos(T)
+    options = products ? (; solveMethod = ConjugateGradient(T),
+                          eigenMethod = lanczos) : (;)
+    L = Lagrangian(B.to(objective), families; multipliers = λ,
+                   wallCapacity = 1, options...)
+    @test isMixed(quadratic(L, 1)) && equalityCount(L.objective) == 2
+    addWallSource!(L, B.to(rnd(rng, T, 9)); μ = T(3 // 10))
+    solved!(L, 1)
+    check = definiteCheck!(L, 1)
+    c = certificates(L, 1)
+    ref, own = exactly(T) do
+        pieces, Q = densityPieces(L, λ)
+        F̂ = denseEqualities(Quadratics._realification(
+            adapt(Array, L.objective)))
+        programOnS(Q, [(j, pieces[1 + j]) for j in 1:5], F̂,
+                   storedSources(L)...),
+        onS(heldReference(Quadratics._realification(
+            adapt(Array, quadratic(L, 1)))))
+    end
+    (; F, φ, condition, scale, active) = ref
+    @test ref.count == 3 && ref.values[1] > 0
+    tol = 1e3 * condition *
+          (products ? ConjugateGradient(T).tolerance : ε(T))
+    x, Ŷ = moments(L, 1)
+    @test B.name == "CPU" || x isa B.array
+    @test c.status === :converged && c.certified
+    @test relativeError(x, ref.x) <= tol && relativeError(Ŷ, ref.Ŷ) <= tol
+    # On S: the equalities at the point, in the objective's own form (the
+    # complex one's error complex) and as the solve reports them; and the
+    # source kept on S's directions.
+    terms = Float64(maximum(abs.(F)' * abs.(ref.x) .+ abs.(φ)))
+    @test maximum(abs, Array(equalityErrors(quadratic(L, 1), x))) <=
+          100 * ε(T) * terms &&
+          c.stationary.equalityError <= 100 * ε(T) * terms
+    @test maximum(abs, F' * big.(Array(wallSources(L)[1]))) <= 100 * ε(T)
+    # The dual on S and its bound, the energy, and the check.
+    @test ref.D <= c.dual &&
+          within(c.rawDual, T(ref.D); atol = tol * scale) &&
+          within(c.energy, T(ref.R); atol = tol * Float64(ref.R))
+    @test abs(check.λ - ref.values[1]) <=
+          (products ? 10 * lanczos.tolerance : 1e3 * ε(T)) *
+          normBound(quadratic(L, 1))
+    # The displacement bounds the distance from the maximizer on S of the
+    # slot's quadratic as it is assembled; refined on the host, no looser.
+    @test norm(big.(Array(x)) - own) <= c.displacement
+    refined = certificates(L, 1; refine = true)
+    @test refined.refined && ref.D <= refined.dual &&
+          norm(big.(Array(x)) - own) <= refined.displacement &&
+          refined.displacement <= c.displacement
+    # The gradient and the Hessian of the penalized dual on S.
+    layout = length(multipliers(L, 1))
+    g = gradient!(zeros(T, layout), L, 1)
+    H = hessian!(zeros(T, layout, layout), L, 1)
+    @test hessianReport(L, 1).form === (products ? :quadrature : :energy)
+    gScale = maximum(i -> abs(ref.g[i]), active)
+    HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
+    @test maximum(i -> abs(g[i] - ref.g[i]), active) <= tol * max(1, gScale)
+    @test maximum(abs(H[i, j] - ref.H[i, j]) for i in active, j in active) <=
+          tol * HScale
+    # The Lagrangian's projector is its objective's on the rows, the
+    # realification's: the point is on S, so it moves it by rounding.
+    projector = equalityProjector(L)
+    moved = ontoEqualities!(copy(x), projector; offsets = true)
+    @test relativeError(moved, big.(Array(x))) <= 100 * condition * ε(T)
+    @test Array(ontoEqualities!(copy(x), equalityProjector(L.objective);
+                                offsets = true)) == Array(moved)
 end
 
 # The barrier model on the mixed Lagrangian above, as "the update at a
