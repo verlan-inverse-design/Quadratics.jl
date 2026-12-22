@@ -895,11 +895,18 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     RealT = real(T)
     (isfinite(method.stiffness) && q.lowRank !== nothing &&
      q.rules === nothing) || return nothing
-    compressed = _compress(q, method.coreTolerance; bracket = false)
-    p = length(compressed.Λhost)
-    p == 0 && return nothing
     pointwiseNorm = _pointwiseNorm(q)
     dScale = pointwiseNorm > 0 ? pointwiseNorm : RealT(normA)
+    # The compression with the scales given, the caller's bound on ‖A‖ and
+    # the test's d_max: it decides nothing by them (each decision is
+    # relative to its own group's scale, developer notes §6) and nothing
+    # here reads them back, where finding them takes the largest
+    # eigenvalue of the Gram matrix of every column stacked, O(p³) for p
+    # columns (all but 0.1 s of 6 s at p = 3 700: developer notes §7).
+    compressed = _compress(q, method.coreTolerance; bracket = false,
+                           normA = RealT(normA), dMax = dScale)
+    p = length(compressed.Λhost)
+    p == 0 && return nothing
     weights, norms = zeros(RealT, p), zeros(RealT, p)
     offsets = zeros(eltype(compressed.prototype), p)
     for group in compressed.groups
