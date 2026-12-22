@@ -190,6 +190,7 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
     for i in 1:m
         B[i, i] = part.dS[i] - σ
     end
+    magnitudes = nothing
     if p > 0
         B[1:m, m+1:m+p] .= part.US
         B[m+1:m+p, 1:m] .= part.US'
@@ -216,8 +217,9 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
         for i in 1:p
             core[i, i] -= inv(Λhost[i])
         end
+        magnitudes = _coreMagnitudes(compressed, core, work)
     end
-    equilibration = _equilibration(B, m)
+    equilibration = _equilibration(B, m, magnitudes)
     B .= equilibration .* B .* transpose(equilibration)
     return _BorderedSystem(inverseDiagonal, part.S, B, equilibration,
                            negativeRest,
@@ -247,6 +249,34 @@ function _formation(compressed::_Compressed, σ::Real, small, S,
                       workspace)
 end
 
+# For the rows of the core that are zero within it, the magnitude of the
+# terms of their diagonal entry, |Λₖ⁻¹| + Σᵢ |Uᵢₖ|²/|dᵢ − σ| over the
+# eliminated coordinates, from the scratch blocks work_g = (D − σ)⁻¹U_g
+# (zero on the coordinates of S), over the stacked core on the host; zero
+# for the other rows, and nothing where no row of the core is zero. A row
+# whose terms cancel exactly (an equality's column over eliminated
+# coordinates whose dᵢ − σ have both signs) has their magnitude for its
+# scale, which is the scale of its formation's rounding
+# (`_equilibration`).
+function _coreMagnitudes(compressed::_Compressed{RealT},
+                         core::AbstractMatrix, work
+                         )::Union{Nothing, Vector{RealT}} where {RealT}
+    (; groups, Λhost) = compressed
+    zeroRows = [k for k in eachindex(Λhost) if all(iszero, view(core, k, :))]
+    isempty(zeroRows) && return nothing
+    magnitudes = zeros(RealT, length(Λhost))
+    for (group, scratch) in zip(groups, work)
+        any(in(group.columns), zeroRows) || continue
+        sums = Array(vec(sum(abs.(scratch) .* abs.(group.U); dims = 1)))
+        for k in zeroRows
+            k in group.columns || continue
+            magnitudes[k] = abs(inv(Λhost[k])) +
+                            sums[k - first(group.columns) + 1]
+        end
+    end
+    return magnitudes
+end
+
 # The powers of two that equilibrate a bordered matrix B = [D_S − σ, U_S;
 # U_Sᴴ, −G] by a congruence, m the size of S. Each row of the core (the last
 # p) is scaled by the largest entry of its row of G, 1/√(maxⱼ |Gᵢⱼ|), so that
@@ -259,9 +289,20 @@ end
 # makes B nonsingular (developer notes §6). Without S the two scalings are
 # the same. A row of S whose entries are all subnormal (a zero dᵢ − σ beside
 # a subnormal row of U_S) takes the largest power of two, where its own
-# reciprocal would overflow to Inf.
-function _equilibration(B::AbstractMatrix{T},
-                        m::Integer)::Vector{real(T)} where {T}
+# reciprocal would overflow to Inf. A core row that is zero within the core
+# is an equality's column. Where its terms cancelled (`magnitudes`, from
+# `_coreMagnitudes`, positive), their magnitude scales it, as the core
+# entry they would make scales another row. Where it has no term (a column
+# that lies on S alone, which no scale of the core reaches) it is scaled
+# as the constraint of a saddle-point system is, to the rest of the rows
+# it touches: its largest entry takes the largest of what those rows of S
+# hold otherwise (their |dᵢ − σ|^½ and their entries against the scaled
+# core), so that the column is of order one beside them whatever A's scale
+# beside the column's; where they hold nothing else, the row's own largest
+# entry scales it, as a core row's does.
+function _equilibration(B::AbstractMatrix{T}, m::Integer,
+                        magnitudes::Union{Nothing, Vector} = nothing
+                        )::Vector{real(T)} where {T}
     RealT = real(T)
     largestExponent = exponent(floatmax(RealT))
     n = size(B, 1)
@@ -274,12 +315,16 @@ function _equilibration(B::AbstractMatrix{T},
         isempty(columns) || isempty(core) ? zeros(RealT, length(core)) :
         vec(maximum(abs, view(B, core, columns); dims = 2))
     coreMaxima, borderMaxima = rowMaxima(core), rowMaxima(1:m)
+    terms = magnitudes === nothing ? zeros(RealT, length(core)) :
+                                     Vector{RealT}(magnitudes)
     for (k, i) in enumerate(core)
-        largest = coreMaxima[k] > 0 ? coreMaxima[k] : borderMaxima[k]
+        largest = coreMaxima[k] > 0 ? coreMaxima[k] :
+                  terms[k] > 0 ? terms[k] : borderMaxima[k]
         if largest > 0 && isfinite(largest)
             scaling[i] = RealT(2)^(-fld(exponent(largest), 2))
         end
     end
+    _scaleBareRows!(scaling, B, m, max.(coreMaxima, terms), borderMaxima)
     for i in 1:m
         largest = sqrt(abs(B[i, i]))
         for j in core
@@ -288,6 +333,42 @@ function _equilibration(B::AbstractMatrix{T},
         if largest > 0 && isfinite(largest)
             scaling[i] = RealT(2)^min(-exponent(largest), largestExponent)
         end
+    end
+    return scaling
+end
+
+# The scales of the core rows that are zero within the core and have no
+# term (`_equilibration`), in place: each takes its largest entry,
+# `borderMaxima`, to the largest of what the rows of S that it touches hold
+# otherwise, their |dᵢ − σ|^½ and their entries against the core rows that
+# the core scaled (`coreMaxima` positive: their largest entry within the
+# core, or their terms' magnitude). A row that touches no such row keeps
+# the scale it has.
+function _scaleBareRows!(scaling::Vector{RealT}, B::AbstractMatrix,
+                         m::Integer, coreMaxima::Vector{RealT},
+                         borderMaxima::Vector{RealT}
+                         )::Vector{RealT} where {RealT}
+    bare = [k for k in eachindex(coreMaxima)
+            if iszero(coreMaxima[k]) && borderMaxima[k] > 0 &&
+               isfinite(borderMaxima[k])]
+    isempty(bare) && return scaling
+    largestExponent = exponent(floatmax(RealT))
+    rest = [sqrt(abs(B[i, i])) for i in 1:m]
+    for k in eachindex(coreMaxima)
+        coreMaxima[k] > 0 || continue
+        for i in 1:m
+            rest[i] = max(rest[i], abs(B[i, m + k]) * scaling[m + k])
+        end
+    end
+    for k in bare
+        top = zero(RealT)
+        for i in 1:m
+            iszero(B[i, m + k]) || (top = max(top, rest[i]))
+        end
+        (top > 0 && isfinite(top)) || continue
+        scaling[m + k] = RealT(2)^clamp(exponent(top) -
+                                        exponent(borderMaxima[k]),
+                                        -largestExponent, largestExponent)
     end
     return scaling
 end
