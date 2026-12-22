@@ -1186,9 +1186,11 @@ end
 # =============================================================================
 
 # A complex objective on blocks of 3 and 2 coordinates, and complex families
-# of every built-in structure on them: a diagonal family on block 1, squared
-# differences across the blocks, a product family written on block 2, and a
-# scalar constraint.
+# on them: a diagonal family on each block, a product family across the
+# blocks, written on block 2, and a scalar constraint. (The second family
+# was the squared differences across the blocks until their structure,
+# `DifferenceFamily`, was retired on 2026-12-21: it has their two
+# constraints and their place in the layout.)
 function complexProblem(rng, T)
     C, n, sizes = complex(T), 5, [3, 2]
     objective = Quadratic{C}(
@@ -1200,7 +1202,8 @@ function complexProblem(rng, T)
     families = [
         DiagonalFamily{C}(fill(-one(T), 3), rnd(rng, C, 3) ./ 4, ones(T, 3);
                           label = :inequality, into = [1]),
-        DifferenceFamily{C}(sizes, [((1, 1), (2, 2)), ((1, 3), (2, 1))]),
+        DiagonalFamily{C}(zeros(T, 2), fill(C(1 // 4), 2), ones(T, 2);
+                          label = :equality, into = [2]),
         ProductFamily{C}(ones(C, 2), zeros(C, 2), rnd(rng, C, n),
                          C(0.5 + 0.1im); label = :equality,
                          blockSizes = sizes, written = [2]),

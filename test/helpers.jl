@@ -489,8 +489,7 @@ const FAMILIES = (:random, :psdWall, :repeated, :badlyScaled, :lagrangian)
 # =============================================================================
 
 using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
-    DifferenceFamily, PointwiseFamily, ScalarConstraint, StaleEvalSlotError,
-    DualCertificates,
+    PointwiseFamily, ScalarConstraint, StaleEvalSlotError, DualCertificates,
     assemble!,
     certificates, gradient!, errors!, pairings!,
     setMultipliers!,
@@ -700,11 +699,6 @@ function underlyingConstraints(family)
                     [((conj(errors.s[i]) .* unit(errors.rows[i]), errors.t[i]),
                       (errors.a, errors.α))]; weights = [-1]))
                 for i in 1:family.count]
-    elseif family isa DifferenceFamily
-        a, b = Array(errors.aEnds), Array(errors.bEnds)
-        return [Quadratic{T}(n; blockSizes = sizes,
-                             lowRank = LowRank(unit(a[m]) .- unit(b[m])))
-                for m in 1:family.count]
     elseif family isa PointwiseFamily
         (; c, B, D, pairs, Ξ) = errors
         count = family.count

@@ -184,8 +184,7 @@ maxᵢ |yₖᴴA_{f,i}yₖ|. From the family's own `crossPairings!` when it has 
 and otherwise from its own `pairings!` when it has that (the largest
 magnitudes of the wall–wall block of [`pairings!`](@ref)); in closed form
 for the built-in structures (a `DiagonalFamily` from d₀ᵢRe(ȳₖᵢyₗᵢ), a
-`ProductFamily` from the inner products aᴴyₖ, a `DifferenceFamily` from the
-differences of the fields at each pair, a `PointwiseFamily` from the
+`ProductFamily` from the inner products aᴴyₖ, a `PointwiseFamily` from the
 coordinates of its blocks, a `ScalarConstraint` from one pairing); otherwise
 by the polarization of the family's point errors, (eₖ + eₗ − e_{k+l})/2,
 K(K − 1)/2 more columns of `errors!`, which rounds at ε times the fields'
@@ -253,9 +252,8 @@ symmetric in its last two indices, and:
 From the family's own `pairings!` when it has one. In closed form for the
 built-in structures: a `DiagonalFamily` from b₀ᵢ − d₀ᵢxᵢ and the
 coordinates, a `ProductFamily` from the 1 + K inner products aᴴx + α and
-aᴴyₖ and entrywise products, a `DifferenceFamily` from the differences of
-the columns at each pair, a `PointwiseFamily` from the coordinates of its
-blocks, a `LiftedFamily` from the pairings of its two homogeneous
+aᴴyₖ and entrywise products, a `PointwiseFamily` from the coordinates of
+its blocks, a `LiftedFamily` from the pairings of its two homogeneous
 columns, a `DefinitionFamily` from the inner products wᵀξ, a
 `ScalarConstraint` from one product with Q̂; each pairing to
 rounding relative to the terms it sums, the diagonal from `errors!` to the
@@ -683,25 +681,6 @@ function _crossPairings!(P::AbstractMatrix, errors::_ProductErrors, family,
     return P
 end
 
-# DifferenceFamily: A_{f,m} = (e_a − e_b)(e_a − e_b)ᴴ, so the pairing is
-# Re(conj(Δₖ)Δₗ) with Δₖ = yₖ[a_m] − yₖ[b_m], the M × K differences formed
-# once.
-function _crossPairings!(P::AbstractMatrix, errors::_DifferenceErrors, family,
-                         x::AbstractVector, Y::AbstractMatrix,
-                         workspace::Workspace)::AbstractMatrix
-    K = size(Y, 2)
-    Δ = workspaceArray(workspace, (:walls, :differences), Y, eltype(Y),
-                       family.count, K)
-    Δ .= view(Y, errors.aEnds, :) .- view(Y, errors.bEnds, :)
-    for k in 1:K
-        maxima = vec(Array(_columnMaxima(_diagonalCross, true, view(Δ, :, k),
-                                         view(Δ, :, k:K))))
-        P[k, k:K] .= maxima
-        P[k:K, k] .= maxima
-    end
-    return P
-end
-
 # PointwiseFamily: with constraint i, the fields y = yₖ and y′ = yₗ pair to
 # −Re(Σ_b d_{b,i} conj(y_{b,i})y′_{b,i}
 #     + Σ_{(a,b)} [conj(y_{a,i})ξ_{ab,i}y′_{b,i}
@@ -971,27 +950,6 @@ function _upperPairings!(P::AbstractArray, errors::_ProductErrors, family,
         view(P, :, 1+k, 2+k:1+K) .=
             real.(conj.(s .* view(W, :, k)) .* _deviceRow(Y, v[k+1:K]) .+
                   conj.(s .* view(W, :, k+1:K)) .* v[k]) ./ 2
-    end
-    return P
-end
-
-# DifferenceFamily: Q̂_m = −(e_a − e_b)(e_a − e_b)ᴴ, with no constant or
-# linear part, so the pairing of ẑₖ and ẑₗ is −Re(conj(Δₖ)Δₗ) with
-# Δₖ = zₖ[a_m] − zₖ[b_m], the point's column included: the M × (1 + K)
-# differences formed once.
-function _upperPairings!(P::AbstractArray, errors::_DifferenceErrors, family,
-                         x::AbstractVector, Y::AbstractMatrix,
-                         workspace::Workspace)::AbstractArray
-    K = size(Y, 2)
-    K == 0 && return P
-    Δ = workspaceArray(workspace, (:walls, :pairingDifferences), Y,
-                       promote_type(eltype(x), eltype(Y)), family.count,
-                       1 + K)
-    view(Δ, :, 1) .= view(x, errors.aEnds) .- view(x, errors.bEnds)
-    view(Δ, :, 2:1+K) .= view(Y, errors.aEnds, :) .- view(Y, errors.bEnds, :)
-    for k in 1:K
-        view(P, :, k, k+1:1+K) .=
-            .-real.(conj.(view(Δ, :, k)) .* view(Δ, :, k+1:1+K))
     end
     return P
 end

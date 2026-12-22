@@ -2534,21 +2534,6 @@ struct _ProductErrors{S, T, A, N<:Number}
     rows::UnitRange{Int}
 end
 
-# DifferenceFamily: q_m(x) = −|x[a_m] − x[b_m]|², the two ends of each pair
-# on different blocks. The update writes r into the diagonal at both ends,
-# one round of pairs at a time (no coordinate twice in a round, so that the
-# scatters never collide), and −r into the couplings' values, coupling c
-# taking the pairs `members[c]`. Index vectors live on the family's device.
-struct _DifferenceUpdate{I}
-    rounds::Vector{Tuple{I, I}}   # (coordinates, their pairs) per round
-    members::Vector{I}            # the pairs of each coupling, in its order
-end
-struct _DifferenceCombine end
-struct _DifferenceErrors{I}
-    aEnds::I                      # a_m, coordinates of the family's variable
-    bEnds::I                      # b_m
-end
-
 # PointwiseFamily: on m blocks of n coordinates each, of any fields, the
 # constraints qᵢ = cᵢ + 2Σₖ Re(conj(bₖᵢ)xₖᵢ) − Σₖ dₖᵢ|xₖᵢ|²
 # − 2Σ₍ₖ,ₗ₎ Re(conj(xₖᵢ)ξₖₗᵢ xₗᵢ): the data as columns, one per block (B, D)
@@ -2709,10 +2694,6 @@ const DiagonalFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_DiagonalUpdate,
                                            _DiagonalCombine, <:_DiagonalErrors}
 const ProductFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_ProductUpdate,
                                           _ProductCombine, <:_ProductErrors}
-const DifferenceFamily{T} = ConstraintFamily{<:Quadratic{T},
-                                             <:_DifferenceUpdate,
-                                             _DifferenceCombine,
-                                             <:_DifferenceErrors}
 const ScalarConstraint{T} = ConstraintFamily{<:Quadratic{T}, _ScalarUpdate,
                                              Nothing, <:_ScalarErrors}
 const PointwiseFamily{T} = ConstraintFamily{<:Quadratic{T},

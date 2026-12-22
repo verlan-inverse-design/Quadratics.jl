@@ -186,8 +186,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   solve! and definiteCheck! (public above) for a slot, with
 #   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/evalSlots.jl
 @compat public ConstraintFamily, DiagonalFamily, ProductFamily,
-               DifferenceFamily, ScalarConstraint, PointwiseFamily,
-               RuleFamily, LiftedFamily, DefinitionFamily
+               ScalarConstraint, PointwiseFamily, RuleFamily, LiftedFamily,
+               DefinitionFamily
 @compat public Lagrangian, StaleEvalSlotError
 @compat public currentEvalSlot, quadratic, moments, multipliers,
                multiplierIndices, activeMultipliers, labels, definiteness,

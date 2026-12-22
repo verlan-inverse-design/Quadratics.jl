@@ -241,98 +241,6 @@ function (::Type{ProductFamily})(s::AbstractVector, t::AbstractVector,
 end
 
 """
-    DifferenceFamily(blockSizes, pairs; label = :equality, into = nothing,
-                     weights = nothing)
-    DifferenceFamily{T}(blockSizes, pairs; label = :equality, into = nothing,
-                        weights = nothing)
-
-The family of squared differences between coordinates of different blocks,
-
-    q_m(x) = −|xₖ[i] − xₗ[j]|²,   m = 1, …, M,
-
-one for each pair `((k, i), (l, j))` of `pairs`, k ≠ l, on a variable with
-blocks of sizes `blockSizes`: q_m = 0 holds where the two coordinates agree,
-the moment consistency of a lifting (two entries of the lifted variable that
-are the same monomial). As an inequality q_m ≥ 0 says the same. A
-coordinate may appear in several pairs, but two pairs between the same
-blocks may not share one (a pointwise coupling is one-to-one, §4.2 of the
-manual).
-
-The representative for a real vector r is Σ_m r_m q_m: the diagonal Σ r_m
-at the two ends of each pair and a pointwise coupling −r_m between them,
-one coupling per pair of blocks; `weights` sets the first r (all ones by
-default). The combine rule forms the diagonal and the couplings' values of
-λR + νQ, so its vector is λr + νr_Q; the family has no factored part, no
-linear part and no constant. Its point errors are E[m, 1] = q_m(x) and
-E[m, 1 + k] = −|yₖ[a_m] − yₖ[b_m]|².
-
-Level two of subset sum's duplicates (yⁱⱼ − yʲᵢ)² = 0 and (yⁱᵢ − xᵢ)² = 0,
-for example, are on the blocks x, y¹, …, yⁿ of n coordinates each the pairs
-((1 + i, j), (1 + j, i)) for i < j and ((1, i), (1 + i, i)). The element
-type is T with `{T}`, and otherwise that of the weights in floating point
-(Float64 without them).
-"""
-DifferenceFamily
-
-function (::Type{DifferenceFamily{T}})(blockSizes, pairs::AbstractVector;
-                                       label::Symbol = :equality,
-                                       into = nothing, weights = nothing
-                                       )::ConstraintFamily where {T}
-    sizes = collect(Int, blockSizes)
-    M = length(pairs)
-    M >= 1 || throw(ArgumentError("a family of differences needs a pair"))
-    offsets = cumsum([0; sizes[1:end-1]])
-    ends = map(pairs) do ((k, i), (l, j))
-        for (block, index) in ((k, i), (l, j))
-            1 <= block <= length(sizes) || throw(ArgumentError(
-                "a pair names block $block; there are $(length(sizes))"))
-            1 <= index <= sizes[block] || throw(ArgumentError(
-                "a pair names coordinate $index of block $block, of size " *
-                "$(sizes[block])"))
-        end
-        k == l && throw(ArgumentError(
-            "the ends of a pair are on different blocks; got two on " *
-            "block $k (put such coordinates in blocks of their own)"))
-        # Stored with the lower block first, as couplings are.
-        k < l ? (k, i, l, j) : (l, j, k, i)
-    end
-    RealT = real(T)
-    like = Vector{RealT}(undef, 0)
-    r = _familyWeights(weights, M, like, RealT)
-    aEnds = [offsets[k] + i for (k, i, _, _) in ends]
-    bEnds = [offsets[l] + j for (_, _, l, j) in ends]
-    # The couplings, one per pair of blocks in order of first appearance.
-    patterns = unique((k, l) for (k, _, l, _) in ends)
-    members = [findall(e -> (e[1], e[3]) == p, ends) for p in patterns]
-    couplings = [PointwiseCoupling(k, l, [ends[m][2] for m in group],
-                                   [ends[m][4] for m in group],
-                                   -T.(r[group]))
-                 for ((k, l), group) in zip(patterns, members)]
-    rounds = _differenceRounds(aEnds, bEnds)
-    D = zeros(RealT, sum(sizes))
-    for (coordinates, which) in rounds
-        view(D, coordinates) .+= view(r, which)
-    end
-    representative = Quadratic{T}(sum(sizes); D, blockSizes = sizes,
-                                  couplings)
-    [(x.k, x.l) for x in representative.couplings] == patterns ||
-        error("internal: the representative's couplings are reordered")
-    device(v) = _onDeviceOf(representative.D.diag, v)
-    update = _DifferenceUpdate(
-        [(device(c), device(w)) for (c, w) in rounds], device.(members))
-    errors = _DifferenceErrors(device(aEnds), device(bEnds))
-    return _newFamily(representative, update, _DifferenceCombine(), errors, M,
-                      label, into, nothing)
-end
-
-((::Type{DifferenceFamily})(blockSizes, pairs::AbstractVector;
-                            weights = nothing,
-                            options...)::ConstraintFamily) =
-    DifferenceFamily{weights === nothing ? Float64 :
-                     float(eltype(weights))}(blockSizes, pairs; weights,
-                                             options...)
-
-"""
     PointwiseFamily(n; fields, c = 0, b = 0, d = 0, couplings = (), label,
                     into = nothing, weights = nothing)
     PointwiseFamily{T}(n; fields, …)
@@ -829,7 +737,6 @@ end
 function Base.show(io::IO, family::ConstraintFamily)::Nothing
     kind = family isa DiagonalFamily ? "DiagonalFamily" :
            family isa ProductFamily ? "ProductFamily" :
-           family isa DifferenceFamily ? "DifferenceFamily" :
            family isa ScalarConstraint ? "ScalarConstraint" :
            family isa PointwiseFamily ? "PointwiseFamily" :
            family isa RuleFamily ? "RuleFamily" :
@@ -922,39 +829,6 @@ function (errors::_ProductErrors)(E::AbstractMatrix, x::AbstractVector,
         view(E, :, 2:size(E, 2)) .= real.(conj.(s .* view(Y, rows, :)) .*
                                           fixedSides)
     end
-    return E
-end
-
-# DifferenceFamily: the diagonal r at both ends of each pair, round by round,
-# and −r in the couplings.
-function (update::_DifferenceUpdate)(R::Quadratic,
-                                     r::AbstractVector)::Quadratic
-    fill!(R.D.diag, 0)
-    for (coordinates, which) in update.rounds
-        view(R.D.diag, coordinates) .+= view(r, which)
-    end
-    for (x, which) in zip(R.couplings, update.members)
-        x.ξ .= .-view(r, which)
-    end
-    return R
-end
-
-function (::_DifferenceCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                                Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag
-    for (target, x, y) in zip(T.couplings, R.couplings, Q.couplings)
-        target.ξ .= λ .* x.ξ .+ ν .* y.ξ
-    end
-    return T
-end
-
-function (errors::_DifferenceErrors)(E::AbstractMatrix, x::AbstractVector,
-                                     Y::AbstractMatrix)::AbstractMatrix
-    (; aEnds, bEnds) = errors
-    view(E, :, 1) .= .-abs2.(view(x, aEnds) .- view(x, bEnds))
-    size(Y, 2) > 0 && (view(E, :, 2:size(E, 2)) .=
-        .-abs2.(view(Y, aEnds, :) .- view(Y, bEnds, :)))
     return E
 end
 
@@ -1235,12 +1109,6 @@ Adapt.adapt_structure(to, update::_ProductUpdate)::_ProductUpdate =
 Adapt.adapt_structure(to, errors::_ProductErrors)::_ProductErrors =
     _ProductErrors(adapt(to, errors.s), adapt(to, errors.t),
                    adapt(to, errors.a), errors.α, errors.rows)
-Adapt.adapt_structure(to, update::_DifferenceUpdate)::_DifferenceUpdate =
-    _DifferenceUpdate([(adapt(to, c), adapt(to, w))
-                       for (c, w) in update.rounds],
-                      [adapt(to, w) for w in update.members])
-Adapt.adapt_structure(to, errors::_DifferenceErrors)::_DifferenceErrors =
-    _DifferenceErrors(adapt(to, errors.aEnds), adapt(to, errors.bEnds))
 Adapt.adapt_structure(to, errors::_ScalarErrors)::_ScalarErrors =
     _ScalarErrors(adapt(to, errors.q))
 Adapt.adapt_structure(to, update::_PointwiseUpdate)::_PointwiseUpdate =
@@ -2439,26 +2307,4 @@ function _writtenRows(sizes::Vector{Int}, written)::UnitRange{Int}
             "$(length(sizes)) blocks"))
     offset = sum(sizes[1:first(blocks)-1])
     return offset+1 : offset+sum(sizes[blocks])
-end
-
-# The pairs of a family of differences in rounds, in each of which no
-# coordinate appears twice, so that scattering a round into the diagonal
-# never adds to one entry twice: greedily, each pair in the first round free
-# at both its ends. A round is (its coordinates, the pair of each), the a
-# ends then the b ends.
-function _differenceRounds(aEnds::Vector{Int}, bEnds::Vector{Int}
-                           )::Vector{Tuple{Vector{Int}, Vector{Int}}}
-    used = Set{Int}[]
-    members = Vector{Int}[]
-    for m in eachindex(aEnds)
-        ρ = findfirst(u -> !(aEnds[m] in u) && !(bEnds[m] in u), used)
-        if ρ === nothing
-            push!(used, Set{Int}())
-            push!(members, Int[])
-            ρ = length(used)
-        end
-        push!(used[ρ], aEnds[m], bEnds[m])
-        push!(members[ρ], m)
-    end
-    return [([aEnds[ms]; bEnds[ms]], [ms; ms]) for ms in members]
 end
