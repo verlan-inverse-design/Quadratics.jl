@@ -126,7 +126,8 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
-per iteration (developer notes §7). Three outcomes, not two:
+per iteration (developer notes §7). Four outcomes, not two (and
+`:singular` where a right-hand side or the solution is not finite):
 
 - `:converged`: ‖Ax − rhs‖ ≤ tolerance·‖rhs‖ in every column. Conjugate
   gradients can converge on an indefinite A, so this is **not** a certificate
@@ -139,7 +140,8 @@ per iteration (developer notes §7). Three outcomes, not two:
   ‖p‖², zero to the products' rounding: it proves nothing either way, and no
   direction is returned. The solve stops there; with stiff factored columns
   that are not held (`stiffness = Inf`), this is where products with A run
-  out of resolution.
+  out of resolution. Also the status of a solve with a column that the
+  preconditioner does not resolve (its rᴴM⁻¹r not positive).
 - `:maxIterations`: ambiguous. A is near the wall or badly conditioned, not
   proven indefinite; the caller decides.
 
