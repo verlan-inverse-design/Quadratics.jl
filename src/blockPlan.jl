@@ -885,12 +885,7 @@ function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
             scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
                        group.U
         end
-        weightedGram = _weightedGram(compressed, work)
-        core = view(B, m+1:m+p, m+1:m+p)
-        core .= .-(weightedGram .+ weightedGram') ./ 2
-        for i in 1:p
-            core[i, i] -= inv(Λhost[i])
-        end
+        core = _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
         for (columns, term) in zip(border.columns, terms)
             term === nothing && continue
             view(core, columns, columns) .-= (term .+ term') ./ 2

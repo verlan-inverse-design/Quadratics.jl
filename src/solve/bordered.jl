@@ -230,12 +230,7 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                                                .- σ))
             end
         end
-        weightedGram = _weightedGram(compressed, work)
-        core = view(B, m+1:m+p, m+1:m+p)
-        core .= .-(weightedGram .+ weightedGram') ./ 2
-        for i in 1:p
-            core[i, i] -= inv(Λhost[i])
-        end
+        core = _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
         magnitudes = _coreMagnitudes(compressed, core, work)
     end
     equilibration = _equilibration(B, m, magnitudes)
@@ -266,6 +261,22 @@ function _formation(compressed::_Compressed, σ::Real, small, S,
     return _Formation(compressed, real(eltype(d))(σ), small, loose,
                       Vector{Int}(Array(S)), dS, eliminated + runs, products,
                       workspace)
+end
+
+# The core block −G of a bordered matrix, G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄,
+# into `core` (p × p, the matrix's own, on the host), from the scratch
+# blocks work_g = (D_S̄ − σ)⁻¹U_g (zero on the coordinates of S): the
+# Hermitian part of their weighted Gram, less Λ⁻¹ on the diagonal
+# (`_borderedSystem`; a block plan's border, `_borderSystem` of
+# src/blockPlan.jl).
+function _coreBlock!(core::AbstractMatrix, compressed::_Compressed,
+                     work)::AbstractMatrix
+    weightedGram = _weightedGram(compressed, work)
+    core .= .-(weightedGram .+ weightedGram') ./ 2
+    for (i, λ) in enumerate(compressed.Λhost)
+        core[i, i] -= inv(λ)
+    end
+    return core
 end
 
 # For the rows of the core that are zero within it, the magnitude of the
