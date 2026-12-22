@@ -215,6 +215,11 @@ function _quadratureSolve!(Z::AbstractMatrix, setup::_CGSetup,
     order = collect(1:c)
     idle = findall(j -> !(rhsNorms[j] > 0 && ez[j] > 0), 1:c)
     upper[idle] .= 0
+    # A column with a right-hand side whose rᴴM⁻¹r is not positive has
+    # nothing that the preconditioner resolves (M⁻¹r lost to its rounding,
+    # or an M that is not positive definite on it): it stays as it is, and
+    # the solve is not converged whatever the other columns do.
+    unresolved = any(j -> rhsNorms[j] > 0 && !(ez[j] > 0), 1:c)
     a = _leaveBlock!(order, c, idle, E, P)
     Zblock = _blockColumns(Z, order, a)
     status = a > 0 ? :maxIterations : :converged
@@ -278,6 +283,14 @@ function _quadratureSolve!(Z::AbstractMatrix, setup::_CGSetup,
             groupLower[groups[j]] += lower[j]
         end
         residualNorms = all(bounded[columns]) ? nothing : _columnNorms(Eb)
+        # A column whose rᴴM⁻¹r came to zero stops below; it is resolved
+        # only where its residual is at its tolerance.
+        if any(iszero, ezNext)
+            norms = something(residualNorms, _columnNorms(Eb))
+            unresolved |= any(p -> iszero(ezNext[p]) &&
+                                   norms[p] > method.tolerance *
+                                              rhsNorms[columns[p]], 1:a)
+        end
         stops = Int[]
         for (p, j) in enumerate(columns)
             done = iszero(ezNext[p]) ||
@@ -300,6 +313,7 @@ function _quadratureSolve!(Z::AbstractMatrix, setup::_CGSetup,
             Zblock = _blockColumns(Z, order, a)
         end
     end
+    status === :converged && unresolved && (status = :unresolvedCurvature)
     if errors && !(status in (:negativeCurvature, :unresolvedCurvature))
         applyA!(E, q, Z)
         E .= G .- E

@@ -2207,6 +2207,35 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "conjugate gradients: a column the preconditioner does not \
+          resolve is not converged: $(B.name), $T" for B in BACKENDS,
+                                                       T in machineTypes(B)
+    # Level zero of subset sum with weights of 40 bits, the stiff column
+    # kept in the preconditioner and its deflation off (found by
+    # subSetSum-playground's `preconditionerColumns.jl`, T9): M⁻¹ of the
+    # stationary right-hand side, 10²⁵ in size beside a solution of order
+    # one, comes out zero in Float64, the column has no direction, and the
+    # solve reported `:converged` at x = 0 beside a residual certificate of
+    # 1. Whatever the arithmetic makes of it, a solve that says
+    # `:converged` has solved its system.
+    rng = Xoshiro(5310)
+    n = 40
+    s = Float64.(rand(rng, 1:2^40, n))
+    v = floor(sum(s) / 2) + 1
+    d = 0.5 .+ rand(rng, n)
+    q = B.to(Quadratic{T}(n; b = T.(d ./ 2), D = real(T).(d),
+                          lowRank = LowRank(T.(s), T(-v))))
+    for options in ((; stiffness = Inf, preconditionerColumns = :positive),
+                    (; stiffness = Inf, preconditionerColumns = :stiff),
+                    (; preconditionerColumns = :positive), (;))
+        result = solve(q; method = ConjugateGradient(T; options...))
+        @test result.status !== :converged || result.residual <= sqrt(ε(T))
+        @test result.status in (:converged, :unresolvedCurvature,
+                                :negativeCurvature, :maxIterations)
+    end
+end
+
+DEBUGGING &&
 @testset "the wall's span's arithmetic, by the structure: \
           $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
     # The span's part is formed in twice the working precision wherever
