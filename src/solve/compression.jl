@@ -29,7 +29,16 @@
 # `normA` and `dMax`, when given, are a larger quadratic's (a block plan's
 # chunk takes the whole quadratic's scales); `keptGram`, the groups' stacked
 # Gram matrix over `pairs` and normBound's factored term from a caller that
-# keeps them (a Lagrangian's evaluation slot, `_slotGram`), or nothing.
+# keeps them (a `SolveSetup` of a Lagrangian's evaluation slot,
+# `_keptGram!`), or nothing.
+#
+# An equality group (`Equalities`) keeps its columns and offsets as they
+# are, with Λ = ∞ for each: the core's reciprocal, which is all the bordered
+# systems read of it, is then zero, and the counts subtract its columns
+# with i₊(Λ) (src/solve/bordered.jl), so that the systems are those of A on
+# S. Nothing is multiplied by these values: what reads Λ otherwise leaves
+# them out (`_finiteCore`). The columns of all the equality groups must be
+# independent, to `coreTolerance` (`_checkIndependent`).
 function _compress(q::Quadratic{T}, coreTolerance::Real;
                    bracket::Bool = true,
                    pairs = _defaultPairs(q.layout, q.lowRank),
@@ -66,7 +75,8 @@ function _compress(q::Quadratic{T}, coreTolerance::Real,
     like = q.lowRank === nothing ? _prototype(q) : first(q.lowRank).U
     groups = q.lowRank === nothing ? nothing :
              [(U = _groupInFactorBasis(factor, closure, rows, workspace, g),
-               β = group.β, C = group.C, support = closure.support)
+               β = group.β, C = group.C, support = closure.support,
+               hard = group.hard)
               for (g, (group, closure, rows)) in
                   enumerate(zip(q.lowRank, q.pointwise.closures, onPairs))]
     return _compress(q.layout, factor.d, groups, scale, coreTolerance,
@@ -128,9 +138,18 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
     rawColumns = [end_-length(core.kept)+1:end_
                   for (core, end_) in zip(cores, ends)]
     scales = _columnScales(gram)
-    decompositions = [_keptDecomposition(core.C, scales[rawColumns[g]],
+    # The factor groups' cores on the host, read from a device in one
+    # transfer; an equality group keeps every column, alone, at Λ = ∞.
+    soft = [g for (g, group) in enumerate(groups) if !_isHard(group)]
+    hostCores = Dict(zip(soft, _allOnHost([cores[g].C for g in soft])))
+    decompositions = [_isHard(group) ?
+                      (fill(RealT(Inf), length(core.kept)), nothing,
+                       collect(1:length(core.kept))) :
+                      _keptDecomposition(hostCores[g], scales[rawColumns[g]],
                                          coreTolerance)
-                      for (g, core) in enumerate(cores)]
+                      for (g, (group, core)) in enumerate(zip(groups, cores))]
+    _checkIndependent(gram, [rawColumns[g] for (g, group) in enumerate(groups)
+                             if _isHard(group)], coreTolerance)
     compressedGroups = _CompressedGroup{TU, TB}[]
     kept = Int[]                                 # the groups that keep columns
     Λhost = RealT[]
@@ -193,6 +212,43 @@ function _normU²(compressed::_Compressed{RealT})::RealT where {RealT}
     return RealT(_gramNorm²((gram₊ + gram₊') / 2))
 end
 
+# Whether a group of a compression's input is an equality group: a factor
+# group's mark, or that of the tuple a caller made of one.
+_isHard(group::LowRank)::Bool = group.hard
+_isHard(group::NamedTuple)::Bool = get(group, :hard, false)
+
+# Whether a compression holds equality columns, and its core's values with
+# zero in their place: what a sum weighted by Λ reads (an equality's
+# columns add nothing to A).
+_hasHardColumns(compressed::_Compressed)::Bool = any(isinf, compressed.Λhost)
+_finiteCore(Λ::AbstractVector)::AbstractVector =
+    ifelse.(isinf.(Λ), zero(eltype(Λ)), Λ)
+
+# The equality columns of a compression's input must be independent: with
+# the columns `ranges` of the stacked Gram matrix scaled to unit norm, the
+# least eigenvalue of their Gram matrix exceeds `tolerance`. A zero column
+# and a set that spans less than its number are refused here, where the
+# bordered systems would be singular and their counts wrong by the columns
+# in excess.
+function _checkIndependent(gram::AbstractMatrix, ranges::AbstractVector,
+                           tolerance::Real)::Nothing
+    isempty(ranges) && return nothing
+    columns = reduce(vcat, collect.(ranges))
+    G = Array(gram)[columns, columns]
+    norms = sqrt.(real.(diag(G)))
+    all(ν -> ν > 0 && isfinite(ν), norms) || throw(ArgumentError(
+        "an equality (Equalities) has a zero column, or one that is not " *
+        "finite"))
+    scaled = G ./ norms ./ transpose(norms)
+    least = minimum(hermitianEigenvalues((scaled .+ scaled') ./ 2))
+    least > tolerance || throw(ArgumentError(
+        "the quadratic's equalities (Equalities) are not independent: the " *
+        "least eigenvalue of their columns' Gram matrix, columns of unit " *
+        "norm, is $(Float64(least)), within coreTolerance = $tolerance of " *
+        "zero. State each identity once"))
+    return nothing
+end
+
 # The Gram matrix of a compression's stacked U₊, Q₊ᴴ(UᴴU)Q₊, block by block
 # (Q₊ is block diagonal: a selection of columns for a diagonal core), over
 # the pairs that may share a block and their mirrors; the other blocks are
@@ -224,7 +280,9 @@ end
 function _reduceColumns(groups, gram::AbstractMatrix,
                         tolerance::Real)::Tuple
     columns = _groupColumns(groups)
-    reductions = [_reduceGroup(group, gram[columns[g], columns[g]], tolerance)
+    # An equality group is not reduced: its columns stay as they are.
+    reductions = [_isHard(group) ? nothing :
+                  _reduceGroup(group, gram[columns[g], columns[g]], tolerance)
                   for (g, group) in enumerate(groups)]
     cores = [reduction === nothing ?
              (kept = 1:size(group.U, 2), β = group.β, C = group.C) :

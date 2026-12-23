@@ -11,6 +11,7 @@ function multiply!(::DeviceBackend, C::AbstractVecOrMat, A::AbstractVecOrMat,
                    B::AbstractVecOrMat, α::Real, β::Real)::AbstractVecOrMat
     _checkProduct(C, A, B)
     A, B = _unaliased(C, A, B)
+    _byColumns(A, B) && return _productByColumns!(C, A, B, α, β)
     return mul!(C, A, _apartFrom(A, B), α, β)
 end
 
@@ -39,6 +40,9 @@ isPositiveDefinite(::DeviceBackend, A::AbstractMatrix)::Bool =
 hermitianInertia(::DeviceBackend, A::AbstractMatrix)::NTuple{3, Int} =
     hermitianInertia(Array(A))
 
+_factorLBLt(::DeviceBackend, A::AbstractMatrix)::_LBLtFactors =
+    _factorLBLt(Array(A))
+
 function hermitianEigen(::DeviceBackend, A::AbstractMatrix
                         )::Tuple{AbstractVector, AbstractMatrix}
     values, vectors = hermitianEigen(Array(A))
@@ -51,6 +55,38 @@ hermitianEigenvalues(::DeviceBackend, A::AbstractMatrix)::AbstractVector =
 # =============================================================================
 # Helpers: copies between host and device
 # =============================================================================
+
+# Whether a product AᴴB (or AᵀB) on the device goes column by column: where
+# B is a block of 2 to `_BY_COLUMNS` columns, the inner products of a basis
+# with a few vectors (the Lanczos basis with its newest block, a block's Gram
+# matrix, a coarse space with a residual). CUBLAS takes that shape in double
+# precision to a GEMM kernel that reduces the long dimension slowly: on an
+# RTX 3090 Ti (CUDA.jl 6.6) 0.3 ms for an 8 × 1000 basis with 4 columns
+# where four matrix-vector products take 0.04 ms, and 3.8 ms against 0.4 ms
+# at n = 10⁶; per column it is a GEMV, faster for every shape measured with
+# 2 to 8 columns (bases of 8 to 2000 columns, n of 10³ to 10⁶, Float64 and
+# ComplexF64; developer notes §9, "The round's code on a GPU"). A single
+# column is a GEMV already. Every GPU array goes column by column, so that
+# JLArrays run the path CI tests; GPUArrays' generic kernels sum a column
+# alone in another order than the block, so results move there within their
+# rounding, as on CUDA (developer notes §9).
+const _BY_COLUMNS = 8
+
+_byColumns(A::LinearAlgebra.AdjOrTrans{<:Any, <:AbstractMatrix},
+           B::LinearAlgebra.AdjOrTrans)::Bool = false
+_byColumns(A::LinearAlgebra.AdjOrTrans{<:Any, <:AbstractMatrix},
+           B::AbstractMatrix)::Bool = 2 <= size(B, 2) <= _BY_COLUMNS
+_byColumns(A::AbstractVecOrMat, B::AbstractVecOrMat)::Bool = false
+
+# C = αAB + βC one column of B at a time.
+function _productByColumns!(C::AbstractMatrix, A::AbstractMatrix,
+                            B::AbstractMatrix, α::Real,
+                            β::Real)::AbstractMatrix
+    for j in axes(B, 2)
+        mul!(view(C, :, j), A, view(B, :, j), α, β)
+    end
+    return C
+end
 
 # B, or a copy of it where one side is the adjoint or transpose of the other:
 # LinearAlgebra takes AᴴA and AAᴴ of one array to syrk or herk, which GPU

@@ -155,15 +155,21 @@ end
 # =============================================================================
 
 # The preconditioners of the rule blocks for conjugate gradients at σ = 0:
-# each rule's at its parameter with its block's rows of D, as (rows, M).
+# each rule's at its parameter with its block's rows of D, as (rows, M); a
+# rule over variable fields block-Jacobi over its fields, each field's the
+# rule's at the parameter's diagonal block of that field (`_fieldParameter`).
 function _rulePreconditioners(q::Quadratic)::Vector
     q.rules === nothing && return []
-    return map(q.rules) do term
-        rows = blockRange(q.layout, term.block)
-        ϑ = copy(term.ϑ)
-        q.D === nothing || _absorbDiagonal!(ϑ, term.rule, q.D.diag[rows])
-        (rows, rulePreconditioner(term.rule, ϑ, zero(real(eltype(q)))))
-    end
+    σ = zero(real(eltype(q)))
+    return reduce(vcat, map(q.rules) do term
+        map(enumerate(term.blocks)) do (f, block)
+            rows = blockRange(q.layout, block)
+            ϑ = length(term.blocks) == 1 ? copy(term.ϑ) :
+                _fieldParameter(term.ϑ, portCount(term.rule), f)
+            q.D === nothing || _absorbDiagonal!(ϑ, term.rule, q.D.diag[rows])
+            (rows, rulePreconditioner(term.rule, ϑ, σ))
+        end
+    end)
 end
 
 # Z[rows] = M⁻¹E[rows] for each rule block: the rule rows of a block-diagonal
@@ -188,7 +194,7 @@ function _scaleRuleRows!(scaling::AbstractVector, q::Quadratic,
     q.rules === nothing && return scaling
     scale = maximum(real(eltype(scaling)).(ruleNorms))
     value = scale > 0 ? inv(sqrt(scale)) : one(real(eltype(scaling)))
-    foreach(term -> fill!(view(scaling, blockRange(q.layout, term.block)),
-                          value), q.rules)
+    foreach(term -> fill!(view(scaling, _termRows(q.layout, term)), value),
+            q.rules)
     return scaling
 end

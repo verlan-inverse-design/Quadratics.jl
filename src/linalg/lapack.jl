@@ -82,6 +82,19 @@ function hermitianInertia(::LapackBackend, A::AbstractMatrix)::NTuple{3, Int}
     return _blockInertia(real.(diag(D)), D.dl)
 end
 
+# The same factorization by the same call, with LinearAlgebra's L and
+# permutation (A[p, p] = L D Lᴴ) from LAPACK's factors.
+function _factorLBLt(::LapackBackend, A::AbstractMatrix)::_LBLtFactors
+    n = _checkSquare(A)
+    T = eltype(A)
+    n == 0 && return _LBLtFactors(zeros(T, 0, 0), real(T)[], T[], Int[],
+                                  (0, 0, 0))
+    F = bunchkaufman(Hermitian(A, :L); check = false)
+    D = F.D
+    d, s = real.(diag(D)), [D.dl; zero(T)]
+    return _LBLtFactors(Matrix(F.L), d, s, F.p, _blockInertia(d, s))
+end
+
 # Approximate minimum degree (SuiteSparse's AMD, of which faer's is a port:
 # the orderings agreed on every pattern tried) for the pattern of A + Aᵀ, A
 # given by 1-based compressed-column arrays. order[k] is the variable

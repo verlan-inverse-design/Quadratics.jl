@@ -31,7 +31,8 @@ fn guard(f: impl FnOnce() -> i32) -> i32 {
 macro_rules! bridge {
     ($T:ty, $R:ty, $fromReal:expr, $realPart:expr,
      $matmulName:ident, $luFactorName:ident, $luSolveName:ident, $llt:ident,
-     $eigName:ident, $eigvalsName:ident, $lbltName:ident) => {
+     $eigName:ident, $eigvalsName:ident, $lbltName:ident,
+     $lbltFactorsName:ident) => {
         /// dst = alpha * op(lhs) * op(rhs), or dst += … when `accumulate`;
         /// op conjugates when the matching flag is set. lhs is m × k, rhs is
         /// k × n and dst is m × n.
@@ -214,25 +215,63 @@ macro_rules! bridge {
                 OK
             })
         }
+
+        /// The same factorization as `$lbltName`, by the same steps, with its
+        /// factors for a certificate of its inertia: B's diagonal and
+        /// subdiagonal as there, L (unit lower triangular, zero above the
+        /// diagonal) into `l` (n × n), and the permutation, counted from
+        /// zero, into `perm` (length n), so that (P a Pᵀ)ᵢⱼ is
+        /// a[perm[i], perm[j]].
+        #[no_mangle]
+        pub unsafe extern "C" fn $lbltFactorsName(
+            a: *const $T, n: usize, aRowStride: isize, aColStride: isize,
+            diag: *mut $R, subdiag: *mut $T,
+            l: *mut $T, lRowStride: isize, lColStride: isize,
+            perm: *mut usize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, n, n, aRowStride, aColStride);
+                let factor = a.lblt(Side::Lower);
+                let d = factor.B_diag().column_vector();
+                let s = factor.B_subdiag().column_vector();
+                for i in 0..n {
+                    *diag.add(i) = ($realPart)(d[i]);
+                    *subdiag.add(i) = s[i];
+                }
+                let mut lOut = MatMut::<$T>::from_raw_parts_mut(
+                    l, n, n, lRowStride, lColStride);
+                lOut.copy_from(factor.L());
+                let (forward, _) = factor.P().arrays();
+                for i in 0..n {
+                    *perm.add(i) = forward[i];
+                }
+                OK
+            })
+        }
     };
 }
 
 bridge!(f32, f32, |a: f32| a, |x: f32| x,
         faerMatmulF32, faerLuFactorF32, faerLuFactoredSolveF32,
         faerCholeskySolveF32, faerHermitianEigenF32,
-        faerHermitianEigenvaluesF32, faerLbltF32);
+        faerHermitianEigenvaluesF32, faerLbltF32,
+        faerLbltFactorsF32);
 bridge!(f64, f64, |a: f64| a, |x: f64| x,
         faerMatmulF64, faerLuFactorF64, faerLuFactoredSolveF64,
         faerCholeskySolveF64, faerHermitianEigenF64,
-        faerHermitianEigenvaluesF64, faerLbltF64);
+        faerHermitianEigenvaluesF64, faerLbltF64,
+        faerLbltFactorsF64);
 bridge!(c32, f32, |a: f32| c32::new(a, 0.0), |x: c32| x.re,
         faerMatmulC32, faerLuFactorC32, faerLuFactoredSolveC32,
         faerCholeskySolveC32, faerHermitianEigenC32,
-        faerHermitianEigenvaluesC32, faerLbltC32);
+        faerHermitianEigenvaluesC32, faerLbltC32,
+        faerLbltFactorsC32);
 bridge!(c64, f64, |a: f64| c64::new(a, 0.0), |x: c64| x.re,
         faerMatmulC64, faerLuFactorC64, faerLuFactoredSolveC64,
         faerCholeskySolveC64, faerHermitianEigenC64,
-        faerHermitianEigenvaluesC64, faerLbltC64);
+        faerHermitianEigenvaluesC64, faerLbltC64,
+        faerLbltFactorsC64);
 
 /// Approximate minimum degree ordering for the pattern of A + Aᵀ, where A is
 /// n × n in compressed sparse column form: 0-based column pointers (n + 1) and

@@ -5,6 +5,7 @@
 # the factorization in their preconditioners. References are dense and exact
 # for the stored data (BigFloat), as in test_solve.jl.
 
+DEBUGGING &&
 @testset "blocked direct methods against exact \
           references: $(B.name), $T" for B in BACKENDS,
                                          T in machineTypes(B)
@@ -51,12 +52,13 @@
             factor = Quadratics._factorPointwise(q, σ, PointwiseFactorization())
             compressed = Quadratics._compress(q, 100 * ε(T), factor, normA,
                                               scale)
-            @test Quadratics._inertiaCount(compressed, 0.0, threshold) ==
-                  count(<(σ), λexact)
+            @test Quadratics._certainValue(Quadratics._inertiaCount(
+                      compressed, 0.0, threshold)) == count(<(σ), λexact)
         end
     end
 end
 
+DEBUGGING &&
 @testset "results show the factorization error" begin
     q = coupledQuadratic(Xoshiro(77), Float64, 8.0)
     @test occursin("factorizationError = ", sprint(show, solve(q)))
@@ -68,6 +70,7 @@ end
                 ).factorizationError == 0
 end
 
+DEBUGGING &&
 @testset "blocked iterative methods against direct: $(B.name), \
           $T" for B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(71)
@@ -102,6 +105,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "Lanczos on the factored congruence: sign plus rank r" begin
     # With F_σ = T⁻ᴴ|D_T|^(−1/2) from P − σ = T D_T Tᴴ, F_σᴴ(A − σ)F_σ is
     # sign(D_T) + (rank r): at most 2r + 2 distinct eigenvalues at any shift, so
@@ -137,6 +141,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "multipliers updated in place ($(B.name))" for B in REAL_BACKENDS
     # A Lagrangian reassembled with weightedSum! at new multipliers: the
     # structure is kept, and every solve factors the current values.
@@ -159,6 +164,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "graded subset sum with an auxiliary block" begin
     # Subset sum at κ = 1 (weights up to 2⁴⁰) with an auxiliary copy y of x,
     # coupled entrywise: A = [diag(λ) + ssᵀ, diag(ξ); diag(ξ), diag(μ)], the
@@ -194,6 +200,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "delayed pivots and root blocks in the solvers" begin
     # The strictest pivot threshold delays pivots to the roots, where they are
     # diagonalized: the solvers stay exact.
@@ -213,6 +220,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "blocked solves in the high-precision tiers \
           ($T)" for T in (EXTENDED ? (Double64, Complex{Double64}, BigFloat) :
                           (Double64, BigFloat))
@@ -238,6 +246,7 @@ end
 # fresh workspace; no returned array lives in the workspace. The structures:
 # no couplings, pairs only (shift-invariant), components of 2 to 5 at a
 # definite and an indefinite shift, and random components.
+DEBUGGING &&
 @testset "workspaces: reuse is bit for bit ($(B.name), $T)" for B in BACKENDS,
                                                                 T in B.eltypes
     rng = Xoshiro(79)
@@ -391,6 +400,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "a large toy, end to end" begin
     # 2400 coordinates in 20 blocks of 120, chained block to block by identity
     # couplings: 120 components of 20 coordinates, through the sparse

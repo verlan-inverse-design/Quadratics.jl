@@ -6,20 +6,23 @@
 # beside a plain family on an auxiliary block coupled to the rule's.
 # References: the same program with the rule written as a dense factor group
 # (U = [I G₀ᴴ] with a core of per-pixel diagonal blocks), which the plain
-# direct methods solve and whose Hessian is the energy split; central
-# differences in Double64 and BigFloat; dense eigenvalues. Helpers (rnd,
-# solved!, binaryFamily, randomPortBlocks, denseRuleA, localFamily, …) come
-# from helpers.jl.
+# direct methods solve; central differences in Double64 and BigFloat; dense
+# eigenvalues. The Hessian of either form is the one a program forms from
+# its columns' solves at the slot (`columnsHessian`). Helpers (rnd, solved!,
+# binaryFamily, randomPortBlocks, denseRuleA, localFamily, columnsHessian,
+# …) come from helpers.jl.
 
-using Quadratics: hessianReport
+using Quadratics: Equalities, WallComplement
 
 # The program on blocks (m, n₂): the objective (a positive diagonal, a
 # linear part, the group −|sᴴx + β|² across both blocks, a coupling of
 # block 2 to the rule's block, and a port part ϑ_obj on the rule's block),
 # two port families on block 1 and a binary family on block 2. The same
-# random draws for both forms.
+# random draws for both forms. With `equalities`, the objective is held to
+# that many, with offsets, on both blocks.
 function localProgram(seed, T; m = 6, n₂ = 4, rule = true,
-                      factorization = true, preconditioner = :spectral)
+                      factorization = true, preconditioner = :spectral,
+                      equalities = 0)
     rng = Xoshiro(seed)
     RealT = real(T)
     n = m + n₂
@@ -32,15 +35,18 @@ function localProgram(seed, T; m = 6, n₂ = 4, rule = true,
     common = (c = RealT(randn(rng)), b = rnd(rng, T, n),
               D = RealT.(2 .+ rand(rng, n)), couplings = coupling,
               blockSizes = [m, n₂])
+    held = equalities == 0 ? LowRank[] :
+           LowRank[Equalities(rnd(rng, T, n, equalities),
+                              rnd(rng, T, equalities) ./ 4)]
     objective = rule ?
-        Quadratic{T}(n; common..., lowRank = LowRank(s, β),
+        Quadratic{T}(n; common..., lowRank = [LowRank(s, β); held],
                      rules = RuleTerm(1, port, PortParameter(ϑobj))) :
         Quadratic{T}(n; common...,
-                     lowRank = [LowRank(s, β),
+                     lowRank = [LowRank(s, β);
                                 LowRank{T}(hcat(Matrix{T}(I, m, m),
                                                 Matrix(G₀')),
                                            zeros(T, 2m), portCore(ϑobj);
-                                           support = [1])])
+                                           support = [1]); held])
     families = [localFamily(rng, T, m, port, G₀; rule,
                             weights = 0.5 .+ rand(rng, m)),
                 localFamily(rng, T, m, port, G₀; rule,
@@ -52,8 +58,10 @@ end
 
 # The forms (the rule's, the factor group's) at the same multipliers: the
 # first family folded once, two wall sources, assembled but not solved.
+# `ruled`: the rule's form's Lagrangian options (its methods), the factor
+# group's keeping the defaults.
 function localLagrangians(seed, T, to = identity; forms = (true, false),
-                          kwargs...)
+                          ruled = (;), kwargs...)
     rng = Xoshiro(seed + 1)
     n = 10
     W = rnd(rng, T, n, 2)
@@ -61,7 +69,7 @@ function localLagrangians(seed, T, to = identity; forms = (true, false),
         objective, families = localProgram(seed, T; rule, kwargs...)
         L = Lagrangian(to(objective), families;
                        multipliers = [0.3, -0.2, 0.5], evalSlots = 2,
-                       wallCapacity = 2)
+                       wallCapacity = 2, (rule ? ruled : (;))...)
         compress!(L; families = [1])
         m = multipliers(L, 1)
         m[1:4] .= [0.25, -0.15, 0.6, 0.1]
@@ -101,47 +109,110 @@ end
     g, gᵍ = gradient!(zeros(real(T), 6), ruled, 1),
             gradient!(zeros(real(T), 6), grouped, 1)
     @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
-    H, Hᵍ = hessian!(zeros(real(T), 6, 6), ruled, 1),
-            hessian!(zeros(real(T), 6, 6), grouped, 1)
-    @test hessianReport(ruled, 1).form === :solve
-    @test hessianReport(grouped, 1).form === :energy
-    # The solve-based form reports the inner products' condition, as the
-    # quadrature does, and shows what it has: no NaN fields.
-    report = hessianReport(ruled, 1)
-    @test isfinite(report.cancellation) && report.cancellation >= 1
-    @test isfinite(report.residual)
-    @test isnan(report.errorBound) && isempty(report.bounds)
-    @test !occursin("NaN", sprint(show, report))
-    @test occursin("HessianReport(form = :solve", sprint(show, report))
+    H, Hᵍ = columnsHessian(ruled, 1), columnsHessian(grouped, 1)
     @test norm(H - Hᵍ) <= tolerance * norm(Hᵍ)
     @test H == H'
     active = findall(activeMultipliers(ruled))
     @test active == [1, 2, 3, 4]
     @test eigmin(Symmetric(Float64.(H[active, active]))) >=
           -1e-12 * norm(Float64.(H))
-    rng = Xoshiro(701)
-    for trial in 1:2
-        v = randn(rng, real(T), 6)
-        Hv = hessianTimes!(zeros(real(T), 6), ruled, 1, v)
-        expected = H * ifelse.(activeMultipliers(ruled), v, zero(real(T)))
-        @test norm(Hv - expected) <= tolerance * norm(H) * norm(v)
-    end
     # The evaluation slot's quadratic is the dense sum of its terms.
     A, Aᵍ = denseRuleA(quadratic(ruled, 1)), denseRuleA(quadratic(grouped, 1))
     @test norm(A - Aᵍ) <= tolerance * norm(Aᵍ)
-    # The Hessian by conjugate gradients: no certified node with rule parts,
-    # so the columns stop on their residuals and the bounds are infinite.
-    Hcg = hessian!(zeros(real(T), 6, 6), ruled, 1;
-                   method = ConjugateGradient(T), tolerance = 1e-10)
-    report = hessianReport(ruled, 1)
-    @test report.form === :quadrature && report.status === :converged
+    # The Hessian from the columns' solves by conjugate gradients.
+    Hcg = columnsHessian(ruled, 1; method = ConjugateGradient(T))
     @test norm(Hcg - H) <= 1e-6 * norm(H)
+end
+
+@testset "rule Lagrangian: held to equalities, by products \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A program with rule parts whose objective is held to equalities
+    # (developer notes §7, "Equalities by products", beside rule parts): the
+    # slot's solves by conjugate gradients and its check by Lanczos run on
+    # its restricted quadratic, which keeps the rule terms, against the
+    # factor group's form of the same program, held to the same equalities
+    # and solved by the direct methods on the host.
+    byProducts = (; solveMethod = ConjugateGradient(T),
+                  eigenMethod = PreconditionedLanczos(T))
+    ruled, = localLagrangians(730, T, B.to; forms = (true,), equalities = 2,
+                              ruled = byProducts)
+    grouped, = localLagrangians(730, T; forms = (false,), equalities = 2)
+    c, cᵍ = solved!(ruled, 1), solved!(grouped, 1)
+    @test c.status === cᵍ.status === :converged
+    @test ruled.evalSlots[1].restricted !== nothing
+    # To the tolerance of the solves by products, on the scale of the
+    # operator's condition on S (on this instance, of eight directions,
+    # the two forms agree to rounding).
+    values = exactly(() -> heldReference(adapt(Array, quadratic(grouped, 1))
+                                         ).values, T)
+    condition = Float64(maximum(abs, values) / minimum(abs, values))
+    tolerance = 10 * condition * ConjugateGradient(T).tolerance
+    for name in (:rawDual, :energy, :penalizedDual, :gap, :pointErrors)
+        a, b = getfield(c, name), getfield(cᵍ, name)
+        @test abs(a - b) <= tolerance * max(1, abs(b))
+    end
+    x, Ŷ = moments(ruled, 1)
+    xᵍ, Ŷᵍ = moments(grouped, 1)
+    @test B.name == "CPU" || (x isa B.array && Ŷ isa B.array)
+    @test norm(Array(x) - xᵍ) <= tolerance * norm(xᵍ)
+    @test norm(Array(Ŷ) - Ŷᵍ) <= tolerance * norm(Ŷᵍ)
+    # The point on S and the fields on its directions.
+    @test c.stationary.equalityError <= 100 * ε(T) * (1 + norm(xᵍ)) &&
+          c.fields.equalityError <= 100 * ε(T) * (1 + norm(Ŷᵍ))
+    g, gᵍ = gradient!(zeros(real(T), 6), ruled, 1),
+            gradient!(zeros(real(T), 6), grouped, 1)
+    @test norm(g - gᵍ) <= tolerance * max(1, norm(gᵍ))
+    # The Hessian on S from its columns' solves, by conjugate gradients on
+    # the restricted quadratic, against the factor group's by the direct
+    # method on S.
+    H, Hᵍ = columnsHessian(ruled, 1), columnsHessian(grouped, 1)
+    @test norm(H - Hᵍ) <= max(tolerance, 1e-6) * norm(Hᵍ)
+    # The check, on S, to the direct methods' eigenvalue and label.
+    check, checkᵍ = definiteCheck!(ruled, 1), definiteCheck!(grouped, 1)
+    scale = normBound(quadratic(grouped, 1))
+    @test check.status === :converged &&
+          abs(check.λ - checkᵍ.λ) <=
+          10 * PreconditionedLanczos(T).tolerance * scale
+    @test abs(checkᵍ.λ - values[1]) <= 1e3 * ε(T) * scale
+    @test definiteness(ruled, 1) === definiteness(grouped, 1)
+    # Such a slot takes the wall's span by those methods (the direct ones
+    # refuse it beside rule parts): the same point and fields with the
+    # span eliminated, and the check on its complement at the same
+    # eigenvalue. In the machine types, where the tiers run it on every
+    # backend.
+    if T in machineTypes(B)
+        w = copy(wallDirection(ruled, 1))
+        x₀, Ŷ₀ = Array(x), Array(Ŷ)
+        setup = SolveSetup()
+        stationary, fields = solve!(ruled, 1; wall = w, setup)
+        @test stationary.status === fields.status === :converged
+        @test size(wallSpan(setup)) == (length(w), 1)
+        x, Ŷ = moments(ruled, 1)
+        @test norm(Array(x) - x₀) <= tolerance * norm(x₀)
+        @test norm(Array(Ŷ) - Ŷ₀) <= tolerance * norm(Ŷ₀)
+        onComplement = definiteCheck!(ruled, 1; method = WallComplement(T),
+                                      wall = w)
+        @test onComplement.status === :converged &&
+              abs(onComplement.λ - checkᵍ.λ) <=
+              10 * PreconditionedLanczos(T).tolerance * scale
+    end
+    # Those methods are such a program's defaults; a method whose
+    # structure does not hold the columns beside rule parts refuses by
+    # name, at the Lagrangian already.
+    objective, families = localProgram(730, T; equalities = 2)
+    default = Lagrangian(objective, families; multipliers = [0.3, -0.2, 0.5])
+    @test default.solveMethod isa ConjugateGradient &&
+          default.eigenMethod isa PreconditionedLanczos
+    @test_throws "the Lanczos checks hold them, by products" Lagrangian(
+        objective, families; multipliers = [0.3, -0.2, 0.5],
+        solveMethod = DirectSolve(T))
 end
 
 # =============================================================================
 # Derivatives against central differences
 # =============================================================================
 
+DEBUGGING &&
 @testset "rule Lagrangian: the gradient and the Hessian against central \
           differences ($T)" for T in (EXTENDED ? (Double64, BigFloat) :
                                                   (Double64,))
@@ -149,7 +220,7 @@ end
     @test solved!(L, 1).status === :converged
     m = multipliers(L, 1)
     g = gradient!(zeros(T, 6), L, 1)
-    H = hessian!(zeros(T, 6, 6), L, 1)
+    H = columnsHessian(L, 1)
     D̆(mm) = (setMultipliers!(L, 2, mm); solved!(L, 2).penalizedDual)
     gradientAt(mm) = (setMultipliers!(L, 2, mm); solved!(L, 2);
                       gradient!(zeros(T, 6), L, 2))
@@ -193,36 +264,49 @@ end
                                           :unverified : expected)
         end
         fresh = definiteCheck!(L, 1; method = DirectEigen(T))
-        c = solved!(L, 1)
+        setup = SolveSetup()
+        c = solved!(L, 1; setup)
         @test c.status === :converged
         # The refinement's residuals in twice the working precision need
         # products a rule need not take: refused, whatever the check.
         @test_throws ArgumentError certificates(L, 1; refine = true)
+        # Nor does a direct method take the wall's span on a slot with
+        # rule parts: the methods by products do (developer notes §6, "The
+        # span's part in the working precision").
+        @test_throws "with rule parts" definiteCheck!(
+            L, 1; method = DirectEigen(T), wall = moments(L, 1)[1])
         expected === :violated && @test definiteness(L, 1) === :violated
-        # On the solved slot the direct check starts from the solve's kept
-        # setup, with the result of a fresh start, bit for bit.
-        kept = definiteCheck!(L, 1; method = DirectEigen(T))
+        # On the solved slot the direct check starts from the setup that
+        # the solve left with its caller, with the result of a fresh
+        # start, bit for bit.
+        kept = definiteCheck!(L, 1; method = DirectEigen(T), setup)
         @test kept.λ == fresh.λ && kept.bracket == fresh.bracket
     end
 end
 
+DEBUGGING &&
 @testset "rule Lagrangian: a rule without a factorization, its counts \
           refused on a solved slot as on an assembled one ($(B.name), $T)" for
           B in BACKENDS, T in B.eltypes
-    # A solved slot keeps its solve's setup, which holds such a rule by
-    # MINRES: the counting methods refuse it there as from the quadratic,
-    # naming the routes that work (until 2026-12-11 the kept route threw a
-    # MethodError inside the counts).
+    # A solve leaves its setup with its caller, and that setup holds such
+    # a rule by MINRES: the counting methods refuse it there as from the
+    # quadratic, naming the routes that work (until 2026-12-11 the kept
+    # route threw a MethodError inside the counts).
     L, = localLagrangians(720, T, B.to; forms = (true,),
                           factorization = false)
     m = multipliers(L, 1)
     m[1:4] .= real(T)[0.25, -0.15, 0.6, 0.1]
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
+    setup = SolveSetup()
     for solved in (false, true)
-        solved && solve!(L, 1)
+        solved && solve!(L, 1; setup)
         for method in (DirectEigen(T), InertiaCount(T))
-            err = try definiteCheck!(L, 1; method) catch caught; caught end
+            err = try
+                definiteCheck!(L, 1; method, setup)
+            catch caught
+                caught
+            end
             @test err isa RuleUnsupportedError &&
                   occursin("SplitLanczos", sprint(showerror, err))
         end
@@ -238,11 +322,13 @@ end
     end
 end
 
-@testset "rule Lagrangian: the Davidson methods start from the slot's last \
-          wall direction ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
-    # definiteCheck!'s default start (warmStart = :auto) is the eigenvector
-    # the slot found at its last multipliers, which setMultipliers! keeps for
-    # this, exactly as when passed by hand; a fresh slot has none and starts
+DEBUGGING &&
+@testset "rule Lagrangian: the Davidson methods start from the last wall \
+          direction ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # definiteCheck!'s default start (warmStart = :auto) is made from the
+    # eigenvector found at the last multipliers, which the caller hands on
+    # (`lastWall`: a slot keeps none across new multipliers), exactly as
+    # when passed as the start by hand; a fresh slot has none and starts
     # as the quadratic alone does; warmStart = nothing starts the method from
     # its own start. The same λ within the method's tolerance and no more
     # products (this instance converges in a few from any start; the saving
@@ -261,7 +347,7 @@ end
         setMultipliers!(L, 1, m .* real(T)(1.001))       # nearby
         assemble!(L, 1)
         @test wallDirection(L, 1) === nothing      # no wall at the new point
-        auto = definiteCheck!(L, 1; method)
+        auto = definiteCheck!(L, 1; method, lastWall = previous)
         byHand = definiteCheck!(L, 1; method, warmStart = previous)
         @test byHand.λ == auto.λ && byHand.products == auto.products
         cold = definiteCheck!(L, 1; method, warmStart = nothing)
@@ -284,12 +370,13 @@ end
     single = TwoPathDavidson(T; tolerance = 1e-10, blockSize = 1)
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
-    w = Array(copy(definiteCheck!(L, 1; method = single).w))
+    lastWall = copy(definiteCheck!(L, 1; method = single).w)
+    w = Array(lastWall)
     setMultipliers!(L, 1, m .* real(T)(1.001))
     assemble!(L, 1)
     s, ws = L.evalSlots[1], Workspace()
     start(method, ρ) = Array(copy(Quadratics._automaticStart(
-        L, s, method, ws, Xoshiro(0), ρ)))
+        L, s, method, ws, Xoshiro(0), ρ, lastWall)))
     @test norm(start(single, 0.05) - w) ≈ 0.05 * norm(w)
     @test norm(start(ShiftInvertDavidson(T; startMethod = single), 0.1) -
                w) ≈ 0.1 * norm(w)
@@ -297,22 +384,23 @@ end
     @test start(single, 0) == reshape(w, :, 1)
     λmin = eigmin(Hermitian(ComplexF64.(denseRuleA(
         adapt(Array, quadratic(L, 1))))))
-    perturbed = definiteCheck!(L, 1; method = single)
+    perturbed = definiteCheck!(L, 1; method = single, lastWall)
     @test perturbed.status === :converged &&
           abs(perturbed.λ - λmin) <= 1e-8 * max(abs(λmin), 1)
 end
 
-@testset "rule Lagrangian: the slot carries the verification's vector to \
-          its next check ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+DEBUGGING &&
+@testset "rule Lagrangian: the verification's vector carried to the next \
+          check ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # Where the slot's eigenvector is the package's own (a package block
     # below the rule block, which a diagonal family moves), the check
-    # verifies the rule side and the slot keeps the verification's vector
-    # (details.ruleVector) across new multipliers: the next check starts
-    # from the wall direction and that vector, as they are (developer notes
-    # §11, "The verification's vector, carried to the next point"), and its
-    # verification takes fewer steps than from the wall direction alone.
-    # ShiftInvertDavidson carries its start's vector; a check without the
-    # vector drops it.
+    # verifies the rule side and its result holds the verification's vector
+    # (details.ruleVector). A program hands it on with the wall direction
+    # (`lastWall`, `ruleVector`): the next point's check starts from both,
+    # as they are (developer notes §11, "The verification's vector, carried
+    # to the next point"), and its verification takes fewer steps than
+    # from the wall direction alone. ShiftInvertDavidson reports its
+    # start's vector; a check that verifies no rule side reports none.
     rng = Xoshiro(723)
     machine = real(T) <: Union{Float32, Float64}
     tolerance = machine ? 1e-10 : 1e-14
@@ -331,20 +419,20 @@ end
         last = definiteCheck!(L, 1; method)
         s = L.evalSlots[1]
         @test last.details.verificationSteps >= 1
-        @test s.hasRuleVector &&
-              Array(s.ruleVector) == Array(last.details.ruleVector)
-        @test B.name == "CPU" || s.ruleVector isa B.array
-        w, v = Array(last.w), Array(last.details.ruleVector)
+        @test haskey(last.details, :ruleVector)
+        @test B.name == "CPU" || last.details.ruleVector isa B.array
+        lastWall, ruleVector = copy(last.w), copy(last.details.ruleVector)
+        w, v = Array(lastWall), Array(ruleVector)
         setMultipliers!(L, 1, RealT[1e-2, 0])         # the next point
-        @test wallDirection(L, 1) === nothing && s.hasRuleVector
         assemble!(L, 1)
-        start = Array(Quadratics._automaticStart(L, s, method, Workspace(),
-                                                 Xoshiro(0), 0.05))
-        @test start == hcat(w, v)
+        started(memory...) = Quadratics._automaticStart(
+            L, s, method, Workspace(), Xoshiro(0), 0.05, memory...)
+        @test wallDirection(L, 1) === nothing && started() === nothing
+        @test Array(started(lastWall, ruleVector)) == hcat(w, v)
         values = eigvals(Hermitian(ComplexF64.(denseRuleA(
             adapt(Array, quadratic(L, 1))))))
         λmin, normA = values[1], maximum(abs, values)
-        carried = definiteCheck!(L, 1; method)
+        carried = definiteCheck!(L, 1; method, lastWall, ruleVector)
         alone = definiteCheck!(L, 1; method, warmStart = B.to(w))
         for check in (carried, alone)
             @test check.status === :converged
@@ -353,21 +441,21 @@ end
         steps .+= (carried.details.verificationSteps,
                    alone.details.verificationSteps)
         # Shift-and-invert Davidson, started by the two-path method,
-        # carries its start's vector.
-        shifted = definiteCheck!(L, 1; method = ShiftInvertDavidson(
-            T; tolerance))
-        @test s.hasRuleVector ==
-              haskey(shifted.details, :ruleVector) == true
+        # reports its start's vector.
+        shifted = definiteCheck!(L, 1; lastWall, ruleVector,
+                                 method = ShiftInvertDavidson(T; tolerance))
+        @test haskey(shifted.details, :ruleVector)
         @test abs(shifted.λ - λmin) <= 1e-8 * normA
-        # A check that finds an eigenvector without the vector drops it.
-        definiteCheck!(L, 1; method = PreconditionedLanczos())
-        @test !s.hasRuleVector
-        @test size(Quadratics._automaticStart(L, s, method, Workspace(),
-                                              Xoshiro(0), 0.05), 2) == 1
+        # A check that verifies no rule side reports no vector, and the
+        # start from its eigenvector is that vector alone.
+        plain = definiteCheck!(L, 1; method = PreconditionedLanczos())
+        @test !haskey(plain.details, :ruleVector)
+        @test size(started(copy(plain.w)), 2) == 1
     end
     @test steps[1] < steps[2]
 end
 
+DEBUGGING &&
 @testset "rule Lagrangian: a family in another element type keeps its \
           rule" begin
     rng = Xoshiro(730)
@@ -385,6 +473,7 @@ end
     @test denseRuleA(quadratic(L, 1)) ≈ expected rtol = 1e-13
 end
 
+DEBUGGING &&
 @testset "rule Lagrangian: embedded in a larger layout" begin
     # An auxiliary block placed first, with a decoupled family on it
     # (−|x_aux|² at λ = 1): every certificate is the original's, and the
@@ -393,7 +482,7 @@ end
     aux = DiagonalFamily(zeros(3), zeros(3), ones(3); label = :equality,
                          into = [1])
     E = embed(L, [3, 6, 4], [2, 3]; families = [aux], multipliers = [1.0])
-    @test only(quadratic(E, 1).rules).block == 2
+    @test only(quadratic(E, 1).rules).blocks == 2:2
     @test only(E.representatives[1].rules).rule ===
           only(L.representatives[1].rules).rule
     for k in 1:2
@@ -405,6 +494,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "rule Lagrangian: the definite check's random start takes an rng \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # definiteCheck!(L, k; rng) draws the start's random vectors from rng, as

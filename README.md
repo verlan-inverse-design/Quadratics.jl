@@ -22,7 +22,7 @@ Quad.certificates(L, 1)                    # the certified D(λ), R, λᵀe, ‖
 The manual (`docs/manual.md`) describes the interface, and the developer notes
 (`docs/developer-notes.md`) the design and the measurements behind it. The
 package grew out of the
-[subSetSum-playground](https://github.com/moleRing/subSetSum-playground)
+[subSetSum-playground](https://github.com/verlan-inverse-design/subSetSum-playground)
 repository, where subset sum is the model problem and where the package's
 harnesses and experiments (bit-identity, benchmarks, the photonic toy) live,
 in `experiments/`, on this repository as a dependency; it holds nothing
@@ -32,7 +32,7 @@ specific to subset sum.
 
 ```julia
 using Pkg
-Pkg.add(url = "https://github.com/moleRing/Quadratics.jl")
+Pkg.add(url = "https://github.com/verlan-inverse-design/Quadratics.jl")
 ```
 
 That is all, with or without Rust. Where Rust is installed, adding the
@@ -46,7 +46,7 @@ building the package:
 
 ```julia
 ENV["QUADRATICS_BUILD_FAER"] = "false"     # or in the shell, before julia
-Pkg.add(url = "https://github.com/moleRing/Quadratics.jl")
+Pkg.add(url = "https://github.com/verlan-inverse-design/Quadratics.jl")
 ```
 
 ## Building faer
@@ -121,20 +121,31 @@ The first line should print `Quadratics.FaerBackend()`.
 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-runs the default tier: every operation on plain arrays in Float64 and on
+runs the standard tier, the checks up the chain: the Lagrangian and its slots
+against dense references, the lifted and held programs, the barrier model's
+loop, the randomized campaigns and every example of the manual, on plain
+arrays in Float64 (and Double64 where a claim is about precision) and on
 JLArrays (a CPU-hosted GPU array, with scalar indexing disabled) in
-ComplexF64, against dense, closed-form and high-precision references; the
-linear algebra routines in every element type; each operation once in
-Double64 and BigFloat; and every example of the manual. It takes about an
-hour with two threads, mostly compilation.
-`QUADRATICS_EXTENDED=true` runs the extended tier (every battery in every
-element type on plain arrays, and in Float64 and ComplexF64 on JLArrays,
-with the full precision grids), which CI runs nightly. Where the Julia
-package server is unreachable, `JULIA_PKG_SERVER=""` makes Pkg use the git
-registry instead.
+ComplexF64; and one compact check of each contract that nothing above reaches:
+the interface and its refusals, the linear algebra backends, a device, each
+operation once in Double64 and BigFloat. It takes about 40 minutes with four
+threads on a desktop processor and about 50 in CI, mostly compilation. A check
+up the chain flags what goes wrong lower down it; to pinpoint the error,
+`QUADRATICS_DEBUGGING=true` runs the debugging tier, which adds the
+fine-grained batteries below them: every operation against dense, closed-form
+and high-precision references, and the linear algebra routines in every
+element type (about an hour and a half). `QUADRATICS_EXTENDED=true` runs the
+extended tier (the debugging tier's batteries in every element type on plain
+arrays, and in Float64 and ComplexF64 on JLArrays, with the full precision
+grids), which CI runs nightly. The tests set four BLAS threads, the standard
+count on every machine, since OpenBLAS's default is the machine's and the
+count can steer a solve's path; run them with four Julia threads too
+(`--threads=4`), as CI does. Where the Julia package server is unreachable,
+`JULIA_PKG_SERVER=""` makes Pkg use the git registry instead.
 
 The test files run alone too, each after the helpers they share
-(`test/helpers.jl`): name them as arguments,
+(`test/helpers.jl`) and with the testsets of the tier: name them as
+arguments,
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.test(test_args = ["test_solve.jl"])'
@@ -142,18 +153,23 @@ julia --project=. -e 'using Pkg; Pkg.test(test_args = ["test_solve.jl"])'
 
 or, from an environment with the test dependencies,
 `julia --project=path/to/it test/runtests.jl test_solve.jl test_rules.jl`.
+A file of the debugging tier alone (`DEBUGGING_FILES`, `test/runtests.jl`)
+runs whole when it is named.
 
 On a machine with an NVIDIA GPU, `QUADRATICS_CUDA=true` adds CuArrays to the
-test backends: every battery that loops over them runs there too, in Float64
-and ComplexF64 (and Float32 in the extended tier); testsets written for
+test backends: every battery that loops over them runs there too (with
+`QUADRATICS_DEBUGGING=true`, every battery of the debugging tier), in Float64
+and ComplexF64 (and Float32 for the testsets about single precision);
+testsets written for
 JLArrays alone stay on JLArrays. CUDA.jl is not a test
 dependency (CI has no GPU), so these runs go through an environment that has
 CUDA.jl, JLArrays, Adapt and Test besides this checkout of Quadratics
 (`Pkg.develop(path = …)`), rather than through `Pkg.test()`:
 
 ```bash
-QUADRATICS_CUDA=true julia --project=path/to/that/environment \
-    --check-bounds=yes --threads=2 test/runtests.jl
+QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
+    julia --project=path/to/that/environment \
+    --check-bounds=yes --threads=4 test/runtests.jl
 ```
 
 ## Layout
@@ -173,10 +189,13 @@ QUADRATICS_CUDA=true julia --project=path/to/that/environment \
   quadratic's constructors, its evaluations and the operator A; its variable
   splits into blocks (`blocks.jl`), smaller quadratics are placed into larger
   ones by weighted sums (`placement.jl`), and `pointwise.jl` factors the
-  pointwise part D + Ξ at the shifts the solvers need. `solve/` holds the
+  pointwise part D + Ξ at the shifts the solvers need; `mixed.jl` holds
+  the quadratics on real and complex blocks at once, and their
+  realification. `solve/` holds the
   solves and definiteness checks, direct and iterative, `blockPlan.jl` the
   chunks of blocks the direct methods split their work into,
-  `splitCertificate.jl` the split certificate of λ_min, `certificate.jl` the
+  `splitCertificate.jl` the split certificate of λ_min, `wallComplement.jl`
+  the check on the wall's complement, `certificate.jl` the
   filtered certificate from products alone, `workspace.jl` the storage they
   reuse, and `linalg/` the linear algebra pipelines behind one interface: faer
   or LAPACK for CPU arrays of machine floats, the vendor libraries for GPU
@@ -187,7 +206,8 @@ QUADRATICS_CUDA=true julia --project=path/to/that/environment \
   with their interface, solvers and conformance kit. `qcqp/` holds the
   Lagrangian: constraint families (`families.jl`), the type and its shared state
   (`lagrangian.jl`), the operations on an evaluation slot (`evalSlots.jl`), the
-  wall sources' recombination (`walls.jl`) and the barrier model
+  wall sources' recombination (`walls.jl`), the full dual's operations in
+  the underlying multipliers (`underlying.jl`) and the barrier model
   (`barrierModel.jl`).
 - `test/`: the tests, one file per source file or theme, and the helpers
   they share (`helpers.jl`).
@@ -195,7 +215,9 @@ QUADRATICS_CUDA=true julia --project=path/to/that/environment \
   that the definiteness checks rest on: Sylvester's law of inertia, Haynsworth's
   inertia additivity), `checkManual.jl` (prints each value the manual's comments
   quote, for checking them by eye), `checkMath.jl` (lists the inline math GitHub
-  would not typeset as written) and `plans/` (work planned and not built).
+  would not typeset as written) and `plans/plan.md` (the work planned and not
+  built, here and in subSetSum-playground, with the design of one of its
+  items, `plans/complementPreconditioner.md`).
 - `rust/` and `deps/build.jl`: the faer bridge, a C-ABI library around faer,
   and its build.
 

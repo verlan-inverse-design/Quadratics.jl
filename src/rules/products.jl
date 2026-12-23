@@ -18,7 +18,15 @@ function _applyRules!(out::AbstractVecOrMat, q::Quadratic,
     T = promote_type(eltype(out), eltype(V))
     shared = falses(length(q.rules))
     for (r, term) in enumerate(q.rules)
-        rows = blockRange(q.layout, term.block)
+        if length(term.blocks) > 1                 # over variable fields
+            rows = _termRows(q.layout, term)
+            Vb = _ruleRows(V, rows)
+            Y = _fieldsProduct!(similar(Vb, T), term.rule, term.ϑ, Vb,
+                                length(term.blocks))
+            _rowView(out, rows) .+= α .* Y
+            continue
+        end
+        rows = blockRange(q.layout, first(term.blocks))
         Vb = _ruleRows(V, rows)
         if _sharesPortValues(q, r, Vb, T)
             shared[r] = true
@@ -46,7 +54,7 @@ function _applyMixedRules!(out::AbstractVecOrMat, q::Quadratic,
     W = fill!(similar(Z), 0)
     shared = falses(length(q.rules))
     for (r, term) in enumerate(q.rules)
-        rows = blockRange(layout, term.block)
+        rows = blockRange(layout, _termBlock(term, "a mixed quadratic"))
         Zb = _ruleRows(Z, rows)
         if _sharesPortValues(q, r, Zb, eltype(Zb))
             shared[r] = true
@@ -77,7 +85,14 @@ function _ruleEnergy(q::Quadratic, F::AbstractVecOrMat)::Real
     isMixed(q) && (F = _gatherCoordinates(F, q.layout, nothing))
     shared = falses(length(q.rules))
     for (r, term) in enumerate(q.rules)
-        Fb = _ruleRows(F, blockRange(layout, term.block))
+        if length(term.blocks) > 1                 # over variable fields
+            Fb = _ruleRows(F, _termRows(layout, term))
+            energy += _fieldsEnergy(term.rule, term.ϑ, Fb,
+                                    length(term.blocks),
+                                    promote_type(eltype(q), eltype(F)))
+            continue
+        end
+        Fb = _ruleRows(F, blockRange(layout, first(term.blocks)))
         if _formsPortProduct(term, Fb, isMixed(q) ? eltype(Fb) :
                              promote_type(eltype(q), eltype(F)))
             shared[r] = true
@@ -102,6 +117,96 @@ end
 # conj(a) conj(ξ) b, the coupling term of an entry conj(ξ) (`_portEntries`).
 _conjugateCouplingTerm(a::Number, ξ::Number, b::Number)::Number =
     _couplingTerm(a, conj(ξ), b)
+
+# =============================================================================
+# The rule over variable fields
+# =============================================================================
+
+# Y = R̃(ϑ)X for a port rule over `fields` variable fields (`RuleTerm(blocks,
+# …)`), X over the term's blocks: field f of column c on rows
+# (f − 1)m + 1:fm, m the rule's pixels, so that X's rows reshaped m × fk
+# hold field f of column c in column f + (c − 1)·fields, with no gather. Each
+# port's values LₗX_g of every field and column come from one product
+# (`_fieldsPortValues`), and Y_f = W_f1 + Σⱼ LⱼᴴW_fj from one product with
+# each port's adjoint, where W_fj = Σ_gl ϑ[(f − 1)r + j, (g − 1)r + l] ∘
+# LₗX_g is the combination that port j of field f receives
+# (`_fieldsCombination!`).
+function _fieldsProduct!(Y::AbstractVecOrMat, rule::RulePart,
+                         ϑ::PortParameter, X::AbstractVecOrMat,
+                         fields::Integer)::AbstractVecOrMat
+    r = portCount(rule)
+    m = size(X, 1) ÷ fields
+    width = fields * size(X, 2)
+    Xm = reshape(_dense(X), m, width)
+    Ym = reshape(Y, m, width)
+    Z = [_fieldsPortValues(rule, l, Xm, eltype(Y)) for l in 2:r]
+    _fieldsCombination!(Ym, ϑ, Xm, Z, fields, 1)
+    if r > 1
+        W = similar(Ym)
+        for j in 2:r
+            _fieldsCombination!(W, ϑ, Xm, Z, fields, j)
+            Ym .+= _applied(applyPortAdjoint!, similar(W), rule, j, W)
+        end
+    end
+    return Y
+end
+
+# Σ_c x_cᴴR̃(ϑ)x_c over the columns of F (or a vector) for a port rule over
+# `fields` variable fields, from its ports' values alone: Σ_fj Re⟨LⱼF_f,
+# W_fj⟩, with L₁ = I and W_fj the combination port j of field f receives,
+# products in T.
+function _fieldsEnergy(rule::RulePart, ϑ::PortParameter, F::AbstractVecOrMat,
+                       fields::Integer, ::Type{T})::Real where {T}
+    r = portCount(rule)
+    m = size(F, 1) ÷ fields
+    Fm = reshape(_dense(F), m, fields * size(F, 2))
+    Z = [_fieldsPortValues(rule, l, Fm, T) for l in 2:r]
+    W = similar(Fm, T)
+    energy = zero(real(T))
+    for j in 1:r
+        _fieldsCombination!(W, ϑ, Fm, Z, fields, j)
+        energy += real(_sumOf(_innerTerm, j == 1 ? Fm : Z[j - 1], W))
+    end
+    return energy
+end
+
+# A dense array of X's entries, for a reshape that the ports take as one
+# (a view, whose reshape is a wrapper, copied).
+_dense(X::AbstractArray)::DenseArray = X isa DenseArray ? X : copy(X)
+
+# LₗX of every column of Xm (m × fields·k: every field of every column) in
+# T, one product with port l.
+(_fieldsPortValues(rule::RulePart, l::Integer, Xm::AbstractMatrix,
+                   ::Type{T})::AbstractMatrix) where {T} =
+    _applied(applyPort!, similar(Xm, T), rule, l, Xm)
+
+# W's columns of field f (every fields-th, from f) = Σ_gl ϑ[(f − 1)r + j,
+# (g − 1)r + l] ∘ (port l's values of field g), for every field f: the
+# combination port j receives, with X on port 1 and Z[l − 1] on port l ≥ 2
+# (m × fields·k, as `_fieldsProduct!` holds them).
+function _fieldsCombination!(W::AbstractMatrix, ϑ::PortParameter,
+                             X::AbstractMatrix, Z::AbstractVector,
+                             fields::Integer, j::Integer)::AbstractMatrix
+    r = length(Z) + 1
+    columns(g) = g:fields:size(X, 2)
+    for f in 1:fields
+        Wf = view(W, :, columns(f))
+        J = (f - 1) * r + j
+        for g in 1:fields, l in 1:r
+            values = l == 1 ? view(X, :, columns(g)) :
+                              view(Z[l - 1], :, columns(g))
+            θ = view(ϑ.blocks, :, J, (g - 1) * r + l)
+            g == 1 && l == 1 ? (Wf .= θ .* values) : (Wf .+= θ .* values)
+        end
+    end
+    return W
+end
+
+# The parameter of field f alone, the diagonal block of the fields' (order
+# r per pixel): what a preconditioner of the rule sees of that field
+# (`_rulePreconditioners`).
+_fieldParameter(ϑ::PortParameter, r::Integer, f::Integer)::PortParameter =
+    PortParameter(ϑ.blocks[:, (f - 1) * r .+ (1:r), (f - 1) * r .+ (1:r)])
 
 # =============================================================================
 # Port values shared by a term and its port couplings
@@ -164,7 +269,7 @@ function _sharedPortProduct!(out::AbstractVecOrMat, q::Quadratic,
     Y = _portProductWith!(similar(X, T), rule, proper, K, X,
                           (j, W, Zj) -> _addSharedCouplings!(
                               out, W, q, r, j, Zj, V, α, realified))
-    rows = blockRange(layout, term.block)
+    rows = blockRange(layout, _termBlock(term, "port couplings"))
     _rowView(out, rows) .+= α .* (realified ? _realifiedRows(Y) : Y)
     return out
 end
@@ -311,7 +416,7 @@ function _ruleNorms(q::Quadratic{T},
                     norms = nothing)::Vector{real(T)} where {T}
     RealT = real(T)
     q.rules === nothing && return RealT[]
-    return RealT[RealT(_ruleNormBound(term.rule, term.ϑ, _ruleLike(q, term),
+    return RealT[RealT(_termNormBound(term, _ruleLike(q, term),
                                       norms === nothing ? nothing : norms[r]))
                  for (r, term) in enumerate(q.rules)]
 end
@@ -323,7 +428,11 @@ function _keptRuleNorms(q::Quadratic;
                         everyWeight::Bool = false)::Vector{_RuleNorms}
     q.rules === nothing && return _RuleNorms[]
     ports = _couplingPorts(q)
-    return [_RuleNorms(term.rule, term.ϑ, _ruleLike(q, term), ports[r];
+    # A rule over variable fields takes the package's bound, which reads
+    # every port's norm (`_termNormBound`).
+    return [_RuleNorms(term.rule, term.ϑ, _ruleLike(q, term),
+                       length(term.blocks) > 1 ?
+                       collect(2:portCount(term.rule)) : ports[r];
                        everyWeight)
             for (r, term) in enumerate(q.rules)]
 end
@@ -332,7 +441,7 @@ end
 # norms' estimates: the quadratic's, but complex on a complex block of a
 # mixed quadratic.
 _ruleLike(q::Quadratic, term::RuleTerm)::AbstractArray =
-    _isComplexBlock(q.layout, term.block) ?
+    _isComplexBlock(q.layout, first(term.blocks)) ?
     _complexArrayLike(term.ϑ, _typedPrototype(q)) : _typedPrototype(q)
 
 # The ports j ≥ 2 of each rule term that carry couplings, in term order.
@@ -348,7 +457,9 @@ end
 # term's norm is its rule's bound (`_ruleBounded`), and so is the norm of
 # every port that carries a coupling.
 function _rulesBounded(q::Quadratic)::Bool
-    all(term -> _ruleBounded(term.rule, term.ϑ), q.rules) || return false
+    all(term -> length(term.blocks) > 1 ?
+                _packageBounded(term.rule, term.ϑ) :
+                _ruleBounded(term.rule, term.ϑ), q.rules) || return false
     return all(((r, j, _),) -> portNormBound(q.rules[r].rule, j) !== nothing,
                _portCouplingGroups(q))
 end
@@ -377,15 +488,18 @@ function _subtractDenseRules!(Q::AbstractMatrix, q::Quadratic{T}
                               )::AbstractMatrix where {T}
     q.rules === nothing && return Q
     for term in q.rules
-        rows = blockRange(q.layout, term.block)
+        rows = _termRows(q.layout, term)
         identity = _identityOn(Q, T, length(rows))
-        R = _applied(applyRule!, similar(identity), term.rule, term.ϑ,
+        R = length(term.blocks) > 1 ?
+            _fieldsProduct!(similar(identity), term.rule, term.ϑ, identity,
+                            length(term.blocks)) :
+            _applied(applyRule!, similar(identity), term.rule, term.ϑ,
                      identity)
         view(Q, 1 .+ rows, 1 .+ rows) .-= R
     end
     for (r, j, couplings) in _portCouplingGroups(q)
         term = q.rules[r]
-        rows = blockRange(q.layout, term.block)
+        rows = blockRange(q.layout, _termBlock(term, "port couplings"))
         identity = _identityOn(Q, T, length(rows))
         L = _applied(applyPort!, similar(identity), term.rule, j, identity)
         for c in couplings
@@ -420,7 +534,7 @@ function _applyPortCouplings!(out::AbstractVecOrMat, q::Quadratic,
     for (r, j, couplings) in _portCouplingGroups(q)
         skip === nothing || !skip[r] || continue
         term = q.rules[r]
-        rows = blockRange(layout, term.block)
+        rows = blockRange(layout, _termBlock(term, "port couplings"))
         Z = forward ? _portValues(q, r, j, V; layout) : nothing
         Y = adjoint ? fill!(_portValuesLike(q, V, length(rows)), 0) : nothing
         for c in couplings
@@ -466,7 +580,7 @@ function _portValues(q::Quadratic, r::Integer, j::Integer,
                      F::AbstractVecOrMat;
                      layout::BlockLayout = q.layout)::AbstractVecOrMat
     term = q.rules[r]
-    Fb = _ruleRows(F, blockRange(layout, term.block))
+    Fb = _ruleRows(F, blockRange(layout, _termBlock(term, "port couplings")))
     T = promote_type(eltype(q), eltype(F))
     return _applied(applyPort!, similar(Fb, T), term.rule, j, Fb)
 end

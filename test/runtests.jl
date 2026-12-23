@@ -7,7 +7,7 @@ using Quadratics: BlockLayout, CarriedSplit, ComplexQuadratic,
     JuliaBackend, LUFactorization, LapackBackend, Lifted, LowRank,
     PointwiseCoupling, PointwiseFactorization, PointwiseStructure,
     PreconditionedLanczos, Quadratic, RuleUndefinedError, SplitLanczos,
-    Workspace, applyA,
+    WallComplement, Workspace, applyA,
     applyA!, blockCount, blockRange, blockView, choleskySolve, cpuBackend,
     definiteCheck, embed, evaluate, factorLU, hMul, hMul!, hPair,
     hasNormBound, hermitianEigen, hermitianEigenvalues, hermitianInertia,
@@ -44,14 +44,30 @@ CUDA_TESTS && !CUDA.functional() &&
 # instances and the dense references), before any of them.
 include("helpers.jl")
 
-@info "Test tier: " * (EXTENDED ? "extended" : "default") *
-      " (set QUADRATICS_EXTENDED=true for the extended tier)"
+@info "Test tier: " *
+      (EXTENDED ? "extended" : DEBUGGING ? "debugging" : "standard") *
+      " (QUADRATICS_DEBUGGING=true for the debugging tier, " *
+      "QUADRATICS_EXTENDED=true for the extended one)"
 CUDA_TESTS && @info "CuArray backend on $(CUDA.name(CUDA.device()))"
+# The standard thread count of the tests (2026-12-17): four BLAS threads,
+# set here and not by OPENBLAS_NUM_THREADS, which OpenBLAS caps at the
+# machine's processors. Its default count is the machine's, and the count
+# can steer a path (the plan's W8, "BLAS threads"), so every machine runs
+# the same one and a figure that drifts means something; CI runs four Julia
+# threads as well.
+const TEST_THREADS = 4
+BLAS.set_num_threads(TEST_THREADS)
+# The processor, for reading a run of the continuous integration: its
+# runners differ in their vector units, and with them the rounding of faer's
+# and OpenBLAS's kernels (developer notes §8), and the thread counts.
+@info "CPU: $(Sys.cpu_info()[1].model) ($(Sys.CPU_NAME)), " *
+      "$(Sys.CPU_THREADS) logical processors; $(Threads.nthreads()) Julia " *
+      "threads, $(BLAS.get_num_threads()) BLAS threads"
 
 # The test files, in the order of a whole run. A run may name some of them,
 # `Pkg.test(test_args = ["test_solve.jl"])` or, from an environment with the
 # test dependencies, `julia test/runtests.jl test_solve.jl`: each runs after
-# helpers.jl alone, in a testset of its own.
+# helpers.jl alone, in a testset of its own, with the testsets of the tier.
 const TEST_FILES = [
     "test_quadratic.jl",       # quadratics: every operation, the devices
     "test_blocks.jl",          # blocks, factor groups, couplings, placement
@@ -64,23 +80,40 @@ const TEST_FILES = [
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
     "test_lagrangian.jl",      # families and the Lagrangian
     "test_barrierModel.jl",    # the wall sources' barrier model
+    "test_underlying.jl",      # the full dual's operations
+    "test_lifted.jl",          # lifted copies and definitions of a lift
     "test_rules.jl",           # rule parts
     "test_ruleSolve.jl",       # the solvers with rule parts
     "test_conformance.jl",     # the conformance kit for rules
     "test_ruleLagrangian.jl",  # the Lagrangian with rule parts
     "test_ruleParameter.jl",   # a rule with a parameter of its own
     "test_mixedRules.jl",      # rules on mixed layouts
+    "test_ruleFields.jl",      # a rule over variable fields
+    "test_ruleFamily.jl",      # a rule family and its lifted copies
     "test_retract.jl",         # retraction, the inverse of embedding
+    "test_equalities.jl",      # the equalities a quadratic is held to
+    "test_heldLagrangian.jl",  # the Lagrangian of a program held to them
     "test_certificate.jl",     # the filtered one-sided certificate
     "test_stress.jl",          # randomized campaigns, dense references
     "test_manual.jl"]          # the manual's examples
+# The files whose every testset is a battery below the checks up the chain
+# (helpers.jl, the tiers): the debugging tier runs them, and so does a run
+# that names them.
+const DEBUGGING_FILES = [
+    "test_pointwise.jl", "test_blockPlan.jl", "test_lagrangianNeeds.jl",
+    "test_rules.jl", "test_ruleSolve.jl", "test_ruleParameter.jl",
+    "test_equalities.jl"]
+@assert DEBUGGING_FILES ⊆ TEST_FILES
 unknown = setdiff(ARGS, TEST_FILES)
 isempty(unknown) || error("no test file named $(join(unknown, ", ")); the " *
                           "files are $(join(TEST_FILES, ", "))")
 
+const RUN_FILES = isempty(ARGS) ?
+    filter(f -> DEBUGGING || !(f in DEBUGGING_FILES), TEST_FILES) :
+    filter(in(ARGS), TEST_FILES)
+
 @testset verbose = true "Quadratics" begin
-    @testset "$file" for file in filter(f -> isempty(ARGS) || f in ARGS,
-                                        TEST_FILES)
+    @testset "$file" for file in RUN_FILES
         include(file)
     end
 end

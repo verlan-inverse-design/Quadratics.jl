@@ -32,8 +32,8 @@ end
             # Counts are exact wherever no eigenvalue is within the
             # resolution of the shift.
             minimum(abs, values .- σ) > resolution || continue
-            @test Quadratics._countBelow(systems, real(T)(σ)) ==
-                  count(<(σ), values)
+            @test Quadratics._certainValue(Quadratics._countBelow(
+                      systems, real(T)(σ))) == count(<(σ), values)
         end
     end
 end
@@ -110,7 +110,8 @@ end
     system = Quadratics._solvingSystem(systems, nothing, compressed, σᵦ, 0.0)
     @test 7 in Array(system.package.S)
     for σ in (-1e-9, 0.0, 1e-9, 0.5)
-        @test Quadratics._countBelow(systems, σ) == count(<(σ), values)
+        @test Quadratics._certainValue(Quadratics._countBelow(systems, σ)) ==
+              count(<(σ), values)
     end
 
     # Two rules, on blocks 1 and 3, with block 2 coupled to each at
@@ -134,7 +135,8 @@ end
     systems2 = Quadratics._ShiftedSystems(q2, DirectEigen(), Workspace())
     values2 = eigvals(Hermitian(A2))
     for σ in values2[1:end-1] .+ diff(values2) ./ 2
-        @test Quadratics._countBelow(systems2, σ) == count(<(σ), values2)
+        @test Quadratics._certainValue(
+                  Quadratics._countBelow(systems2, σ)) == count(<(σ), values2)
     end
 
     # A quadratic that is only a rule block (with a factored part).
@@ -151,6 +153,69 @@ end
         DenseRule(randomHermitian(rng, T, m)),
         DiagonalParameter(0.0, 1 .+ rand(rng, m))))
     @test solve(zero₀).x ≈ denseRuleA(zero₀) \ denseLinear(zero₀) rtol = 1e-12
+end
+
+# A rule block that is singular at a shift the direct methods take, exactly:
+# its factorization's solve throws there, and the elimination has neither a
+# count nor a system (developer notes §11, "A rule block singular at the
+# shift"). One pixel of a rule with the value v on block 2, a package of two
+# coordinates with a factor group, and nothing between them unless
+# `coupled`, when the group is on both blocks: uncoupled, v is an
+# eigenvalue of A that the Rayleigh quotient reaches to the last bit.
+@testset "a rule block singular at a shift the direct methods take: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    RealT = real(T)
+    function instance(v; coupled = false)
+        columns = coupled ? [1, 3] : [1, 2]
+        group = coupled ?
+                LowRank(T[1, 0, 1], zero(T), RealT(0.5); support = [1, 2]) :
+                LowRank(ones(T, 2), zero(T), RealT(0.5); support = [1])
+        q = Quadratic(3; blockSizes = [2, 1], D = RealT[1, 2, 0],
+                      b = ones(T, 3), lowRank = group,
+                      rules = RuleTerm(2, DenseRule(fill(T(v), 1, 1)),
+                                       DiagonalParameter(one(RealT),
+                                                         zeros(RealT, 1))))
+        A = diagm(RealT[1, 2, v])
+        A[columns, columns] .+= RealT(0.5)
+        return B.to(q), A
+    end
+    tight = 1e3 * eps(RealT)
+
+    # Uncoupled, at λ_min = −3: the bisection lands on the eigenvalue.
+    q, A = instance(-3)
+    check = definiteCheck(q; method = DirectEigen(T))
+    @test check.status === :converged && check.negativeCount == 1
+    @test check.bracket[1] <= -3 <= check.bracket[2]
+    @test check.bracket[2] - check.bracket[1] <= 3 * tight
+    @test within(check.λ, -3; rtol = tight)
+    @test within(abs(Array(check.w)[3]), 1; rtol = tight)
+    @test definiteCheck(q; method = InertiaCount(T)).status === :notConcave
+    r = solve(q; method = DirectSolve(T))
+    @test r.status === :notConcave && r.negativeCount == 1
+    @test Array(r.x) ≈ A \ ones(RealT, 3) rtol = tight
+
+    # Uncoupled, at 0: A is singular, and the count at 0 is the count just
+    # below it.
+    q, A = instance(0)
+    check = definiteCheck(q; method = DirectEigen(T))
+    @test check.negativeCount == 0
+    @test check.bracket[1] <= 0 <= check.bracket[2]
+    @test check.bracket[2] - check.bracket[1] <= 2 * tight
+    @test definiteCheck(q; method = InertiaCount(T)).status === :singular
+    r = solve(q; method = DirectSolve(T))
+    @test r.status === :singular && all(isnan, Array(r.x))
+
+    # Coupled by the factor group, the rule block zero: A is positive
+    # definite, λ_min = 1 − 1/√2, and the counts hold; the solve's
+    # elimination breaks down at 0, which it reports as it does a singular
+    # A, with no solution.
+    q, A = instance(0; coupled = true)
+    check = definiteCheck(q; method = DirectEigen(T))
+    @test check.status === :converged && check.negativeCount == 0
+    @test within(check.λ, 1 - 1 / sqrt(RealT(2)); rtol = tight)
+    @test definiteCheck(q; method = InertiaCount(T)).status === :definite
+    r = solve(q; method = DirectSolve(T))
+    @test r.status === :singular && all(isnan, Array(r.x))
 end
 
 @testset "rule parts: the precision of the direct methods (BigFloat)" begin
@@ -184,8 +249,8 @@ end
     count(σ) = hermitianInertia(JuliaBackend(), A - big(σ) * I)[2]
     @test count(λmin - δ) == 0 && count(λmin + δ) >= 1
     systems = Quadratics._ShiftedSystems(q, DirectEigen(), Workspace())
-    @test Quadratics._countBelow(systems, λmin - δ) == 0
-    @test Quadratics._countBelow(systems, λmin + δ) >= 1
+    @test Quadratics._noneBelow(Quadratics._countBelow(systems, λmin - δ))
+    @test Quadratics._someBelow(Quadratics._countBelow(systems, λmin + δ))
 end
 
 @testset "rule parts: structured errors and the routes of the traits" begin

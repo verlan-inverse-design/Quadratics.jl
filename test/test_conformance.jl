@@ -1,5 +1,6 @@
 # Tests for the conformance kit (src/rules/conformance.jl): the reference
-# rules pass it on the CPU and JLArrays, and in the extended tier a rule from
+# rules pass it (in the standard tier once, on the CPU; in the debugging
+# tier on the CPU and JLArrays), and in the extended tier a rule from
 # the minimal interface passes it and each kind of broken rule fails the
 # check meant to catch it (every such rule compiles the kit anew: three
 # minutes for twelve assertions about the kit itself).
@@ -8,12 +9,15 @@
 
 failed(report) = Set(check.name for check in report.checks if !check.passed)
 
+# The standard tier checks the kit once, on the CPU at one setting of each
+# rule; the debugging tier on every backend at every setting.
 @testset "conformance kit: the reference rules pass: $(B.name), $T" for
-        B in BACKENDS, T in B.eltypes
+        B in (DEBUGGING ? BACKENDS : BACKENDS[1:1]), T in B.eltypes
     rng = Xoshiro(600)
     m = 7
-    for factorization in (true, false),
-        preconditioner in (:spectral, :diagonal, :identity)
+    for factorization in (DEBUGGING ? (true, false) : (true,)),
+        preconditioner in (DEBUGGING ? (:spectral, :diagonal, :identity) :
+                                       (:spectral,))
         rule = B.to(DenseRule(randomHermitian(rng, T, m); factorization,
                               preconditioner))
         report = checkRule(rule, B.to(DiagonalParameter(1.3, randn(rng, m)));
@@ -41,6 +45,7 @@ failed(report) = Set(check.name for check in report.checks if !check.passed)
     end
 end
 
+DEBUGGING &&
 @testset "conformance kit: Float32 rules pass: $(B.name), $T" for
         B in SINGLE_BACKENDS, T in singleTypes(B)
     # The eigenvalue checks take the tolerance their type resolves (at 10⁻⁹,
@@ -249,6 +254,7 @@ EXTENDED && @testset "conformance kit: broken rules fail their checks" begin
     @test occursin("FAIL", sprint(show, checkRule(SquaredWeightRule(R₀), ϑ)))
 end
 
+DEBUGGING &&
 @testset "conformance kit: the MINRES route keeps the rule's optional \
           methods" begin
     # The kit withholds a rule's factorization by a wrapper, which must

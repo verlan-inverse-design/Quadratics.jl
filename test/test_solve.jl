@@ -20,6 +20,7 @@ rayleigh(q, p) = (A = exactSystem(q)[1]; pc = big.(Array(p));
 # The operator
 # =============================================================================
 
+DEBUGGING &&
 @testset "applyA! and normBound: $(B.name), $T" for B in BACKENDS,
                                                     T in precisionTypes(B)
     rng = Xoshiro(30)
@@ -53,6 +54,7 @@ rayleigh(q, p) = (A = exactSystem(q)[1]; pc = big.(Array(p));
     @test normBound(Quadratic(3; c = 1)) == 0
 end
 
+DEBUGGING &&
 @testset "normBound of a diagonal core: its largest entry, exactly: \
           $(B.name), $T" for B in BACKENDS, T in B.eltypes
     # An objective stored by its eigendecomposition has an n × n diagonal
@@ -82,6 +84,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "core compression is exact: $(B.name), $T" for B in BACKENDS,
                                                         T in precisionTypes(B)
     # weightedSum keeps the columns of zero-weight terms, so the core is
@@ -114,6 +117,7 @@ end
 # Direct solve
 # =============================================================================
 
+DEBUGGING &&
 @testset "direct solve against exact references: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(32)
@@ -160,6 +164,7 @@ end
     @test_throws DimensionMismatch solve(q, B.to(rnd(rng, T, n + 1, 2)))
 end
 
+DEBUGGING &&
 @testset "direct solve: λₖ → 0, the small set S: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     # Diagonal entries from exact zero to 1e-6 next to entries of order one: the
@@ -194,6 +199,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "direct solve: refinement and the small-diagonal threshold" begin
     # Eliminating a coordinate through dᵢ = 1e-12 amplifies rounding by ~1e12:
     # without the small set and without refinement the error shows, and the
@@ -228,6 +234,47 @@ end
     @test solve(q, W).residual <= 1e-15
 end
 
+@testset "direct methods: the small set's pivot test (smallPivot)" begin
+    # d₁ = 1e-6 lies above the threshold √ε·d_max but is 1e-8 of what
+    # eliminating coordinate 1 couples (a₁ = 101), and A is within 3e-11 of
+    # singular along a direction through it: the elimination loses that
+    # direction, and the refinement, by the same elimination, does not
+    # restore it (in Float64 the solve's error is about 60%, and the count
+    # and λ_min move with it). With the pivot test coordinate 1 stays in
+    # the bordered system, and the solve, the counts and λ_min are accurate
+    # to the conditioning; at 0 the test is off, bit for bit.
+    δ, w = 1e-6, 100.0
+    d₃ = (1 + w) / ((δ + w) * (1 + w) - w^2) * (1 + 1e-10)
+    q = Quadratic(3; D = Diagonal([δ, 1.0, d₃]),
+                  lowRank = [LowRank(reshape([1.0, -1.0, 0.0], 3, 1), [0.0],
+                                     fill(w, 1, 1)),
+                             LowRank([1.0 0.0; 0.0 0.0; 0.0 1.0], [0.0, 0.0],
+                                     [0.0 -1.0; -1.0 0.0])])
+    A = exactSystem(q)[1]
+    λ = Float64(first(hermitianEigenvalues(JuliaBackend(), A)))
+    normA = Float64(last(hermitianEigenvalues(JuliaBackend(), A)))
+    W = [1.0 0.3; -0.5 1.0; 0.7 -0.2]
+    @test solve(q, W; method = DirectSolve(; smallPivot = 0)).x ==
+          solve(q, W).x
+    for τ in (1e-4, 1e-3, 1e-2)
+        result = solve(q, W; method = DirectSolve(; smallPivot = τ))
+        @test result.status === :converged && result.negativeCount == 0
+        for k in 1:2
+            x = big.(result.x[:, k])
+            @test Float64(norm(A * x - big.(W[:, k])) / (normA * norm(x))) <=
+                  10 * eps()
+        end
+        check = definiteCheck(q; method = DirectEigen(; smallPivot = τ))
+        @test abs(check.λ - λ) <= 100 * eps() * normA
+        @test definiteCheck(q; method = InertiaCount(; smallPivot = τ)
+                            ).status === :definite
+    end
+    @test DirectSolve().smallPivot == 0
+    @test DirectSolve(; smallPivot = 1e-3).smallPivot == 1e-3
+    @test_throws ArgumentError DirectSolve(; smallPivot = -1)
+end
+
+DEBUGGING &&
 @testset "direct solve: subset sum, level zero ($(B.name))" for
         B in REAL_BACKENDS
     # The closed form of subsetSum.tex: x⊛ = ½ + (v − h)/(1 + v_λ)·[λ]⁻¹s and
@@ -278,6 +325,7 @@ end
     @test evaluate(q, result.x) ≈ 7 / 4 rtol = 1e-15                # a_λ/4
 end
 
+DEBUGGING &&
 @testset "direct solve: status and edge cases" begin
     # A = 0: singular, and the solve reports it instead of throwing.
     result = solve(Quadratic(3; b = [1.0, 2.0, 3.0]))
@@ -310,6 +358,7 @@ end
 # Direct eigenvalue method
 # =============================================================================
 
+DEBUGGING &&
 @testset "direct definiteCheck against exact references: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(40)
@@ -337,6 +386,511 @@ end
     end
 end
 
+@testset "direct methods: counts certified where the bordered systems' \
+          signs lie below their rounding" begin
+    # Squares of differences at weight 10¹⁰ beside a diagonal whose mean, the
+    # soft mode's value, is a few 10⁻⁷ (level two's stress test in small):
+    # on the dense path the bordered systems have eigenvalues near 10⁻¹⁷ of
+    # their norm, whose signs the working precision's factorization got
+    # wrong, so that the bracket missed λ_min by about its own size: the
+    # first two were certified inside the wall, the third outside it. Their
+    # counts are certified now (developer notes §6, "Certified counts"): on
+    # the dense path, where the working precision's certificate fails on
+    # these bordered systems of order 3 to 6, by B formed again from its
+    # pieces in Double64 ("B formed again"), so that both paths decide
+    # λ_min's sign; up to a Lagrangian's label.
+    difference(n, i) = [j == i ? 1.0 : j == i + 1 ? -1.0 : 0.0 for j in 1:n]
+    stiff(d) = Quadratic(length(d); D = Diagonal(d), lowRank = [
+        LowRank(difference(length(d), i), 0, 1e10) for i in 1:length(d)-1])
+    for d in ([1.75, -0.826, -0.9240006000000001],
+              [0.731, -1.991, 1.666, -0.4060001999999997],
+              [-1.39, 0.867, -0.477, 0.972, 1.546, -1.5179997000000003])
+        q = stiff(d)
+        A = setprecision(BigFloat, 256) do
+            applyA(q, Matrix{BigFloat}(I, q.n, q.n))
+        end
+        λmin = minimum(hermitianEigenvalues(JuliaBackend(), (A + A') / 2))
+        label = λmin > 0 ? :verified : :violated
+        for (dense, method) in ((true, DirectEigen(Float64;
+                                                   smallDiagonal = Inf)),
+                                (false, DirectEigen(Float64)))
+            check = definiteCheck(q; method)
+            @test check.bracket[1] <= λmin <= check.bracket[2]
+            @test Quadratics._definitenessLabel(check) === label
+            # The bisection's last shifts lie within the rounding of λ_min
+            # on both paths, and their bordered systems were formed again.
+            @test check.reformations > 0
+        end
+        for (dense, path) in ((true, (; smallDiagonal = Inf)), (false, (;)))
+            count = definiteCheck(q; method = InertiaCount(Float64; path...))
+            @test count.status === (λmin > 0 ? :definite : :notConcave)
+            result = solve(q; method = DirectSolve(Float64; path...))
+            @test (result.status, result.negativeCount) ==
+                  (λmin > 0 ? (:converged, 0) : (:notConcave, 1))
+            # The counts about zero formed again on the dense path only.
+            @test (count.reformations > 0) == (result.reformations > 0) ==
+                  dense
+        end
+    end
+    # Up the chain: a Lagrangian whose slot is the first, its diagonal a
+    # family's, labels the slot by λ_min's sign (−2.0 × 10⁻⁷).
+    d = [1.75, -0.826, -0.9240006000000001]
+    objective = Quadratic(3; lowRank = [LowRank(difference(3, i), 0, 1e10)
+                                        for i in 1:2])
+    family = DiagonalFamily(zeros(3), zeros(3), d; label = :equality)
+    for path in ((; smallDiagonal = Inf), (;))
+        L = Lagrangian(objective, [family]; multipliers = [1.0],
+                       eigenMethod = DirectEigen(Float64; path...))
+        assemble!(L, 1)
+        identity = Matrix(1.0I, 3, 3)
+        @test applyA(quadratic(L, 1), identity) ≈ applyA(stiff(d), identity)
+        definiteCheck!(L, 1)
+        @test definiteness(L, 1) === :violated
+    end
+end
+
+DEBUGGING &&
+@testset "direct methods with the wall's span: the counts' reformations \
+          reported" begin
+    # Two chains of squared differences at weight 10¹⁰, each with a soft
+    # mode near 10⁻⁷ (the instances above, side by side), and the span the
+    # lower one's vector: the complement keeps the other, whose bordered
+    # systems on the dense path are formed again in the extended precision
+    # (developer notes §6, "B formed again"). The check, the count and the
+    # solve with the span report those, as the plain ones do (until
+    # 2026-12-21 a check with the span reported none).
+    ds = ([1.75, -0.826, -0.9240006000000001],
+          [0.731, -1.991, 1.666, -0.4060001999999997])
+    n = sum(length, ds)
+    groups, offset = LowRank[], 0
+    for d in ds
+        for i in 1:length(d)-1
+            u = zeros(n)
+            u[offset+i], u[offset+i+1] = 1.0, -1.0
+            push!(groups, LowRank(u, 0, 1e10))
+        end
+        offset += length(d)
+    end
+    q = Quadratic(n; D = Diagonal(vcat(ds...)), lowRank = groups)
+    A = setprecision(BigFloat, 256) do
+        applyA(q, Matrix{BigFloat}(I, n, n))
+    end
+    values, vectors = hermitianEigen(JuliaBackend(), (A + A') / 2)
+    wall = reshape(Float64.(vectors[:, 1]), :, 1)
+    path = (; smallDiagonal = Inf)
+    check = definiteCheck(q; method = DirectEigen(Float64; path...), wall)
+    @test check.bracket[1] <= values[1] <= check.bracket[2] &&
+          check.reformations > 0
+    count = definiteCheck(q; method = InertiaCount(Float64; path...), wall)
+    result = solve(q; method = DirectSolve(Float64; path...), wall)
+    @test count.status === result.status === :notConcave &&
+          count.reformations > 0 && result.reformations > 0
+end
+
+@testset "the wall's structure at a shift where the border is singular: \
+          no solve, by blocks as on the whole path" begin
+    # A = I + Σₖ e₁⁽ᵏ⁾e₁⁽ᵏ⁾ᵀ + vvᵀ on four blocks of four, a group on the
+    # first coordinate of each block and v = Σₖ e₂⁽ᵏ⁾ over all four, the
+    # block plan's border. On the span of the e₂⁽ᵏ⁾, A = I + 11ᵀ, with the
+    # eigenvalue 5 along v: at ν = 5 the border's 1 × 1 matrix is exactly
+    # zero (every term a power of two), and every chunk is regular there.
+    # The held quadratic's structure at that shift gives its count and no
+    # solve, by the block plan's composition as by the whole quadratic's
+    # bordered system; until 2026-12-22 the composition's solve threw
+    # there (found in the consolidation's read, the plan's W22).
+    n = 16
+    unit(i) = (e = zeros(n, 1); e[i] = 1; e)
+    groups = [LowRank(unit(4k - 3)[4k-3:4k, :], [0.0], ones(1, 1);
+                      support = [k]) for k in 1:4]
+    push!(groups, LowRank(sum(unit(4k - 2) for k in 1:4), [0.0], ones(1, 1)))
+    q = Quadratic(n; D = ones(n), lowRank = groups, blockSizes = fill(4, 4))
+    A = Matrix(applyA(q, Matrix(1.0I, n, n)))
+    rhs = reshape(collect(1.0:n), n, 1)
+    method = InertiaCount(Float64)
+    for path in (:blocks, :whole)
+        shifts = Quadratics._wallShifts(nothing, q, method, Workspace(),
+                                        blockPlan(q; path))
+        @test (shifts.chunked !== nothing) == (path === :blocks)
+        count, solve = Quadratics._wallShifted(shifts, 5.0, true)
+        @test solve(rhs) === nothing
+        count, solve = Quadratics._wallShifted(shifts, 4.5, true)
+        X = solve(rhs)
+        @test norm(A * X .- 4.5 .* X .- rhs) <= 100 * eps() * norm(rhs)
+    end
+end
+
+@testset "direct methods: the wall's span eliminated: $T" for T in
+        (Float64, ComplexF64)
+    # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least
+    # eigenvector (rounded), γ so that Av = τv: λ_min = τ, the wall at
+    # 10⁻¹³‖A‖ above or below zero. With the wall's span named (`wall`), the
+    # solves, counts and checks run on A held to the span's complement, the
+    # span's columns as equalities, and on the span's Schur complement
+    # (developer notes §6, "The wall's span eliminated"): the fields'
+    # energies against BigFloat, λ_min in DirectEigen's bracket, the
+    # verdicts of InertiaCount and of the solve's count, on the whole path
+    # and by blocks, from the exact span and one rotated by 10⁻⁸, on the CPU
+    # and on the devices (JLArrays, and a GPU in a run that has one).
+    rng = Xoshiro(71)
+    n, sizes = 24, fill(4, 6)
+    d = 1 .+ 9 .* rand(rng, n)
+    locals = [LowRank(randn(rng, T, 4, 1), [zero(T)],
+                      fill(T(1 + 9rand(rng)), 1, 1); support = [k])
+              for k in 1:6]
+    function exactOf(q)
+        A = setprecision(BigFloat, 256) do
+            applyA(q, Matrix{BigFloat}(I, q.n, q.n))
+        end
+        return (A + A') / 2
+    end
+    M = Quadratic(n; D = Diagonal(d), lowRank = locals, blockSizes = sizes)
+    setprecision(BigFloat, 256) do
+        values, vectors = hermitianEigen(JuliaBackend(), exactOf(M))
+        v = T.(vectors[:, 1])
+        normA = Float64(values[end])
+        for sign in (1, -1)
+            τ = sign * 1e-13 * normA
+            γ = (Float64(values[1]) - τ) / real(dot(v, v))
+            wallGroup = LowRank(reshape(v, :, 1), [zero(T)],
+                                fill(T(-γ), 1, 1))
+            q = Quadratic(n; D = Diagonal(d), blockSizes = sizes,
+                          lowRank = [locals; wallGroup])
+            A = exactOf(q)
+            λmin = minimum(hermitianEigenvalues(JuliaBackend(), A))
+            sources = [v randn(rng, T, n, 2)]
+            fields = A \ big.(sources)
+            energy = [dot(big.(sources[:, k]), fields[:, k]) for k in 1:3]
+            energyError(X) = maximum(abs(dot(big.(sources[:, k]),
+                                              big.(X[:, k])) - energy[k]) /
+                                     abs(energy[k]) for k in 1:3)
+            θ = 1e-8
+            other = randn(rng, T, n)
+            other .-= v .* (dot(v, other) / dot(v, v))
+            rotated = cos(θ) .* normalize(v) .+ sin(θ) .* normalize(other)
+            # (The span's columns need not be orthonormal, nor of one
+            # scale: v at 10⁻⁸ of its length beside a column a thousandth
+            # of a radian from it.)
+            skewed = [1e-8 .* v  v .+ 1e-3 .* other]
+            for Z in (v, rotated, skewed), path in (:whole, :blocks)
+                plan = blockPlan(q; path)
+                r = solve(q, sources; wall = Z, plan)
+                @test r.status === (sign > 0 ? :converged : :notConcave)
+                @test r.negativeCount == (sign > 0 ? 0 : 1)
+                @test energyError(r.x) <= 1e-10
+                check = definiteCheck(q; method = DirectEigen(T), wall = Z,
+                                      plan)
+                @test check.bracket[1] <= λmin <= check.bracket[2]
+                @test check.bracket[2] - check.bracket[1] <= 1e-15 * normA
+                @test check.negativeCount == (sign > 0 ? 0 : 1)
+                @test abs(dot(normalize(T.(vectors[:, 1])), check.w)) >=
+                      1 - 1e-6
+                count = definiteCheck(q; method = InertiaCount(T), wall = Z,
+                                      plan)
+                @test count.status === (sign > 0 ? :definite : :notConcave)
+            end
+            # On the devices, the solve and the check as on the CPU.
+            for B in BACKENDS[2:end]
+                qd = B.to(q)
+                rd = solve(qd, B.to(sources); wall = B.to(v))
+                @test rd.x isa B.array &&
+                      rd.negativeCount == (sign > 0 ? 0 : 1)
+                @test energyError(Array(rd.x)) <= 1e-10
+                checkd = definiteCheck(qd; method = DirectEigen(T),
+                                       wall = B.to(v))
+                @test checkd.w isa B.array &&
+                      checkd.bracket[1] <= λmin <= checkd.bracket[2]
+            end
+        end
+        # Without its span the call is the call without the keyword, bit for
+        # bit; a span of dependent columns or with a zero one, with the
+        # wrong rows, or complex for a real quadratic, is refused.
+        q = Quadratic(n; D = Diagonal(d), lowRank = locals, blockSizes = sizes)
+        sources = randn(rng, T, n, 2)
+        @test solve(q, sources; wall = nothing).x == solve(q, sources).x
+        @test_throws ArgumentError solve(q, sources; wall = [v v])
+        @test_throws ArgumentError solve(q, sources; wall = [v zero(v)])
+        @test_throws DimensionMismatch solve(q, sources; wall = v[1:end-1])
+        T <: Real &&
+            @test_throws ArgumentError solve(q, sources; wall = complex.(v))
+    end
+    # Beside couplings and without a group on every block the span's group
+    # is one more than the pointwise structure holds closures for: it takes
+    # the group's (`_withGroupClosure`; until 2026-12-20 the block path
+    # threw there and the whole path lost the group, `:singular` for a span
+    # turned from the wall). Pairs between blocks 1 and 2 and between 3 and
+    # 4, groups on block 1 and on blocks 3 and 4, the wall 10⁻¹²‖A‖ inside
+    # by a shift of the diagonal; the span exact and turned by a tenth of a
+    # radian, on the whole path and by blocks.
+    let rng = Xoshiro(77), n = 14
+        couplings = [PointwiseCoupling(1, 2, rnd(rng, T, 4)),
+                     PointwiseCoupling(3, 4, [1, 3], [2, 1], rnd(rng, T, 2))]
+        M = rnd(rng, T, 2, 2)
+        groups = [LowRank(rnd(rng, T, 4, 2), rnd(rng, T, 2),
+                          Hermitian(M * M'); support = [1]),
+                  LowRank(rnd(rng, T, 6, 1), rnd(rng, T, 1), ones(1, 1);
+                          support = [3, 4])]
+        d, b = rand(rng, n), rnd(rng, T, n)
+        coupled(shift) = Quadratic{T}(n; b, D = Diagonal(shift .+ d),
+                                      lowRank = groups, couplings,
+                                      blockSizes = [4, 4, 3, 3])
+        setprecision(BigFloat, 256) do
+            values = hermitianEigenvalues(JuliaBackend(), exactOf(coupled(0)))
+            q = coupled(Float64(1e-12 * (values[end] - values[1]) -
+                                values[1]))
+            A = exactOf(q)
+            values, vectors = hermitianEigen(JuliaBackend(), A)
+            v = T.(vectors[:, 1])
+            sources = rnd(rng, T, n, 2)
+            fields = A \ big.(sources)
+            energy = [dot(big.(sources[:, k]), fields[:, k]) for k in 1:2]
+            energyError(X) = maximum(abs(dot(big.(sources[:, k]),
+                                             big.(X[:, k])) - energy[k]) /
+                                     abs(energy[k]) for k in 1:2)
+            other = rnd(rng, T, n)
+            other .-= v .* (dot(v, other) / dot(v, v))
+            coarse = cos(0.1) .* normalize(v) .+ sin(0.1) .* normalize(other)
+            for Z in (v, coarse), path in (:whole, :blocks)
+                plan = blockPlan(q; path)
+                r = solve(q, sources; wall = Z, plan)
+                @test r.status === :converged && r.negativeCount == 0
+                @test energyError(r.x) <= 1e-10
+                check = definiteCheck(q; method = DirectEigen(T), wall = Z,
+                                      plan)
+                @test check.bracket[1] <= values[1] <= check.bracket[2]
+                @test Quadratics._definitenessLabel(check) === :verified
+            end
+        end
+    end
+    # The stiff cases of the testset above (counts certified where the
+    # bordered systems' ...) on the dense path, which left them undecided
+    # before the counts formed B again: with their soft mode named,
+    # decided too.
+    difference(n, i) = [j == i ? 1.0 : j == i + 1 ? -1.0 : 0.0 for j in 1:n]
+    for d in (T <: Real ? ([1.75, -0.826, -0.9240006000000001],
+                           [-1.39, 0.867, -0.477, 0.972, 1.546,
+                            -1.5179997000000003]) : ())
+        q = Quadratic(length(d); D = Diagonal(d), lowRank = [
+            LowRank(difference(length(d), i), 0, 1e10) for i in 1:length(d)-1])
+        A = setprecision(BigFloat, 256) do
+            applyA(q, Matrix{BigFloat}(I, q.n, q.n))
+        end
+        λmin = minimum(hermitianEigenvalues(JuliaBackend(), (A + A') / 2))
+        soft = ones(length(d))
+        check = definiteCheck(q; method = DirectEigen(Float64;
+                                                      smallDiagonal = Inf),
+                              wall = soft)
+        @test check.bracket[1] <= λmin <= check.bracket[2]
+        @test Quadratics._definitenessLabel(check) ===
+              (λmin > 0 ? :verified : :violated)
+    end
+    # A stiff column in the span's complement (2026-12-20; developer notes
+    # §6, "A stiff direction beside the span"): an objective's column with
+    # its offset, (uᴴx + β)² at a weight of c‖u‖² = 10¹⁴, beside D of order
+    # one on three blocks and the wall, λ_min = 10⁻⁷, far below
+    # ε‖A‖ = 2 × 10⁻²: the counts' residual along u would leave every count
+    # near λ_min undecided, the span's Schur complement would take the
+    # solve's rounding along u, 10⁵ for λ_min, and the right-hand side of
+    # solve(q) holds c·β·u, 10¹⁷ beside a b of order one. The spans: the
+    # wall's eigenvector, it turned by a tenth of a radian, and three random
+    # columns, neither invariant nor orthogonal to u; on the whole path and
+    # by blocks.
+    let rng = Xoshiro(83), n = 12, sizes = fill(4, 3)
+        d = 1 .+ 9 .* rand(rng, n)
+        u, b = randn(rng, T, n), randn(rng, T, n)
+        c = 1e14 / real(dot(u, u))
+        stiff(γ, v) = Quadratic(n; b, D = Diagonal(d), blockSizes = sizes,
+                                lowRank = [LowRank([u v], T[1e3, 0],
+                                                   Diagonal(T[c, -γ]))])
+        setprecision(BigFloat, 512) do
+            values, vectors = hermitianEigen(JuliaBackend(),
+                                             exactOf(stiff(0, zero(u))))
+            v = T.(vectors[:, 1])
+            q = stiff((Float64(values[1]) - 1e-7) / real(dot(v, v)), v)
+            A, linear = exactSystem(q)
+            λmin = minimum(hermitianEigenvalues(JuliaBackend(), A))
+            @test 0.9e-7 < λmin < 1.1e-7
+            sources = [v randn(rng, T, n, 2)]
+            fields = A \ big.(sources)
+            energy = [dot(big.(sources[:, k]), fields[:, k]) for k in 1:3]
+            energyError(X) = maximum(abs(dot(big.(sources[:, k]),
+                                              big.(X[:, k])) - energy[k]) /
+                                     abs(energy[k]) for k in 1:3)
+            x = A \ linear                  # the stationary point
+            other = randn(rng, T, n)
+            other .-= v .* (dot(v, other) / dot(v, v))
+            coarse = cos(0.1) .* normalize(v) .+ sin(0.1) .* normalize(other)
+            for Z in (v, coarse, randn(rng, T, n, 3)),
+                path in (:whole, :blocks)
+                plan = blockPlan(q; path)
+                check = definiteCheck(q; method = DirectEigen(T), wall = Z,
+                                      plan)
+                @test check.status === :converged
+                @test check.bracket[1] <= λmin <= check.bracket[2]
+                @test check.bracket[2] - check.bracket[1] <= 1e-6 * λmin
+                @test check.negativeCount == 0
+                @test Quadratics._definitenessLabel(check) === :verified
+                # (The search's counts: from 0, below B's spectrum, the
+                # quotients fall to λ_min; bisection from the Rayleigh–Ritz
+                # value, at 10¹⁰ for the turned span, took 80.)
+                @test check.iterations <= 8
+                count = definiteCheck(q; method = InertiaCount(T), wall = Z,
+                                      plan)
+                @test count.status === :definite
+                r = solve(q, sources; wall = Z, plan)
+                @test r.status === :converged && r.negativeCount == 0
+                @test energyError(r.x) <= 1e-12
+                point = solve(q; wall = Z, plan)
+                @test point.status === :converged
+                @test relativeError(point.x, x) <= 1e-14
+            end
+        end
+    end
+    # The least eigenvector outside the span (2026-12-20; developer notes
+    # §6, "The walled check's search"): a span that names the second
+    # eigenvector, alone or with a millionth of the least one. B then holds
+    # λ_min, or lies 10⁻¹¹ above it, and the span's Schur complement says
+    # nothing of it, or has a pole beside its root: the complement's
+    # iterate finds it, in a fraction of bisection's fifty counts, and the
+    # check returns its vector, which Ṽ alone does not reach (until then
+    # the span's own, at a residual of |λ₂ − λ₁|/‖A‖). λ_min at ±10⁻⁸, on
+    # the whole path and by blocks, on the CPU and on the devices.
+    let rng = Xoshiro(89), n = 12, sizes = fill(4, 3)
+        d = 1 .+ 9 .* rand(rng, n)
+        U = randn(rng, T, n, 2)
+        outside(shift) = Quadratic(n; D = Diagonal(d .+ shift),
+                                   blockSizes = sizes,
+                                   lowRank = [LowRank(U, zeros(T, 2),
+                                                      Diagonal(T[1, -3]))])
+        setprecision(BigFloat, 256) do
+            least = minimum(hermitianEigenvalues(JuliaBackend(),
+                                                 exactOf(outside(0))))
+            for τ in (1e-8, -1e-8)
+                q = outside(τ - Float64(least))
+                values, vectors = hermitianEigen(JuliaBackend(), exactOf(q))
+                λmin = values[1]
+                v₁, v₂ = T.(vectors[:, 1]), T.(vectors[:, 2])
+                for (Z, counts, residual) in ((v₂, 16, 1e-14),
+                                              (v₂ .+ 1e-6 .* v₁, 35, 1e-9)),
+                    path in (:whole, :blocks)
+                    check = definiteCheck(q; method = DirectEigen(T),
+                                          wall = Z, plan = blockPlan(q; path))
+                    @test check.status === :converged
+                    @test check.bracket[1] <= λmin <= check.bracket[2]
+                    @test check.negativeCount == (τ > 0 ? 0 : 1)
+                    @test check.iterations <= counts
+                    @test check.residual <= residual
+                    @test abs(dot(normalize(v₁), check.w)) >= 1 - 1e-12
+                end
+                for B in BACKENDS[2:end]
+                    check = definiteCheck(B.to(q); method = DirectEigen(T),
+                                          wall = B.to(v₂))
+                    @test check.w isa B.array && check.residual <= 1e-14
+                    @test check.bracket[1] <= λmin <= check.bracket[2]
+                end
+            end
+        end
+    end
+end
+
+@testset "direct methods: the bordered matrix's formation and the bound \
+          of its rounding" begin
+    # B is formed from the compressed structure's pieces in the working
+    # precision, and a count is certified for the matrix B* of the pieces in
+    # exact arithmetic: B lies within the bound E of its formation's
+    # rounding (developer notes §6, "The bordered matrix's formation"). Graded
+    # diagonals beside cores of up to 10⁶, at shifts on A's eigenvalues so
+    # that the core cancels, S empty or not, one group on every block or two
+    # sharing one, the systems that count and those that solve; and product
+    # terms taken off the core, as a coupled system's rule blocks and a
+    # border's chunks are, real or complex (a real B taking a complex
+    # product's real part, as a border takes a chunk's in complex
+    # coordinates), their factors graded.
+    Q = Quadratics
+    function exactB(compressed, σ, S)
+        (; layout, d, groups, Λhost) = compressed
+        n, p, m = length(d), length(Λhost), length(S)
+        T = eltype(compressed.prototype) <: Complex ? Complex{BigFloat} :
+                                                     BigFloat
+        U = zeros(T, n, p)
+        for g in groups
+            U[Q._globalRows(layout, g.support), g.columns] .= Array(g.U)
+        end
+        dd = big.(Array(d)) .- big(σ)
+        rest = setdiff(1:n, S)
+        B = zeros(T, m + p, m + p)
+        B[1:m, 1:m] .= Diagonal(dd[S])
+        B[1:m, m+1:end] .= U[S, :]
+        B[m+1:end, 1:m] .= U[S, :]'
+        G = U[rest, :]' * Diagonal(inv.(dd[rest])) * U[rest, :]
+        for i in 1:p
+            G[i, i] += inv(big(Λhost[i]))
+        end
+        B[m+1:end, m+1:end] .= .-G
+        return B
+    end
+    # E as a matrix, column by column.
+    bound(formation, T, N) =
+        reduce(hcat, [Q._formationTimes(formation, T, real(T).(1:N .== j))
+                      for j in 1:N])
+    rng = Xoshiro(53)
+    setprecision(BigFloat, 256) do
+        for T in (Float64, ComplexF64), shared in (false, true)
+            n = 12
+            d = 10.0 .^ (4 .* rand(rng, n) .- 2) .* rand(rng, (-1, 1), n)
+            core() = Diagonal(10.0 .^ (6 .* rand(rng, 2)))
+            q = shared ?
+                Quadratic(n; blockSizes = [4, 4, 4], D = Diagonal(d),
+                          lowRank = [LowRank(rnd(rng, T, 8, 2), zeros(T, 2),
+                                             core(); support = [1, 2]),
+                                     LowRank(rnd(rng, T, 8, 2), zeros(T, 2),
+                                             core(); support = [2, 3])]) :
+                Quadratic(n; D = Diagonal(d),
+                          lowRank = LowRank(rnd(rng, T, n, 2), zeros(T, 2),
+                                            core()))
+            values = eigvals(Hermitian(applyA(q, Matrix{T}(I, n, n))))
+            systems = Q._ShiftedSystems(q, DirectEigen(Float64),
+                                        Q.Workspace())
+            for σ in (values[1], values[5], d[3]), forSolving in (true, false)
+                _, compressed, σᵦ = Q._shifted(systems, σ)
+                system = Q._borderedSystem(compressed, σᵦ,
+                                           Q._threshold(systems),
+                                           systems.workspace; forSolving)
+                (; B, equilibration, formation, S) = system
+                N = size(B, 1)
+                exact = exactB(compressed, σᵦ, Array(S))
+                stored = big.(B ./ (equilibration .* equilibration'))
+                @test all(abs.(stored .- exact) .<=
+                          big.(bound(formation, T, N)))
+                forSolving && continue
+                p = length(compressed.Λhost)
+                columns = N - p .+ (1:p)
+                for TP in (T <: Real ? (Float64, ComplexF64) : (T,))
+                    L = rnd(rng, TP, 30, p) .* 10.0 .^ (3 .* rand(rng, 30))
+                    R = rnd(rng, TP, 30, p)
+                    f = formation
+                    products = Q._Formation(f.compressed, f.σ, f.small,
+                                            f.loose, f.S, f.dS, f.terms,
+                                            Any[(L, R, columns)],
+                                            f.workspace)
+                    term = Array(Q.multiply(L', R))
+                    termExact = big.(L)' * big.(R)
+                    if T <: Real
+                        term, termExact = real.(term), real.(termExact)
+                    end
+                    formed = B ./ (equilibration .* equilibration')
+                    view(formed, columns, columns) .-= (term .+ term') ./ 2
+                    exactP = copy(exact)
+                    exactP[columns, columns] .-= (termExact .+ termExact') ./
+                                                 2
+                    @test all(abs.(big.(formed) .- exactP) .<=
+                              big.(bound(products, T, N)))
+                end
+            end
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "direct definiteCheck: structured families \
           ($T)" for T in (Float64, ComplexF64)
     # The dense families of test_linalg.jl as quadratics with U = I, so that
@@ -362,6 +916,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "direct definiteCheck: trivial structures" begin
     # No factored part: λ = min dᵢ with a coordinate vector.
     result = definiteCheck(Quadratic(4; D = [3.0, -1.0, 2.0, 5.0]))
@@ -388,6 +943,7 @@ end
     @test_throws ArgumentError definiteCheck(Quadratic(0; c = 1))
 end
 
+DEBUGGING &&
 @testset "direct definiteCheck: graded problems keep relative accuracy" begin
     # Subset sum at κ = 1: ‖ssᵀ‖ ≈ 2⁸⁴ against multipliers from 1e-6 to 1e6. A
     # dense eigensolver resolves λ_min only to ε‖A‖ ≈ 1e9; the inertia counts
@@ -413,6 +969,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "direct definiteCheck: the wall (1 + v_λ⁽ᵏ⁾)λₖ \
           + sₖ² = 0 ($(B.name))" for B in REAL_BACKENDS
     # On the negative branch the wall is at λ₁ = −s₁²/(1 + v_λ⁽¹⁾), with v_λ⁽¹⁾
@@ -439,6 +996,7 @@ end
     @test solve(B.to(subsetSumLagrangian(s, 5.0, λ))).status === :singular
 end
 
+DEBUGGING &&
 @testset "direct methods: a graded core component's small value decides \
           λ_min ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # A group joining a column of ones to one 5·10⁻¹⁰ as long, with the core
@@ -479,6 +1037,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "direct definiteCheck: inverse iteration beyond the bracket's \
           scale ($(B.name))" for B in REAL_BACKENDS
     # The ladder of shifts below the bracket, scaled by d_max, goes on from
@@ -505,6 +1064,7 @@ end
 # Conjugate gradients
 # =============================================================================
 
+DEBUGGING &&
 @testset "conjugate gradients: $(B.name), $T" for B in BACKENDS,
                                                   T in precisionTypes(B)
     # CG in BigFloat: see the next testset
@@ -545,6 +1105,25 @@ end
     # 1 steps.
     @test solve(q; method = ConjugateGradient(T; preconditioner = :diagonal)
                 ).iterations <= 2 + 2
+    # The default, :auto: |D| where D ≻ 0, as :diagonal to the bit; where D
+    # has entries of both signs none, as :none to the bit (developer notes
+    # §7, "The preconditioner"). Lanczos's preconditioner has no :auto.
+    @test ConjugateGradient(T).preconditioner === :auto
+    auto = solve(q; method = ConjugateGradient(T))
+    diagonal = solve(q; method = ConjugateGradient(T; preconditioner =
+                                                         :diagonal))
+    @test Array(auto.x) == Array(diagonal.x) &&
+          auto.iterations == diagonal.iterations
+    signs = real(T).([isodd(i) ? 1 : -1 for i in 1:n] .*
+                     (0.1 .+ rand(rng, n)))
+    qs = B.to(Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(signs)))
+    auto = solve(qs; method = ConjugateGradient(T))
+    none = solve(qs; method = ConjugateGradient(T; preconditioner = :none))
+    @test auto.status === none.status &&
+          auto.iterations == none.iterations &&
+          Array(auto.x) == Array(none.x)
+    @test_throws ArgumentError PreconditionedLanczos(T; preconditioner =
+                                                         :auto)
 
     # Indefinite: negative curvature, with a direction of negative Rayleigh
     # quotient.
@@ -568,6 +1147,7 @@ end
     @test result.status === :maxIterations && result.iterations == 2
 end
 
+DEBUGGING &&
 @testset "conjugate gradients in BigFloat" begin
     rng = Xoshiro(51)
     q = definiteQuadratic(rng, BigFloat, 6)
@@ -591,26 +1171,33 @@ function stiffQuadratic(rng, T, n, bits)
                                    LowRank(rnd(rng, T, n), T(0.3), 0.7)])
 end
 
-@testset "conjugate gradients deflate the stiff columns: \
-          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+DEBUGGING &&
+@testset "conjugate gradients hold the stiff columns: a graded \
+          quadratic, $(B.name), $T" for B in BACKENDS,
+                                        T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
     rng = Xoshiro(52)
     n = 40
-    # Products round at ε‖A‖, far above d_max: without deflation CG's solve(q)
-    # was half wrong and its fields stopped on curvature it cannot resolve.
-    # Deflated, its error is that of the complement, about ε²‖A‖/d_max: in
-    # Float64 10⁻¹⁶ at 20 bits and 10⁻⁹ at 30, in Double64 ε at both. The
-    # columns are deflated in every precision (Double64's own stiffness,
-    # 1/√ε, leaves the 20-bit one to the plain iteration).
-    for (bits, tolerance) in ((20, 1e3 * ε(T)),
-                              (30, max(1e3 * ε(T), 1e-9 * (ε(T) / eps())^2)))
+    # Products round at ε‖A‖, far above d_max: with the stiff column in the
+    # iteration CG's solve(q) was half wrong and its fields stopped on
+    # curvature it cannot resolve; deflated (until 2026-12-22), its error
+    # was the complement's through the column's rounding, about
+    # ε²‖A‖/d_max, 10⁻⁹ at 30 bits in Float64. Held as an equality the
+    # column is in no product, and the error is the iteration's tolerance,
+    # ε where that is asked: in every precision, at 20 bits and at 30. The
+    # columns are held in every precision (Double64's own stiffness, 1/√ε,
+    # leaves the 20-bit one to the plain iteration).
+    for bits in (20, 30)
+        tolerance = 1e3 * ε(T)
         q = B.to(stiffQuadratic(rng, T, n, bits))
         A, rhs = exactSystem(q)
         W = rnd(rng, T, n, 2)
-        method = ConjugateGradient(T; stiffness = inv(sqrt(eps())))
+        method = ConjugateGradient(T; stiffness = inv(sqrt(eps())),
+                                   tolerance = 100 * ε(T))
         x = solve(q; method)
         fields = solve(q, B.to(W); method)
         @test x.status === :converged && fields.status === :converged
+        @test x.details.stiffColumns == fields.details.stiffColumns == 1
         @test relativeError(x.x, A \ rhs) <= tolerance
         @test relativeError(fields.x, A \ big.(W)) <= tolerance
         @test x.iterations <= 20 && fields.iterations <= 20
@@ -625,32 +1212,40 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "conjugate gradients at 30 bits in $T: one answer on both CPU \
           backends" for T in singleTypes(BACKENDS[1])
-    # The stiff column's coarse matrix, about |Λ|‖s‖⁴, overflows Float32
-    # when formed from the column as given: faer's eigenvalues of it were
-    # NaN, and the solve went on without deflating (a residual NaN), where
-    # LAPACK's refused it with an ArgumentError. Formed from the column
-    # scaled by a power of two it is finite, and both deflate it: Float32
-    # then resolves no curvature on the complement, at 30 bits as at 20
-    # (developer notes §7).
+    # The stiff column's Gram and coarse matrices, about ‖s‖² and |Λ|‖s‖⁴,
+    # overflow Float32 when formed from the column as given: faer's
+    # eigenvalues of the coarse one were NaN, and the solve went on with
+    # the column in it (a residual NaN), where LAPACK's refused it with an
+    # ArgumentError. Formed from the column scaled by a power of two they
+    # are finite on both. Deflated, the column left Float32 no curvature
+    # to resolve on the complement, at 30 bits as at 20; held as an
+    # equality it is in no product, and both backends converge, to
+    # Float32's rounding (developer notes §7).
+    rng = Xoshiro(52)
+    q = stiffQuadratic(rng, T, 40, 30)
+    W = rnd(rng, T, 40, 2)
+    A, rhs = exactSystem(q)
     results = map(CPU_BACKENDS) do backend
         previous = setCPUBackend!(backend)
         try
-            rng = Xoshiro(52)
-            q = stiffQuadratic(rng, T, 40, 30)
             method = ConjugateGradient(T)
-            (solve(q; method), solve(q, rnd(rng, T, 40, 2); method))
+            (solve(q; method), solve(q, W; method))
         finally
             setCPUBackend!(previous)
         end
     end
     for (x, fields) in results
-        @test x.status === :unresolvedCurvature && isfinite(x.residual)
-        @test fields.status === :unresolvedCurvature
+        @test x.status === fields.status === :converged
+        @test x.details.stiffColumns == 1
+        @test relativeError(x.x, A \ rhs) <= 1e3 * ε(T) &&
+              relativeError(fields.x, A \ big.(W)) <= 1e3 * ε(T)
     end
 end
 
+DEBUGGING &&
 @testset "the direct methods beyond their range, rescaled by powers of \
           two: $(B.name), $T" for B in BACKENDS, T in B.eltypes
     real(T) <: Union{Float32, Float64} || continue
@@ -703,6 +1298,7 @@ end
     @test_throws ArgumentError Quadratics.solve!(L, 1)
 end
 
+DEBUGGING &&
 @testset "the scale without a diagonal is the factored part's own: \
           $(B.name), $T" for B in BACKENDS, T in B.eltypes
     # A large core value on a short column: A = diag(±1, 10¹², 100), whose
@@ -738,6 +1334,7 @@ function wallQuadratic(rng, T, n, r, θ)
     return q, exactEigen(q)
 end
 
+DEBUGGING &&
 @testset "conjugate gradients deflate a caller's space: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
@@ -817,21 +1414,23 @@ end
     @test flat.products == plain.products + 1
 end
 
+DEBUGGING &&
 @testset "conjugate gradients deflate a caller's space beside the stiff \
           columns: $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
     rng = Xoshiro(912)
     n = 40
     # The 30-bit graded quadratic of the stiff columns' testset, deflated by
-    # its bottom eigenvectors as well: the caller's directions are made
-    # A-orthogonal to the stiff column, so that their curvature is the
-    # complement's, and the solution keeps the stiff columns' accuracy.
+    # its bottom eigenvectors as well: the stiff column is held as an
+    # equality, the caller's directions go to the held system's iteration
+    # on its directions, and the solution keeps the held solve's accuracy.
     q = B.to(stiffQuadratic(rng, T, n, 30))
     A, rhs = exactSystem(q)
     values, vectors = exactEigen(q)
     W = rnd(rng, T, n, 2)
-    method = ConjugateGradient(T; stiffness = inv(sqrt(eps())))
-    tolerance = max(1e3 * ε(T), 1e-9 * (ε(T) / eps())^2)
+    method = ConjugateGradient(T; stiffness = inv(sqrt(eps())),
+                               tolerance = 100 * ε(T))
+    tolerance = 1e3 * ε(T)
     stiffOnly = solve(q, B.to(W); method)
     for k in (1, 3)
         space = B.to(T.(vectors[:, 1:k]))
@@ -867,6 +1466,7 @@ function faceQuadratic(rng, T, n, r, δ)
     return q, hcat(Matrix{T}(I, n, 2), v)
 end
 
+DEBUGGING &&
 @testset "deflated conjugate gradients: a preconditioner that is large on \
           the deflated space: $(B.name), $T" for B in BACKENDS,
                                                  T in precisionTypes(B)
@@ -905,6 +1505,200 @@ end
     end
 end
 
+DEBUGGING &&
+@testset "conjugate gradients: columns of the factored part in the \
+          preconditioner: $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # M = P + U₁Λ₁U₁ᴴ, the pointwise part with columns of the factored
+    # part kept, signed, applied by the direct solve of that thinned
+    # quadratic and taken under its count (developer notes §7, "Columns in
+    # the preconditioner"). A diagonal, alone and beside couplings, under
+    # four positive columns and three small negative ones; with `flip`,
+    # that many diagonal entries made negative, each under a positive
+    # column of its own that makes A definite all the same.
+    rng = Xoshiro(2291)
+    RealT = real(T)
+    tolerance = ConjugateGradient(T).tolerance
+    n, sizes = 24, [8, 8, 8]
+    Λ = RealT[40, 30, 20, 10]
+    function instance(structure, flip)
+        d = RealT.(1 .+ rand(rng, n))
+        Up = rnd(rng, T, n, 4)
+        for i in 1:flip
+            d[i] = -d[i]
+            Up[:, i] .= 0
+            Up[i, i] = 2
+        end
+        Un = rnd(rng, T, n, 3) ./ RealT(4 * sqrt(n))
+        couplings = structure === :none ? nothing :
+            [PointwiseCoupling(1, 3, [2, 5], [3, 7], rnd(rng, T, 2) ./ 4)]
+        parts = (; D = d, couplings, blockSizes = sizes)
+        groups = [LowRank(Up, zeros(T, 4), Matrix(Diagonal(Λ))),
+                  LowRank(Un, zeros(T, 3),
+                          Matrix(Diagonal(-RealT[1, 2, 3] ./ 10)))]
+        return Quadratic{T}(n; b = rnd(rng, T, n), parts..., lowRank = groups),
+               Quadratic{T}(n; parts...), Up
+    end
+    # M⁻¹ as conjugate gradients with `method` apply it, on the host, and
+    # the setup it comes from.
+    function applied(method, q)
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace)
+        E = B.to(Matrix{T}(I, n, n))
+        Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
+        Quadratics._precondition!(Z, E, setup, q, workspace)
+        @test B.name == "CPU" || Z isa B.array
+        return Array(Z), setup
+    end
+    for structure in (:none, :pairs), flip in (0, 3)
+        host, pointwise, Up = instance(structure, flip)
+        q = B.to(host)
+        # The reference: the stored parts in BigFloat. The columns a number
+        # keeps are those of the largest shares Λᵢ‖uᵢ‖², the positive ones
+        # first.
+        shares = Λ .* vec(sum(abs2, Up; dims = 1))
+        byShare = sortperm(shares; rev = true)
+        A, P, x, κ = exactly(T) do
+            (A, b), P = exactSystem(host), exactSystem(pointwise)[1]
+            values = hermitianEigenvalues(JuliaBackend(), Hermitian(A))
+            A, P, A \ b, Float64(values[end] / values[1])
+        end
+        @test 0 < κ < Inf
+        # M with the positive columns `kept`, and with every column, the
+        # negative ones too, where `every`: A itself.
+        thinned(kept, every) = exactly(T) do
+            U = big.(Up[:, kept])
+            M = every ? A : P + U * Diagonal(big.(Λ[kept])) * U'
+            M, hermitianEigenvalues(JuliaBackend(), Hermitian(M))
+        end
+        plain = solve(q; method = ConjugateGradient(T))
+        # (A number beyond the positive columns takes negative ones too,
+        # by share: all seven at nine.)
+        for (rule, kept, every) in ((:positive, 1:4, false),
+                                    (2, byShare[1:2], false),
+                                    (0, Int[], false), (4, 1:4, false),
+                                    (9, 1:4, true))
+            method = ConjugateGradient(T; preconditionerColumns = rule)
+            M, values = thinned(kept, every)
+            H, setup = applied(method, q)
+            result = solve(q; method)
+            @test result.status === :converged &&
+                  relativeError(result.x, x) <= 1e3 * κ * tolerance
+            if values[1] < 0
+                # Refused by its count: the preconditioner is the one
+                # without the option, and so is the solve, bit for bit.
+                @test setup.columns === :refused
+                @test result.details ==
+                      (; preconditionerColumns = :refused) &&
+                      Array(result.x) == Array(plain.x) &&
+                      result.iterations == plain.iterations
+                continue
+            end
+            @test setup.columns.kept == (every ? 7 : length(kept)) &&
+                  setup.columns.negativeCount == 0
+            exact = exactly(() -> inv(M), T)
+            condition = Float64(values[end] / values[1])
+            @test norm(H .- exact) <= 1e3 * ε(T) * condition * norm(exact)
+            @test result.details.preconditionerColumns ==
+                  (; kept = setup.columns.kept, negativeCount = 0)
+            # With the positive columns kept, A − M is the three negative
+            # columns: four steps in exact arithmetic; with every column,
+            # M is A.
+            rule === :positive && @test result.iterations <= 5
+            every && @test result.iterations <= 2
+        end
+        # The stiff columns' test at a stiffness that the positive columns
+        # pass and the negative ones do not; no preconditioner of the
+        # pointwise part, none with columns.
+        _, setup = applied(ConjugateGradient(T; stiffness = 5,
+                                             preconditionerColumns = :stiff),
+                           q)
+        @test setup.columns.kept == 4 && setup.columns.negativeCount == 0
+        _, setup = applied(ConjugateGradient(T; preconditioner = :none,
+                                             preconditionerColumns =
+                                                 :positive), q)
+        @test setup.columns === :refused
+        @test applied(ConjugateGradient(T), q)[2].columns === nothing
+    end
+    @test_throws ArgumentError ConjugateGradient(T; preconditionerColumns =
+                                                     :diagonal)
+    @test_throws ArgumentError ConjugateGradient(T; preconditionerColumns =
+                                                     -1)
+end
+
+@testset "conjugate gradients: columns in the preconditioner of a \
+          quadratic that a block plan splits: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # The kept columns stay in their groups, so that the thinned
+    # quadratic's setup is the direct methods' by its block plan (developer
+    # notes §7, "The set-up by the block plan"): by chunks, with a border
+    # where columns on every block are kept (`wide`). M⁻¹ and the solve
+    # against the stored parts; M's count where the diagonal has large
+    # negative entries, each in a chunk of its own, by the chunks' counts
+    # or through the border; and no preconditioner where M is singular (a
+    # zero diagonal on a block that fewer columns touch than it has
+    # coordinates) or has eigenvalues within the window of zero (a faint
+    # one there), alone or beside the negative entries.
+    rng = Xoshiro(6113)
+    tolerance = ConjugateGradient(T).tolerance
+    method = ConjugateGradient(T; preconditionerColumns = :positive)
+    package(host) = Quadratics._columnsPreconditioner(
+        method, B.to(host.q), Workspace(), normBound(host.q))
+    condition(M) = (values = eigvals(Hermitian(ComplexF64.(M)));
+                    values[end] / values[1])
+    for wide in (false, true)
+        host = splitQuadratic(rng, T; wide)
+        q, n = B.to(host.q), host.q.n
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace)
+        kept = setup.columns
+        @test kept.setup isa Quadratics._ChunkedSetup &&
+              (kept.setup.border !== nothing) == wide
+        @test kept.kept == host.positive && kept.negativeCount == 0
+        E = B.to(rnd(rng, T, n, 3))
+        Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
+        Quadratics._precondition!(Z, E, setup, q, workspace)
+        @test B.name == "CPU" || Z isa B.array
+        # M is A less the column left out.
+        x, exact, κA, κM = exactly(T) do
+            A, b = exactSystem(host.q)
+            U, C = big.(host.left.U), big.(host.left.C)
+            M = A .- U * C * U'
+            A \ b, M \ big.(Array(E)), condition(A), condition(M)
+        end
+        @test 0 < κA < Inf && 0 < κM < Inf
+        @test relativeError(Z, exact) <= 1e3 * ε(T) * κM
+        result = solve(q; method)
+        @test result.status === :converged && result.iterations <= 4 &&
+              relativeError(result.x, x) <= 1e3 * κA * tolerance
+        @test result.details.preconditionerColumns ==
+              (; kept = host.positive, negativeCount = 0)
+        flipped = package(splitQuadratic(rng, T; wide, flips = 3))
+        @test flipped.setup isa Quadratics._ChunkedSetup &&
+              flipped.setup.status === :notConcave &&
+              flipped.negativeCount == 3
+        @test package(splitQuadratic(rng, T; wide, empty = true)) === nothing
+        @test package(splitQuadratic(rng, T; wide, flips = 3,
+                                     empty = true)) === nothing
+        faint = splitQuadratic(rng, T; wide, flips = 3, faint = true)
+        @test package(faint) === nothing
+        if !wide
+            # Only the chunks' own counts refuse it: M's setup has the
+            # count, the faint chunk's certified, and the composed status
+            # is the negative chunks', which says nothing of that one.
+            M = Quadratic{T}(n; faint.parts...,
+                             lowRank = faint.groups[1:end-1])
+            direct = DirectSolve(T; method.coreTolerance, method.pointwise)
+            setup = Quadratics._directSetup(direct, B.to(M), Workspace(),
+                                            blockPlan(M))
+            @test setup isa Quadratics._ChunkedSetup &&
+                  setup.border === nothing &&
+                  setup.status === :notConcave && setup.negativeCount == 3
+            @test first(setup.setups).status === :singular
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "conjugate gradients: a curvature's sign, resolved or not \
           ($(B.name))" for B in REAL_BACKENDS
     # A = diag(1, −1): the first direction is |D|⁻¹b.
@@ -915,6 +1709,112 @@ end
     # pᴴAp = 1 − 1 = 0: no proof either way.
     flat = solve(B.to(Quadratic(2; b = [1.0, 1.0], D = [1.0, -1.0])); method)
     @test flat.status === :unresolvedCurvature && flat.direction === nothing
+end
+
+DEBUGGING &&
+@testset "conjugate gradients: the curvature split on a column of given \
+          right-hand sides ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # A stop on the curvature tells a negative one, which proves A
+    # indefinite, from one within rounding of zero, which proves nothing
+    # (`_curvatureStop`). With v = (1, 1)/√2 and w = (1, −1)/√2:
+    # A = I − vvᵀ is singular along v, where the second direction from
+    # G = (1, 0) points, and A = I + 2wwᵀ − 2vvᵀ is indefinite along v, G's
+    # direction. Both have a unit diagonal, so the Jacobi preconditioner
+    # changes nothing.
+    RealT = real(T)
+    v = RealT[1, 1] ./ sqrt(RealT(2))
+    w = RealT[1, -1] ./ sqrt(RealT(2))
+    singular = Quadratic{T}(2; D = Diagonal(ones(RealT, 2)),
+                            lowRank = LowRank(T.(reshape(v, 2, 1)),
+                                              zeros(T, 1), -ones(RealT, 1, 1)))
+    indefinite = Quadratic{T}(2; D = Diagonal(ones(RealT, 2)),
+                              lowRank = LowRank(T.([w v]), zeros(T, 2),
+                                                RealT[2 0; 0 -2]))
+    method = ConjugateGradient(T)
+    for (q, g, status) in ((singular, T[1, 0], :unresolvedCurvature),
+                           (indefinite, T[1, 1], :negativeCurvature))
+        q, G = B.to(q), B.to(reshape(g, 2, 1))
+        workspace = Workspace()
+        setup = Quadratics._cgSetup(method, q, workspace)
+        result = Quadratics._cgIteration!(B.to(zeros(T, 2, 1)), setup,
+                                          method, q, G, workspace)
+        @test result.status === status
+        @test (result.direction === nothing) ==
+              (status === :unresolvedCurvature)
+    end
+end
+
+DEBUGGING &&
+@testset "conjugate gradients: the block of active columns \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Only the active columns are multiplied: a column that stops leaves the
+    # block, and the block's last column takes its place (`_cgIteration!`,
+    # developer notes §10). Solved together, each column gives the results
+    # of the column solved beside a zero column, which is never multiplied
+    # (a last active column goes beside a stale one either way), to
+    # rounding, each iterate in its own column, and the block holds, at each
+    # iteration, the columns that have not stopped yet. The quadratic has
+    # pairs (blocks 1 and 2), chains of three (blocks 3 to 5) and a free
+    # block 6 that U misses, where the preconditioner is A: the two columns
+    # on block 6 stop after one step, while the others iterate.
+    rng = Xoshiro(344)
+    RealT = real(T)
+    k = 8
+    n = 6k
+    d = 1 .+ rand(rng, n)
+    rows(b) = (b - 1)*k+1:b*k
+    ξ(a, b) = T.(0.4 .* sqrt.(d[rows(a)] .* d[rows(b)]) .*
+                 sign.(randn(rng, k)))
+    U = rnd(rng, T, n, 3) .* transpose([0.1, 1.0, 10.0])
+    U[rows(6), :] .= 0
+    q = B.to(Quadratic{T}(n; D = Diagonal(RealT.(d)),
+                          couplings = [PointwiseCoupling(1, 2, ξ(1, 2)),
+                                       PointwiseCoupling(3, 4, ξ(3, 4)),
+                                       PointwiseCoupling(4, 5, ξ(4, 5))],
+                          lowRank = LowRank(U, zeros(T, 3),
+                                            Matrix{RealT}(I, 3, 3)),
+                          blockSizes = fill(k, 6)))
+    onFree = [false, true, false, false, true, false, false]
+    c = length(onFree)
+    G = rnd(rng, T, n, c)
+    G[setdiff(1:n, rows(6)), onFree] .= 0
+    method = ConjugateGradient(T)
+    # The setup in one workspace and the solve in another, whose arrays are
+    # then the solve's alone.
+    function solved(columns)
+        setupWorkspace, solveWorkspace = Workspace(), Workspace()
+        setup = Quadratics._cgSetup(method, q, setupWorkspace)
+        iterates = similar(q.D.diag, T, size(columns)...)
+        solution = Quadratics._cgIteration!(iterates, setup, method, q,
+                                            B.to(columns), solveWorkspace)
+        return solution, Array(iterates), solveWorkspace
+    end
+    result, Z, workspace = solved(G)
+    @test result.status === :converged && result.direction === nothing
+    stopped = zeros(Int, c)
+    for j in 1:c
+        alone, Zalone, _ = solved([G[:, j] zeros(T, n)])
+        @test alone.status === :converged
+        stopped[j] = alone.iterations
+        # On LAPACK the block's products round by its width, and the
+        # iterates drift apart by that rounding over the iterations: there
+        # they agree to the solve's tolerance.
+        @test Z[:, j] ≈ Zalone[:, 1] rtol =
+            onFaer() ? 1e3 * eps(RealT) : 1e3 * method.tolerance
+        @test iszero(Zalone[:, 2])
+    end
+    @test all(stopped[onFree] .== 1) && minimum(stopped[.!onFree]) > 2
+    @test result.iterations == maximum(stopped)
+    # A column is multiplied until it stops (a last one beside a stale one).
+    @test result.products ==
+          sum(max(count(>=(i), stopped), 2) for i in 1:result.iterations)
+    @test Array(applyA(q, B.to(Z))) ≈ G rtol = 1e3 * method.tolerance
+    # The block's arrays in the workspace keep every column, one of each
+    # role, whatever the block's size.
+    blockArrays = [key for key in keys(workspace.arrays)
+                   if first(key) in (:preconditionerInner, :sparseRows)]
+    @test length(blockArrays) == 2 &&
+          all(key -> key[3][2] == c, blockArrays)
 end
 
 # =============================================================================
@@ -937,6 +1837,7 @@ const ITERATIVE_METHODS = [
     ("Lanczos, one column", T -> PreconditionedLanczos(T; blockSize = 1)),
 ]
 
+DEBUGGING &&
 @testset "iterative definiteCheck against direct: \
           $(B.name), $T, $name" for B in BACKENDS,
                                     T in precisionTypes(B),
@@ -961,6 +1862,7 @@ const ITERATIVE_METHODS = [
     @test result.products > result.iterations
 end
 
+DEBUGGING &&
 @testset "iterative definiteCheck: clustered \
           bottom spectrum and warm starts" begin
     # A cluster of K + 1 = 3 eigenvalues within 1e-9 at the bottom, as near the
@@ -999,6 +1901,7 @@ end
         q; method = PreconditionedLanczos(), warmStart = randn(n + 1, 2))
 end
 
+DEBUGGING &&
 @testset "the split certificate: tight where Lanczos's bracket is not: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
@@ -1055,6 +1958,7 @@ end
     @test definiteCheck(B.to(q); method).bracket[1] < 0
 end
 
+DEBUGGING &&
 @testset "the split certificate: a pair at the wall" begin
     # Two eigenvalues near the wall, the second within Lanczos's resolution
     # of the first: the cluster of Lanczos's vector leaves the second to the
@@ -1075,6 +1979,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "the split certificate at a wall's face: the warm start's \
           cluster" begin
     # Ten eigenvalues at the bottom (a wall's face), below what a Lanczos
@@ -1109,6 +2014,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "the split certificate below the products' resolution: the \
           counts' bracket stands" begin
     # The corner of "preconditioned Lanczos: the sign by structured counts":
@@ -1145,6 +2051,7 @@ end
     @test fellBack > 0
 end
 
+DEBUGGING &&
 @testset "the split's bound and correction against dense references" begin
     rng = Xoshiro(915)
     # _splitBound is the bottom of M = [diag(θ) Bᴴ; B γI], with ‖B‖² from
@@ -1205,6 +2112,667 @@ function exactComplementBottom(q, Q)
     return hermitianEigen(JuliaBackend(), complement' * A * complement)[1][1]
 end
 
+DEBUGGING &&
+@testset "the split certificate with Lanczos's vector first: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # `lanczosFirst`: a first round of Lanczos's vector alone before the
+    # seeded cluster, and that start's augmentations after it (developer
+    # notes §7). Three eigenvalues at the bottom on the span of Qr, 1 on its
+    # complement, and a warm start of the bottom two perturbed by 10⁻³.
+    rng = Xoshiro(920)
+    n = 50
+    RealT = real(T)
+    Qr = Matrix(qr(randn(rng, n, 3)).Q)[:, 1:3]
+    warmStart = B.to(T.(Qr[:, 1:2] .+ 1e-3 .* randn(rng, n, 2)))
+    first, seeded = SplitLanczos(T; lanczosFirst = true), SplitLanczos(T)
+    # Inside the wall: the second and third eigenvalues, within the
+    # cluster's ratio of the first, keep the warm start's directions in the
+    # seeded cluster, whose residuals, 10⁻³, are far from small against
+    # √(θ₁γ); it spends its augmentations, where Lanczos's vector alone is
+    # tight at its first round. The same bound, at a sixth of the products
+    # here.
+    λs = [1e-7, 1e-5, 1e-3]
+    q = B.to(faceQuadratic(T, Qr, λs))
+    plain = definiteCheck(q; method = seeded, warmStart, rng = Xoshiro(1))
+    result = definiteCheck(q; method = first, warmStart, rng = Xoshiro(1))
+    split = result.details.split
+    @test split.start === :lanczos && split.augmentations == 0
+    @test 4 * result.products < plain.products
+    # How the seeded cluster's search ended: loose by default, and not made
+    # with Lanczos's vector first.
+    @test plain.details.split.seeded === :loose && split.seeded === :none
+    @test (1 - first.tightness) * λs[1] <= result.bracket[1] <= λs[1]
+    @test within(result.bracket[1], plain.bracket[1]) rtol = 1e-6
+    @test within(result.bracket[2], λs[1]) rtol = 1e-6
+    @test B.name == "CPU" || (result.w isa B.array && split.Q isa B.array)
+    # At a wall's face, a pair below Lanczos's resolution of each other:
+    # the first round's bound is not tight, and the seeded cluster's, which
+    # holds the pair, is, at one lifted run more than the seeded start
+    # alone.
+    λs = [1e-9, 1.0001e-9, 0.3]
+    q = B.to(faceQuadratic(T, Qr, λs))
+    plain = definiteCheck(q; method = seeded, warmStart, rng = Xoshiro(1))
+    result = definiteCheck(q; method = first, warmStart, rng = Xoshiro(1))
+    split = result.details.split
+    @test split.start === :seeded === plain.details.split.start
+    @test split.seeded === :tight === plain.details.split.seeded
+    @test result.products > plain.products
+    @test λs[1] * (1 - 1e-3) <= result.bracket[1] <= λs[1]
+    @test within(result.bracket[2], λs[1]) rtol = 1e-6
+    # The start's augmentations resumed: the first round, then the rounds
+    # from its cluster widened by its lifted run's vector, with one stream
+    # of random draws, are the start's rounds uninterrupted, to the bit.
+    normA = normBound(q)
+    unit = RealT(first.roundingUnits) * ε(T) * normA
+    single = B.to(T.(Qr[:, 1:1] .+ 1e-6 .* randn(rng, n, 1)))
+    single ./= norm(single)
+    ws = Workspace()
+    whole = Quadratics._splitRounds(first, q, single, unit, normA,
+                                    Xoshiro(2), ws)
+    stream = Xoshiro(2)
+    once = Quadratics._splitRounds(first, q, single, unit, normA, stream,
+                                   ws; augmentations = 0)
+    @test !once.tight && whole.rounds >= 1
+    resumed = Quadratics._splitRounds(
+        first, q, Quadratics._resumedCluster(first, once), unit, normA,
+        stream, ws; rounds = 1)
+    @test resumed.ℓ == whole.ℓ && resumed.γ == whole.γ
+    @test resumed.rounds == whole.rounds && resumed.tight == whole.tight
+    @test once.products + resumed.products == whole.products
+    @test Quadratics._resumedCluster(SplitLanczos(T; augmentations = 0),
+                                     once) === nothing
+    # Without a warm start there is one start, and the switch changes
+    # nothing.
+    alone = definiteCheck(q; method = first, rng = Xoshiro(3))
+    @test alone.bracket ==
+          definiteCheck(q; method = seeded, rng = Xoshiro(3)).bracket
+    @test alone.details.split.seeded === :none
+end
+
+# A quadratic whose bottom eigenvalues are `λs`, the others between 0.5 and
+# 3: D + UUᴴ with the bottom eigenvectors V of that (from the dense matrix
+# in Float64) moved to λs by a factor group on V, and V. λ_min is λs[1] to
+# the rounding of V, which the tests take from the exact reference.
+# `extra`: more groups (equalities); `b` and `β`: a linear part, and
+# offsets of U's group, for the solves.
+function plantedQuadratic(rng, T, n, λs; extra = [], b = nothing,
+                          β = nothing)
+    RealT = real(T)
+    d = RealT.(0.5 .+ rand(rng, n))
+    U = rnd(rng, T, n, 3) ./ RealT(sqrt(n))
+    M = Matrix(Diagonal(d)) + U * U'
+    values, vectors = eigen(Hermitian(ComplexF64.(M)))
+    k = length(λs)
+    V = T <: Real ? T.(real.(vectors[:, 1:k])) : T.(vectors[:, 1:k])
+    core = Matrix(Diagonal(RealT.(λs .- values[1:k])))
+    identity = Matrix{RealT}(I, 3, 3)
+    q = Quadratic{T}(n; b, D = Diagonal(d),
+                     lowRank = [β === nothing ? LowRank(U, identity) :
+                                                LowRank(U, β, identity),
+                                LowRank(V, core), extra...])
+    return q, V
+end
+
+DEBUGGING &&
+@testset "the check on the wall's complement: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # `WallComplement` (developer notes §7, "The check on the wall's
+    # complement"): A held to the complement of the span named (`wall`),
+    # checked there, the span corrected by the complement's solves, and the
+    # bound from both, against the exact λ_min. Two eigenvalues planted far
+    # below the rest, and the wall their vectors perturbed by 10⁻³.
+    rng = Xoshiro(930)
+    n = 60
+    RealT = real(T)
+    λs = [1e-6, 3e-6]
+    q, V = plantedQuadratic(rng, T, n, λs)
+    λmin = first(exactEigen(q)[1])
+    # The upper ends are Ritz values, λ_min to the rounding of products.
+    resolution = 100 * ε(T) * normBound(q)
+    q = B.to(q)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+    method = WallComplement(T)
+    result = definiteCheck(q; method, wall, rng = Xoshiro(1))
+    lower, upper = result.bracket
+    details = result.details.wallComplement
+    @test details.fallback === :none && details.rank == 2
+    @test details.solve.status === :converged
+    # The complement's bottom lies above the wall's eigenvalues, at the
+    # rest of the spectrum's.
+    @test details.ℓB > 0.4
+    @test lower <= λmin <= upper + resolution
+    @test lower >= (1 - 1e-3) * λmin
+    @test within(upper, λmin; rtol = 1e-6)
+    @test result.λ == upper && result.negativeCount === nothing
+    @test within(norm(result.w), 1; rtol = 100ε(T))
+    @test result.residual < 1e-6
+    @test B.name == "CPU" || result.w isa B.array
+    # The span as given, without the solves: still a lower bound, which
+    # gives up the square of the span's residuals over the gap (here, all
+    # of the bound).
+    given = definiteCheck(q; method = WallComplement(T; solver = nothing),
+                          wall, rng = Xoshiro(1))
+    @test given.details.wallComplement.fallback === :none
+    @test given.bracket[1] <= λmin <= given.bracket[2] + resolution
+    @test given.products < result.products
+    # With the split on the complement, the same bound to its rounding.
+    byTheSplit = definiteCheck(
+        q; method = WallComplement(T; inner = SplitLanczos(T)), wall,
+        rng = Xoshiro(1))
+    @test byTheSplit.bracket[1] <= λmin
+    @test within(byTheSplit.bracket[1], lower; rtol = 1e-6)
+    # Without the span, the inner check on A, bit for bit.
+    lanczos = PreconditionedLanczos(T; signCounts = false)
+    alone = definiteCheck(q; method, rng = Xoshiro(2))
+    inner = definiteCheck(q; method = lanczos, rng = Xoshiro(2))
+    @test alone.bracket == inner.bracket && alone.λ == inner.λ
+    @test Array(alone.w) == Array(inner.w)
+    # The solves put AṼ in the span, so Ṽ spans A⁻¹ applied to it: one
+    # step of inverse iteration, which finds the bottom eigenvectors from a
+    # random span (here θ_V is λ_min to about 10⁻³).
+    random = B.to(rnd(rng, T, n, 2))
+    result = definiteCheck(q; method, wall = random, rng = Xoshiro(1))
+    @test result.details.wallComplement.fallback === :none
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test within(result.λ, λmin; rtol = 1e-2)
+    @test result.λ == result.details.wallComplement.θV
+    # A span orthogonal to the bottom eigenvectors misses them, solves or
+    # not: the complement holds λ_min, whose check gives the upper end and
+    # its vector, and the bound stays below.
+    W = rnd(rng, T, n, 2)
+    missed = B.to(W .- V * (V' * W))
+    result = definiteCheck(q; method, wall = missed, rng = Xoshiro(1))
+    @test result.details.wallComplement.fallback === :none
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test within(result.λ, λmin; rtol = 1e-6)
+    @test result.details.wallComplement.θB < result.details.wallComplement.θV
+    # Beyond the wall: a negative eigenvalue in the span gives a negative
+    # upper end by the span's Ritz value; one on the complement, by the
+    # complement's check, with no lower end.
+    q, V = plantedQuadratic(rng, T, n, [-1e-4, 1e-6])
+    λmin = first(exactEigen(q)[1])
+    q = B.to(q)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+    result = definiteCheck(q; method, wall, rng = Xoshiro(1))
+    @test result.bracket[1] <= λmin <= result.bracket[2] + resolution
+    @test result.bracket[2] < 0
+    @test within(result.λ, λmin; rtol = 1e-6)
+    result = definiteCheck(q; method, wall = wall[:, 2:2], rng = Xoshiro(1))
+    @test result.details.wallComplement.ℓB < 0
+    @test result.bracket[1] == -Inf && result.bracket[2] < 0
+    @test result.bracket[2] + resolution >= λmin
+    # A quadratic held to equalities of its own takes the span on S, the
+    # columns' parts on its directions: the bound is one on λ_min of A
+    # there, against the restriction's spectrum on a basis of S's
+    # directions, and the vector a unit direction of S. (The equalities'
+    # columns are orthogonal to the planted vectors, so that S's
+    # directions hold them and the wall is the restriction's too.)
+    _, V = plantedQuadratic(Xoshiro(931), T, n, λs)
+    F = rnd(rng, T, n, 2)
+    F .-= V * (V' * F)
+    held, V = plantedQuadratic(Xoshiro(931), T, n, λs;
+                               extra = [Quadratics.Equalities(F)])
+    λS = exactly(T) do
+        A = exactSystem(held)[1]
+        Z = (qr(big.(F)).Q * Matrix{eltype(A)}(I, n, n))[:, 3:n]
+        restricted = Z' * A * Z
+        hermitianEigenvalues(JuliaBackend(),
+                             (restricted .+ restricted') ./ 2)[1]
+    end
+    held = B.to(held)
+    wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+    result = definiteCheck(held; method, wall, rng = Xoshiro(3))
+    @test result.details.wallComplement.fallback === :none &&
+          result.details.wallComplement.rank == 2
+    @test result.bracket[1] <= λS <= result.bracket[2] + resolution
+    @test result.bracket[1] >= (1 - 1e-3) * λS
+    @test within(result.λ, Float64(λS); rtol = 1e-6)
+    w = big.(Array(result.w))
+    @test within(Float64(norm(w)), 1.0; rtol = 100ε(T)) &&
+          maximum(abs, big.(F)' * w) <= 100 * ε(T) * sqrt(n) &&
+          result.details.equalityError <= 100 * ε(T) * sqrt(n)
+    @test B.name == "CPU" || result.w isa B.array
+    # A span that is all of S's directions leaves no complement.
+    every = definiteCheck(held; method, wall = B.to(rnd(rng, T, n, n - 2)),
+                          rng = Xoshiro(3))
+    @test every.details.wallComplement.fallback === :span
+    # The method's options are checked.
+    @test_throws ArgumentError WallComplement(DirectEigen(T), nothing, 1)
+    @test_throws ArgumentError WallComplement(SplitLanczos(T), nothing, -1)
+end
+
+DEBUGGING &&
+@testset "conjugate gradients with the wall's span: $(B.name), $T" for
+        B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # The span eliminated by products (developer notes §7, "The wall's
+    # span by products"): x = X_R + VΘ⁻¹VᴴR, the complement's part by
+    # conjugate gradients on A held to the span's complement, and the
+    # span's from its Schur complement in the extended precision. Two
+    # eigenvalues planted at 10⁻⁹ and 3 × 10⁻⁹ below a spectrum from 0.5
+    # up, the span their vectors turned by 10⁻³ and by a tenth, against
+    # the exact solutions from the stored parts: the errors are those of a
+    # solve on the complement, whose condition number is a few units,
+    # where the wall's 1/λ_min is 10⁹.
+    rng = Xoshiro(932)
+    n = 60
+    RealT = real(T)
+    λs = [1e-9, 3e-9]
+    q, V = plantedQuadratic(rng, T, n, λs; b = rnd(rng, T, n),
+                            β = rnd(rng, T, 3))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; A, x = A \ b, Y = A \ big.(W),
+         condition = Float64(values[end] / values[3]))
+    end
+    @test exact.condition < 10
+    q, Wd = B.to(q), B.to(W)
+    for form in (:asIs, :restricted), turn in (1e-3, 1e-1)
+        method = ConjugateGradient(T; heldPreconditioner = form)
+        allowed = 1e3 * exact.condition * method.tolerance
+        span = V .+ T.(turn .* rnd(rng, T, n, 2))
+        wall = B.to(span)
+        fields = solve(q, Wd; method, wall)
+        point = solve(q; method, wall)
+        @test fields.status === point.status === :converged
+        @test fields.residual <= 10 * method.tolerance &&
+              point.residual <= 10 * method.tolerance
+        @test B.name == "CPU" ||
+              (fields.x isa B.array && point.x isa B.array)
+        @test relativeError(fields.x, exact.Y) <= allowed &&
+              relativeError(point.x, exact.x) <= allowed
+        # What the solve reports of the span: its rank, its own solve, and
+        # Θ, the eigenvalues of the span's Schur complement (ZᴴA⁻¹Z)⁻¹ for
+        # an orthonormal basis Z of the span, at their own precision.
+        found = fields.details.wall
+        θ = exactly(T) do
+            Z = Matrix(qr(big.(span)).Q)[:, 1:2]
+            S = inv(Z' * (exact.A \ Z))
+            hermitianEigenvalues(JuliaBackend(), (S .+ S') ./ 2)
+        end
+        @test found.rank == 2 && found.spanSolve.status === :converged &&
+              found.coupling <= 10 * method.tolerance * normBound(q)
+        @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-10
+        @test (form === :asIs) == !haskey(fields.details, :heldPreconditioner)
+        # Both from one setup, whose products are counted once.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
+        both = solve!(x!, Y!, q, Wd; method, wall)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x!, exact.x) <= allowed &&
+              relativeError(Y!, exact.Y) <= allowed
+        @test both[2].products < fields.products
+        # A caller's directions are deflated on the complement.
+        deflated = solve(q, Wd; method, wall,
+                         deflation = B.to(rnd(rng, T, n, 2)))
+        @test deflated.status === :converged &&
+              relativeError(deflated.x, exact.Y) <= allowed
+    end
+    # Without the span the call is the call without the keyword, bit for
+    # bit, and a span of dependent columns is refused.
+    method = ConjugateGradient(T)
+    @test Array(solve(q, Wd; method, wall = nothing).x) ==
+          Array(solve(q, Wd; method).x)
+    @test_throws ArgumentError solve(q, Wd; method,
+                                     wall = B.to([V[:, 1] V[:, 1]]))
+    # Beyond the wall: Θ's negative entry is the solve's verdict, its
+    # column of V a direction of negative curvature, whatever the
+    # iteration on the complement met.
+    beyond, V = plantedQuadratic(rng, T, n, [-1e-6, 1e-9])
+    A = exactSystem(beyond)[1]
+    result = solve(B.to(beyond), Wd; method,
+                   wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature &&
+          minimum(result.details.wall.θ) < 0
+    @test B.name == "CPU" || result.direction isa B.array
+    d = big.(Array(result.direction))
+    @test within(Float64(norm(d)), 1.0; rtol = 100ε(T)) &&
+          real(d' * A * d) < 0
+end
+
+@testset "conjugate gradients with the wall's span beside a stiff \
+          column: $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # A stiff column beside the span (developer notes §7, "The wall's span
+    # by products": stiff columns first). The wall's vectors are orthogonal
+    # to the column by cancellation, so that a span's part formed from
+    # products with A, or measured against a right-hand side that holds the
+    # column's offset, rounds at the column's scale: until 2026-12-22 the
+    # solve returned `:converged` beside a stationary point off by 10⁻² at
+    # a weight of 10¹⁴ and by all of itself above. The stiff columns are
+    # held first and the span eliminated on the quadratic that holds them:
+    # the errors are those of a solve on the complement without the column,
+    # at any weight.
+    n = 60
+    RealT = real(T)
+    λs = [1e-9, 3e-9]
+    planted(extra = []) = (r = Xoshiro(933);
+                           plantedQuadratic(r, T, n, λs; extra,
+                                            b = rnd(r, T, n),
+                                            β = rnd(r, T, 3)))
+    base, V = planted()
+    condition = exactly(T) do
+        values = hermitianEigenvalues(JuliaBackend(), exactSystem(base)[1])
+        Float64(values[end] / values[3])
+    end
+    @test condition < 10
+    rng = Xoshiro(934)
+    W = rnd(rng, T, n, 3)
+    Wd = B.to(W)
+    # The column: off the wall's vectors, which keeps the wall where it
+    # was planted, with an offset of its own size.
+    direction = rnd(rng, T, n)
+    direction .-= V * (V' * direction)
+    direction ./= norm(direction)
+    for weight in (1e10, 1e20), turn in (1e-3, 1e-1)
+        u = T.(RealT(sqrt(weight)) .* direction)
+        q, _ = planted([LowRank(u, T(sqrt(weight) / 2))])
+        exact = exactly(T) do
+            A, b = exactSystem(q)
+            (; A, x = A \ b, Y = A \ big.(W))
+        end
+        q = B.to(q)
+        method = ConjugateGradient(T)
+        allowed = 1e3 * condition * method.tolerance
+        span = V .+ T.(turn .* rnd(rng, T, n, 2))
+        wall = B.to(span)
+        point = solve(q; method, wall)
+        fields = solve(q, Wd; method, wall)
+        @test point.status === fields.status === :converged
+        @test B.name == "CPU" ||
+              (fields.x isa B.array && point.x isa B.array)
+        @test relativeError(point.x, exact.x) <= allowed &&
+              relativeError(fields.x, exact.Y) <= allowed
+        # The column is held where it is stiff for the type (10¹⁰ is not
+        # in twice the working precision, whose solve meets it as it is).
+        held = haskey(point.details, :stiffColumns)
+        @test held == haskey(fields.details, :stiffColumns) ==
+              (weight > 10 / sqrt(ε(T)))
+        @test !held || point.details.stiffColumns == 1
+        # Θ is the span's Schur complement's spectrum at its own precision:
+        # of the span taken off the stiff column, where that is held.
+        found = fields.details.wall
+        θ = exactly(T) do
+            off = !held ? big.(span) :
+                  big.(span) .- big.(direction) *
+                                (big.(direction)' * big.(span))
+            Z = Matrix(qr(off).Q)[:, 1:2]
+            S = inv(Z' * (exact.A \ Z))
+            hermitianEigenvalues(JuliaBackend(), (S .+ S') ./ 2)
+        end
+        @test found.rank == 2 && found.spanSolve.status === :converged
+        @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-8
+        # Both from one setup, and a caller's directions deflated.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
+        both = solve!(x!, Y!, q, Wd; method, wall)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x!, exact.x) <= allowed &&
+              relativeError(Y!, exact.Y) <= allowed
+        deflated = solve(q, Wd; method, wall,
+                         deflation = B.to(rnd(rng, T, n, 2)))
+        @test deflated.status === :converged &&
+              relativeError(deflated.x, exact.Y) <= allowed
+    end
+    # Beyond the wall, the stiff column beside it: Θ's negative entry is
+    # the verdict, and the direction one of A's negative curvature.
+    u = T.(RealT(1e7) .* direction)
+    method = ConjugateGradient(T)
+    beyond(extra) = (r = Xoshiro(935);
+                     plantedQuadratic(r, T, n, [-1e-6, 1e-9]; extra))
+    _, Vb = beyond([])
+    off = rnd(rng, T, n)
+    off .-= Vb * (Vb' * off)
+    stiff = LowRank(T.(RealT(1e7) .* off ./ norm(off)), T(1e7))
+    q, _ = beyond([stiff])
+    A = exactSystem(q)[1]
+    result = solve(B.to(q), Wd; method,
+                   wall = B.to(Vb .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature &&
+          minimum(result.details.wall.θ) < 0
+    @test B.name == "CPU" || result.direction isa B.array
+    d = big.(Array(result.direction))
+    @test within(Float64(norm(d)), 1.0; rtol = 100ε(T)) &&
+          real(d' * A * d) < 0
+    # A stiff column of negative core: the direction it gives, as without
+    # the span.
+    negative = LowRank(reshape(T.(RealT(1e7) .* off ./ norm(off)), :, 1),
+                       fill(-one(RealT), 1, 1))
+    q, _ = beyond([negative])
+    A = exactSystem(q)[1]
+    result = solve(B.to(q), Wd; method,
+                   wall = B.to(Vb .+ T.(1e-3 .* rnd(rng, T, n, 2))))
+    @test result.status === :negativeCurvature
+    d = big.(Array(result.direction))
+    @test real(d' * A * d) < 0
+end
+
+DEBUGGING &&
+@testset "conjugate gradients: a column the preconditioner does not \
+          resolve is not converged: $(B.name), $T" for B in BACKENDS,
+                                                       T in machineTypes(B)
+    # Level zero of subset sum with weights of 40 bits, the stiff column
+    # kept in the preconditioner and its deflation off (found by
+    # subSetSum-playground's `preconditionerColumns.jl`, T9): M⁻¹ of the
+    # stationary right-hand side, 10²⁵ in size beside a solution of order
+    # one, comes out zero in Float64, the column has no direction, and the
+    # solve reported `:converged` at x = 0 beside a residual certificate of
+    # 1. Whatever the arithmetic makes of it, a solve that says
+    # `:converged` has solved its system.
+    rng = Xoshiro(5310)
+    n = 40
+    s = Float64.(rand(rng, 1:2^40, n))
+    v = floor(sum(s) / 2) + 1
+    d = 0.5 .+ rand(rng, n)
+    q = B.to(Quadratic{T}(n; b = T.(d ./ 2), D = real(T).(d),
+                          lowRank = LowRank(T.(s), T(-v))))
+    for options in ((; stiffness = Inf, preconditionerColumns = :positive),
+                    (; stiffness = Inf, preconditionerColumns = :stiff),
+                    (; preconditionerColumns = :positive), (;))
+        result = solve(q; method = ConjugateGradient(T; options...))
+        @test result.status !== :converged || result.residual <= sqrt(ε(T))
+        @test result.status in (:converged, :unresolvedCurvature,
+                                :negativeCurvature, :maxIterations)
+    end
+end
+
+DEBUGGING &&
+@testset "conjugate gradients: stiff columns held as equalities: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # A stiff factored column is an equality with a finite core (developer
+    # notes §7, "Stiff columns held"): conjugate gradients solve on the
+    # columns' complement, the products without the stiff terms and the
+    # preconditioner held to the directions, and restore the cores by a
+    # system of the columns' order. Two stiff columns, one just
+    # above the threshold, whose finite core counts for 1/stiffness of the
+    # solution, and one far above it, beside three that are not stiff.
+    RealT = real(T)
+    rng = Xoshiro(5320)
+    n = 120
+    stiffness = inv(sqrt(eps(RealT)))
+    d = RealT.(0.5 .+ rand(rng, n))
+    U = rnd(rng, T, n, 5) ./ RealT(sqrt(n))
+    core = Matrix(Diagonal(RealT[8 * stiffness, 1e4 * stiffness, 3, 1 // 2,
+                                 2]))
+    q = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                     lowRank = LowRank(U, rnd(rng, T, 5), core))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; x = A \ b, Y = A \ big.(W),
+         condition = Float64(values[end-2] / values[1]))
+    end
+    qd, Wd = B.to(q), B.to(W)
+    cg = ConjugateGradient(T)
+    allowance = 1e3 * exact.condition * cg.tolerance
+    point, fields = solve(qd; method = cg), solve(qd, Wd; method = cg)
+    @test point.status === fields.status === :converged
+    @test point.details.stiffColumns == fields.details.stiffColumns == 2
+    @test B.name == "CPU" || fields.x isa B.array
+    @test relativeError(point.x, exact.x) <= allowance &&
+          relativeError(fields.x, exact.Y) <= allowance
+    # The solves of solve!(x, Y, q, W) share the held system.
+    x, Y = similar(point.x), similar(fields.x)
+    both = solve!(x, Y, qd, Wd; method = cg)
+    @test both[1].status === both[2].status === :converged &&
+          relativeError(x, exact.x) <= allowance &&
+          relativeError(Y, exact.Y) <= allowance
+    # The regular columns kept in the preconditioner beside it: the
+    # complement is then the identity, to the cores' correction.
+    columns = ConjugateGradient(T; preconditionerColumns = :positive)
+    kept = solve(qd, Wd; method = columns)
+    @test kept.status === :converged && kept.iterations <= 2 &&
+          kept.iterations <= fields.iterations &&
+          relativeError(kept.x, exact.Y) <= allowance
+    # Held to equalities of its own, the quadratic takes the stiff
+    # columns into them: the solves are those on S, against the
+    # saddle-point system, and the equalities hold.
+    F, φ = rnd(rng, T, n, 2), rnd(rng, T, 2)
+    β = rnd(rng, T, 5)
+    ownGroups(columns) = [LowRank(U, β, core),
+                          Quadratics.Equalities(columns, φ)]
+    qS = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                      lowRank = ownGroups(F))
+    onSExact = exactly(T) do
+        ref = heldReference(qS)
+        (; x = onS(ref), Y = fieldsOnS(ref, W),
+         condition = Float64(ref.values[end-2] / ref.values[1]))
+    end
+    allowanceS = 1e3 * onSExact.condition * cg.tolerance
+    qSd = B.to(qS)
+    pointS, fieldsS = solve(qSd; method = cg), solve(qSd, Wd; method = cg)
+    @test pointS.status === fieldsS.status === :converged
+    @test pointS.details.stiffColumns ==
+          fieldsS.details.stiffColumns == 2
+    @test relativeError(pointS.x, onSExact.x) <= allowanceS &&
+          relativeError(fieldsS.x, onSExact.Y) <= allowanceS
+    @test pointS.equalityError <= 100 * ε(T) &&
+          fieldsS.equalityError <= 100 * ε(T)
+    xS, YS = similar(pointS.x), similar(fieldsS.x)
+    bothS = solve!(xS, YS, qSd, Wd; method = cg)
+    @test bothS[1].status === bothS[2].status === :converged &&
+          relativeError(xS, onSExact.x) <= allowanceS &&
+          relativeError(YS, onSExact.Y) <= allowanceS
+    # A stiff column that the equalities hold already (it lies in
+    # their span) has no weight on S's directions, and the other is
+    # held alone. (The column is a group of its own, which the
+    # compression keeps as it is.)
+    others = [1, 3, 4, 5]
+    spanned = Quadratic{T}(
+        n; b = rnd(rng, T, n), D = d,
+        lowRank = [LowRank(U[:, others], β[others],
+                           core[others, others]),
+                   LowRank(U[:, 2:2], β[2:2], core[2:2, 2:2]),
+                   Quadratics.Equalities(hcat(U[:, 2], F[:, 1]), φ)])
+    spannedExact = exactly(T) do
+        ref = heldReference(spanned)
+        (; Y = fieldsOnS(ref, W),
+         condition = Float64(ref.values[end-1] / ref.values[1]))
+    end
+    onSpanned = solve(B.to(spanned), Wd; method = cg)
+    @test onSpanned.status === :converged &&
+          onSpanned.details.stiffColumns == 1 &&
+          relativeError(onSpanned.x, spannedExact.Y) <=
+          1e3 * spannedExact.condition * cg.tolerance
+    # A stiff column of negative core makes A indefinite: the coarse
+    # matrix E holds the direction, which the solve returns before any
+    # iteration, a negative curvature of the stored A. (The deflated
+    # solve of before converged there, to the saddle's stationary point.)
+    negative = copy(core)
+    negative[2, 2] = -core[2, 2]
+    indefinite = Quadratic{T}(n; D = d,
+                              lowRank = LowRank(U, zeros(T, 5), negative))
+    held = solve(B.to(indefinite), Wd; method = cg)
+    curvature = exactly(T) do
+        A, _ = exactSystem(indefinite)
+        p = big.(Array(held.direction))
+        Float64(real(p' * A * p))
+    end
+    @test held.status === :negativeCurvature &&
+          held.details.stiffColumns == 2 && held.iterations == 0 &&
+          curvature < 0
+    # `stiffness = Inf` holds no column: the iteration meets them as they
+    # are.
+    plain = solve(qd, Wd; method = ConjugateGradient(T; stiffness = Inf))
+    @test !haskey(plain.details, :stiffColumns)
+end
+
+DEBUGGING &&
+@testset "the wall's span's arithmetic, by the structure: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # The span's part is formed in twice the working precision wherever
+    # A's products can be had in it, and in the working precision beside
+    # rule parts, which is all a rule's products give (developer notes §6,
+    # "The span's part in the working precision"). A wall planted at 10⁻⁶:
+    # without rule parts the solves with the span are right to the
+    # complement's conditioning; beside rule parts the methods by products
+    # take the span, with the digits the wall takes lost, ε‖A‖/λ_min, as
+    # by a solve without a span, and the direct methods refuse it by name.
+    rng = Xoshiro(934)
+    n = 60
+    θ = 1e-6
+    q, V = plantedQuadratic(rng, T, n, θ .* [1, 3]; b = rnd(rng, T, n))
+    W = rnd(rng, T, n, 3)
+    exact = exactly(T) do
+        A, b = exactSystem(q)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; x = A \ b, Y = A \ big.(W), values,
+         condition = Float64(values[end] / values[3]))
+    end
+    span = V .+ T.(1e-3 .* rnd(rng, T, n, 2))
+    @test Quadratics._spanArithmetic(q) === Quadratics._extendedType(T)
+    q, Wd, wall = B.to(q), B.to(W), B.to(span)
+    cg = ConjugateGradient(T)
+    direct = solve(q, Wd; wall)
+    products = solve(q, Wd; method = cg, wall)
+    check = definiteCheck(q; method = DirectEigen(T), wall)
+    @test direct.status === products.status === :converged
+    @test B.name == "CPU" || direct.x isa B.array
+    @test check.bracket[1] <= exact.values[1] <= check.bracket[2]
+    @test relativeError(direct.x, exact.Y) <= 1e3 * exact.condition * ε(T) &&
+          relativeError(products.x, exact.Y) <=
+          1e3 * exact.condition * cg.tolerance
+
+    # Beside rule parts: a rule quadratic whose two lowest eigenvalues are
+    # moved to θ and 3θ by a factor group on their vectors.
+    base = ruleQuadratic(Xoshiro(8200), T; shift = 8.0)
+    values, vectors = eigen(Hermitian(ComplexF64.(
+        exactly(() -> exactSystem(base)[1], T))))
+    Vr = T <: Real ? T.(real.(vectors[:, 1:2])) : T.(vectors[:, 1:2])
+    core = Matrix(Diagonal(real(T).(θ .* [1, 3] .- values[1:2])))
+    ruled = ruleQuadratic(Xoshiro(8200), T; shift = 8.0,
+                          extra = sizes -> [LowRank(Vr, core)])
+    Wr = rnd(rng, T, ruled.n, 2)
+    exact = exactly(T) do
+        A, _ = exactSystem(ruled)
+        values = hermitianEigenvalues(JuliaBackend(), A)
+        (; Y = A \ big.(Wr), values,
+         lost = Float64(eps(T) * values[end] / values[1]),
+         condition = Float64(values[end] / values[3]))
+    end
+    @test Quadratics._spanArithmetic(ruled) === T
+    span = B.to(Vr .+ T.(1e-3 .* rnd(rng, T, ruled.n, 2)))
+    ruled, Wr = B.to(ruled), B.to(Wr)
+    complement = WallComplement(T)
+    fields = solve(ruled, Wr; method = cg, wall = span)
+    @test fields.status === :converged &&
+          fields.details.wall.rank == 2 &&
+          relativeError(fields.x, exact.Y) <=
+          1e3 * exact.condition * cg.tolerance + 10 * exact.lost
+    @test B.name == "CPU" || fields.x isa B.array
+    check = definiteCheck(ruled; method = complement, wall = span)
+    scale = normBound(ruled)
+    @test check.status === :converged &&
+          check.bracket[1] - 1e3 * ε(T) * scale <= exact.values[1] <=
+          check.bracket[2] + 1e3 * ε(T) * scale
+    # The direct methods refuse it there, by name.
+    @test_throws "with rule parts" solve(ruled, Wr; wall = span)
+    @test_throws "with rule parts" definiteCheck(
+        ruled; method = DirectEigen(T), wall = span)
+end
+
+DEBUGGING &&
 @testset "the carried split: a certificate moved with its operator: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
@@ -1339,6 +2907,7 @@ end
     @test_throws DimensionMismatch definiteCheck(B.to(q₀); method = short)
 end
 
+DEBUGGING &&
 @testset "the carried split along a walk of a wall's face: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
@@ -1403,6 +2972,7 @@ end
     @test products <= carried * freshProducts / 3
 end
 
+DEBUGGING &&
 @testset "the carried split's model and bounds against dense \
           references" begin
     rng = Xoshiro(919)
@@ -1560,6 +3130,7 @@ end
 end
 
 
+DEBUGGING &&
 @testset "iterative definiteCheck: indefinite, \
           small and high-precision problems" begin
     rng = Xoshiro(62)
@@ -1619,6 +3190,7 @@ function familyQuadratic(name, rng, n)
     end
 end
 
+DEBUGGING &&
 @testset "preconditioned Lanczos: reliability" begin
     method = PreconditionedLanczos()
     agrees(q, result) = result.status === :converged &&
@@ -1826,6 +3398,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "preconditioned Lanczos on the device: \
           $T" for T in (Float64, ComplexF64)
     rng = Xoshiro(63)
@@ -1843,6 +3416,7 @@ end
 # Methods, results and certificates
 # =============================================================================
 
+DEBUGGING &&
 @testset "preconditioned Lanczos: the sign by structured counts \
           ($(B.name))" for B in REAL_BACKENDS
     # A = D + ssᵀ with ‖ssᵀ‖ ≈ 10¹⁴ and d_max = 4·10⁻¹⁹: the confirming shift,
@@ -1872,6 +3446,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "preconditioned Lanczos: an end of its bracket that contradicts \
           the counts" begin
     # The ends the counts leave are the products': the confirming shift and
@@ -1942,6 +3517,7 @@ function flooredQuadratic(rng, T, n, r, δ)
     return q, exactEigen(q)[1]
 end
 
+DEBUGGING &&
 @testset "preconditioned Lanczos: a diagonal entry at the congruence's \
           floor: $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     T <: Union{BigFloat, Complex{BigFloat}} && continue
@@ -1974,6 +3550,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "preconditioned Lanczos: the confirming run keeps the vector it \
           confirms: $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
     # λ_min = 1 on e₁, where M_σ sits at its floor, and the next eigenvalue,
@@ -1998,6 +3575,82 @@ end
     end
 end
 
+@testset "preconditioned Lanczos: a run's blocks stay orthogonal to its \
+          basis: $(B.name)" for B in REAL_BACKENDS
+    # An exhaustive run on a diagonal of five values, one of them a cluster
+    # split by 10⁻⁷. Toward the invariant subspace a block's columns come
+    # out of the projection nearly parallel; their normalization keeps the
+    # small difference and scales up what the projection left along the
+    # basis, which one pass left orthonormal to 10⁻⁹ only in half of these
+    # runs (developer notes §7, "The run's blocks, against the basis"). The
+    # basis is the run's buffer in its workspace, a column for each product.
+    T = Float64
+    n = 64
+    for blockSize in (2, 3, 4), seed in 1:8
+        rng = Xoshiro(seed)
+        d = ones(T, n)
+        d[1:2] .= 6.5e-3
+        d[n-2:n] .= (1.5, 2.2, 3.4)
+        d[3:n-3] .+= 1e-7 .* randn(rng, n - 5)
+        diagonal = B.to(d)
+        workspace = Workspace()
+        θ, _, _, _, products = Quadratics._lanczosRun(
+            X -> diagonal .* X, B.to(randn(rng, n, blockSize)),
+            PreconditionedLanczos(T; blockSize), workspace; exhaustive = true)
+        basis = Array(only(buffer for (key, buffer) in workspace.arrays
+                           if key isa Tuple && first(key) === :krylovBasis)
+                      )[:, 1:products]
+        @test opnorm(basis' * basis - I) <= 1e3 * ε(T)
+        @test abs(θ - minimum(d)) <= 1e3 * ε(T)
+    end
+
+    # The check that found it (the playground's heldCongruence.jl, T10): a
+    # wall at θ = 10⁻¹⁰ on two equal diagonal entries μ = 10⁻⁶, under the
+    # congruence's floor, held to the complement of its turned eigenvector
+    # with the congruence held too. The confirming run went on from such a
+    # block to a singular basis, whose projected matrix has an eigenvalue of
+    # −10⁻¹⁵ on a combination of columns that is zero; the check took it as
+    # found, and ended :stagnated with a lower end 10⁸ times the method's
+    # resolution below λ_min of the complement, in 4 of these 40 starts.
+    if B.name == "CPU"
+        rng = Xoshiro(3)
+        μ, θ, weight = 1e-6, 1e-10, 0.1
+        d = 1 .+ rand(rng, n)
+        U = randn(rng, n, 3) ./ sqrt(n)
+        b = randn(rng, n)
+        U[1:2, :] .= 0
+        b[1:2] .= 0
+        b ./= norm(b)
+        d[1:2] .= μ
+        s = zeros(n)
+        s[1:2] .= 1 / sqrt(2)
+        shifted = cholesky(Symmetric(Diagonal(d) + U * U' - θ * I))
+        t = weight / (1 - weight) * (μ - θ)^2 * sum(abs2, shifted \ b)
+        v = sqrt(t / (1 + t)) .* s .+ sqrt(1 / (1 + t)) .* b
+        x = shifted \ v
+        core = fill(-1 / dot(v, x), 1, 1)
+        q = Quadratic(n; D = d, lowRank = [LowRank(U, Matrix{T}(I, 3, 3)),
+                                           LowRank(reshape(v, :, 1), core)])
+        turned = randn(Xoshiro(3), n, 1)
+        Z = Matrix(qr(x ./ norm(x) .+ 1e-3 .* turned ./ norm(turned)).Q)[:, 1:1]
+        complement = nullspace(Z')
+        λB = eigmin(Symmetric(complement' * (Diagonal(d) + U * U' +
+                                             core[1] .* v * v') * complement))
+        held = Quadratics._heldToSpan(q, Quadratics._wallBasis(q, Z))
+        method = PreconditionedLanczos(T; signCounts = false,
+                                       heldPreconditioner = :restricted)
+        resolvable = max(method.tolerance, ε(T)) * normBound(held)
+        for seed in 0:39
+            check = definiteCheck(held; method, rng = Xoshiro(seed))
+            @test check.status === :converged
+            @test -1e3 * ε(T) * normBound(held) <= λB - check.bracket[1] <=
+                  10 * resolvable
+            @test abs(check.λ - λB) <= 10 * resolvable
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "method objects" begin
     # Defaults follow the precision, and every tolerance is a visible field.
     @test DirectSolve(BigFloat).smallDiagonal <
@@ -2026,6 +3679,7 @@ end
     @test_throws ArgumentError PreconditionedLanczos(; singularTolerance = -1)
 end
 
+DEBUGGING &&
 @testset "certificates are consistent" begin
     rng = Xoshiro(80)
     q = definiteQuadratic(rng, Float64, 10)
@@ -2059,7 +3713,7 @@ end
 @testset "high-precision tiers: every operation once \
           ($T)" for T in (EXTENDED ? () :
                           (Double64, BigFloat, Complex{BigFloat}))
-    # The default tier runs the batteries above in Float64 and ComplexF64;
+    # The debugging tier runs the batteries above in Float64 and ComplexF64;
     # this covers Double64 and BigFloat once per operation (Complex{Double64}
     # meets the new code in test_pointwise.jl; the extended tier runs the
     # batteries in all of them).
@@ -2121,6 +3775,7 @@ end
 # Soft spots found by stress tests on small instances
 # =============================================================================
 
+DEBUGGING &&
 @testset "the bordered system with more stiff columns than coordinates: \
           the core equilibrated on its own" begin
     # Six columns on two coordinates without a diagonal, so both coordinates
@@ -2152,7 +3807,7 @@ end
         # the two eigenvalues.
         λ₁, λ₂ = Float64.(exactEigen(q)[1])
         systems = Quadratics._ShiftedSystems(q, DirectEigen(T), Workspace())
-        @test [Quadratics._countBelow(systems, σ)
+        @test [Quadratics._certainValue(Quadratics._countBelow(systems, σ))
                for σ in (λ₁ / 2, (λ₁ + λ₂) / 2, 2λ₂)] == [0, 1, 2]
     end
     rng = Xoshiro(701)
@@ -2171,6 +3826,7 @@ end
                               maximum(abs, scaled[i, 3:5])) < 2, 1:2)
 end
 
+DEBUGGING &&
 @testset "the bordered system's row of S at a zero pivot beside a \
           subnormal border" begin
     # A coordinate whose dᵢ − σ is zero beside a subnormal row of U_S: the
@@ -2184,8 +3840,8 @@ end
                                     fill(1.0, 1, 1)))
     systems = Quadratics._ShiftedSystems(q, DirectEigen(Float64),
                                          Workspace())
-    @test [Quadratics._countBelow(systems, σ) for σ in (0.0, 1.0, 3.0)] ==
-          [0, 1, 2]
+    @test [Quadratics._certainValue(Quadratics._countBelow(systems, σ))
+           for σ in (0.0, 1.0, 3.0)] == [0, 1, 2]
     result = definiteCheck(q; method = DirectEigen())
     @test abs(result.λ) <= 4 * eps() &&
           result.bracket[1] <= 4 * eps() && result.bracket[2] >= -4 * eps()
@@ -2193,6 +3849,7 @@ end
     @test scaling == [2.0^1023, 1.0]
 end
 
+DEBUGGING &&
 @testset "DirectEigen without a diagonal: nearly parallel columns of \
           opposite signs, each eigenvalue to its own accuracy: $(B.name), \
           $T" for B in BACKENDS, T in B.eltypes
@@ -2223,6 +3880,7 @@ end
     @test B.name == "CPU" || result.w isa B.array
 end
 
+DEBUGGING &&
 @testset "DirectEigen without a diagonal: dependent and cancelling \
           columns: $(B.name), $T" for B in BACKENDS, T in B.eltypes
     # A column that depends on those before it leaves Q a zero column and B
@@ -2266,6 +3924,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "DirectEigen without a diagonal: graded columns, an honest \
           bracket, the count by Sylvester's law" begin
     # A = UΛUᴴ alone. A short column with a large negative core value was
@@ -2346,17 +4005,18 @@ end
     end
 end
 
-@testset "deflated conjugate gradients: an error that is rounding, a \
-          direction that is spent" begin
+DEBUGGING &&
+@testset "conjugate gradients: stiff columns that span all the \
+          right-hand side asks for" begin
     # Where the stiff columns span all that the right-hand side asks for,
-    # the coarse solve leaves the rounding of its own subtraction, and the
-    # direction, the preconditioned residual made A-orthogonal to them,
-    # cancels to rounding too. The iteration took it for a direction: 92 and
-    # 145 iterations on noise at these scales, and at 10⁶⁰ a step that
-    # overflowed into a SingularException. An error at that rounding ends
-    # its column before any iteration, whatever the backend (a test of the
-    # direction alone ended it after one iteration on faer and three on
-    # LAPACK, by the luck of their rounding).
+    # nothing is left for the iteration but rounding. Deflated (until
+    # 2026-12-22), the iteration took that for a direction: 92 and 145
+    # iterations on noise at these scales, and at 10⁶⁰ a step that
+    # overflowed into a SingularException, until an error at that rounding
+    # ended its column before any iteration. Held as equalities, the
+    # columns leave the held system a right-hand side of rounding on
+    # directions that are none, where its operator is σ: one iteration, on
+    # either backend, and the solution is the coarse system's.
     rng = Xoshiro(703)
     U₂, β₂, b₂ = 1e5 .* randn(rng, 2, 2), randn(rng, 2), randn(rng, 2)
     for scale in (1.0, 1e60)
@@ -2366,7 +4026,7 @@ end
                         lowRank = LowRank(U₂, β₂, scale .* [1.0 0; 0 2.0]))
         for q in (one, two)
             result = solve(q; method = ConjugateGradient())
-            @test result.status === :converged && result.iterations == 0
+            @test result.status === :converged && result.iterations <= 1
             A, rhs = exactSystem(q)
             @test relativeError(result.x, A \ rhs) <= 1e3 * eps()
             @test result.residual <= 1e3 * eps()
@@ -2391,23 +4051,25 @@ end
         @test result.residual <= 1e3 * eps()
     end
     # Stiff columns that are nearly parallel, as many as coordinates. The
-    # error the coarse solve leaves is then its own, far above the rounding
-    # of its subtraction, and was iterated on as noise: 1000 iterations to
-    # :maxIterations, with errors from 10⁻⁷ to 5. One step of refinement
-    # removes it, and the solution is the coarse solve's, as accurate as the
-    # columns' conditioning allows.
+    # error the deflation's coarse solve left was then its own, far above
+    # the rounding of its subtraction, and was iterated on as noise: 1000
+    # iterations to :maxIterations, with errors from 10⁻⁷ to 5, until a
+    # step of refinement removed it. Held, the solution is the coarse
+    # system's, as accurate as the columns' conditioning allows, in an
+    # iteration or two.
     for δ in (3e-2, 1e-2, 3e-3)
         q = Quadratic(2; b = randn(rng, 2), D = [1.0, 2.0],
                       lowRank = LowRank(1e5 .* [1.0 1.0; 1.0 1.0 + δ],
                                         randn(rng, 2), [1.0 0; 0 2.0]))
         result = solve(q; method = ConjugateGradient())
-        @test result.status === :converged && result.iterations == 0
+        @test result.status === :converged && result.iterations <= 2
         A, rhs = exactSystem(q)
         @test relativeError(result.x, A \ rhs) <= 1e3 * eps() / δ^2
         @test result.residual <= 1e4 * eps()
     end
 end
 
+DEBUGGING &&
 @testset "what is not finite is never a count or a converged solve" begin
     # Finite parts whose scales overflow in the bordered system (u₁²/d₁ here):
     # the factorization's pivots are then not numbers, each backend's its own

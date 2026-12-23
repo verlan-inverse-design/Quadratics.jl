@@ -358,7 +358,7 @@ function _checkCoupled!(record, guarded, rule::RulePart, ϑ, ::Type{T}, dense,
         spread = maximum(abs, values) + 1
         shifts = vcat(values[1] - spread,
                       (values[1:end-1] .+ values[2:end]) ./ 2)
-        wrong = count(σ -> _countBelow(systems, RealT(σ)) !=
+        wrong = count(σ -> _countBelow(systems, RealT(σ)).value !=
                            count(<(σ), values), shifts)
         record(:coupledCounts, wrong, 0,
                "shifts with a count other than the dense one, of " *
@@ -607,7 +607,7 @@ function _checkMixedCoupled!(record, guarded, rule::RulePart, ϑ, K,
         spread = maximum(abs, values) + 1
         shifts = vcat(values[1] - spread,
                       (values[1:end-1] .+ values[2:end]) ./ 2)
-        wrong = count(σ -> _countBelow(systems, RealT(σ)) !=
+        wrong = count(σ -> _countBelow(systems, RealT(σ)).value !=
                            count(<(σ), values), shifts)
         record(:mixedCounts, wrong, 0,
                "shifts with a count other than the dense one, of " *

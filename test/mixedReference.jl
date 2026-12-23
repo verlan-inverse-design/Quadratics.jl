@@ -1,6 +1,6 @@
 # An independent dense reference for mixed real and complex quadratics,
-# written from the mathematics alone (Quadratics.jl's
-# docs/plans/mixedFields.md, §1 and §12) and using nothing of the package,
+# written from the mathematics alone (the developer notes' §3, "The
+# mathematics of mixed fields", 1.1) and using nothing of the package,
 # so that it shares none of the implementation's reasoning: test_mixed.jl
 # checks the package's storage, kernels and realification against it. It
 # gives the value of a quadratic, given by its parts in their natural

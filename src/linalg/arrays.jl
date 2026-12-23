@@ -3,9 +3,10 @@
 # temporaries (developer notes §9). All are broadcasts and reductions, so they
 # run on GPU arrays.
 
-# The entries of the broadcast that `_columnSums` forms at a time on the host:
-# the temporary's size only, the sums being the same bits for any block of
-# columns (Base sums each column of an array on its own).
+# The entries of the broadcast that `_columnSums` forms at a time on the host
+# where it forms the array, under 17 rows: the temporary's size only, the
+# sums being the same bits for any block of columns (Base sums each column
+# of an array on its own).
 const _COLUMN_SUM_ENTRIES = 2^20
 
 # -----------------------------------------------------------------------------
@@ -27,6 +28,81 @@ end
 
 # The largest magnitude of the entries of v, zero when v is empty.
 _maxAbs(v)::Real = isempty(v) ? zero(real(eltype(v))) : maximum(abs, v)
+
+# -----------------------------------------------------------------------------
+# Many small arrays to the host at once
+# -----------------------------------------------------------------------------
+#
+# A read of a device array on the host waits for the device, 10 to 20 µs
+# however small the array (developer notes §9, "The GPU's cost model"): the
+# cores, offsets and magnitudes of hundreds of factor groups, read one by
+# one, cost milliseconds. These read them all with one transfer, their
+# entries gathered on the device first; host arrays are read as they are.
+
+# The arrays on the host, for reading: host arrays themselves (not copies),
+# and device arrays as copies of their shapes and element types, gathered
+# per element type into one array on their device and brought over once (a
+# wrapped one through a dense copy there, `_reducible`).
+function _allOnHost(arrays::AbstractVector)::Vector{Array}
+    hosts = Vector{Array}(undef, length(arrays))
+    gathered = Int[]
+    for (i, array) in enumerate(arrays)
+        _isOnDevice(array) ? push!(gathered, i) : (hosts[i] = _onHost(array))
+    end
+    for T in unique(eltype(arrays[i]) for i in gathered)
+        members = [i for i in gathered if eltype(arrays[i]) === T]
+        if length(members) == 1          # one array: read as it is
+            hosts[only(members)] = Array(_reducible(arrays[only(members)]))
+            continue
+        end
+        ranges = _consecutiveRanges([length(arrays[i]) for i in members])
+        buffer = similar(_dataArray(arrays[first(members)]), T,
+                         last(last(ranges)))
+        for (i, range) in zip(members, ranges)
+            isempty(range) ||
+                (view(buffer, range) .= vec(_reducible(arrays[i])))
+        end
+        host = Array(buffer)
+        for (i, range) in zip(members, ranges)
+            hosts[i] = reshape(host[range], size(arrays[i]))
+        end
+    end
+    return hosts
+end
+
+# The largest magnitude of each array's entries, as `_maxAbs` gives it: for
+# host arrays `_maxAbs` itself, and for device arrays reductions kept on
+# their device (of a dense copy of a wrapped one, `_reducible`), gathered
+# per real element type, and brought over once (the largest magnitude is
+# exact, so it is the same number either way).
+function _maxAbsAll(arrays::AbstractVector)::Vector{Real}
+    maxima = Vector{Real}(undef, length(arrays))
+    gathered = Int[]
+    for (i, array) in enumerate(arrays)
+        (_isOnDevice(array) && !isempty(array)) ? push!(gathered, i) :
+                                                  (maxima[i] = _maxAbs(array))
+    end
+    for R in unique(real(eltype(arrays[i])) for i in gathered)
+        members = [i for i in gathered if real(eltype(arrays[i])) === R]
+        buffer = similar(_dataArray(arrays[first(members)]), R,
+                         length(members))
+        for (j, i) in enumerate(members)
+            array = _reducible(arrays[i])
+            view(buffer, j:j) .=
+                vec(maximum(abs, array; dims = ntuple(identity,
+                                                      ndims(array))))
+        end
+        maxima[members] .= Array(buffer)
+    end
+    return maxima
+end
+
+# Consecutive ranges of the given lengths, from 1.
+function _consecutiveRanges(lengths::AbstractVector{<:Integer}
+                            )::Vector{UnitRange{Int}}
+    ends = cumsum(lengths)
+    return [end_-length_+1:end_ for (length_, end_) in zip(lengths, ends)]
+end
 
 # -----------------------------------------------------------------------------
 # Sums of broadcasts, without their temporaries
@@ -57,22 +133,50 @@ end
 
 # The sums of f(args…) over the columns of their broadcast, as a 1 × m
 # array on the arguments' device. On a device one reduction of the broadcast
-# along its first dimension, which forms no n × m array; on the host the
-# reduction of the array formed, Base's columns pairwise, as before, a block
-# of columns at a time (at most `_COLUMN_SUM_ENTRIES` entries, or one
-# column), which changes no bit. The device's order along the columns is not
-# the formed array's for every shape, so its results move within rounding
-# (developer notes §9).
+# along its first dimension, which forms no n × m array; the device's order
+# along the columns is not the formed array's for every shape, so its
+# results move within rounding (developer notes §9). On the host the sums
+# of the array formed, Base's along `dims = 1`, to the bit: from 17 rows on
+# without forming it, a column at a time (`_columnSumsByColumn`), where the
+# array formed would be an Array (Base's default style: numbers, arrays and
+# their views, not a structured matrix, whose broadcast forms its own kind);
+# otherwise, and under 17 rows, where Base orders a column's sum otherwise,
+# the array is formed, a block of columns at a time (at most
+# `_COLUMN_SUM_ENTRIES` entries, or one column).
 function _columnSums(f::F,
                      args::Vararg{Any, N})::AbstractMatrix where {F, N}
     broadcast = _lazy(f, args...)
     _isDeviceBroadcast(broadcast) && return sum(broadcast; dims = 1)
     n, m = length(axes(broadcast, 1)), length(axes(broadcast, 2))
+    T = Broadcast.combine_eltypes(broadcast.f, broadcast.args)
+    n > 16 && _formsMatrix(broadcast) && isconcretetype(T) &&
+        return _columnSumsByColumn(T, broadcast, args...)
     width = max(1, _COLUMN_SUM_ENTRIES ÷ max(n, 1))
     width >= m && return sum(f.(args...); dims = 1)
     return reduce(hcat, [sum(f.(map(arg -> _columnsOf(arg, block), args)...);
                              dims = 1)
                          for block in Iterators.partition(1:m, width)])
+end
+
+# Base's sums along `dims = 1` of a broadcast's array of n > 16 rows and
+# element type T (the type Base forms it in), without the array: Base sums
+# each of its columns on its own, `mapreduce_impl` over the column (pairwise,
+# in blocks of 1024) added to zero, its result's start. Each column is
+# formed in turn into one vector and summed there as a vector, which is the
+# same reduction (the same on Julia 1.10 to 1.13, whose sources agree), and
+# its loop is vectorized as the array's: a lazy sum of the column's
+# broadcast, which would form nothing, is vectorized otherwise and moves a
+# third of the sums (developer notes §9, "Host column sums").
+function _columnSumsByColumn(::Type{T}, broadcast::Broadcast.Broadcasted,
+                             args::Vararg{Any, N})::Matrix{T} where {T, N}
+    column = Vector{T}(undef, length(axes(broadcast, 1)))
+    sums = Matrix{T}(undef, 1, length(axes(broadcast, 2)))
+    for j in axes(broadcast, 2)
+        column .= _lazy(broadcast.f, map(arg -> _columnOf(arg, j), args)...)
+        s = sum(column)
+        sums[1, j] = zero(s) + s
+    end
+    return sums
 end
 
 # The largest values of f(args…) over the columns of their broadcast, as a
@@ -98,6 +202,12 @@ end
 _isDeviceBroadcast(::Broadcast.Broadcasted{<:AbstractGPUArrayStyle})::Bool =
     true
 _isDeviceBroadcast(::Broadcast.Broadcasted)::Bool = false
+
+# Whether a broadcast forms a Matrix when it is materialized (Base's default
+# style in two dimensions), by dispatch as above.
+_formsMatrix(::Broadcast.Broadcasted{Broadcast.DefaultArrayStyle{2}})::Bool =
+    true
+_formsMatrix(::Broadcast.Broadcasted)::Bool = false
 
 _zeroEntry(argument)::Number = zero(eltype(argument))
 

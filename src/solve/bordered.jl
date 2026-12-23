@@ -15,17 +15,25 @@ function _factorTimes!(out::AbstractMatrix, compressed::_Compressed,
         return multiply!(out, only(groups).U, _onDeviceOf(out, coefficients))
     end
     fill!(out, 0)
+    # One transfer for all the groups' rows (developer notes §9, "The direct
+    # methods on many groups"); each group's are a copy made on the device.
+    onDevice = _onDeviceOf(out, coefficients)
     for group in groups
-        _addFactorProduct!(out, layout, group,
-                           _onDeviceOf(out, coefficients[group.columns, :]),
+        _addFactorProduct!(out, layout, group, onDevice[group.columns, :],
                            true)
     end
     return out
 end
 
-# The diagonal of U₊ΛU₊ᴴ, on the device.
-function _factorDiagonal(compressed::_Compressed)::AbstractVector
-    (; layout, groups, d, Λ) = compressed
+# The diagonal of U₊ΛU₊ᴴ, on the device (an equality's columns, which add
+# nothing to A, left out: `_finiteCore`); with `absolute`, that of U₊|Λ|U₊ᴴ,
+# the magnitude of the factored part at each coordinate, which does not
+# cancel where the core is indefinite (`_smallPivots`).
+function _factorDiagonal(compressed::_Compressed;
+                         absolute::Bool = false)::AbstractVector
+    (; layout, groups, d) = compressed
+    Λ = absolute ? abs.(_finiteCore(compressed.Λ)) :
+                   _finiteCore(compressed.Λ)
     diagonalOf(group)::AbstractVector =
         vec(sum(abs2.(group.U) .* transpose(view(Λ, group.columns));
                 dims = 2))
@@ -86,6 +94,10 @@ function _weightedGram(compressed::_Compressed, work)::Matrix
     end
     p = length(compressed.Λhost)
     G = zeros(eltype(compressed.prototype), p, p)
+    # The pairs' blocks stay on their device until all are formed, and are
+    # read with one transfer (`_allOnHost`; developer notes §9, "The direct
+    # methods on many groups").
+    pairs, blocks = Tuple{Int, Int}[], AbstractMatrix[]
     for (g, h) in compressed.pairs
         runs = _sharedRuns(layout, groups[g].support, groups[h].support)
         isempty(runs) && continue
@@ -95,22 +107,36 @@ function _weightedGram(compressed::_Compressed, work)::Matrix
             multiply!(block, view(groups[g].U, rowsG, :)',
                       view(work[h], rowsH, :), true, true)
         end
-        blockHost = Array(block)
-        G[groups[g].columns, groups[h].columns] .= blockHost
-        g == h || (G[groups[h].columns, groups[g].columns] .= blockHost')
+        push!(pairs, (g, h))
+        push!(blocks, block)
+    end
+    for ((g, h), block) in zip(pairs, _allOnHost(blocks))
+        _placePair!(G, groups[g].columns, groups[h].columns, block, g == h)
     end
     return G
 end
 
+# A pair's block of the weighted Gram and, off the diagonal, its mirror.
+# (A function of its own: the blocks read together come without a declared
+# element type, `_allOnHost`.)
+function _placePair!(G::Matrix, columnsG, columnsH, block::Array,
+                     diagonal::Bool)::Matrix
+    G[columnsG, columnsH] .= block
+    diagonal || (G[columnsH, columnsG] .= block')
+    return G
+end
+
 # The partition at `center` (the shifted diagonal's zero): the small set S
-# of the coordinates with |dᵢ − center| ≤ threshold, and those of `forced`
+# of the coordinates with |dᵢ − center| ≤ threshold, those that fail the
+# pivot test at `pivot` (`_smallPivots`; none at 0), and those of `forced`
 # (a device mask, or nothing: the rows that keep a rule's reduced parameter
 # proper, src/rules/coupled.jl), with U's rows on S.
 function _partition(compressed::_Compressed{RealT}, center::Real,
-                    threshold::Real; forced = nothing
+                    threshold::Real; forced = nothing, pivot::Real = 0
                     )::_Partition where {RealT}
     (; d) = compressed
     small = abs.(d .- RealT(center)) .<= threshold
+    pivot > 0 && (small .|= _smallPivots(compressed, center, pivot))
     forced === nothing || (small .|= forced)
     S = findall(small)
     isempty(S) && return _Partition(small, S,
@@ -120,6 +146,18 @@ function _partition(compressed::_Compressed{RealT}, center::Real,
     return _Partition(small, S, _factorRows(compressed, S), Array(d[S]))
 end
 
+# The pivot test of the small set (the methods' `smallPivot`), a device
+# mask: the coordinates with |dᵢ − center| < pivot·aᵢ, where
+# aᵢ = Σⱼ |Λⱼ||U₊ᵢⱼ|² is the magnitude of what eliminating i through the
+# diagonal couples. Such an elimination amplifies the rounding of the
+# factored part by up to aᵢ/|dᵢ − center|, however large dᵢ − center is
+# against d_max, and the refinement, through the same elimination, does not
+# remove it (the plan's W17).
+_smallPivots(compressed::_Compressed{RealT}, center::Real,
+             pivot::Real) where {RealT} =
+    abs.(compressed.d .- RealT(center)) .<
+    RealT(pivot) .* _factorDiagonal(compressed; absolute = true)
+
 # The bordered system B of A − σI. The coordinates of S stay in the system;
 # those of S̄ are eliminated through the diagonal. With η = Λζ, stationarity
 # (D − σ)x + Uη = rhs and ζ = Uᴴx + β become
@@ -127,7 +165,8 @@ end
 #     [ D_S − σ   U_S ] [ x_S ]   [ rhs_S                         ]
 #     [ U_Sᴴ      −G  ] [ η   ] = [ −(U_S̄ᴴ(D_S̄ − σ)⁻¹rhs_S̄ + β) ]
 #
-# with G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄, and x_S̄ = (D_S̄ − σ)⁻¹(rhs_S̄ − U_S̄ η).
+# with G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄, and
+# x_S̄ = (D_S̄ − σ)⁻¹(rhs_S̄ − U_S̄ η).
 # U is the stacked U₊ of the factor groups; its weighted Gram matrix is
 # formed from the pairs of groups whose supports share blocks. B is the Schur
 # complement onto (S, core) of H = [D − σ, U; Uᴴ, −Λ⁻¹], whose other Schur
@@ -136,14 +175,19 @@ end
 #
 #     #{eigenvalues of A below σ} = #{i ∈ S̄: dᵢ < σ} + i₋(B) − i₊(Λ),
 #
-# and A − σI is singular exactly when B is. No division by a small dᵢ − σ
-# ever happens. B is equilibrated by a congruence with a diagonal of powers of
-# two (`_equilibration`), which introduces no rounding and changes neither
-# the solution (rescaled back) nor the inertia.
+# and A − σI is singular exactly when B is. An equality's columns F have
+# Λ = ∞ (`_compress`): their corner of the core is zero, the stationarity
+# system is the saddle-point system of A on {x : Fᴴx + φ = 0}, and the same
+# count, the columns among i₊(Λ), is that of the eigenvalues below σ of A
+# restricted to {v : Fᴴv = 0} (developer notes §6, "Equalities"). No division
+# by a small dᵢ − σ ever happens. B is equilibrated by a congruence with a
+# diagonal of powers of two (`_equilibration`), which introduces no rounding
+# and changes neither the solution (rescaled back) nor the inertia.
 _borderedSystem(compressed::_Compressed, σ::Real, threshold::Real,
                 workspace::Workspace = Workspace();
-                forSolving::Bool = true)::_BorderedSystem =
-    _borderedSystem(compressed, σ, _partition(compressed, σ, threshold),
+                forSolving::Bool = true, pivot::Real = 0)::_BorderedSystem =
+    _borderedSystem(compressed, σ, _partition(compressed, σ, threshold;
+                                              pivot),
                     workspace; forSolving)
 
 function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
@@ -165,6 +209,7 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
     for i in 1:m
         B[i, i] = part.dS[i] - σ
     end
+    magnitudes = nothing
     if p > 0
         B[1:m, m+1:m+p] .= part.US
         B[m+1:m+p, 1:m] .= part.US'
@@ -185,17 +230,81 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                                                .- σ))
             end
         end
-        weightedGram = _weightedGram(compressed, work)
-        core = view(B, m+1:m+p, m+1:m+p)
-        core .= .-(weightedGram .+ weightedGram') ./ 2
-        for i in 1:p
-            core[i, i] -= inv(Λhost[i])
-        end
+        core = _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
+        magnitudes = _coreMagnitudes(compressed, core, work)
     end
-    equilibration = _equilibration(B, m)
+    equilibration = _equilibration(B, m, magnitudes)
     B .= equilibration .* B .* transpose(equilibration)
     return _BorderedSystem(inverseDiagonal, part.S, B, equilibration,
-                           negativeRest, _noFactorization())
+                           negativeRest,
+                           _formation(compressed, σ, part.small, part.S,
+                                      part.dS, nothing, workspace),
+                           _noFactorization())
+end
+
+# The pieces of a bordered system's matrix (`_Formation`) at σ, with the
+# small set S (its mask `small`, its indices and d_S) and the coordinates
+# eliminated through the diagonal: the others, or those of them that `loose`
+# marks (a border's). Its weighted Gram's sums run over at most `terms`
+# rounded terms and runs: the eliminated rows, and the most runs of shared
+# blocks over the pairs of groups (`_weightedGram`).
+function _formation(compressed::_Compressed, σ::Real, small, S,
+                    dS::Vector, loose, workspace::Workspace;
+                    products::Vector{Any} = Any[])::_Formation
+    (; layout, d, groups) = compressed
+    eliminated = loose === nothing ? length(d) - length(S) :
+                                     count(loose .& .!small)
+    runs = length(groups) == 1 && size(only(groups).U, 1) == length(d) ? 1 :
+        maximum(((g, h),) -> length(_sharedRuns(layout, groups[g].support,
+                                                groups[h].support)),
+                compressed.pairs; init = 1)
+    return _Formation(compressed, real(eltype(d))(σ), small, loose,
+                      Vector{Int}(Array(S)), dS, eliminated + runs, products,
+                      workspace)
+end
+
+# The core block −G of a bordered matrix, G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄,
+# into `core` (p × p, the matrix's own, on the host), from the scratch
+# blocks work_g = (D_S̄ − σ)⁻¹U_g (zero on the coordinates of S): the
+# Hermitian part of their weighted Gram, less Λ⁻¹ on the diagonal
+# (`_borderedSystem`; a block plan's border, `_borderSystem` of
+# src/blockPlan.jl).
+function _coreBlock!(core::AbstractMatrix, compressed::_Compressed,
+                     work)::AbstractMatrix
+    weightedGram = _weightedGram(compressed, work)
+    core .= .-(weightedGram .+ weightedGram') ./ 2
+    for (i, λ) in enumerate(compressed.Λhost)
+        core[i, i] -= inv(λ)
+    end
+    return core
+end
+
+# For the rows of the core that are zero within it, the magnitude of the
+# terms of their diagonal entry, |Λₖ⁻¹| + Σᵢ |Uᵢₖ|²/|dᵢ − σ| over the
+# eliminated coordinates, from the scratch blocks work_g = (D − σ)⁻¹U_g
+# (zero on the coordinates of S), over the stacked core on the host; zero
+# for the other rows, and nothing where no row of the core is zero. A row
+# whose terms cancel exactly (an equality's column over eliminated
+# coordinates whose dᵢ − σ have both signs) has their magnitude for its
+# scale, which is the scale of its formation's rounding
+# (`_equilibration`).
+function _coreMagnitudes(compressed::_Compressed{RealT},
+                         core::AbstractMatrix, work
+                         )::Union{Nothing, Vector{RealT}} where {RealT}
+    (; groups, Λhost) = compressed
+    zeroRows = [k for k in eachindex(Λhost) if all(iszero, view(core, k, :))]
+    isempty(zeroRows) && return nothing
+    magnitudes = zeros(RealT, length(Λhost))
+    for (group, scratch) in zip(groups, work)
+        any(in(group.columns), zeroRows) || continue
+        sums = Array(vec(sum(abs.(scratch) .* abs.(group.U); dims = 1)))
+        for k in zeroRows
+            k in group.columns || continue
+            magnitudes[k] = abs(inv(Λhost[k])) +
+                            sums[k - first(group.columns) + 1]
+        end
+    end
+    return magnitudes
 end
 
 # The powers of two that equilibrate a bordered matrix B = [D_S − σ, U_S;
@@ -210,9 +319,20 @@ end
 # makes B nonsingular (developer notes §6). Without S the two scalings are
 # the same. A row of S whose entries are all subnormal (a zero dᵢ − σ beside
 # a subnormal row of U_S) takes the largest power of two, where its own
-# reciprocal would overflow to Inf.
-function _equilibration(B::AbstractMatrix{T},
-                        m::Integer)::Vector{real(T)} where {T}
+# reciprocal would overflow to Inf. A core row that is zero within the core
+# is an equality's column. Where its terms cancelled (`magnitudes`, from
+# `_coreMagnitudes`, positive), their magnitude scales it, as the core
+# entry they would make scales another row. Where it has no term (a column
+# that lies on S alone, which no scale of the core reaches) it is scaled
+# as the constraint of a saddle-point system is, to the rest of the rows
+# it touches: its largest entry takes the largest of what those rows of S
+# hold otherwise (their |dᵢ − σ|^½ and their entries against the scaled
+# core), so that the column is of order one beside them whatever A's scale
+# beside the column's; where they hold nothing else, the row's own largest
+# entry scales it, as a core row's does.
+function _equilibration(B::AbstractMatrix{T}, m::Integer,
+                        magnitudes::Union{Nothing, Vector} = nothing
+                        )::Vector{real(T)} where {T}
     RealT = real(T)
     largestExponent = exponent(floatmax(RealT))
     n = size(B, 1)
@@ -225,12 +345,16 @@ function _equilibration(B::AbstractMatrix{T},
         isempty(columns) || isempty(core) ? zeros(RealT, length(core)) :
         vec(maximum(abs, view(B, core, columns); dims = 2))
     coreMaxima, borderMaxima = rowMaxima(core), rowMaxima(1:m)
+    terms = magnitudes === nothing ? zeros(RealT, length(core)) :
+                                     Vector{RealT}(magnitudes)
     for (k, i) in enumerate(core)
-        largest = coreMaxima[k] > 0 ? coreMaxima[k] : borderMaxima[k]
+        largest = coreMaxima[k] > 0 ? coreMaxima[k] :
+                  terms[k] > 0 ? terms[k] : borderMaxima[k]
         if largest > 0 && isfinite(largest)
             scaling[i] = RealT(2)^(-fld(exponent(largest), 2))
         end
     end
+    _scaleBareRows!(scaling, B, m, max.(coreMaxima, terms), borderMaxima)
     for i in 1:m
         largest = sqrt(abs(B[i, i]))
         for j in core
@@ -243,31 +367,433 @@ function _equilibration(B::AbstractMatrix{T},
     return scaling
 end
 
-# The number of eigenvalues of A below the shift of `system`, with i₋(B) from
-# a Bunch–Kaufman factorization of B (Sylvester's law of inertia).
-function _inertiaCount(compressed::_Compressed,
-                       system::_BorderedSystem)::Int
-    negativeB = isempty(system.B) ? 0 : _negativeInertia(system.B)
-    return system.negativeRest + negativeB - count(>(0), compressed.Λhost)
+# The scales of the core rows that are zero within the core and have no
+# term (`_equilibration`), in place: each takes its largest entry,
+# `borderMaxima`, to the largest of what the rows of S that it touches hold
+# otherwise, their |dᵢ − σ|^½ and their entries against the core rows that
+# the core scaled (`coreMaxima` positive: their largest entry within the
+# core, or their terms' magnitude). A row that touches no such row keeps
+# the scale it has.
+function _scaleBareRows!(scaling::Vector{RealT}, B::AbstractMatrix,
+                         m::Integer, coreMaxima::Vector{RealT},
+                         borderMaxima::Vector{RealT}
+                         )::Vector{RealT} where {RealT}
+    bare = [k for k in eachindex(coreMaxima)
+            if iszero(coreMaxima[k]) && borderMaxima[k] > 0 &&
+               isfinite(borderMaxima[k])]
+    isempty(bare) && return scaling
+    largestExponent = exponent(floatmax(RealT))
+    rest = [sqrt(abs(B[i, i])) for i in 1:m]
+    for k in eachindex(coreMaxima)
+        coreMaxima[k] > 0 || continue
+        for i in 1:m
+            rest[i] = max(rest[i], abs(B[i, m + k]) * scaling[m + k])
+        end
+    end
+    for k in bare
+        top = zero(RealT)
+        for i in 1:m
+            iszero(B[i, m + k]) || (top = max(top, rest[i]))
+        end
+        (top > 0 && isfinite(top)) || continue
+        scaling[m + k] = RealT(2)^clamp(exponent(top) -
+                                        exponent(borderMaxima[k]),
+                                        -largestExponent, largestExponent)
+    end
+    return scaling
 end
 
-# i₋(B) of a bordered matrix, which must be finite: factoring a matrix with
-# an entry that is not finite gives pivots that are not numbers, each backend
-# its own, and counting the negative ones would count nothing. Finite parts
-# get here only where their scales overflow in B (a square, or the
-# reciprocal of a subnormal).
-function _negativeInertia(B::AbstractMatrix)::Int
+# The number of eigenvalues of A below the shift of `system`, with i₋(B)
+# from an LBLᴴ factorization of B (Sylvester's law of inertia), certified
+# for the matrix that B's pieces form (`_negativeInertia`).
+function _inertiaCount(compressed::_Compressed,
+                       system::_BorderedSystem)::_Count
+    negativeB = isempty(system.B) ? _Count(0) :
+                _negativeInertia(system.B, system.formation,
+                                 system.equilibration)
+    return _offsetCount(negativeB,
+                        system.negativeRest - count(>(0), compressed.Λhost))
+end
+
+# i₋ of the bordered matrix B* that the pieces `formation` describe
+# (`_Formation`), equilibrated by `equilibration`, from B as the working
+# precision formed it, certified (developer notes §6, "Certified counts"
+# and "The bordered matrix's formation"); without pieces (`formation`
+# nothing), of B as stored. B differs from B* by its formation's rounding,
+# |B − B*| ≤ E entrywise (`_formationTimes`). The factorization of B counts
+# where the certificate of its inertia holds for B*, its backward error and
+# E together (`_inertiaCertificate`: no eigenvalue of B* within them of
+# zero). Where it fails on a B of order at most `_REFORMED_ORDER`, B is
+# formed again from its pieces in the extended precision and counted there
+# (`_reformedCount`), and the count reports it; elsewhere the count is its
+# value with the bounds they leave (`_inertiaBounds`), and decides only what
+# its bounds do (Sean's decisions, 2026-12-17). Rows of B that
+# are exactly zero and that E does not reach (of the Hermitian matrix its
+# lower triangle describes, which is what the factorizations read) are set
+# aside first: each is an exact zero eigenvalue of B*, which no rounding
+# moves and which a certificate could not see past (a zero pivot). A B on a
+# device is counted on the host. B must be finite: factoring a matrix with
+# an entry that is not finite gives pivots that are not numbers, each
+# backend its own, and counting the negative ones would count nothing.
+# Finite parts get here only where their scales overflow in B (a square, or
+# the reciprocal of a subnormal).
+function _negativeInertia(B::AbstractMatrix, formation = nothing,
+                          equilibration = nothing)::_Count
     all(isfinite, B) || throw(ArgumentError(
         "the bordered system of A − σ has entries that are not finite: the " *
         "scales of A's parts overflow in it, so no count can be trusted; " *
         "rescale the quadratic"))
-    return hermitianInertia(B)[2]
+    # Compiled for the matrices that arrive and never inferred for a
+    # caller's, as `_countBelow` (src/solve/direct.jl): the factorizations,
+    # the certificate and the formation's bound.
+    count = Base.inferencebarrier(_certifiedNegativeInertia)
+    return count(B isa Matrix ? B : Matrix(B), formation,
+                 equilibration)::_Count
 end
 
+# i₋ of a bordered matrix on the host (`_negativeInertia`).
+function _certifiedNegativeInertia(host::Matrix{T}, formation,
+                                   equilibration)::_Count where {T}
+    rows = _countedRows(host, formation, equilibration)
+    isempty(rows) && return _Count(0)
+    B = length(rows) < size(host, 1) ? host[rows, rows] : host
+    bound = _formationBound(formation, equilibration, rows, T)
+    F = _factorLBLt(B)
+    _certified(B, F, bound) && return _Count(F.inertia[2])
+    formation === nothing || length(rows) > _REFORMED_ORDER ||
+        return _reformedCount(formation, equilibration, rows, T)
+    low, high = _inertiaBounds(B, F; formation = bound)
+    return _Count(F.inertia[2], low, high)
+end
+
+# The largest order of a bordered matrix formed again in the extended
+# precision where the working precision's certificate fails (Sean, 2026-12-17:
+# at a small order a failed certificate flags that something may be going
+# wrong, and forming it again costs little).
+const _REFORMED_ORDER = 200
+
+# The count of `_certifiedNegativeInertia` with B formed again from its
+# pieces in the extended precision (`_extendedType`: Double64 for Float64;
+# `_formedAgain`) and factored there, certified where that arithmetic's
+# certificate holds with its own formation bound, otherwise with the bounds
+# they leave; marked as formed again.
+function _reformedCount(formation::_Formation, equilibration::Vector,
+                        rows::Vector{Int}, ::Type{T})::_Count where {T}
+    return _extended(real(T)) do
+        TE = _extendedType(T)
+        B = _formedAgain(formation, equilibration, rows, TE)
+        bound = _formationBound(formation, equilibration, rows, TE)
+        F = _factorLBLt(B)
+        _certified(B, F, bound) &&
+            return _Count(F.inertia[2], F.inertia[2], F.inertia[2], 1)
+        low, high = _inertiaBounds(B, F; formation = bound)
+        return _Count(F.inertia[2], low, high, 1)
+    end
+end
+
+# Whether an LBLᴴ factorization's inertia is certified for A, or with the
+# bound E of A's formation (z ↦ Ez, or nothing) for the matrix A was formed
+# to be: by the bound with L's comparison matrix (`_inertiaCertificate`),
+# O(N²), and where that fails, the same with L⁻¹ formed (O(N³/3)), which the
+# comparison matrix overestimates by orders where L is dense (developer
+# notes §6, "Certified counts").
+_certified(A::AbstractMatrix, F::_LBLtFactors, formation = nothing)::Bool =
+    _inertiaCertificate(A, F; formation) <= 1 / 2 ||
+    _inertiaCertificate(A, F; inverse = true, formation) <= 1 / 2
+
+# A certified count, and a count with its bounds, of a bordered matrix the
+# working precision formed.
+_Count(value::Integer)::_Count = _Count(value, value, value)
+_Count(value::Integer, low::Integer, high::Integer)::_Count =
+    _Count(value, low, high, 0)
+
+# The count from i₋(B) and the rest of Haynsworth's formula, `offset` =
+# #{i ∈ S̄: dᵢ < σ} − i₊(Λ): A's count, or a block plan's border's term of
+# it, which can be negative (`_borderedShift`).
+_offsetCount(negativeB::_Count, offset::Integer)::_Count =
+    _Count(negativeB.value + offset, negativeB.low + offset,
+           negativeB.high + offset, negativeB.reformed)
+
+# Counts add (a block plan's chunks and its border), and a chunk's counts in
+# complex dimensions count twice (its matrices formed again once).
+Base.:+(a::_Count, b::_Count)::_Count =
+    _Count(a.value + b.value, a.low + b.low, a.high + b.high,
+           a.reformed + b.reformed)
+Base.:*(k::Integer, c::_Count)::_Count =
+    _Count(k * c.value, k * c.low, k * c.high, c.reformed)
+
+# Whether a count certainly finds no eigenvalue below its shift, whether it
+# certainly finds some, and whether it is certified exactly; the count where
+# it is, nothing where it is not.
+_noneBelow(c::_Count)::Bool = c.high <= 0
+_someBelow(c::_Count)::Bool = c.low >= 1
+_isCertain(c::_Count)::Bool = c.low == c.high
+_certainValue(c::_Count)::Union{Int, Nothing} =
+    _isCertain(c) ? c.value : nothing
+
 _inertiaCount(compressed::_Compressed, σ::Real, threshold::Real,
-              workspace::Workspace = Workspace())::Int =
+              workspace::Workspace = Workspace(); pivot::Real = 0)::_Count =
     _inertiaCount(compressed, _borderedSystem(compressed, σ, threshold,
-                                              workspace; forSolving = false))
+                                              workspace; forSolving = false,
+                                              pivot))
+
+# -----------------------------------------------------------------------------
+# The bordered matrix's formation: the bound of its rounding
+# -----------------------------------------------------------------------------
+
+# The rows of a bordered matrix B on the host that a count factors: all but
+# those exactly zero that the bound E of its formation (`_formationBound`)
+# does not reach, a zero row of E·1 with no formation: there the matrix of
+# the pieces has a zero row too.
+function _countedRows(B::Matrix{T}, formation,
+                      equilibration)::Vector{Int} where {T}
+    N = size(B, 1)
+    zeroRow(i)::Bool = all(iszero, view(B, i, 1:i)) &&
+                       all(iszero, view(B, i+1:N, i))
+    zeroRows = findall(zeroRow, 1:N)
+    isempty(zeroRows) && return collect(1:N)
+    formation === nothing && return setdiff(1:N, zeroRows)
+    reach = _formationBound(formation, equilibration, collect(1:N),
+                            T)(ones(real(T), N))
+    return sort!(vcat(setdiff(1:N, zeroRows),
+                      filter(i -> reach[i] > 0, zeroRows)))
+end
+
+# z ↦ Ez on B's `rows` (z ≥ 0, on the host, of any real type), for the
+# bound E of the rounding with which the arithmetic of T formed the bordered
+# matrix of `formation`'s pieces, equilibrated by `equilibration` (exactly:
+# powers of two); nothing without pieces.
+_formationBound(::Nothing, equilibration, rows, ::Type)::Nothing = nothing
+function _formationBound(formation::_Formation, equilibration::Vector,
+                         rows::Vector{Int}, ::Type{T})::Function where {T}
+    N = length(equilibration)
+    return function (z::AbstractVector)
+        y = zeros(eltype(z), N)
+        y[rows] .= z
+        y .*= equilibration
+        x = _formationTimes(formation, T, y)
+        x .*= equilibration
+        return x[rows]
+    end
+end
+
+# Ez for the bound E on the rounding of the bordered matrix that the
+# arithmetic of T forms from `formation`'s pieces (`_Formation`), before its
+# equilibration, z ≥ 0 over its rows on the host (developer notes §6, "The
+# bordered matrix's formation"), each sum of k rounded terms within
+# γ_k = c/(1 − c), c = (a·k + b)ε, its terms' magnitudes
+# (`_formationUnits`):
+#   - S's diagonal, dᵢ − σ, one subtraction: c_S ε|dᵢ − σ|;
+#   - the core, −(G̃ + G̃ᴴ)/2 − Λ⁻¹ with G̃ the weighted Gram's product:
+#     γ_K|U_rest|ᴴ|D_rest − σ|⁻¹|U_rest| (`_absWeightedGramTimes`), K the
+#     sums' terms and runs, and c_Λ ε|Λᵢ⁻¹| on its diagonal;
+#   - each product term (L, R), LᴴR's k = rows(L) terms, its Hermitian part
+#     and its subtraction: γ_{k+1}(|L|ᴴ|R| + |R|ᴴ|L|)/2 at its columns, γ in
+#     the product's own arithmetic (complex for a chunk in complex
+#     coordinates, whose real part a real border takes);
+# U_S is copied exactly.
+function _formationTimes(formation::_Formation, ::Type{T},
+                         z::AbstractVector)::Vector where {T}
+    (; compressed, σ, S, dS, terms, products) = formation
+    Λ = compressed.Λhost
+    a, b, unitS, unitΛ = _formationUnits(T)
+    R = eltype(z)
+    ε = eps(real(T))
+    γ(k, a, b)::R = (c = (a * k + b) * R(ε); c / (1 - c))
+    m, p = length(S), length(Λ)
+    x = zeros(R, m + p)
+    for k in 1:m
+        x[k] = unitS * R(ε) * abs(R(dS[k]) - R(σ)) * z[k]
+    end
+    if p > 0
+        gram = _absWeightedGramTimes(formation, z[m+1:m+p])
+        for i in 1:p
+            inverse = isfinite(Λ[i]) ? abs(inv(R(Λ[i]))) : zero(R)
+            x[m+i] = γ(terms, a, b) * R(gram[i]) +
+                     unitΛ * R(ε) * inverse * z[m+i]
+        end
+    end
+    for (L, Rt, columns) in products
+        # The product's own arithmetic: the working precision's, or for B
+        # formed again (`_formedAgain`), the extended precision's.
+        P = promote_type(eltype(L), eltype(Rt))
+        real(P) == real(T) || (P = _extendedType(P))
+        aP, bP = _formationUnits(P)
+        x[columns] .+= γ(size(L, 1) + 1, aP, bP) / 2 .*
+                       R.(_absProductTimes(L, Rt, z[columns]))
+    end
+    return x
+end
+
+# The bordered matrix of `formation`'s pieces formed again in the element
+# type TE (the extended precision's, `_reformedCount`), on the host,
+# equilibrated by `equilibration` and restricted to `rows`: d, U_S, Λ and
+# the product terms' L and R converted exactly, and B formed from them as
+# `_borderedSystem` forms it (the weighted Gram row by row,
+# `_weightedGramAgain`; a product's real part where B is real). Its own
+# rounding is the formation bound's in the arithmetic of TE
+# (`_formationTimes`).
+function _formedAgain(formation::_Formation, equilibration::Vector,
+                      rows::Vector{Int}, ::Type{TE})::Matrix{TE} where {TE}
+    (; compressed, σ, S, dS, products) = formation
+    Λ = compressed.Λhost
+    RE = real(TE)
+    m, p = length(S), length(Λ)
+    B = zeros(TE, m + p, m + p)
+    for k in 1:m
+        B[k, k] = RE(dS[k]) - RE(σ)
+    end
+    if p > 0
+        if m > 0
+            US = _factorRows(compressed, S)
+            B[1:m, m+1:m+p] .= US
+            B[m+1:m+p, 1:m] .= US'
+        end
+        G = _weightedGramAgain(formation, TE)
+        core = view(B, m+1:m+p, m+1:m+p)
+        core .= .-(G .+ G') ./ 2
+        for i in 1:p
+            isfinite(Λ[i]) && (core[i, i] -= inv(RE(Λ[i])))
+        end
+    end
+    for (L, R, columns) in products
+        C = _extendedType(eltype(L)).(_onHost(L))' *
+            _extendedType(eltype(R)).(_onHost(R))
+        view(B, columns, columns) .-= TE <: Real ? real.(C .+ C') ./ 2 :
+                                                  (C .+ C') ./ 2
+    end
+    B .= equilibration .* B .* transpose(equilibration)
+    return B[rows, rows]
+end
+
+# The weighted Gram U_restᴴ(D_rest − σ)⁻¹U_rest of `formation`'s pieces in
+# the element type TE (p × p, on the host): Σ conj(uᵣ)uᵣᵀ/(d_r − σ) over the
+# eliminated rows r (those of S̄, of `loose` for a border, with d_r finite),
+# from the pairs of groups that may share a block, as `_weightedGram`.
+function _weightedGramAgain(formation::_Formation,
+                            ::Type{TE})::Matrix{TE} where {TE}
+    (; compressed, σ, small, loose) = formation
+    (; layout, d, groups) = compressed
+    RE = real(TE)
+    dHost, smallHost = _onHost(d), _onHost(small)
+    looseHost = loose === nothing ? nothing : _onHost(loose)
+    eliminated(i)::Bool = !smallHost[i] && isfinite(dHost[i]) &&
+                          (looseHost === nothing || looseHost[i])
+    p = length(compressed.Λhost)
+    G = zeros(TE, p, p)
+    pairs = length(groups) == 1 ? [(1, 1)] : compressed.pairs
+    for (g, h) in pairs
+        runs = _sharedRuns(layout, groups[g].support, groups[h].support)
+        isempty(runs) && continue
+        Ug, Uh = _onHost(groups[g].U), _onHost(groups[h].U)
+        rowsOf = _globalRows(layout, groups[g].support)
+        block = zeros(TE, size(Ug, 2), size(Uh, 2))
+        for (rowsG, rowsH) in runs, (r, s) in zip(rowsG, rowsH)
+            i = rowsOf[r]
+            eliminated(i) || continue
+            w = inv(RE(dHost[i]) - RE(σ))
+            for c in axes(Uh, 2)
+                t = TE(Uh[s, c]) * w
+                for a in axes(Ug, 2)
+                    block[a, c] += conj(TE(Ug[r, a])) * t
+                end
+            end
+        end
+        G[groups[g].columns, groups[h].columns] .= block
+        g == h || (G[groups[h].columns, groups[g].columns] .= block')
+    end
+    return G
+end
+
+# |U_rest|ᴴ diag(w)|U_rest| z for the stacked groups' U of `formation`'s
+# pieces, w = 1/|dᵢ − σ| on the eliminated coordinates and 0 elsewhere (as
+# their rows of the weighted Gram's scratch, `_borderedSystem`): the
+# magnitudes of the weighted Gram times z (p, on the host), in two products
+# with |U| on the groups' device, O(np). |U_g| takes the scratch of the
+# group's weighted rows, which nothing reads once B is formed.
+function _absWeightedGramTimes(formation::_Formation,
+                               z::AbstractVector)::Vector
+    (; compressed, σ, small, loose, workspace) = formation
+    (; layout, d, groups) = compressed
+    RealT = eltype(d)
+    w = _scratch(workspace, :formationWeights, d, RealT, length(d))
+    if loose === nothing
+        w .= ifelse.(.!small .& isfinite.(d), inv.(abs.(d .- σ)),
+                     zero(RealT))
+    else
+        w .= ifelse.(loose .& .!small .& isfinite.(d), inv.(abs.(d .- σ)),
+                     zero(RealT))
+    end
+    y = fill!(_scratch(workspace, :formationRows, d, RealT, length(d)), 0)
+    magnitudes = [_scratch(workspace, (:weightedGroup, g), group.U, RealT,
+                           size(group.U)...)
+                  for (g, group) in enumerate(groups)]
+    runs = [_sharedRuns(layout, group.support, _allBlocks(layout))
+            for group in groups]
+    # z crosses to the device once and the groups' parts come back together
+    # (`_allOnHost`): a transfer each way per call, not per group
+    # (developer notes §9, "The direct methods on many groups").
+    zd = _onDeviceOf(d, RealT.(z))
+    for (group, A, groupRuns) in zip(groups, magnitudes, runs)
+        A .= abs.(group.U)
+        zg = zd[group.columns]
+        for (rowsU, rows) in groupRuns
+            multiply!(view(y, rows), view(A, rowsU, :), zg, true, true)
+        end
+    end
+    y .*= w
+    parts = AbstractVector[]
+    for (group, A, groupRuns) in zip(groups, magnitudes, runs)
+        part = fill!(similar(A, RealT, size(A, 2)), 0)
+        for (rowsU, rows) in groupRuns
+            multiply!(part, view(A, rowsU, :)', view(y, rows), true, true)
+        end
+        push!(parts, part)
+    end
+    out = zeros(RealT, length(z))
+    for (group, part) in zip(groups, _allOnHost(parts))
+        _setEntries!(out, group.columns, part)
+    end
+    return out
+end
+
+# out[columns] = part, or the rows of a matrix: a function of its own for
+# parts read together, which come without a declared element type
+# (`_allOnHost`).
+_setEntries!(out::Vector, columns, part::Array)::Vector =
+    (out[columns] .= part; out)
+_setEntries!(out::Matrix, rows, part::Array)::Matrix =
+    (out[rows, :] .= part; out)
+
+# |L|ᴴ(|R|z) + |R|ᴴ(|L|z) for a product term's L and R (k × c, on their
+# device) and z ≥ 0 (c, on the host), on the host.
+function _absProductTimes(L::AbstractMatrix, R::AbstractMatrix,
+                          z::AbstractVector)::Vector
+    absL, absR = abs.(L), abs.(R)
+    RealT = eltype(absL)
+    zd = _onDeviceOf(absL, RealT.(z))
+    return Array(multiply(absL', multiply(absR, zd))) .+
+           Array(multiply(absR', multiply(absL, zd)))
+end
+
+# The constants of the formation's rounding in the arithmetic of T, in units
+# of eps(T) (developer notes §6, "The bordered matrix's formation"): (a, b)
+# of a sum's γ_k, (a·k + b)ε for k rounded terms and runs, and those of S's
+# diagonal (c_S) and of Λᵢ⁻¹ on the core's diagonal (c_Λ). IEEE arithmetic
+# and BigFloat's, rounded correctly, round an operation by u = ε/2, and a
+# complex product's fused multiply–adds round each part twice. Double64's
+# operations are not rounded correctly: double-word arithmetic's proven
+# bounds (Joldes, Muller and Popescu, 2017) are 3u², 5u² and 9.8u² (u =
+# 2⁻⁵³) for a sum, a product and a quotient, 0.75, 1.25 and 2.45 of
+# ε = 4u² (measured against BigFloat at 320 bits: at most 0.66ε), so that a
+# weighted Gram's term, two products and a reciprocal of a difference, is
+# within 6ε and each sum adds 0.75ε; its complex products, three times a
+# real one's per term, as IEEE's, with twice the fixed part.
+_formationUnits(::Type{T}) where {T} =
+    (real(T) <: Double64 ? (T <: Complex ? (3.0, 24.0, 1.0, 6.0) :
+                                           (1.0, 12.0, 1.0, 6.0)) :
+     T <: Complex ? (1.5, 3.0, 1.0, 1.0) :
+                    (0.5, 3.0, 1.0, 1.0))::NTuple{4, Float64}
 
 # Solve (A − σI) X = rhs (offsets = false), or the stationarity system with
 # the groups' offsets β (offsets = true, solve(q)), through the bordered
@@ -286,11 +812,19 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
     m + p == 0 && return X
     smallRhs = zeros(promote_type(eltype(rhs), eltype(B)), m + p, size(rhs, 2))
     m > 0 && (smallRhs[1:m, :] .= Array(rhs[S, :]))
+    # The groups' measurements stay on the device until all are taken, and
+    # are read with one transfer (`_allOnHost`).
+    tops = AbstractMatrix[]
     for group in groups
         top = _measure(layout, group, X)
         offsets && (top .+= group.β)
-        smallRhs[m .+ group.columns, :] .= .-Array(top)
+        push!(tops, top)
     end
+    for (group, top) in zip(groups, _allOnHost(tops))
+        _setEntries!(smallRhs, m .+ group.columns, top)
+    end
+    core = view(smallRhs, m+1:m+p, :)
+    core .= .-core
     solution = _smallSolve(system, smallRhs)
     if p > 0
         correction = _scratch(workspace, :factorTimes, X,
@@ -307,7 +841,7 @@ end
 # its equilibration. The first call factors B and the system keeps the
 # factorization, so that a system is factored once however many right-hand
 # sides it solves: the refinement steps of a solve, the fields, and for a
-# Lagrangian's slot the Hessian's columns and products (developer notes §6).
+# Lagrangian's slot the Hessian's columns (developer notes §6).
 # A right-hand side of another element type than B's is solved as before,
 # with `solveLU`'s promotion of both. Throws SingularException when B is
 # singular.

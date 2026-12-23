@@ -417,7 +417,7 @@ end
     # (maps swapped, ξ conjugated, ports swapped).
     into = [3, 2, 1]
     e = embed(q, reverse(q.layout.sizes), into)
-    @test only(e.rules).block == 3
+    @test only(e.rules).blocks == 3:3
     A, Ae = denseRuleA(qc), denseRuleA(e)
     permutation = vcat((collect(Quadratics.blockRange(qc.layout, k))
                         for k in sortperm(into))...)
@@ -431,7 +431,7 @@ end
     big = weightedSum([1.0], [place(q, [1, 3, 4])];
                       blockSizes = [q.layout.sizes[1], 2,
                                     q.layout.sizes[2:3]...])
-    @test only(big.rules).block == 1
+    @test only(big.rules).blocks == 1:1
     @test denseRuleA(big)[[1:6; 9:15], [1:6; 9:15]] ≈ A rtol = tolerance(T)
 end
 

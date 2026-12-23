@@ -38,8 +38,9 @@ certified (`:verified`), a negative eigenvalue the search missed is found,
 and a lower end at or below zero under a positive λ certifies neither sign
 (`:unverified`, as the search alone). `iterations` and `products` are both
 stages', and `details` holds the search's own (a `TwoPathDavidson`'s
-`verificationSteps`, `ruleMargin` and `ruleVector`, which a Lagrangian's
-evaluation slot keeps as a start), `searchProducts`, the certificate's
+`verificationSteps`, `ruleMargin` and `ruleVector`, which a program hands
+to its next check as a start, `definiteCheck!`'s `ruleVector`),
+`searchProducts`, the certificate's
 result or report as `certificate` (`nothing` where the search's λ stood), a
 split certificate's `split`, by which [`certificates`](@ref) bounds the
 dual's correction, and `failureProbability`. Either stage may be another
@@ -187,9 +188,49 @@ end
 # rule that factors proper parameters only where the realification's
 # reduced parameter is improper and the forced rows cannot keep it proper
 # within DirectEigen's ruleSchurLimit (§11, "The routes" and "Counts at an
-# improper reduced parameter"; the test of `_checkCountable`).
+# improper reduced parameter"; the test of `_checkCountable`). A rule over
+# variable fields takes PreconditionedLanczos so far (`_overFields`), and
+# so does a quadratic held to equalities beside rule parts, where the
+# methods by products hold them and the others refuse (`_heldBesideRules`).
 _defaultEigenMethod(q::Quadratic)::EigenMethod =
+    _overFields(q) || _heldBesideRules(q) ?
+        PreconditionedLanczos(eltype(q)) :
     _countsFail(q) ? CertifiedDavidson(eltype(q)) : DirectEigen(eltype(q))
+
+# The default solve by the structure: the direct solve, and conjugate
+# gradients for a quadratic held to equalities beside rule parts, which
+# the direct solve refuses (developer notes §7, "Equalities by products",
+# beside rule parts; decided by Sean on 2026-12-21).
+_defaultSolveMethod(q::Quadratic)::SolveMethod =
+    _heldBesideRules(q) ? ConjugateGradient(eltype(q)) :
+                          DirectSolve(eltype(q))
+
+# Whether q is held to equalities beside rule parts; for a Lagrangian,
+# whether its objective is, its own rule parts or a family's.
+_heldBesideRules(q::Quadratic)::Bool =
+    _hasEqualities(q) && q.rules !== nothing
+_heldBesideRules(objective::Quadratic, families::AbstractVector)::Bool =
+    _hasEqualities(objective) &&
+    (objective.rules !== nothing ||
+     any(family -> family isa ConstraintFamily &&
+                   family.representative.rules !== nothing, families))
+
+# A Lagrangian's default solve: a direct solve that takes no counts beyond
+# its own at zero, and conjugate gradients where its objective is held to
+# equalities beside rule parts.
+function _defaultSolveMethod(objective::Quadratic{T},
+                             families::AbstractVector
+                             )::SolveMethod where {T}
+    _heldBesideRules(objective, families) && return ConjugateGradient(T)
+    return DirectSolve(T; statusCounts = false)
+end
+
+# Whether q has a rule over variable fields, which only the methods that
+# need its products alone take so far (`_termBlock`): its default check is
+# PreconditionedLanczos, which bounds λ_min below.
+_overFields(q)::Bool =
+    q isa Quadratic && q.rules !== nothing &&
+    any(term -> length(term.blocks) > 1, q.rules)
 
 # A Lagrangian's, from its objective and its families' representatives,
 # before any slot exists: a rule known only by its products, or one that
@@ -210,11 +251,15 @@ function _defaultEigenMethod(objective::Quadratic{T},
         (q isa Quadratic && q.rules !== nothing) || return false
         return any(q.rules) do term
             hasRuleFactorization(term.rule) || return true
-            block = into === nothing ? term.block : into[term.block]
+            block = into === nothing ? first(term.blocks) :
+                                       into[first(term.blocks)]
             return isMixed(objective) && !hasImproperFactorization(term.rule) &&
                    blockField(objective, block) === :complex
         end
     end
+    (any(((q, _),) -> _overFields(q), placed) ||
+     _heldBesideRules(objective, families)) &&
+        return PreconditionedLanczos(T)
     return fails ? CertifiedDavidson(T) : DirectEigen(T)
 end
 
@@ -227,7 +272,7 @@ function _countsFail(q::Quadratic)::Bool
     q.rules === nothing && return false
     any(term -> !hasRuleFactorization(term.rule), q.rules) && return true
     (isMixed(q) &&
-     any(term -> _isComplexBlock(q.layout, term.block) &&
+     any(term -> _isComplexBlock(q.layout, first(term.blocks)) &&
                  !hasImproperFactorization(term.rule), q.rules)) ||
         return false
     return !_countsServe(_realification(q),

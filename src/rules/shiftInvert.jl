@@ -23,8 +23,8 @@
                         basisSize, restartSize, innerIterations,
                         innerTolerance, borderIterations, borderTolerance,
                         gapFraction, resolution, reshift, minimumMargin,
-                        smallDiagonal, coreTolerance, pointwise, startMethod,
-                        ruleSchurLimit)
+                        smallDiagonal, smallPivot, coreTolerance, pointwise,
+                        startMethod, ruleSchurLimit)
 
 Experimental: kept until its use case, the factored regime on a real
 problem, decides (developer notes §11, "The group's call").
@@ -67,11 +67,15 @@ that count finds an eigenvalue; only margins within the resolution
 tolerance·max(|λ|, d_max) are tried), certifies the bracket (λ − δ, λ); a
 count that finds an eigenvalue below λ − δ for every margin means the
 iteration missed the minimum, and it carries on below it, bisecting the
-counted bracket. There λ is the Rayleigh quotient σ + Re(yᴴu)/‖y‖² of one
-more exact solve (A − σ)y = u, which a product would round at ε‖A‖, and the
-iteration closes only once θ₁ has settled to the resolution. Converged or
-not, the bracket is the counts': below, the highest shift with no eigenvalue
-below it; above, the smaller of λ and the lowest shift with one.
+counted bracket. A count that is not certified decides neither: while none
+has found an eigenvalue, the margin steps up tenfold to the resolution, and
+where no count up to it is certified the iteration ends, the bracket's
+lower end the last certified count's. In this regime λ is the Rayleigh
+quotient σ + Re(yᴴu)/‖y‖² of one more exact solve (A − σ)y = u, which a
+product would round at ε‖A‖, and the iteration closes only once θ₁ has
+settled to the resolution. Converged or not, the bracket is the counts':
+below, the highest shift with no eigenvalue below it; above, the smaller of
+λ and the lowest shift with one.
 `negativeCount` is 0 when the lower end is above zero, otherwise `nothing`.
 
 Defaults, with ε = `eps(real(T))`: `tolerance = ε^(2/3)` (on ‖Aw − λw‖/‖A‖),
@@ -83,7 +87,7 @@ expansion: at most `innerIterations`, stopping once its residual falls by
 `borderTolerance = innerTolerance` (the border's MINRES at each shift),
 `gapFraction = 0.1`, `resolution = 0.5`, `reshift = 0.5`,
 `minimumMargin = 1e-6`, and the options of the package's direct solves,
-`smallDiagonal = √ε`, `coreTolerance = 100ε`,
+`smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε`,
 `pointwise = PointwiseFactorization()` and `ruleSchurLimit = 2048`: on a
 mixed quadratic, a complex rule that factors proper parameters only is
 factored at its shifts beside real coordinates as in
@@ -111,19 +115,20 @@ ShiftInvertDavidson(T::Type{<:Number} = Float64;
                     borderIterations = innerIterations,
                     borderTolerance = innerTolerance, gapFraction = 0.1,
                     resolution = 0.5, reshift = 0.5, minimumMargin = 1e-6,
-                    smallDiagonal = sqrt(eps(real(T))),
+                    smallDiagonal = sqrt(eps(real(T))), smallPivot = 0.0,
                     coreTolerance = 100 * eps(real(T)),
                     pointwise = PointwiseFactorization(),
                     startMethod = TwoPathDavidson(
                         T; tolerance = max(1e-6, tolerance), paths = :reduced,
-                        smallDiagonal, coreTolerance, pointwise),
+                        smallDiagonal, smallPivot, coreTolerance, pointwise),
                     ruleSchurLimit = _RULE_SCHUR_LIMIT
                     )::ShiftInvertDavidson =
     ShiftInvertDavidson(tolerance, maxIterations, blockSize, basisSize,
                         restartSize, innerIterations, innerTolerance,
                         borderIterations, borderTolerance, gapFraction,
                         resolution, reshift, minimumMargin, smallDiagonal,
-                        coreTolerance, pointwise, startMethod, ruleSchurLimit)
+                        coreTolerance, pointwise, startMethod, ruleSchurLimit,
+                        smallPivot)
 
 function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                         warmStart, rng,
@@ -226,10 +231,13 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                     rnorm = RealT(norm(Au .- λ .* u))
                 end
                 θ₂ = length(θ) >= 2 ? θ[2] : RealT(Inf)
-                closed, lower, upper = _closingCount(
+                outcome, lower, upper = _closingCount(
                     systems, λ, rnorm, θ₂, lower, upper, resolve(λ),
                     rounding(λ), cost)
-                if closed
+                # Closed; or no count up to the resolution certified, which
+                # more iterations at the settled λ would not change: the
+                # bracket's lower end is the last certified count's.
+                if outcome !== :missed
                     status = :converged
                     break
                 end
@@ -264,9 +272,10 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                 σ < upper || (σ = upper - _margin(method, θ, rnorm, scale))
             end
             shift = _shiftSystems(systems, method, σ, cost)
-            if shift.below !== nothing
-                shift.below == 0 ? (lower = max(lower, σ)) :
-                                   (upper = min(upper, σ))
+            if shift.below !== nothing       # (moving neither end where
+                _noneBelow(shift.below) &&   # the count is not certified)
+                    (lower = max(lower, σ))
+                _someBelow(shift.below) && (upper = min(upper, σ))
                 marginFactor = one(RealT)
             end
         end
@@ -306,7 +315,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                        cost.products, negativeCount,
                        systems.factorizationError[], coreRank,
                        (lower, min(RealT(λ), upper)),
-                       _details(cost, ruleVector))
+                       _details(cost, ruleVector), systems.reformations[])
 end
 
 # =============================================================================
@@ -350,30 +359,30 @@ function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart,
         _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
     for term in something(q.rules, ())
         size(X, 2) >= target && break
+        length(term.blocks) == 1 || continue    # a rule's witnesses: one field
         W = ruleWitnesses(term.rule, term.ϑ, target - size(X, 2))
         (W === nothing || size(W, 2) == 0) && continue
         embedded = _zerosLike(proto, T, q.n, size(W, 2))
-        _rowView(embedded, blockRange(q.layout, term.block)) .= W
+        _rowView(embedded, blockRange(q.layout, first(term.blocks))) .= W
         X = hcat(X, _orthonormalize(_projectOut(embedded, X)))
     end
-    # Five attempts, a guard: one filled every block measured in Float64 and
-    # ComplexF64; in Float32 a fill of the whole space of 200 took a second
-    # in 885 of 1000 starts and a third in one (developer notes §11).
-    for attempt in 1:5
-        size(X, 2) >= target && break
-        X = hcat(X, _orthonormalize(_projectOut(
-            _randomBlock(rng, proto, T, q.n, target - size(X, 2)), X)))
-    end
-    return X
+    return _randomFill(X, rng, proto, T, q.n, target)
 end
 
 # The closing count of the counted regime: the bracket (λ − δ, λ) for the
 # first δ whose count finds no eigenvalue below λ − δ, of the resolution
 # asked for (resolve), Kato and Temple's 4‖r‖²/(θ₂ − λ) and Weyl's ‖r‖, those
 # within the resolution (each with the rounding of a count added, in
-# increasing order, a count each).
-# Returns whether it closed and the bracket of the counts, the failed
-# shifts' lowering its upper end.
+# increasing order, a count each). A count that is not certified (developer
+# notes §6, "Certified counts") decides neither way: while no count has
+# found an eigenvalue, the margin past the list steps up tenfold to the
+# resolution, so that the bracket closes at the first margin whose count is
+# certified, its lower end only ever a certified count's.
+# Returns :closed, :missed (a count found an eigenvalue below λ − δ: the
+# iteration missed the minimum) or :undecided (no count up to the
+# resolution was certified: the lower end stays where the certified counts
+# left it), and the bracket of the counts, the failed shifts' lowering its
+# upper end.
 function _closingCount(systems::_ShiftedSystems, λ::RealT, rnorm::RealT,
                        θ₂::RealT, lower::RealT, upper::RealT, resolve::RealT,
                        rounding::RealT,
@@ -384,14 +393,26 @@ function _closingCount(systems::_ShiftedSystems, λ::RealT, rnorm::RealT,
     # certify an interval too wide to tell anything.
     margins = filter(<=(resolve), unique(sort([min(resolve, temple), temple,
                                                rnorm]))) .+ rounding
-    for δ in margins
-        λ - δ <= lower && return true, lower, upper
+    widest = resolve + rounding
+    found = false                       # a count found an eigenvalue
+    k, δ = 1, first(margins)
+    while true
+        λ - δ <= lower && return :closed, lower, upper
         cost.counts += 1
         cost.factorizations += _factorsPerShift(systems)
-        _countBelow(systems, λ - δ) == 0 && return true, λ - δ, upper
-        upper = min(upper, λ - δ)
+        below = _countBelow(systems, λ - δ)
+        _noneBelow(below) && return :closed, λ - δ, upper
+        _someBelow(below) && (upper = min(upper, λ - δ); found = true)
+        if k < length(margins)
+            k += 1
+            δ = margins[k]
+        elseif !found && δ < widest
+            δ = min(10δ, widest)
+        else
+            break
+        end
     end
-    return false, lower, upper
+    return found ? :missed : :undecided, lower, upper
 end
 
 # The unit vector y/‖y‖ and its Rayleigh quotient σ + Re(yᴴu)/‖y‖² for
@@ -494,7 +515,7 @@ function _shiftSystems(systems::_ShiftedSystems, method::ShiftInvertDavidson,
               !(system isa _CoupledSystem && system.perturbed > 0)
     below = nothing
     if counted
-        below = _inertiaCount(compressed, system)
+        below = _tallied(systems, _inertiaCount(compressed, system))
         cost.counts += 1
     end
     inner = system
@@ -551,10 +572,10 @@ end
 
 # The port products of the elimination per column of a solve or of the
 # border: one per port j ≥ 2 that carries coupling columns (one per column,
-# but for a realified rule's two channels of a port).
+# but for the two rows of a realified rule's port).
 _portColumns(system::_CoupledSystem)::Int =
     sum(block -> count(>=(2), unique(_portOf.(block.ports,
-                                              _ruleChannels(block.rule)))),
+                                              _ruleRealFic(block.rule)))),
         system.rules; init = 0)
 
 # t ≈ (A − σ)⁻¹r through the shift's systems (exact where they are), its

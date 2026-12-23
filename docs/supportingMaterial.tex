@@ -25,7 +25,7 @@
 \DeclareMathOperator{\diag}{diag}
 \newcommand{\C}{\mathbb{C}}
 
-\title{Supporting Material: Sylvester's Law of Inertia}
+\title{Supporting Material: Sylvester's Law of Inertia, and Mixed Fields}
 \author{Companion to \texttt{subsetSum.tex}}
 \date{}
 
@@ -37,6 +37,7 @@ The definiteness checks of the dual solvers never need eigenvalues themselves, o
 They obtain these signs from transformed matrices: the preconditioned operator $\bm{M}^{-1/2}(\bm{A} - \sigma)\bm{M}^{-1/2}$ of the Lanczos method, and the Schur complements of the direct method.
 Both transformations are congruences, $\bm{A}\mapsto\bm{T}^{\dagger}\bm{A}\bm{T}$, and Sylvester's law of inertia says that congruence preserves exactly the signs of the eigenvalues.
 Section~\ref{sec:sylvester} builds up to the law from two lemmas of linear algebra; Section~\ref{sec:lanczos} applies it to preconditioned Lanczos, and Section~\ref{sec:haynsworth} derives Haynsworth's inertia additivity, the basis of the direct count.
+Section~\ref{sec:mixed} carries them to quadratics with real and complex blocks, whose operator is real-linear: its counts are in real dimensions, and eliminating a real coordinate onto complex ones leaves a conjugate-linear part.
 Throughout, $\bm{x}^{\dagger}$ is the conjugate transpose; for real data read $\bm{x}^{\intercal}$ and ``symmetric'' for ``Hermitian''.
 
 \section{Sylvester's law of inertia}
@@ -355,6 +356,126 @@ $$
 $$
 and the count becomes $\#\left\{i\in\bar{S} : d_{i} < \sigma\right\} + i_{-}\left(\bm{B}\right) - i_{+}\left(\bm{\Lambda}\right)$, with no division by a small $d_{i} - \sigma$.
 The same $\bm{B}$ is the matrix of the direct solve.
+\end{remark}
+
+\section{Mixed fields}
+\label{sec:mixed}
+
+\noindent
+A mixed quadratic has real blocks and complex ones.
+Its operator is real-linear, not complex-linear, so the sections above apply to it on the real space of its admissible points, counted in real dimensions (Proposition~\ref{prop:mixedForm} and Corollary~\ref{cor:mixedCounts}).
+Eliminating its complex coordinates onto the real ones keeps the reduced matrix real symmetric (Proposition~\ref{prop:complexOntoReal}); eliminating a real coordinate onto complex ones leaves a conjugate-linear part (Proposition~\ref{prop:realOntoComplex}), which is why the package stores such a part as data and factors the other way.
+
+\begin{definition}[Admissible points]
+\label{def:mixed}
+Write $\bm{x} = \left(\bm{r}, \bm{z}\right)$ with $\bm{r}\in\mathbb{R}^{n_{r}}$ on the real blocks and $\bm{z}\in\C^{n_{z}}$ on the complex ones, and let $\mathcal{V} = \mathbb{R}^{n_{r}}\times\C^{n_{z}}\subset\C^{n}$, a real vector space of dimension $n_{\mathbb{R}} = n_{r} + 2n_{z}$ with the inner product $\left\langle\bm{x}, \bm{y}\right\rangle = \operatorname{Re}\left(\bm{x}^{\dagger}\bm{y}\right)$.
+Let $\bm{\Pi}:\C^{n}\to\mathcal{V}$ take the real part on the real blocks and leave the complex blocks, and let $\rho\left(\bm{x}\right) = \left(\bm{r}, \operatorname{Re}\bm{z}, \operatorname{Im}\bm{z}\right)\in\mathbb{R}^{n_{\mathbb{R}}}$ be the realification (the split order; the package interleaves each coordinate's real and imaginary rows, a permutation).
+Then $\rho$ is a linear isometry: $\left\langle\bm{x}, \bm{y}\right\rangle = \rho\left(\bm{x}\right)^{\intercal}\rho\left(\bm{y}\right)$.
+\end{definition}
+
+\begin{proposition}[The form on $\mathcal{V}$]
+\label{prop:mixedForm}
+Let $\bm{A}\in\C^{n\times n}$ be Hermitian, $\bm{b}\in\C^{n}$, $c\in\mathbb{R}$ and $q\left(\bm{x}\right) = c + 2\operatorname{Re}\left(\bm{b}^{\dagger}\bm{x}\right) - \bm{x}^{\dagger}\bm{A}\bm{x}$.
+The map $\bm{A}_{\mathcal{V}}\bm{x} = \bm{\Pi}\left(\bm{A}\bm{x}\right)$ of $\mathcal{V}$ into itself is real-linear and self-adjoint for $\left\langle\cdot, \cdot\right\rangle$, and for $\bm{x}\in\mathcal{V}$
+$$
+  q\left(\bm{x}\right) = c + 2\left\langle\bm{\Pi}\bm{b}, \bm{x}\right\rangle - \left\langle\bm{x}, \bm{A}_{\mathcal{V}}\bm{x}\right\rangle
+  = c + 2\rho\left(\bm{\Pi}\bm{b}\right)^{\intercal}\rho\left(\bm{x}\right) - \rho\left(\bm{x}\right)^{\intercal}\bm{M}\rho\left(\bm{x}\right),
+$$
+where $\bm{M} = \rho\bm{A}_{\mathcal{V}}\rho^{-1}$ is a real symmetric matrix of order $n_{\mathbb{R}}$.
+\end{proposition}
+
+\begin{proof}
+For $\bm{x}\in\mathcal{V}$ and any $\bm{w}\in\C^{n}$, $\operatorname{Re}\left(\bm{x}^{\dagger}\bm{w}\right) = \bm{r}^{\intercal}\operatorname{Re}\bm{w}_{r} + \operatorname{Re}\left(\bm{z}^{\dagger}\bm{w}_{z}\right) = \left\langle\bm{x}, \bm{\Pi}\bm{w}\right\rangle$, since $\bm{r}$ is real.
+With $\bm{w} = \bm{b}$ this is the linear term; with $\bm{w} = \bm{A}\bm{x}$ it is $\bm{x}^{\dagger}\bm{A}\bm{x}$, which is real because $\bm{A}$ is Hermitian.
+$\bm{\Pi}$ is real-linear and $\bm{A}$ complex-linear, so $\bm{A}_{\mathcal{V}}$ is real-linear.
+For $\bm{x}, \bm{y}\in\mathcal{V}$, $\left\langle\bm{y}, \bm{A}_{\mathcal{V}}\bm{x}\right\rangle = \operatorname{Re}\left(\bm{y}^{\dagger}\bm{A}\bm{x}\right) = \operatorname{Re}\overline{\left(\bm{x}^{\dagger}\bm{A}\bm{y}\right)} = \left\langle\bm{x}, \bm{A}_{\mathcal{V}}\bm{y}\right\rangle$, again because $\bm{A}$ is Hermitian.
+Since $\rho$ is an isometry, $\rho\left(\bm{y}\right)^{\intercal}\bm{M}\rho\left(\bm{x}\right) = \left\langle\bm{y}, \bm{A}_{\mathcal{V}}\bm{x}\right\rangle$ is symmetric in $\bm{x}$ and $\bm{y}$, and the second expression for $q$ is the first.
+\end{proof}
+
+\begin{remark}[What $\mathcal{V}$ does not see]
+On $\mathcal{V}$ the imaginary part of $\bm{b}$ on the real blocks drops out, and so does the imaginary part of $\bm{A}_{rr}$, which is antisymmetric: $\bm{r}^{\intercal}\left(\operatorname{Im}\bm{A}_{rr}\right)\bm{r} = 0$.
+And multiplication by $i$, defined on the complex blocks, does not commute with $\bm{A}_{\mathcal{V}}$ as soon as a real coordinate is coupled to a complex one: the real blocks of $\bm{A}_{\mathcal{V}}\left(\bm{0}, i\bm{z}\right)$ hold $\operatorname{Re}\left(i\bm{A}_{rz}\bm{z}\right) = -\operatorname{Im}\left(\bm{A}_{rz}\bm{z}\right)$, which those of $\bm{A}_{\mathcal{V}}\left(\bm{0}, \bm{z}\right)$, $\operatorname{Re}\left(\bm{A}_{rz}\bm{z}\right)$, do not determine.
+\end{remark}
+
+\begin{corollary}[Definiteness and counts on $\mathcal{V}$]
+\label{cor:mixedCounts}
+$q$ is concave on $\mathcal{V}$ exactly when $\bm{M}\succeq\bm{0}$, its stationary point on $\mathcal{V}$ is $\rho^{-1}\bm{M}^{-1}\rho\left(\bm{\Pi}\bm{b}\right)$ when $\bm{M}$ is invertible, and the number of eigenvalues of $\bm{A}_{\mathcal{V}}$ below $\sigma$ is that of $\bm{M}$: Theorems~\ref{thm:sylvester} and~\ref{thm:haynsworth} apply to $\bm{M}$ as they stand, and every count is in real dimensions.
+Moreover $\lambda_{\min}\left(\bm{M}\right)\geq\lambda_{\min}\left(\bm{A}\right)$, and where $\bm{A}\succ\bm{0}$ the maximum of $q$ over $\mathcal{V}$ is at most its maximum over $\C^{n}$, $c + \bm{b}^{\dagger}\bm{A}^{-1}\bm{b}$: treating the real blocks as complex relaxes the problem.
+\end{corollary}
+
+\begin{proof}
+The first statements are Proposition~\ref{prop:mixedForm} read through the isometry $\rho$.
+For a unit $\bm{x}\in\mathcal{V}$, $\rho\left(\bm{x}\right)^{\intercal}\bm{M}\rho\left(\bm{x}\right) = \bm{x}^{\dagger}\bm{A}\bm{x}\geq\lambda_{\min}\left(\bm{A}\right)$, and the minimum of the left side over unit vectors is $\lambda_{\min}\left(\bm{M}\right)$.
+The maximum over $\mathcal{V}\subset\C^{n}$ of the same function cannot exceed its maximum over $\C^{n}$.
+\end{proof}
+
+\begin{lemma}[A proper piece counts twice]
+\label{lem:proper}
+Let $\bm{H}\in\C^{k\times k}$ be Hermitian and $\bm{M}_{\bm{H}} = \begin{bmatrix}\operatorname{Re}\bm{H} & -\operatorname{Im}\bm{H} \\ \operatorname{Im}\bm{H} & \operatorname{Re}\bm{H}\end{bmatrix}$ the real matrix of $\bm{z}\mapsto\bm{H}\bm{z}$ under $\bm{z}\mapsto\left(\operatorname{Re}\bm{z}, \operatorname{Im}\bm{z}\right)$.
+Then $\bm{M}_{\bm{H}}$ is symmetric and has the eigenvalues of $\bm{H}$, each with twice its multiplicity; in particular $\In\left(\bm{M}_{\bm{H}}\right) = 2\In\left(\bm{H}\right)$.
+\end{lemma}
+
+\begin{proof}
+$\operatorname{Re}\bm{H}$ is symmetric and $\operatorname{Im}\bm{H}$ antisymmetric, so $\bm{M}_{\bm{H}}$ is symmetric.
+Let $\bm{v}_{1}, \dots, \bm{v}_{k}$ be an orthonormal eigenbasis of $\bm{H}$, $\bm{H}\bm{v}_{j} = \lambda_{j}\bm{v}_{j}$ with $\lambda_{j}$ real.
+Writing $\hat{\bm{w}}$ for the realification of $\bm{w}$, $\bm{M}_{\bm{H}}\hat{\bm{w}} = \widehat{\bm{H}\bm{w}}$, so $\hat{\bm{v}}_{j}$ and $\widehat{i\bm{v}_{j}}$ are eigenvectors for $\lambda_{j}$.
+They are orthonormal: $\hat{\bm{v}}_{j}^{\intercal}\widehat{i\bm{v}_{l}} = \operatorname{Re}\left(i\,\bm{v}_{j}^{\dagger}\bm{v}_{l}\right) = 0$ and $\hat{\bm{v}}_{j}^{\intercal}\hat{\bm{v}}_{l} = \widehat{i\bm{v}_{j}}^{\intercal}\widehat{i\bm{v}_{l}} = \operatorname{Re}\left(\bm{v}_{j}^{\dagger}\bm{v}_{l}\right) = \delta_{jl}$.
+These $2k$ vectors are an eigenbasis of $\mathbb{R}^{2k}$.
+\end{proof}
+
+\noindent
+So a proper piece, stored complex and factored by the complex machinery, enters a count of $\bm{M}$ with twice its complex count, exactly.
+
+\begin{proposition}[Eliminating the complex blocks]
+\label{prop:complexOntoReal}
+In the notation of Proposition~\ref{prop:mixedForm}, let $\bm{A}_{zz}$ be invertible.
+The Schur complement in $\bm{M}$ of its complex block is the real symmetric matrix
+$$
+  \bm{S}_{r} = \operatorname{Re}\left(\bm{A}_{rr} - \bm{A}_{rz}\bm{A}_{zz}^{-1}\bm{A}_{zr}\right)
+$$
+of order $n_{r}$, and $\In\left(\bm{M}\right) = 2\In\left(\bm{A}_{zz}\right) + \In\left(\bm{S}_{r}\right)$.
+\end{proposition}
+
+\begin{proof}
+In the split order, $\bm{M}$ has the blocks $\bm{M}_{rr} = \operatorname{Re}\bm{A}_{rr}$, the block $\bm{M}_{zz} = \bm{M}_{\bm{A}_{zz}}$ of Lemma~\ref{lem:proper}, $\bm{M}_{zr}\bm{r} = \widehat{\bm{A}_{zr}\bm{r}}$ and $\bm{M}_{rz}\hat{\bm{z}} = \operatorname{Re}\left(\bm{A}_{rz}\bm{z}\right)$: these are the real and complex parts of $\bm{\Pi}\left(\bm{A}\bm{x}\right)$ for $\bm{x} = \left(\bm{r}, \bm{0}\right)$ and $\bm{x} = \left(\bm{0}, \bm{z}\right)$.
+$\bm{M}_{zz}^{-1}$ is the real matrix of $\bm{z}\mapsto\bm{A}_{zz}^{-1}\bm{z}$, so $\bm{M}_{rz}\bm{M}_{zz}^{-1}\bm{M}_{zr}\bm{r} = \operatorname{Re}\left(\bm{A}_{rz}\bm{A}_{zz}^{-1}\bm{A}_{zr}\bm{r}\right)$, and $\bm{M}_{rr} - \bm{M}_{rz}\bm{M}_{zz}^{-1}\bm{M}_{zr} = \bm{S}_{r}$.
+Moving the complex block first is a congruence with a permutation; Theorem~\ref{thm:haynsworth} with $\bm{H}_{11} = \bm{M}_{zz}$ and Lemma~\ref{lem:proper} give the inertia.
+\end{proof}
+
+\begin{proposition}[Eliminating a real coordinate leaves an improper part]
+\label{prop:realOntoComplex}
+Let a real coordinate $t$ with diagonal $d > 0$ be coupled to complex values $\bm{u}\in\C^{p}$ (the ports' values at a pixel) through a row $\bm{h}\in\C^{1\times p}$, in the form $d\,t^{2} + 2t\operatorname{Re}\left(\bm{h}\bm{u}\right) + \psi\left(\bm{u}\right)$, where
+$$
+  \psi\left(\bm{u}\right) = \bm{u}^{\dagger}\bm{\Theta}\bm{u} + \operatorname{Re}\left(\bm{u}^{\intercal}\bm{K}\bm{u}\right),
+  \qquad \bm{\Theta}^{\dagger} = \bm{\Theta},\quad \bm{K}^{\intercal} = \bm{K}.
+$$
+Its minimum over $t\in\mathbb{R}$ is a form of the same kind with
+$$
+  \Delta\bm{\Theta} = -\frac{\bm{h}^{\dagger}\bm{h}}{2d},
+  \qquad
+  \Delta\bm{K} = -\frac{\bm{h}^{\intercal}\bm{h}}{2d}.
+$$
+The operator $\bm{R}\bm{u} = \bm{\Theta}\bm{u} + \overline{\bm{K}}\,\overline{\bm{u}}$ of $\psi$ satisfies $\psi\left(\bm{u}\right) = \left\langle\bm{u}, \bm{R}\bm{u}\right\rangle$, is real-linear and self-adjoint for $\left\langle\cdot, \cdot\right\rangle$ (self-adjoint exactly when $\bm{K}^{\intercal} = \bm{K}$), and commutes with multiplication by $i$ exactly when $\bm{K} = \bm{0}$.
+\end{proposition}
+
+\begin{proof}
+With $w = \operatorname{Re}\left(\bm{h}\bm{u}\right)$, $d\,t^{2} + 2tw$ is least at $t = -w/d$, where it is $-w^{2}/d$.
+For a complex number $\zeta$, $\left(\operatorname{Re}\zeta\right)^{2} = \tfrac12\left\lvert\zeta\right\rvert^{2} + \tfrac12\operatorname{Re}\left(\zeta^{2}\right)$; with $\zeta = \bm{h}\bm{u} = \bm{u}^{\intercal}\bm{h}^{\intercal}$, $\left\lvert\zeta\right\rvert^{2} = \bm{u}^{\dagger}\bm{h}^{\dagger}\bm{h}\bm{u}$ and $\zeta^{2} = \bm{u}^{\intercal}\bm{h}^{\intercal}\bm{h}\bm{u}$, so $-w^{2}/d = \bm{u}^{\dagger}\Delta\bm{\Theta}\bm{u} + \operatorname{Re}\left(\bm{u}^{\intercal}\Delta\bm{K}\bm{u}\right)$, and $\Delta\bm{\Theta}$ is Hermitian and $\Delta\bm{K}$ symmetric.
+For the operator, $\left\langle\bm{u}, \bm{R}\bm{u}\right\rangle = \bm{u}^{\dagger}\bm{\Theta}\bm{u} + \operatorname{Re}\left(\bm{u}^{\dagger}\overline{\bm{K}}\,\overline{\bm{u}}\right)$, and $\bm{u}^{\dagger}\overline{\bm{K}}\,\overline{\bm{u}} = \overline{\bm{u}^{\intercal}\bm{K}\bm{u}}$ has the real part of $\bm{u}^{\intercal}\bm{K}\bm{u}$.
+For $\bm{u}, \bm{v}$, $\left\langle\bm{v}, \bm{R}\bm{u}\right\rangle - \left\langle\bm{R}\bm{v}, \bm{u}\right\rangle = \operatorname{Re}\left(\bm{v}^{\intercal}\bm{K}\bm{u}\right) - \operatorname{Re}\left(\bm{v}^{\intercal}\bm{K}^{\intercal}\bm{u}\right)$, the parts in $\bm{\Theta}$ cancelling as in Proposition~\ref{prop:mixedForm}, and this vanishes for every $\bm{u}$ and $\bm{v}$ exactly when $\bm{K}^{\intercal} = \bm{K}$.
+Finally $\bm{R}\left(i\bm{u}\right) - i\bm{R}\bm{u} = -2i\,\overline{\bm{K}}\,\overline{\bm{u}}$, zero for every $\bm{u}$ exactly when $\bm{K} = \bm{0}$.
+\end{proof}
+
+\begin{remark}[Why the package factors complex onto real]
+$\Delta\bm{K}\neq\bm{0}$ whenever $\bm{h}\neq\bm{0}$, and a complex-linear change of the values, $\bm{u} = \bm{P}\bm{v}$, turns the improper part into $\bm{P}^{\intercal}\bm{K}\bm{P}$, which is zero only where $\bm{K}$ is: a real coordinate eliminated onto complex ones is conjugate-linear by nature, and no complex factorization holds it.
+A real coordinate also takes only $\left\lvert\bm{h}\bm{u}\right\rvert^{2}/\left(2d\right)$ out of the proper part, half of the $\left\lvert\bm{h}\bm{u}\right\rvert^{2}/d$ that a complex coordinate coupled the same way would take; the other half is conjugate-linear.
+So the package stores the improper part as data, $\left(\bm{\Theta}, \bm{K}\right)$, and its exact counts eliminate the complex blocks onto the real ones (Proposition~\ref{prop:complexOntoReal}), where the reduced matrix is real symmetric.
+\end{remark}
+
+\begin{remark}[Pairs survive realification]
+A coupling $\xi = \left\lvert\xi\right\rvert e^{i\phi}$ between two coordinates becomes real under the unitary change of the complex one, $z\leftarrow e^{-i\phi}z'$.
+A real coordinate $r$ coupled to a complex $z$ then gives $-2r\left\lvert\xi\right\rvert\operatorname{Re}z'$, one real pair and the free coordinate $\operatorname{Im}z'$; two complex ones give $-2\left\lvert\xi\right\rvert\left(\operatorname{Re}z_{i}\operatorname{Re}z_{j}' + \operatorname{Im}z_{i}\operatorname{Im}z_{j}'\right)$, two real pairs.
+Each complex coordinate lies in at most one pair, so the phases are independent, and the pairs of a mixed component stay pairs, which the closed forms of the pointwise part factor.
 \end{remark}
 
 \begin{thebibliography}{9}

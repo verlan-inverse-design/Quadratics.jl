@@ -62,9 +62,12 @@ include("solve/direct.jl")         # the direct methods,
 include("solve/compression.jl")    # their compression
 include("solve/bordered.jl")       # and bordered systems,
 include("solve/iterative.jl")      # the iterative methods,
-include("solve/hessian.jl")        # the Hessian's solves,
-include("solve/helpers.jl")        # and the helpers they share
-include("splitCertificate.jl")       # the split certificate of λ_min
+include("solve/hessian.jl")        # the solve of the Hessian's columns,
+include("solve/helpers.jl")        # the helpers they share,
+include("solve/restricted.jl")     # equalities by products,
+include("solve/wall.jl")           # and the wall's span eliminated
+include("splitCertificate.jl")       # the split certificate of λ_min,
+include("wallComplement.jl")         # and the check on the wall's complement
 include("rules/coupled.jl")         # the direct methods with rule parts,
 include("rules/iterative.jl")       # and for rules without factorizations,
 include("rules/davidson.jl")        # the two-path Davidson method,
@@ -77,6 +80,7 @@ include("qcqp/lagrangian.jl")        # the type and its shared state,
 include("qcqp/evalSlots.jl")         # the operations on an evaluation slot,
 include("qcqp/walls.jl")             # the wall sources' recombination and
                                      # Grams,
+include("qcqp/underlying.jl")        # the full dual's operations,
 include("qcqp/barrierModel.jl")      # and the barrier model
 
 # =============================================================================
@@ -92,10 +96,15 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # Quadratics and their parts.
 #   Quadratic, ComplexQuadratic, LowRank, OffsetDiagonal  src/quadratic.jl
+#   the equalities a quadratic is held to: Equalities, isEquality,
+#   equalityCount, equalityErrors, equalityProjector,
+#   ontoEqualities!, EqualityProjector                    src/quadratic.jl
 #   PointwiseCoupling                                     src/blocks.jl
 #   RuleTerm and the built-in rules' parameters           src/rules/interface.jl
 #   ImproperParameter                                     src/rules/realified.jl
 @compat public Quadratic, ComplexQuadratic, LowRank, OffsetDiagonal,
+               Equalities, isEquality, equalityCount, equalityErrors,
+               equalityProjector, ontoEqualities!, EqualityProjector,
                PointwiseCoupling, RuleTerm, DiagonalParameter, PortParameter,
                ImproperParameter
 
@@ -131,7 +140,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # quadratics), and an array over them as coordinates or realified rows.
 #                                                          src/blocks.jl
 @compat public blockCount, blockRange, blockView, blockSize, blockField,
-               isMixed, realified, coordinates, complexView
+               isMixed, realified, coordinates
 
 # Evaluation: the value q(x), the pairing with the moment matrix of a point and
 # its fields, and the constant and linear coefficient of q as a polynomial,
@@ -155,11 +164,12 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                PreconditionedLanczos, InertiaCount, PointwiseFactorization
 #   SplitLanczos (the split certificate), CarriedSplit (that certificate
 #   carried from a nearby operator)                     src/splitCertificate.jl
+#   WallComplement (the check on the wall's complement) src/wallComplement.jl
 #   TwoPathDavidson (with rule parts)                      src/rules/davidson.jl
 #   ShiftInvertDavidson (any quadratic)                 src/rules/shiftInvert.jl
 #   CertifiedDavidson (with rule parts, the default by structure)
 #                                                       src/rules/certified.jl
-@compat public SplitLanczos, CarriedSplit, TwoPathDavidson,
+@compat public SplitLanczos, CarriedSplit, WallComplement, TwoPathDavidson,
                ShiftInvertDavidson, CertifiedDavidson, FilteredCertificate
 @compat public SolveResult, EigenResult, Workspace, workspaceArray
 
@@ -176,34 +186,37 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   solve! and definiteCheck! (public above) for a slot, with
 #   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/evalSlots.jl
 @compat public ConstraintFamily, DiagonalFamily, ProductFamily,
-               DifferenceFamily, ScalarConstraint, PointwiseFamily
-@compat public Lagrangian, StaleEvalSlotError
+               ScalarConstraint, PointwiseFamily, RuleFamily, LiftedFamily,
+               DefinitionFamily
+@compat public Lagrangian, StaleEvalSlotError, SolveSetup
 @compat public currentEvalSlot, quadratic, moments, multipliers,
                multiplierIndices, activeMultipliers, labels, definiteness,
                definitenessFailureProbability,
-               wallDirection, wallSources, wallCapacity, hessianReport
+               wallDirection, wallSources, wallCapacity
 @compat public updateRepresentative!, compress!, addWallSource!,
                removeWallSource!, growWalls!, setWallMagnitudes!, accept!
 @compat public setMultipliers!, assemble!, certificates, DualCertificates,
-               gradient!, errors!, hessian!, hessianTimes!, HessianReport,
-               hessianColumns!, directionQuadratic!
+               gradient!, errors!, hessianColumns!, directionQuadratic!,
+               wallSpan
 #   the wall sources recombined without a solve, their Grams and Ritz pairs,
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them
 #                                                         src/qcqp/walls.jl
-@compat public recombineWallSources!, wallGrams, wallRitz, wallRitzVectors,
-               slotCrossGram, crossPairings!, pairings!
+@compat public recombineWallSources!, wallGrams, wallRitz, crossPairings!,
+               pairings!
+#   the full dual, in the underlying multipliers: the quadratic of a
+#   direction in them, the derivative of a family's point errors along a
+#   motion of the moment's factor, and the norms of their gradients there
+#                                                    src/qcqp/underlying.jl
+@compat public underlyingQuadratic!, errorsAlong!, gradientNorms!
 #   the barrier model, an option of the Lagrangian: a memory of wall
 #   directions on the host, the sources as combinations of it, its response
 #   to a wall, and the operations that keep the barrier accurate and of low
 #   rank (barrierModel, the accessor, in src/qcqp/lagrangian.jl)
 #                                                 src/qcqp/barrierModel.jl
 @compat public BarrierOptions, BarrierModel, BarrierReport, setBarrier!,
-               barrierModel, updateBarrier!, recentreWalls!, refreshWalls!,
-               shrinkWalls!, barrierBudget, setBarrierBudget!,
-               deflationReport, truncateWalls!, packingReport, packWalls!,
-               observeWall!, observeStep!, consolidateWalls!,
-               consolidateMemory!, barrierReport
+               barrierModel, updateBarrier!, recentreWalls!, shrinkWalls!,
+               barrierBudget, wallCoverage, consolidateWalls!, barrierReport
 
 # Moving a quadratic, or any array, between host and device: Adapt.adapt,
 # reachable as Quadratics.adapt (the methods for this module's types are

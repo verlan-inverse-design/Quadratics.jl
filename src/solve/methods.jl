@@ -6,9 +6,10 @@
 # =============================================================================
 
 """
-    DirectSolve(T = Float64; smallDiagonal, coreTolerance, singularTolerance,
-                refinementSteps, pointwise, statusCounts, ruleTolerance,
-                ruleIterations, ruleRefinementSteps, ruleSchurLimit)
+    DirectSolve(T = Float64; smallDiagonal, smallPivot, coreTolerance,
+                singularTolerance, refinementSteps, pointwise, statusCounts,
+                ruleTolerance, ruleIterations, ruleRefinementSteps,
+                ruleSchurLimit)
 
 The direct solve (developer notes §6). The core C is compressed to an
 invertible diagonal Λ₊; the coordinates whose diagonal entry is not small are
@@ -31,6 +32,13 @@ system.
   cost is O(n r²) and a dense solve of order |S| + r; `smallDiagonal = Inf`
   keeps every coordinate in the system, the dense bordered solve, as a
   reference.
+- `smallPivot = 0`: a pivot test beside it: coordinate i also joins S when
+  |dᵢ| < smallPivot·aᵢ, where aᵢ = Σⱼ |Λⱼ| |U₊ᵢⱼ|² (over the compressed
+  columns) is the magnitude of what eliminating it couples. A dᵢ above the
+  threshold can still be small against its own coupling, and eliminating
+  through it amplifies rounding by up to aᵢ/|dᵢ|, which the refinement,
+  through the same elimination, does not remove; the test caps that at
+  1/smallPivot. `0` turns it off.
 - `coreTolerance = 100ε`: the compression's resolution. Columns of a group
   that are parallel to within coreTolerance collapse into one, and in each
   connected component of a group's core a value, or an entry formed while
@@ -56,9 +64,15 @@ system.
   in x, so they cover any error in T.
 - `statusCounts = true`: decide the status by one more count, at
   −singularTolerance·d_max when the count at zero finds a negative
-  eigenvalue and at +singularTolerance·d_max otherwise. With `false` the
-  solve keeps only its count at zero, `negativeCount`, which comes from the
-  systems it solves, and skips the count that classifies the status (one
+  eigenvalue and at +singularTolerance·d_max otherwise. Counts are certified
+  against the rounding of their factorization (as for
+  [`DirectEigen`](@ref)); where the count at zero is not, both counts are
+  taken, the status is `:notConcave` or `:converged` only as they certify
+  it and `:singular` otherwise, and `negativeCount` is `nothing` unless none
+  lies below +singularTolerance·d_max. With `false` the
+  solve keeps only its count at zero, `negativeCount` (`nothing` where it is
+  not certified), which comes from the systems it solves, and skips the
+  count that classifies the status (one
   more bordered system, or one more factorization of the pointwise part where
   it has components larger than pairs). The status is then `:converged`, or
   `:singular` for a breakdown,
@@ -97,19 +111,23 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
             pointwise = PointwiseFactorization(),
             statusCounts = true, ruleTolerance = sqrt(eps(real(T))),
             ruleIterations = 1000, ruleRefinementSteps = 10,
-            ruleSchurLimit = _RULE_SCHUR_LIMIT)::DirectSolve =
+            ruleSchurLimit = _RULE_SCHUR_LIMIT,
+            smallPivot = 0.0)::DirectSolve =
     DirectSolve(smallDiagonal, coreTolerance, singularTolerance,
                 refinementSteps, pointwise, statusCounts, ruleTolerance,
-                ruleIterations, ruleRefinementSteps, ruleSchurLimit)
+                ruleIterations, ruleRefinementSteps, ruleSchurLimit,
+                smallPivot)
 
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance)
+                      stiffness, coreTolerance, heldPreconditioner,
+                      preconditionerColumns)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
-per iteration (developer notes §7). Three outcomes, not two:
+per iteration (developer notes §7). Four outcomes, not two (and
+`:singular` where a right-hand side or the solution is not finite):
 
 - `:converged`: ‖Ax − rhs‖ ≤ tolerance·‖rhs‖ in every column. Conjugate
   gradients can converge on an indefinite A, so this is **not** a certificate
@@ -121,8 +139,9 @@ per iteration (developer notes §7). Three outcomes, not two:
 - `:unresolvedCurvature`: a direction with |pᴴAp| ≤ curvatureTolerance·‖A‖·
   ‖p‖², zero to the products' rounding: it proves nothing either way, and no
   direction is returned. The solve stops there; with stiff factored columns
-  that are not deflated (`stiffness = Inf`), this is where products with A
-  run out of resolution.
+  that are not held (`stiffness = Inf`), this is where products with A run
+  out of resolution. Also the status of a solve with a column that the
+  preconditioner does not resolve (its rᴴM⁻¹r not positive).
 - `:maxIterations`: ambiguous. A is near the wall or badly conditioned, not
   proven indefinite; the caller decides.
 
@@ -132,56 +151,114 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   recurrence; the reported `residual` is recomputed from the parts of q.
 - `maxIterations = 1000`.
 - `curvatureTolerance = 100ε`: curvature within this of zero, relative to
-  ‖A‖ (to the deflated operator's scale where columns are deflated), is
-  unresolved, and below it negative.
-- `preconditioner = :diagonal`: `:none`, or `:diagonal` for |D| (‖A‖ where
-  dᵢ = 0). With |D|, A = D + (rank r) converges in at most r + 1 iterations
-  in exact arithmetic when D ≻ 0. With couplings the preconditioner is
-  T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization P = T D_T Tᴴ at σ = 0, the
-  absolute-value preconditioner of Gill, Murray, Ponceleón and Saunders.
+  ‖A‖ (of the rest of A where stiff columns are held), is unresolved, and
+  below it negative.
+- `preconditioner = :auto`: `:none`, `:diagonal` for |D| (‖A‖ where
+  dᵢ = 0), or `:auto`, |D| where D ≻ 0 and none otherwise. With |D|,
+  A = D + (rank r) converges in at most r + 1 iterations in exact
+  arithmetic when D ≻ 0; where D has entries of both signs, small ones
+  among them (a Lagrangian's), |D| can slow the iteration by orders, and
+  none does better there (developer notes §7). With couplings the
+  preconditioner is T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization P = T D_T Tᴴ at
+  σ = 0, the absolute-value preconditioner of Gill, Murray, Ponceleón and
+  Saunders, and `:auto` takes it where P ≻ 0. Rule rows take their rules'
+  preconditioners but with `:none`.
 - `pointwise = PointwiseFactorization()`: how that factorization is computed.
 
 - `stiffness = 1/√ε`: the factored columns of the direct methods'
   compression (developer notes §6) whose share of A, |Λᵢ|‖uᵢ‖², is at least
-  stiffness·d_max are deflated (developer notes §7): their products with a
-  direction round beyond what the rest of A resolves, so the part of the
-  solution along them comes from the exact coarse system ZᴴAZ, the iteration
-  runs A-orthogonally to them with a coarse correction at every step, and
-  `solve(q)` starts from the point where their factored arguments vanish,
-  keeping their offsets factored as the direct method does. Its error is
-  then about ε²‖A‖/d_max (the complement's curvature still passes through
-  the stiff columns' rounding), where without deflation it was of order one.
-  `Inf` deflates nothing.
+  stiffness·d_max are held as the equalities they are in the limit, with
+  their finite cores (developer notes §7, "Stiff columns held"): their
+  products with a direction round beyond what the rest of A resolves, so
+  the part of the solution along them comes from an exact system of their
+  number, the iteration runs on their complement, with the preconditioner
+  held to it and no product through them, and `solve(q)` starts from the
+  point where their factored arguments vanish, keeping their offsets
+  factored as the direct method does. The result's `details.stiffColumns`
+  counts them. A negative eigenvalue of that system is a negative
+  curvature of A: `:negativeCurvature`, with its direction, before any
+  iteration. On a quadratic held to equalities the columns are tested and
+  held on the equalities' directions. `Inf` holds none, and rule parts
+  have none held.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.
+- `heldPreconditioner = :restricted`: on a quadratic held to equalities
+  ([`Equalities`](@ref), or the complement of a wall's span), how the
+  preconditioner meets them (developer notes §7, "The preconditioner held
+  to the directions"). The iteration runs on the restricted quadratic,
+  whose operator is A on the equalities' directions and σ ≥ ‖A‖ on their
+  span. `:restricted` holds M as the operator is held, (PMP)⁺ + Π/σ with P
+  the projector onto the directions and Π = I − P: the inverse of M on the
+  directions, from one application of M⁻¹ per equality at the set-up and
+  thin products after it, whatever M is, so that neither the span nor σ
+  enters the iteration. `:projected` applies PM⁻¹P + Π/σ, which keeps the
+  two apart as well and needs no set-up, but inverts the compression of
+  M⁻¹ and not of M. `:asIs` applies the preconditioner M⁻¹ to the
+  restricted quadratic as it is. Where the set-up of `:restricted` meets
+  columns that are dependent to rounding it takes `:projected`; the
+  result's `details.heldPreconditioner` names the form taken. Without
+  equalities, and where there is no preconditioner to hold (`:none`, or
+  `:auto` on a pointwise part that is not positive definite), it does
+  nothing.
+- `preconditionerColumns = :none`: the columns of the factored part that
+  the preconditioner keeps beside the pointwise part P (developer notes §7,
+  "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, with U₁ and Λ₁ columns
+  of the direct methods' compression (§6), applied by the direct solve of
+  that thinned quadratic. `:positive` keeps every column of positive core
+  value, with which M ⪰ A; `:stiff` those the stiffness test calls
+  stiff (`stiffness`); a number keeps that many, the positive ones first and the
+  larger shares |Λᵢ|‖uᵢ‖² first among them (0: P alone). P enters signed,
+  not as |P|, and M is taken only where counts certify it invertible (no
+  eigenvalue within the direct solve's window of zero) and positive
+  definite: of the thinned quadratic's negative eigenvalues, none; and on
+  a quadratic held to equalities with `heldPreconditioner = :restricted`,
+  on the equalities' directions, where a pointwise part of both signs
+  serves once the equalities and the kept columns take its negative
+  directions. Where the count refuses it, the preconditioner is the one
+  `preconditioner` names, as without the option; the result's
+  `details.preconditionerColumns` holds the number kept and M's count of
+  negative eigenvalues where it is taken, and `:refused` where it is not.
+  It is made for the quadratic without its equalities, at every solve (a
+  Lagrangian's slot keeps it with its solve's `SolveSetup`); `:none` for
+  `preconditioner`, and rule parts, take none.
 
-Without deflated columns, `solve(q)` forms the right-hand side b − UCβ
+Without stiff columns held, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
 is large; the direct method avoids this.
 """
 ConjugateGradient(T::Type{<:Number} = Float64;
                   tolerance = eps(real(T))^(2 / 3), maxIterations = 1000,
                   curvatureTolerance = 100 * eps(real(T)),
-                  preconditioner = :diagonal,
+                  preconditioner = :auto,
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
-                  coreTolerance = 100 * eps(real(T)))::ConjugateGradient =
+                  coreTolerance = 100 * eps(real(T)),
+                  heldPreconditioner = :restricted,
+                  preconditionerColumns = :none)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
-                      preconditioner, pointwise, stiffness, coreTolerance)
+                      preconditioner, pointwise, stiffness, coreTolerance,
+                      heldPreconditioner, preconditionerColumns)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
-                smallDiagonal, coreTolerance, pointwise, ruleSchurLimit)
+                smallDiagonal, smallPivot, coreTolerance, pointwise,
+                ruleSchurLimit)
 
 The direct eigenvalue method (developer notes §6): Haynsworth inertia counts,
 `count(σ)` the number of eigenvalues of A below the shift σ, from the same
 bordered system as [`DirectSolve`](@ref); bisection on `count` for the
 minimum eigenvalue, from Weyl and Rayleigh-quotient bounds; inverse iteration
-for its eigenvector. `negativeCount = count(0)` decides definiteness exactly
-up to rounding in the small system, which the sign of a computed λ_min
-cannot. Bisection tests σ = 0 first when the bracket contains it, takes
-geometric midpoints while the bracket spans more than a factor of two, and
-arithmetic ones after.
+for its eigenvector. `negativeCount = count(0)` decides definiteness up to
+rounding in the formation of the small system, which the sign of a computed
+λ_min cannot: each count is certified against the rounding of its
+factorization, and where the working precision's is not, the same system is
+factored again in the extended one (Double64 for Float64; developer notes
+§6, "Certified counts"). A count that neither certifies moves neither end of
+the bracket: bisection closes the bracket on the shifts it could not decide,
+which can leave it wider than the tolerance, and `negativeCount` is then
+`nothing` unless the bracket lies at or above 0. Bisection tests σ = 0
+first when the bracket contains it, takes geometric midpoints while the
+bracket spans more than a factor of two, and arithmetic ones after.
 
 Defaults for the precision of `T` (ε = `eps(real(T))`, d_max as in
 `DirectSolve`):
@@ -193,8 +270,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`, d_max as in
 - `inverseIterations = 3`: at most this many steps of inverse iteration, with
   the shift just below the bracket, stopping once
   ‖Aw − λw‖ ≤ tolerance·max(|λ|, d_max).
-- `smallDiagonal = √ε`, `coreTolerance = 100ε`: as in `DirectSolve`, for the
-  shifted diagonal dᵢ − σ.
+- `smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε`: as in
+  `DirectSolve`, for the shifted diagonal dᵢ − σ.
 - `pointwise = PointwiseFactorization()`: with couplings, every count factors
   P − σ = T D_T Tᴴ and runs in its factor basis; the bracket starts from
   Gershgorin's bound for D + Ξ, and inverse iteration maps its iterates back,
@@ -218,17 +295,18 @@ function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      smallDiagonal = sqrt(eps(real(T))),
                      coreTolerance = 100 * eps(real(T)),
                      pointwise = PointwiseFactorization(),
-                     ruleSchurLimit = _RULE_SCHUR_LIMIT)::DirectEigen
+                     ruleSchurLimit = _RULE_SCHUR_LIMIT,
+                     smallPivot = 0.0)::DirectEigen
     return DirectEigen(tolerance, maxBisections, inverseIterations,
                        smallDiagonal, coreTolerance, pointwise,
-                       ruleSchurLimit)
+                       ruleSchurLimit, smallPivot)
 end
 
 """
     PreconditionedLanczos(T = Float64; blockSize, tolerance, krylovDimension,
                           maxIterations, innerTolerance, preconditioner,
                           smallDiagonal, pointwise, signCounts,
-                          singularTolerance)
+                          singularTolerance, smallPivot, heldPreconditioner)
 
 Preconditioned block Lanczos with shift updates (after Morgan and Scott
 1993), through `applyA!` only (developer notes §7). For a shift σ and a
@@ -318,6 +396,21 @@ Defaults (ε = `eps(real(T))`):
   dense).
 - `singularTolerance = 100ε`: the window ±singularTolerance·d_max, as for
   `InertiaCount`.
+- `smallPivot = 0`: the small set's pivot test of those counts, as in
+  `DirectSolve`.
+- `heldPreconditioner = :restricted`: on a quadratic held to equalities
+  ([`Equalities`](@ref), or the complement of a wall's span), whose check
+  runs on the restricted quadratic, how the congruence meets them
+  (developer notes §7, "Lanczos's congruence held"). `:restricted` holds
+  the congruence to the directions: the scaled span is taken off before
+  and after each product and given the value 1, a congruence of the same
+  operator on the directions, in which neither the span nor its value σ
+  enters. Where the scaled columns are dependent to rounding it runs as
+  `:asIs`; without equalities, and with `preconditioner = :none`, it does
+  nothing. `:asIs` scales the restricted operator as it is, the
+  equalities' span with it, whose term then sets ‖N‖ where the span has
+  weight on diagonal entries at the floor, and with ‖N‖ the rounding of
+  the confirming test: the default until 2026-12-22.
 """
 PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       tolerance = eps(real(T))^(2 / 3), krylovDimension = 40,
@@ -326,16 +419,18 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       smallDiagonal = sqrt(eps(real(T))),
                       pointwise = PointwiseFactorization(),
                       signCounts = true,
-                      singularTolerance = 100 * eps(real(T))
+                      singularTolerance = 100 * eps(real(T)),
+                      smallPivot = 0.0,
+                      heldPreconditioner = :restricted
                       )::PreconditionedLanczos =
     PreconditionedLanczos(blockSize, tolerance, krylovDimension,
                           maxIterations, innerTolerance, preconditioner,
                           smallDiagonal, pointwise, signCounts,
-                          singularTolerance)
+                          singularTolerance, smallPivot, heldPreconditioner)
 
 """
-    InertiaCount(T = Float64; singularTolerance, smallDiagonal, coreTolerance,
-                 pointwise, ruleSchurLimit)
+    InertiaCount(T = Float64; singularTolerance, smallDiagonal, smallPivot,
+                 coreTolerance, pointwise, ruleSchurLimit)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -354,21 +449,24 @@ is
   so A has a negative eigenvalue, certified;
 - `:singular`: some below +singularTolerance·d_max, none below
   −singularTolerance·d_max: the sign of λ_min is not resolved at the
-  tolerance (A = 0 counts here too);
+  tolerance (A = 0 counts here too); or a count that would decide is not
+  certified (developer notes §6, "Certified counts"), and the bracket's end
+  it would have set is ±Inf, `negativeCount` `nothing`;
 
 and its bracket says the same in numbers. Defaults, with ε = `eps(real(T))`:
-`singularTolerance = 100ε`, `smallDiagonal = √ε`, `coreTolerance = 100ε` and
-`ruleSchurLimit = 2048`, as in `DirectSolve` and [`DirectEigen`](@ref), and
-`pointwise = PointwiseFactorization()`.
+`singularTolerance = 100ε`, `smallDiagonal = √ε`, `smallPivot = 0`,
+`coreTolerance = 100ε` and `ruleSchurLimit = 2048`, as in `DirectSolve` and
+[`DirectEigen`](@ref), and `pointwise = PointwiseFactorization()`.
 """
 InertiaCount(T::Type{<:Number} = Float64;
              singularTolerance = 100 * eps(real(T)),
              smallDiagonal = sqrt(eps(real(T))),
              coreTolerance = 100 * eps(real(T)),
              pointwise = PointwiseFactorization(),
-             ruleSchurLimit = _RULE_SCHUR_LIMIT)::InertiaCount =
+             ruleSchurLimit = _RULE_SCHUR_LIMIT,
+             smallPivot = 0.0)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit)
+                 ruleSchurLimit, smallPivot)
 
 # The result of a method without counts of its own beyond its fields: the
 # details empty.
@@ -377,6 +475,30 @@ EigenResult(λ, w, residual::Real, status::Symbol, iterations::Integer,
             coreRank, bracket::Tuple)::EigenResult =
     EigenResult(λ, w, residual, status, iterations, products, negativeCount,
                 factorizationError, coreRank, bracket, NamedTuple())
+
+# The results of methods that formed no bordered system again (`reformations`
+# 0): the iterative methods', and the direct ones' copied without it.
+EigenResult(λ, w, residual::Real, status::Symbol, iterations::Integer,
+            products::Integer, negativeCount, factorizationError::Real,
+            coreRank, bracket::Tuple, details::NamedTuple)::EigenResult =
+    EigenResult(λ, w, residual, status, iterations, products, negativeCount,
+                factorizationError, coreRank, bracket, details, 0)
+SolveResult(x, status::Symbol, residual::Real, iterations::Integer,
+            products::Integer, direction, negativeCount,
+            factorizationError::Real, coreRank,
+            equalityError::Real)::SolveResult =
+    SolveResult(x, status, residual, iterations, products, direction,
+                negativeCount, factorizationError, coreRank, equalityError, 0)
+
+# The result of a solve that reports nothing beside its fields: the details
+# empty.
+SolveResult(x, status::Symbol, residual::Real, iterations::Integer,
+            products::Integer, direction, negativeCount,
+            factorizationError::Real, coreRank, equalityError::Real,
+            reformations::Integer)::SolveResult =
+    SolveResult(x, status, residual, iterations, products, direction,
+                negativeCount, factorizationError, coreRank, equalityError,
+                reformations, NamedTuple())
 
 function Base.show(io::IO, result::SolveResult)::Nothing
     print(io, "SolveResult(status = :", result.status, ", residual = ",
@@ -388,6 +510,8 @@ function Base.show(io::IO, result::SolveResult)::Nothing
     iszero(result.factorizationError) ||
         print(io, ", factorizationError = ", result.factorizationError)
     result.coreRank === nothing || print(io, ", coreRank = ", result.coreRank)
+    iszero(result.equalityError) ||
+        print(io, ", equalityError = ", result.equalityError)
     print(io, ")")
 end
 

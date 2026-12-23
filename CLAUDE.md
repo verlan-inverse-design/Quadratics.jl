@@ -3,9 +3,10 @@
 A Julia package: quadratics with diagonal, low-rank, pointwise and rule parts,
 their solves and definiteness checks with certificates, and the Lagrangians of
 quadratically constrained programs (QCQPs) and their duals. It grew out of the
-subSetSum-playground repository (moleRing/subSetSum-playground), where subset
-sum is the model problem and where its harnesses and experiments still live;
-it holds nothing specific to subset sum. Ideas that work here are ported to
+subSetSum-playground repository
+(verlan-inverse-design/subSetSum-playground), where subset sum is the model
+problem and where its harnesses and experiments still live; it holds nothing
+specific to subset sum. Ideas that work here are ported to
 [dolphindes](https://github.com/physical-design-bounds/dolphindes) (Python) by
 a grad student, so favour clear, documented code over clever code.
 
@@ -47,8 +48,10 @@ before changing any solver, and keep both documents in step with the code.
   version of this package: to measure a version under development, develop
   its checkout into that environment and compare with the pinned one (that
   directory's README says how).
-- Plans for work not yet built go in `docs/plans/`; once a plan is built, its
-  decisions move into the developer notes and the plan is deleted.
+- Work not yet built is planned in `docs/plans/plan.md`, one plan for this
+  repository and subSetSum-playground (its items marked Q and P); once an
+  item is built, its decisions move into the developer notes of its
+  repository and the item leaves the plan.
 
 ## Structure
 
@@ -145,33 +148,56 @@ before changing any solver, and keep both documents in step with the code.
 
 ## Tests
 
-- `test/runtests.jl` runs the default tier (`Pkg.test()`): every battery
-  twice, in Float64 on the CPU and in ComplexF64 on JLArrays with scalar
-  indexing disabled, so that real and complex arithmetic, the host and a
-  device each run once. Outside `src/linalg/` the package is one code path
-  for both kinds of array; the backends' own routines are tested in every
-  element type (`test/test_linalg.jl`), compact testsets run each
+- `test/runtests.jl` runs the standard tier (`Pkg.test()`): the checks up
+  the chain, which flag what goes wrong lower down it (the Lagrangian and
+  its slots against dense references, the lifted and held programs, the
+  barrier model's loop, the randomized campaigns and the manual), and one
+  compact check of each contract that nothing above reaches (the interface
+  and its refusals, the backends, a device, the high-precision types). The
+  debugging tier, `QUADRATICS_DEBUGGING=true`, adds the fine-grained
+  batteries below them, which pinpoint an error: the testsets marked
+  `DEBUGGING &&` and the files of `DEBUGGING_FILES` (`test/runtests.jl`).
+  A new battery goes in the debugging tier; a new check goes in the
+  standard tier only where it checks a result up the chain that no standard
+  testset reaches, or a contract that nothing above reaches, and then
+  compactly. When a standard check fails, the debugging tier's files under
+  it pinpoint the error.
+- Both tiers run every battery twice, in Float64 on the CPU and in
+  ComplexF64 on JLArrays with scalar indexing disabled, so that real and
+  complex arithmetic, the host and a device each run once. Outside
+  `src/linalg/` the package is one code path for both kinds of array; the
+  backends' own routines are tested in every element type
+  (`test/test_linalg.jl`, in the debugging tier), compact testsets run each
   operation once in Double64 and BigFloat, and the batteries whose claims
   are about precision keep Double64 on the CPU (`precisionTypes`).
-- The extended tier, `QUADRATICS_EXTENDED=true`, runs every battery in every
-  element type on the CPU, and in Float64 and ComplexF64 on JLArrays, with
-  the full precision grids and the conformance kit's checks of itself. CI
-  runs it nightly; before merging a change to how the code dispatches on
-  element types or devices, run the files it touches in this tier.
-- CI also runs the default tier nightly without Rust, so on LAPACK with no
+- The tests run at a standard thread count, four: `test/runtests.jl` sets
+  four BLAS threads (OpenBLAS's default count is the machine's, and the
+  count can steer a solve's path, the plan's W8), and CI runs four Julia
+  threads, which steer the scheduling of the threaded paths and not their
+  values. Run them here with `--threads=4`, so that a figure that drifts
+  means something.
+- The extended tier, `QUADRATICS_EXTENDED=true`, runs the debugging tier's
+  batteries in every element type on the CPU, and in Float64 and ComplexF64 on
+  JLArrays, with the full precision grids and the conformance kit's checks of
+  itself. CI runs it nightly, in four shards of `.github/workflows/ci.yml` (a
+  job's limit is six hours; a new test file goes in a shard, or every job
+  fails at the check of the shards); before merging a change to how the code
+  dispatches on element types or devices, run the files it touches in this
+  tier.
+- CI also runs the debugging tier nightly without Rust, so on LAPACK with no
   faer library: a testset that compares faer with LAPACK, or calls faer by
   name, loops over `CPU_BACKENDS` (`test/helpers.jl`), which holds faer only
   where its library is built; a claim that holds on faer alone asks
   `onFaer()`.
 - `QUADRATICS_CUDA=true` adds CuArray to the backends, on a machine with an
-  NVIDIA GPU. CUDA.jl is not a test dependency, so those runs go through an
-  environment that has it (the README says how), not `Pkg.test()`. Each
-  backend names its array type, `B.array`: a check that a result stays on the
-  device reads `B.name == "CPU" || x isa B.array`, never `x isa JLArray`, so
-  that it holds on every device. `B.fuses` marks a backend whose kernels may
-  fuse a multiply and an add (CuArray): an exact comparison with the host
-  holds only where it is false, and allows that rounding where it is true
-  (developer notes §9, the test suites on a GPU).
+  NVIDIA GPU, in whichever tier is run. CUDA.jl is not a test dependency, so
+  those runs go through an environment that has it (the README says how), not
+  `Pkg.test()`. Each backend names its array type, `B.array`: a check that a
+  result stays on the device reads `B.name == "CPU" || x isa B.array`, never
+  `x isa JLArray`, so that it holds on every device. `B.fuses` marks a backend
+  whose kernels may fuse a multiply and an add (CuArray): an exact comparison
+  with the host holds only where it is false, and allows that rounding where
+  it is true (developer notes §9, the test suites on a GPU).
 - Test time is compilation, one specialization per element type, device and
   structure: a battery costs by the combinations it runs on, hardly by its
   assertions. A new battery loops over `BACKENDS` and `B.eltypes` (or the
@@ -198,8 +224,9 @@ before changing any solver, and keep both documents in step with the code.
   against the dense homogeneous matrix built from the stored parts by loops,
   in BigFloat (for a mixed quadratic the realified one built from its data,
   `denseMixed` in `test/mixedReference.jl`): a dozen instances of each in the
-  default tier, hundreds in the extended one (on Julia 1.11 and later: Julia
-  1.10 takes three times as long to compile them). A finding prints the seed
+  standard and debugging tiers, hundreds in the extended one (on Julia 1.11
+  and later: Julia 1.10 takes three times as long to compile them). A
+  finding prints the seed
   that reproduces it (`stressProbe(seed, T; …)`); a new feature of a
   quadratic belongs in its generator (`stressQuadratic`, or
   `randomMixedData` with `hardMixedData` for mixed quadratics) and its
@@ -209,8 +236,10 @@ before changing any solver, and keep both documents in step with the code.
   and the developer notes with `docs/checkMath.jl`; the values its comments
   quote are checked by hand when the manual changes, with
   `docs/checkManual.jl`, which prints each value beside its comment.
-- The default tier takes just under an hour in CI, on Julia 1.13 and on
-  1.10 alike, mostly compilation (developer notes §9, "Compile time").
+- The standard tier takes about 40 minutes on a desktop processor at four
+  threads and about 50 in CI; the debugging tier about 90 here, the old
+  default tier, which had grown to nearly three hours in CI. Both are
+  mostly compilation (developer notes §9, "Compile time").
   `test/helpers.jl` holds the helpers the test files share (the tiers and
   backends, random instances, tolerances, the dense references), and
   `test/runtests.jl` includes it before them. `runtests.jl` takes the files

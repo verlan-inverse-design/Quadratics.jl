@@ -474,7 +474,7 @@ Adapt.adapt_structure(to, ϑ::PortParameter)::PortParameter =
     (blocks = adapt(to, ϑ.blocks);
      PortParameter{eltype(blocks), typeof(blocks)}(blocks))
 Adapt.adapt_structure(to, term::RuleTerm)::RuleTerm =
-    RuleTerm(term.block, adapt(to, term.rule), adapt(to, term.ϑ))
+    RuleTerm(term.blocks, adapt(to, term.rule), adapt(to, term.ϑ))
 
 function Base.show(io::IO, ϑ::DiagonalParameter)::Nothing
     print(io, "DiagonalParameter(weight = ", ϑ.weight, ", m = ", length(ϑ.d),
@@ -487,8 +487,8 @@ function Base.show(io::IO, ϑ::PortParameter)::Nothing
 end
 
 function Base.show(io::IO, term::RuleTerm)::Nothing
-    print(io, "RuleTerm(block ", term.block, ", ", nameof(typeof(term.rule)),
-          ", ", term.ϑ, ")")
+    print(io, "RuleTerm(", _blocksName(term), ", ",
+          nameof(typeof(term.rule)), ", ", term.ϑ, ")")
 end
 
 function Base.showerror(io::IO, err::RuleCouplingError)::Nothing
@@ -598,6 +598,16 @@ function _ruleNormBound(rule::RulePart, ϑ, like, norms = nothing)::Real
     _genericNormBound(rule, ϑ) || return ruleNormBound(rule, ϑ)
     return _packageNormBound(rule, ϑ, like, norms)
 end
+
+# A rule term's ‖R(ϑ)‖₂ beside a quadratic (`_ruleNormBound`); over
+# variable fields always the package's bound, maxᵢ‖ϑᵢ‖₂ · Σⱼ‖Lⱼ‖², which
+# holds for a parameter of order (m + 1)r with each port's norm (the fields
+# stacked, ‖[LⱼE_f]_fj‖² ≤ Σⱼ‖Lⱼ‖²): a rule's own ruleNormBound knows one
+# field's parameter.
+_termNormBound(term::RuleTerm, like, norms = nothing)::Real =
+    length(term.blocks) > 1 ?
+    _packageNormBound(term.rule, term.ϑ, like, norms) :
+    _ruleNormBound(term.rule, term.ϑ, like, norms)
 
 # Whether `ruleNormBound(rule, ϑ)` is the package's, from the rule's bounds
 # and products (`_packageNormBound`), rather than a rule's own.
@@ -744,8 +754,8 @@ function _normEstimate(apply, like, m::Integer, isReal::Bool;
         (isfinite(ν) && (ν > 0 || j > 1)) || return ν
         push!(α, _rayleighQuotient(v, w))
         j == k && break
-        w .-= multiply(basis, multiply(basis', w))  # twice: orthogonal to
-        w .-= multiply(basis, multiply(basis', w))  # working precision
+        # (Twice: orthogonal to working precision.)
+        _offSpan!(_offSpan!(w, basis), basis)
         b = RealT(norm(w))
         b > _dependenceThreshold(RealT) * ν || break
         push!(β, b)

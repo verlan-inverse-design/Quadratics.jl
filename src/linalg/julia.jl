@@ -236,7 +236,7 @@ end
 
 # Bunch–Kaufman with partial pivoting (Bunch and Kaufman 1977), eliminating
 # in place on a full copy of the Hermitian matrix that the lower triangle of
-# A describes and keeping only B, which is all the inertia needs. At step k,
+# A describes (`_bunchKaufman`); the inertia reads B alone. At step k,
 # with γ = maxᵢ₍ᵢ>ₖ₎ |aᵢₖ| attained at row r, γᵣ the largest |aᵣⱼ| off the
 # diagonal of row r in the active part, and α = (1 + √17)/8, the pivot is
 #   - aₖₖ (1 × 1) if |aₖₖ| ≥ αγ, or if |aₖₖ|γᵣ ≥ αγ²;
@@ -249,14 +249,51 @@ end
 hermitianInertia(::JuliaBackend, A::AbstractMatrix)::NTuple{3, Int} =
     _blockInertia(_bunchKaufmanBlocks(A)...)
 
+# The same elimination with its factors (developer notes §6, "Certified
+# counts"): a swap exchanges whole rows and columns, the multipliers already
+# formed included, so the factors are those of PAPᵀ = LBLᴴ for the product
+# of the swaps in their order, `order` (A[order, order] = LBLᴴ); L's columns
+# are the multipliers below the diagonal, a 1 × 1 pivot's divided by it
+# after the elimination, whose arithmetic, and so the inertia, they leave as
+# it was.
+function _factorLBLt(::JuliaBackend, A::AbstractMatrix)::_LBLtFactors
+    H, d, s, order = _bunchKaufman(A)
+    n = length(d)
+    L = zeros(eltype(H), n, n)
+    k = 1
+    while k <= n
+        step = k < n && !iszero(s[k]) ? 2 : 1
+        for j in k:k+step-1
+            L[j, j] = 1
+            for i in k+step:n            # (a zero pivot has a zero column)
+                L[i, j] = step == 2 ? H[i, j] :
+                          iszero(d[k]) ? zero(eltype(L)) : H[i, j] / d[k]
+            end
+        end
+        k += step
+    end
+    return _LBLtFactors(L, d, s, order, _blockInertia(d, s))
+end
+
 # B's diagonal d and subdiagonal s (nonzero at the first row of each 2 × 2
 # block) of the elimination above, for the inertia and the tests.
-function _bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector}
+_bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector} =
+    _bunchKaufman(A)[2:3]
+
+# The elimination: the matrix it leaves (a 1 × 1 pivot's column below it the
+# Schur complement's, a 2 × 2 pivot's its multipliers), d, s, and the
+# product of the swaps, `order`.
+function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
+                                                  Vector{Int}}
     n = _checkSquare(A)
     H = _hermitianFromLower(A)
     T, RealT = eltype(H), real(eltype(H))
     α = _bunchKaufmanα(RealT)
     d, s = zeros(RealT, n), zeros(T, n)      # the diagonal and subdiagonal of B
+    order = collect(1:n)
+    swap!(i, j)::Nothing = (_swapRowsColumns!(H, i, j);
+                            (order[i], order[j]) = (order[j], order[i]);
+                            nothing)
     k = 1
     while k <= n
         γ, r = zero(RealT), k
@@ -267,9 +304,8 @@ function _bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector}
         if abs(real(H[k, k])) < α * γ
             γᵣ = maximum(j -> j == r ? zero(RealT) : abs(H[r, j]), k:n)
             if abs(real(H[k, k])) * γᵣ < α * γ^2
-                abs(real(H[r, r])) >= α * γᵣ ? _swapRowsColumns!(H, k, r) :
-                                                (_swapRowsColumns!(H, k + 1, r);
-                                                 step = 2)
+                abs(real(H[r, r])) >= α * γᵣ ? swap!(k, r) :
+                                                (swap!(k + 1, r); step = 2)
             end
         end
         if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(Hⱼₖ)/p
@@ -310,7 +346,7 @@ function _bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector}
         end
         k += step
     end
-    return d, s
+    return H, d, s, order
 end
 
 # =============================================================================

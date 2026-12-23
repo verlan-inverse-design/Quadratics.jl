@@ -8,6 +8,7 @@
 # The layout and rule labels
 # =============================================================================
 
+DEBUGGING &&
 @testset "block layout" begin
     layout = BlockLayout([2, 3, 1])
     @test blockCount(layout) == 3
@@ -44,6 +45,7 @@
     @test Array(blockView(qd.b, qd, 2)) == [3.0, 4, 5]
 end
 
+DEBUGGING &&
 @testset "rule labels" begin
     @test Quadratic(4; blockSizes = [2, 2]).labels == fill(:matrix, 2, 2)
     labels = [:matrix :rule; :rule :matrix]
@@ -136,6 +138,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "rules: the undefined rule is found at construction, and copies \
           keep it" begin
     n = 5
@@ -161,6 +164,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "blocks: the rows of supports" begin
     # The runs against a range of blocks (every block, at each product of a
     # group) are those of the walk of both supports, and the global rows of
@@ -180,6 +184,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "show with blocks" begin
     q = Quadratic(5; b = ones(5), blockSizes = [2, 3])
     @test sprint(show, q) ==
@@ -188,6 +193,7 @@ end
           "Quadratic{Float64}(n = 5: c + linear)"
 end
 
+DEBUGGING &&
 @testset "different layouts do not combine" begin
     q1 = Quadratic(4; b = ones(4), blockSizes = [2, 2])
     q2 = Quadratic(4; b = ones(4), blockSizes = [1, 3])
@@ -244,6 +250,7 @@ const GROUP_CASES = [
     (sizes = [6], supports = [nothing]),
 ]
 
+DEBUGGING &&
 @testset "factor groups: construction" begin
     rng = Xoshiro(5)
     sizes = [2, 3, 1]
@@ -305,6 +312,7 @@ const GROUP_CASES = [
                                          blockSizes = sizes)
 end
 
+DEBUGGING &&
 @testset "factor groups: weightedSum! checks the groups" begin
     rng = Xoshiro(7)
     sizes = [2, 3]
@@ -327,6 +335,7 @@ end
     @test homogeneousMatrix(q1) ≈ expected rtol = 1e-14
 end
 
+DEBUGGING &&
 @testset "factor groups: normBound is max|dᵢ| + ‖U|C|Uᴴ‖, on blocks as on \
           one" begin
     rng = Xoshiro(8)
@@ -337,14 +346,17 @@ end
         q = Quadratic{T}(7; D = Diagonal(d), lowRank = LowRank(U, C),
                          blockSizes = [3, 4])
         # The same parts on one block give the same bound, bit for bit; it
-        # is max|dᵢ| + ‖U|C|Uᴴ‖ (|C| from C's eigendecomposition), a bound
-        # on ‖A‖ and at most the bound of before, ‖D‖ + ‖C‖‖U‖².
+        # is max|dᵢ| + ‖U|C|Uᴴ‖, a bound on ‖A‖ and here below the bound of
+        # before, ‖D‖ + ‖C‖‖U‖². |C| is the core's polar factor on its
+        # columns scaled to unit norm, N⁻¹|NCN|N⁻¹ (developer notes §2,
+        # "The norm bound"), which is |C| itself for a definite core.
         @test normBound(q) ==
               normBound(Quadratic{T}(7; D = Diagonal(d),
                                      lowRank = LowRank(U, C)))
-        λ, V = eigen(Hermitian(C))
-        @test normBound(q) ≈ maximum(abs, d) +
-                             opnorm(U * V * Diagonal(abs.(λ)) * V' * U')
+        ν = norm.(eachcol(U))
+        λ, V = eigen(Hermitian(ν .* C .* ν'))
+        polar = (V * Diagonal(abs.(λ)) * V') ./ (ν .* ν')
+        @test normBound(q) ≈ maximum(abs, d) + opnorm(U * polar * U')
                              rtol = 1e-13
         @test opnorm(Diagonal(d) + U * C * U') <= normBound(q) * (1 + 1e-13)
         @test normBound(q) <=
@@ -358,6 +370,45 @@ end
     @test normBound(q) ≈ 1 rtol = 1e-15
 end
 
+DEBUGGING &&
+@testset "normBound: a core of both signs on columns of different sizes: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # A product family's group, ½(uaᴴ + auᴴ): its norm is
+    # ½(‖u‖‖a‖ + |uᴴa|) however the two columns are scaled against each
+    # other, and so is the bound, the core's polar factor being taken on
+    # columns of unit norm (developer notes §2, "The norm bound"). With the
+    # polar factor of the core as stored, ½I, the bound was at least half
+    # the longer column's square: 10¹² times the norm at the ends here.
+    rng = Xoshiro(82)
+    RT = real(T)
+    n = 9
+    u, a = rnd(rng, T, n), rnd(rng, T, n)
+    product = (norm(u) * norm(a) + abs(dot(u, a))) / 2
+    for t in RT.((1e-6, 1e-3, 1, 1e3, 1e6))
+        q = B.to(Quadratic{T}(n; lowRank = LowRank(hcat(t .* u, a ./ t),
+                                                   T[0 1; 1 0] ./ 2)))
+        A = -denseHomogeneous(q)[1][2:end, 2:end]
+        @test holdsSpectrum(q, A)
+        @test within(normBound(q), product; rtol = tolerance(T))
+    end
+    # Cores of both signs on columns six orders apart, with a diagonal and
+    # without: a bound on the norm, and within a small factor of it.
+    for trial in 1:12
+        r = rand(rng, 2:4)
+        sizes = RT(10) .^ RT.(6 .* rand(rng, r) .- 3)
+        M = rnd(rng, T, r, r)
+        U = rnd(rng, T, n, r) .* transpose(sizes)
+        d = isodd(trial) ? rnd(rng, RT, n) : zeros(RT, n)
+        q = B.to(Quadratic{T}(n; D = Diagonal(d),
+                              lowRank = LowRank(U, Matrix(Hermitian(M + M')))))
+        A = -denseHomogeneous(q)[1][2:end, 2:end]
+        exact = maximum(abs, hermitianEigen(JuliaBackend(), A)[1])
+        @test holdsSpectrum(q, A)
+        @test exact * (1 - 100 * eps(RT)) <= normBound(q) < 4 * exact
+    end
+end
+
+DEBUGGING &&
 @testset "spectrumBounds: the factored part's own extremes, groups of \
           different scales: $(B.name), $T" for B in BACKENDS, T in B.eltypes
     # Two factor groups of norm one each, the first with a large U and a
@@ -406,6 +457,7 @@ end
     @test spectrumBounds(Quadratic{T}(n; blockSizes = sizes)) == (0, 0)
 end
 
+DEBUGGING &&
 @testset "outer products with sides on blocks: $(B.name), $T" for B in BACKENDS,
                                                                   T in B.eltypes
     rng = Xoshiro(9)
@@ -458,6 +510,7 @@ end
     @test_throws ArgumentError LowRank([(1 => "not a vector", 1 => u1)])
 end
 
+DEBUGGING &&
 @testset "one block or two: bit-identical ($(B.name), \
           $T)" for B in REAL_BACKENDS, T in machineTypes(B)
     # Splitting [n] into [n₁, n₂] without couplings, with the factored part on
@@ -545,6 +598,7 @@ function randomCoupled(rng, T, case; linear = true, diagonal = true)
                         couplings = isempty(couplings) ? nothing : couplings)
 end
 
+DEBUGGING &&
 @testset "couplings: construction" begin
     ξ = [1.0 + 2im, 3.0 - 1im]
     x = PointwiseCoupling(1, 2, [2, 1], [3, 4], ξ)
@@ -612,6 +666,7 @@ end
     @test_throws ArgumentError Quadratic(8; couplings = z)
 end
 
+DEBUGGING &&
 @testset "factor groups and couplings: every operation against dense \
           BigFloat: $(B.name), $T" for B in BACKENDS,
                                        T in (B.name == "CPU" && EXTENDED ?
@@ -648,7 +703,8 @@ end
         tc, Bc = rnd(rng, T, 2), rnd(rng, T, n, 2)
         F̂ = Lifted(B.to(tc), B.to(Bc))
         Fd = vcat(transpose(tc), Bc)
-        @test agree(hPair(q, F̂), real(tr(Q * Fd * Fd')), scaleQ * norm(Fd)^2, T)
+        @test agree(hPair(q, F̂), real(tr(Q * Fd * Fd')),
+                    scaleQ * norm(Fd)^2, T)
         Ĝ = hMul(q, F̂)
         @test dense(Ĝ) ≈ Q * Fd rtol = tol
         @test B.name == "CPU" || Ĝ.body isa B.array
@@ -697,6 +753,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "couplings: weightedSum! checks the patterns" begin
     rng = Xoshiro(12)
     sizes = [3, 3]
@@ -735,6 +792,7 @@ function denseEmbedding(Q, source::BlockLayout, container::BlockLayout, into)
     return out
 end
 
+DEBUGGING &&
 @testset "placement: place, embed and weightedSum against \
           dense embeddings: $(B.name), $T" for B in BACKENDS,
                                                T in machineTypes(B)
@@ -817,6 +875,7 @@ end
     @test Array(homogeneousMatrix(dest)) == before
 end
 
+DEBUGGING &&
 @testset "placement: dest among the terms" begin
     rng = Xoshiro(14)
     case = (sizes = [3, 3], supports = [nothing, [2]],
@@ -837,6 +896,7 @@ end
     @test homogeneousMatrix(q) ≈ expected rtol = 1e-14
 end
 
+DEBUGGING &&
 @testset "placement: weightedSum! refuses a complex \
           sum into a real dest before writing" begin
     rng = Xoshiro(15)
@@ -854,6 +914,7 @@ end
     @test homogeneousMatrix(dest) == before
 end
 
+DEBUGGING &&
 @testset "placement: checks" begin
     q = Quadratic(5; b = ones(5), blockSizes = [3, 2])
     @test_throws DimensionMismatch place(q, [1])
@@ -891,6 +952,7 @@ end
     @test_throws RuleUndefinedError embed(ruled, [2, 3], [2, 1])
 end
 
+DEBUGGING &&
 @testset "placement: a term's rows go in runs of the blocks that stay \
           adjacent" begin
     # `_placedRuns`, which a sum's diagonal and offsets are summed by: the

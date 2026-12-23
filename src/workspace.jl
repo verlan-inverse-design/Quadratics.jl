@@ -45,7 +45,7 @@ with a symbol of theirs, so other layers use tuples that start with their own
 name, such as `(:lagrangian, :fields)`.
 """
 (workspaceArray(workspace::Workspace, role, like, ::Type{T},
-                dims::Integer...)::AbstractArray{T}) where {T} =
+                dims::Vararg{Integer, N})::AbstractArray{T}) where {T, N} =
     _scratch(workspace, role, like, T, dims...)
 
 Base.show(io::IO, workspace::Workspace)::Nothing =
@@ -70,9 +70,12 @@ _subWorkspace(workspace::Workspace, name)::Workspace =
 # device of the array that holds `like`'s data, so that a view and its parent
 # share it. The type assertion, that of `similar` inferred at compile time,
 # keeps the callers type-stable although the workspace stores arrays of any
-# type.
+# type. The dimensions are a Vararg{Integer, N} so that the method is
+# specialized on them: Julia does not specialize on a plain vararg, and the
+# assertion's type was then inferred at run time at every call that was not
+# inlined (3 µs and 2 kB).
 function _scratch(workspace::Workspace, role, like, ::Type{T},
-                  dims::Integer...)::AbstractArray{T} where {T}
+                  dims::Vararg{Integer, N})::AbstractArray{T} where {T, N}
     data = _dataArray(like)
     key = (role, T, dims, typeof(data).name.wrapper)
     array = get!(() -> similar(data, T, dims), workspace.arrays, key)

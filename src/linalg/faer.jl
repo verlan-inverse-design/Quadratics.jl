@@ -141,6 +141,25 @@ function hermitianInertia(::FaerBackend, A::AbstractMatrix)::NTuple{3, Int}
     return _blockInertia(diagonal, subdiagonal)
 end
 
+# The same factorization by the same steps, `a.lblt(Side::Lower)`, with L
+# and the permutation copied out of faer's (developer notes §6, "Certified
+# counts").
+function _factorLBLt(::FaerBackend, A::AbstractMatrix)::_LBLtFactors
+    n = _checkSquare(A)
+    T = eltype(A)
+    L, d, s = zeros(T, n, n), zeros(real(T), n), zeros(T, n)
+    permutation = zeros(Csize_t, n)
+    if n > 0
+        _requireFaer()
+        A = _factorizable(A)
+        status = GC.@preserve A L _faerLbltFactors!(_faerView(A), d, s,
+                                                     _faerView(L),
+                                                     permutation)
+        _checkFaerStatus(status, "the LBLᴴ factorization")
+    end
+    return _LBLtFactors(L, d, s, Int.(permutation) .+ 1, _blockInertia(d, s))
+end
+
 # Approximate minimum degree ordering (faer) for the pattern of A + Aᵀ, with A
 # given by 1-based compressed-column arrays. Returns the elimination order:
 # order[k] is the variable eliminated k-th. Only the pattern is read, so it
@@ -216,6 +235,7 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
     eigenName = Symbol("faerHermitianEigen", suffix)
     eigenvaluesName = Symbol("faerHermitianEigenvalues", suffix)
     lbltName = Symbol("faerLblt", suffix)
+    lbltFactorsName = Symbol("faerLbltFactors", suffix)
     @eval begin
         function _faerMatmul!(C::_FaerView{$T}, A::_FaerView{$T},
                               B::_FaerView{$T}, α::$RealT,
@@ -286,6 +306,17 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
                    Ptr{$T}),
                   A.pointer, A.rows, A.rowStride, A.colStride, diagonal,
                   subdiagonal)
+        end
+
+        function _faerLbltFactors!(A::_FaerView{$T}, diagonal::Vector{$RealT},
+                                   subdiagonal::Vector{$T}, L::_FaerView{$T},
+                                   permutation::Vector{Csize_t})::Cint
+            ccall(($(QuoteNode(lbltFactorsName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t, Ptr{$RealT},
+                   Ptr{$T}, Ptr{$T}, Cssize_t, Cssize_t, Ptr{Csize_t}),
+                  A.pointer, A.rows, A.rowStride, A.colStride, diagonal,
+                  subdiagonal, L.pointer, L.rowStride, L.colStride,
+                  permutation)
         end
     end
 end

@@ -5,26 +5,41 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '23 5 * * *'           # nightly: the extended tier, without Rust
+    - cron: '23 5 * * *'           # nightly: the extended tier in shards, and without Rust
   workflow_dispatch:                # the same on demand
 
 env:
-  # The extended test tier, nightly and on demand.
+  # The test tiers (test/helpers.jl): the standard tier on every push and
+  # pull request, the extended tier (which runs the debugging tier's
+  # batteries in every element type) nightly and on demand.
   QUADRATICS_EXTENDED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
-  JULIA_NUM_THREADS: '2'           # so that the threaded paths (chunks of the sparse engine) run
+  # The tests' standard thread count, four (test/runtests.jl sets four BLAS
+  # threads); several Julia threads also run the threaded paths (chunks of
+  # the sparse engine).
+  JULIA_NUM_THREADS: '4'
 
 jobs:
   test:
-    name: Julia ${{ matrix.version }}
+    name: Julia ${{ matrix.version }}${{ matrix.shard != 'all' && format(', shard {0}', matrix.shard) || '' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         version: ['1.10', '1']   # the compat floor and the current release
+        # The extended tier in four shards, each a job of its own under
+        # GitHub's six-hour limit for one (whole, it ran past it on Julia 1
+        # and 1.10 in December 2026); the standard tier whole.
+        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D"]' || '["all"]') }}
     env:
       QUADRATICS_BUILD_FAER: 'true'  # faer is tested here: fail without cargo
     steps:
       - uses: actions/checkout@v4
+      # Which logical processors share a core (CORE), for reading the
+      # thread counts against the hardware.
+      - name: The runner's processors
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)|Hypervisor vendor|Virtualization type)' || true
+          lscpu --extended=CPU,CORE,SOCKET,NODE || true
       - uses: julia-actions/setup-julia@v2
         with:
           version: ${{ matrix.version }}
@@ -34,11 +49,41 @@ jobs:
         with:
           workspaces: rust
       - uses: julia-actions/julia-buildpkg@v1  # runs deps/build.jl, which builds the bridge
+      - name: The shard's test files
+        id: shard
+        shell: bash
+        run: |
+          # Four shards of about equal time (those of the runs with CUDA),
+          # together every test file of runtests.jl, once: a new file goes
+          # in one, or every job fails here.
+          A="test_lagrangian.jl test_mixedRules.jl test_equalities.jl"
+          A="$A test_certificate.jl test_manual.jl"
+          A="$A test_ruleFields.jl test_ruleFamily.jl"
+          B="test_solve.jl test_mixed.jl test_quadratic.jl test_rules.jl"
+          B="$B test_underlying.jl test_conformance.jl"
+          C="test_barrierModel.jl test_retract.jl test_heldLagrangian.jl"
+          C="$C test_blocks.jl test_blockedSolve.jl test_ruleParameter.jl"
+          C="$C test_lifted.jl test_blockPlan.jl"
+          D="test_ruleSolve.jl test_lagrangianNeeds.jl test_stress.jl"
+          D="$D test_ruleLagrangian.jl test_linalg.jl test_pointwise.jl"
+          listed=$(grep -o '"test_[A-Za-z]*\.jl"' test/runtests.jl | tr -d '"' | sort -u)
+          sharded=$(echo $A $B $C $D | tr ' ' '\n' | sort)
+          if [ "$listed" != "$sharded" ]; then
+            echo "The shards are not the test files of runtests.jl, once each"
+            exit 1
+          fi
+          case "${{ matrix.shard }}" in
+            A) files=$A ;; B) files=$B ;; C) files=$C ;; D) files=$D ;;
+            *) files= ;;
+          esac
+          echo "files=$files" >> "$GITHUB_OUTPUT"
       - uses: julia-actions/julia-runtest@v1
+        with:
+          test_args: ${{ steps.shard.outputs.files }}
 
   # The install without Rust and the LAPACK route (developer notes §8),
   # nightly and on demand: on a runner without Rust the build compiles
-  # nothing, the package selects LAPACK when it loads, and the default tier
+  # nothing, the package selects LAPACK when it loads, and the debugging tier
   # runs on it, so that neither the install without Rust nor the parallel
   # backend rots while faer is the default. (The tests that compare the two
   # run in the jobs above, which build faer.)
@@ -48,8 +93,15 @@ jobs:
     runs-on: ubuntu-latest
     env:
       QUADRATICS_EXTENDED: 'false'
+      QUADRATICS_DEBUGGING: 'true'
     steps:
       - uses: actions/checkout@v4
+      # Which logical processors share a core (CORE), for reading the
+      # thread counts against the hardware.
+      - name: The runner's processors
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)|Hypervisor vendor|Virtualization type)' || true
+          lscpu --extended=CPU,CORE,SOCKET,NODE || true
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1'

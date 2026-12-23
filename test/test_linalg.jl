@@ -39,6 +39,7 @@ hostCases(types) = [(backend, T) for backend in HOST_BACKENDS for T in types
     @test cpuBackend() === cpu
 end
 
+DEBUGGING &&
 @testset "the CPU backend at load" begin
     # From QUADRATICS_CPU_BACKEND ("" when it is not set) and whether faer's
     # library is built: the backend named, and otherwise faer where the
@@ -83,6 +84,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "LAPACK: operands BLAS cannot read are copied, and counted" begin
     # BLAS needs unit stride down the columns; anything else would go to
     # Julia's generic loops, so it is copied first. The solvers never need it
@@ -114,6 +116,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "products: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat))
     rng = Xoshiro(20)
@@ -163,6 +166,7 @@ end
     @test_throws DimensionMismatch innerProduct(backend, A, B)
 end
 
+DEBUGGING &&
 @testset "solvers: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
                     Complex{BigFloat}))
@@ -220,6 +224,7 @@ end
     @test_throws PosDefException choleskySolve(backend, -H, B)
 end
 
+DEBUGGING &&
 @testset "Hermitian eigendecomposition: \
           $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
@@ -257,6 +262,7 @@ end
     @test values₂ ≈ huge .* [1 - off, 1 + off] rtol = tol
 end
 
+DEBUGGING &&
 @testset "Hermitian inertia: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
                     Complex{BigFloat}))
@@ -294,6 +300,7 @@ end
     @test hermitianInertia(backend, B)[2] == expected
 end
 
+DEBUGGING &&
 @testset "the reference's Bunch–Kaufman keeps its Schur complements \
           Hermitian" begin
     # A zero diagonal makes about every third pivot 2 × 2, whose update
@@ -318,6 +325,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "Hermitian inertia on every backend: $(B.name), $T" for B in BACKENDS,
                                                                T in B.eltypes
     # A device's inertia is counted on the host (its matrices are small),
@@ -348,6 +356,44 @@ end
     end
 end
 
+@testset "the inertia's factors and their certificate" begin
+    # The LBLᴴ factors on every CPU backend, PAPᵀ = LBLᴴ with the inertia
+    # hermitianInertia counts, and the certificate that this inertia is A's
+    # (developer notes §6, "Certified counts"): it holds far from
+    # singularity.
+    rng = Xoshiro(29)
+    for T in MACHINE_TYPES, backend in (CPU_BACKENDS..., JuliaBackend())
+        H = rnd(rng, T, 12, 12)
+        H = H + H'
+        F = Quadratics._factorLBLt(backend, H)
+        s = F.s[1:end-1]
+        B = diagm(0 => T.(F.d), -1 => s, 1 => conj.(s))
+        @test F.L * B * F.L' ≈ H[F.p, F.p] rtol = tolerance(T)
+        @test istril(F.L) && all(isone, diag(F.L))
+        @test F.inertia == hermitianInertia(backend, H)
+        @test Quadratics._inertiaCertificate(H, F; inverse = true) <= 1 / 2
+    end
+    # Rounding decides: [3 a; ā c] has the Schur complement c − 1/3 for
+    # |a| = 1 and c = fl(1/3), which the working precision rounds to an
+    # exact zero pivot. No extended precision factors it again (developer
+    # notes §6, "Certified counts"): the count is uncertain, its bounds
+    # holding the true one (1 in Float64, 0 in Float32, whose 1/3 rounds
+    # up).
+    for T in (Float32, Float64, ComplexF64)
+        A = T[3 (T <: Complex ? im : 1); (T <: Complex ? -im : 1) 1/3]
+        expected = big(real(A[2, 2])) < big(1) / 3 ? 1 : 0
+        c = Quadratics._negativeInertia(A)
+        @test c.low == 0 && c.high == 1 && c.low <= expected <= c.high
+    end
+    # An exact zero eigenvalue, which no precision certifies: its bounds.
+    c = Quadratics._negativeInertia([1.0 1.0; 1.0 1.0])
+    @test c.low == 0 && c.high == 1
+    # Rows that are exactly zero are exact zero eigenvalues, set aside.
+    @test Quadratics._negativeInertia([-1.0 0.0; 0.0 0.0]) ==
+          Quadratics._Count(1)
+end
+
+DEBUGGING &&
 @testset "BigFloat reference: Float64 errors at the expected scale" begin
     # The pure-Julia BigFloat pipeline as a reference for the faer Float64 one:
     # the Float64 solve should be off by about cond(A)·eps, not more.
@@ -402,6 +448,7 @@ end
 # Structured matrices, every host backend against Julia's built-ins
 # -----------------------------------------------------------------------------
 
+DEBUGGING &&
 @testset "structured matrices: $(nameof(typeof(backend))), \
           $T" for (backend, T) in hostCases(MACHINE_TYPES)
     ε = eps(real(T))
@@ -432,6 +479,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "structured matrices: BigFloat against \
           LinearAlgebra's generic routines" begin
     for T in (BigFloat, Complex{BigFloat}), family in FAMILIES, n in (1, 5, 20)
@@ -485,6 +533,7 @@ end
     end
 end
 
+DEBUGGING &&
 @testset "precision ladder: Float64 fails where double-double succeeds" begin
     # The 12 × 12 Hilbert matrix, stored in Float64, has condition number
     # ~1.7e16: past what Float64 can resolve (cond·ε ≈ 4), well within

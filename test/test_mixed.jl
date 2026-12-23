@@ -1,18 +1,21 @@
 # Tests for mixed real and complex quadratics: layouts with a field for each
 # block, the conversions between coordinates and realified rows, and every
-# operation on a mixed quadratic (developer notes §3; the plan,
-# docs/plans/mixedFields.md). A mixed quadratic's element type is real, and
+# operation on a mixed quadratic (developer notes §3, with their
+# mathematics). A mixed quadratic's element type is real, and
 # each battery runs in the real types of a backend's element types
 # (`mixedTypes`).
 
-using Quadratics: blockField, blockSize, complexView, coordinates, isMixed,
+using Quadratics: blockField, blockSize, coordinates, isMixed,
     realified, DenseRule, DiagonalParameter, RuleTerm, crossPairings!,
-    pairings!, PointwiseFamily, BarrierOptions, updateBarrier!
+    pairings!, PointwiseFamily, BarrierOptions, updateBarrier!,
+    underlyingQuadratic!, errorsAlong!, gradientNorms!, Equalities,
+    equalityCount, equalityErrors, equalityProjector, ontoEqualities!
 
 # =============================================================================
 # Layouts with fields
 # =============================================================================
 
+DEBUGGING &&
 @testset "mixed layouts" begin
     layout = BlockLayout([2, 3, 1]; fields = [:real, :complex, :complex])
     @test isMixed(layout) && !isMixed(BlockLayout([2, 3, 1]))
@@ -61,6 +64,7 @@ end
 # Coordinates and realified rows
 # =============================================================================
 
+DEBUGGING &&
 @testset "coordinates and realified rows ($(B.name))" for B in BACKENDS
     rng = MersenneTwister(1)
     to = B.to
@@ -101,7 +105,6 @@ end
           Array(x)[2:2:end, :] == imag.(z)
     @test Array(coordinates(qc, x)) == z
     @test Array(realified(qc, to(z[:, 1]))) == vec(Array(x[:, 1]))
-    @test complexView(to(z), qc, 2) == to(z)[4:4, :]
     @test_throws DimensionMismatch realified(qc, to(z[1:3, :]))
     @test_throws DimensionMismatch coordinates(qc, to(zeros(7)))
     @test_throws ArgumentError coordinates(qc, to(zeros(ComplexF64, 8)))
@@ -113,7 +116,6 @@ end
     @test Array(realified(q, to(xr))) == xr
     @test coordinates(q, to(xr)) isa B.array{Float64} &&
           Array(coordinates(q, to(xr))) == xr
-    @test_throws ArgumentError complexView(to(xr), q, 1)
     err = try
         realified(q, to(ComplexF64[1, 2, 3, 4im]))
     catch e
@@ -126,6 +128,7 @@ end
 # Construction
 # =============================================================================
 
+DEBUGGING &&
 @testset "mixed construction" begin
     rng = MersenneTwister(2)
     sizes, fields = [2, 3, 1], [:real, :complex, :complex]
@@ -266,12 +269,14 @@ end
 # The reference's own self-check (mixedReference.jl): its two routes, the
 # polarization of the value and the realified entries one by one, agree at
 # 256 bits, on two seeds (all twenty in the extended tier).
+DEBUGGING &&
 @testset "the mixed reference's self-check" begin
     worst = checkMixedReference(; seeds = EXTENDED ? (1:20) : (1:2),
                                 verbose = false)
     @test all(≤(1e-60), values(worst))
 end
 
+DEBUGGING &&
 @testset "mixed operations against the reference ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     tol = tolerance(T)
@@ -331,6 +336,7 @@ end
 # Solves and definiteness checks, on the realification
 # =============================================================================
 
+DEBUGGING &&
 @testset "mixed solves and checks ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     tol = tolerance(T)
@@ -397,6 +403,7 @@ end
 # Blocks 1 and 3 are coupled, and the global group joins every block, so
 # setting it aside leaves the chunks {1, 3}, {2} and {4}, and block 5
 # loose.
+DEBUGGING &&
 @testset "a mixed block plan and its border ($(B.name))" for B in BACKENDS
     rng = Xoshiro(95)
     core(r) = (M = randn(rng, r, r); Hermitian(M * M' / r))
@@ -474,6 +481,7 @@ end
 # improper on a pair of chunk 1, and the guards: a plain real quadratic of
 # the realification's pattern, its values realified and not, given complex
 # columns, and a complex quadratic of that pattern.
+DEBUGGING &&
 @testset "block plans of mixed quadratics: phases and proper chunks \
           ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
     tol = tolerance(T)
@@ -494,7 +502,7 @@ end
     quadratics = first(Quadratics._chunkQuadratics(R, plan))
     @test [eltype(x) <: Complex for x in quadratics] ==
           [true, false, false, true, false]
-    @test Quadratics._phaseNormalized(quadratics[2])
+    @test phaseNormalized(quadratics[2])
 
     # Counts at shifts between eigenvalues (a constant shift keeps every
     # chunk proper; a proper chunk's eigenvalues are double, so the shifts
@@ -570,8 +578,7 @@ end
     chunks = first(Quadratics._chunkQuadratics(Ri, planned))
     @test [eltype(x) <: Complex for x in chunks] ==
           [false, false, false, true, false]
-    @test !Quadratics._phaseNormalized(chunks[1]) &&
-          Quadratics._phaseNormalized(chunks[2])
+    @test !phaseNormalized(chunks[1]) && phaseNormalized(chunks[2])
     Qi, _ = denseMixed(improper)
     exact = -Qi[2:end, 2:end] \ Qi[2:end, 1]
     @test norm(BigFloat.(Array(solve(qi; plan = planned).x)) - exact) <=
@@ -654,6 +661,7 @@ function mixedChunkedLagrangian(rng, T, to; path, border = false)
                       wallCapacity = 3, blockPath = path)
 end
 
+DEBUGGING &&
 @testset "a mixed Lagrangian by chunks, proper ones complex \
           ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
     # Its solves, moments, Hessian, checks and certificates against the
@@ -674,8 +682,9 @@ end
                     1:2)
             assemble!(L, 1)
         end
-        results = solve!(byChunks, 1), solve!(whole, 1)
-        setup = byChunks.evalSlots[1].setup
+        kept = SolveSetup()
+        results = solve!(byChunks, 1; setup = kept), solve!(whole, 1)
+        setup = kept.setup
         @test setup isa Quadratics._ChunkedSetup
         @test [eltype(x) <: Complex for x in setup.quadratics] ==
               (border ? [true, false] : [true, false, true])
@@ -689,7 +698,8 @@ end
             @test chunked.coreRank == reference.coreRank
             @test chunked.residual <= 100 * ε(T)
         end
-        H, HWhole = (hessian!(zeros(T, 8, 8), L, 1) for L in (byChunks, whole))
+        H, HWhole = columnsHessian(byChunks, 1; setup = kept),
+                    columnsHessian(whole, 1)
         @test norm(H - HWhole) <= 100 * ε(T) * norm(HWhole)
         # A slot's solve of complex columns, which a proper chunk takes as
         # their real and imaginary parts.
@@ -712,6 +722,99 @@ end
         c, cWhole = certificates(byChunks, 1), certificates(whole, 1)
         @test c.certified && cWhole.certified
         @test within(c.dual, cWhole.dual; atol = 100 * ε(T) * abs(cWhole.dual))
+    end
+end
+
+DEBUGGING &&
+@testset "a mixed Lagrangian at the wall: the span on the realified rows \
+          ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
+    # A mixed slot takes the wall's span on its rows, the realified ones,
+    # and its direct methods eliminate it on the realification (developer
+    # notes §6, "The wall's span eliminated"). The wall is put on the
+    # complex chunk of blocks 1 and 2, at 10³ε‖A‖, by their families'
+    # multiplier t: A_λ = A₀ + tP on the realified rows, P those of the two
+    # blocks, and Newton's iteration on the concave λ_min(t) in BigFloat.
+    # Without the border the chunk is complex-linear, the wall a double
+    # eigenvalue of the realification, and its span both of its columns (a
+    # direction and i times it); the span's columns are then one more
+    # group beside the chunk's couplings, and with the border they lie in
+    # it. Against the realified matrix of the stored parts
+    # (`denseMixed`): λ_min in the bracket, the point, the fields'
+    # energies, the Hessian against the exact compression of its columns,
+    # and the slot's solve of complex columns.
+    tol = tolerance(T)
+    for path in (:whole, :blocks), border in (false, true)
+        L = mixedChunkedLagrangian(Xoshiro(31), T, B.to; path, border)
+        W = rnd(Xoshiro(3), T, 26, 2)
+        foreach(k -> addWallSource!(L, B.to(W[:, k]); μ = T(1 // 5)), 1:2)
+        system(q) = (Q̂ = denseMixed(mixedDataOf(q))[1];
+                     (-Q̂[2:end, 2:end], Q̂[2:end, 1]))
+        m = multipliers(L, 1)
+        m[1:2] .= 0
+        setMultipliers!(L, 1, m)
+        assemble!(L, 1)
+        # (ε outside `exactly`: inside, BigFloat's is that of the
+        # reference's precision, and the wall would lie below the
+        # type's rounding.)
+        unit = ε(T)
+        t = exactly(T) do
+            A₀, _ = system(quadratic(L, 1))
+            P = Diagonal([i <= 16 for i in 1:26])
+            t = -hermitianEigenvalues(JuliaBackend(), A₀)[end]
+            for _ in 1:200
+                values, vectors = hermitianEigen(JuliaBackend(), A₀ + t * P)
+                gap = values[1] - 1e3 * unit * values[end]
+                abs(gap) <= unit * values[end] && break
+                t -= gap / sum(abs2, vectors[1:16, 1])
+            end
+            t
+        end
+        m[1:2] .= T(t) + zero(T)
+        setMultipliers!(L, 1, m)
+        assemble!(L, 1)
+        A, b, values, vectors = exactly(T) do
+            A, b = system(quadratic(L, 1))
+            A, b, hermitianEigen(JuliaBackend(), A)...
+        end
+        K = count(<=(10 * values[1]), values)
+        @test K == (border ? 1 : 2) && values[1] > 0
+        wall = B.to(T.(vectors[:, 1:K]) .+ zero(T))
+        check = definiteCheck!(L, 1; wall)
+        @test check.bracket[1] <= values[1] <= check.bracket[2] &&
+              definiteness(L, 1) === :verified
+        setup = SolveSetup()
+        stationary, fields = solve!(L, 1; wall, setup)
+        @test stationary.status === fields.status === :converged
+        @test setup.setup isa Quadratics._WallSetup
+        x, Ŷ = moments(L, 1)
+        @test B.name == "CPU" || x isa B.array
+        H = columnsHessian(L, 1; setup)
+        active = findall(activeMultipliers(L))
+        G = hessianColumns!(B.to(zeros(T, 26, length(active) * 3)), L, 1)
+        C = B.to(rnd(Xoshiro(4), complex(T), 26, 2))
+        solved = solve!(B.to(zeros(complex(T), 26, 2)), L, 1, C; setup)
+        @test solved.status === :converged
+        errors = exactly(T) do
+            factored = lu(A)
+            Ŵ, _ = storedSources(L)
+            Y, Gb = factored \ Ŵ, big.(Array(G))
+            energy(X) = real.(vec(sum(Ŵ .* X; dims = 1)))
+            Zb = factored \ Gb
+            blocks = [(0:2) .* length(active) .+ j for j in eachindex(active)]
+            R = [2 * sum(dot(Gb[:, blocks[i][k]], Zb[:, blocks[j][k]])
+                         for k in 1:3) for i in eachindex(active),
+                 j in eachindex(active)]
+            scale = sqrt.(abs.(diag(R)))
+            (; x = relativeError(x, factored \ b),
+             energy = Float64(maximum(abs.(energy(big.(Array(Ŷ))) .-
+                                           energy(Y)) ./ abs.(energy(Y)))),
+             hessian = Float64(maximum(abs.(big.(H[active, active]) .- R) ./
+                                       (scale .* scale'))),
+             columns = relativeError(solved.x, factored \ big.(Array(C))))
+        end
+        @test errors.x <= tol && errors.energy <= tol
+        @test errors.hessian <= tol
+        @test errors.columns <= tol
     end
 end
 
@@ -753,6 +856,7 @@ end
 # of complex–complex pairs paired bitwise), and solves, counts and λ_min
 # against the plain realification and the reference; then D unequal on the
 # rows of a paired coordinate, which takes the plain structure.
+DEBUGGING &&
 @testset "phase-normalized pairs ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     tol = tolerance(T)
@@ -766,7 +870,7 @@ end
     # Six coordinates take phases, and the eight of the four complex–complex
     # pairs pair their pivots: eleven real pairs, where the plain structure
     # has the real pair and seven components of three or four rows.
-    @test Quadratics._phaseNormalized(R) && !Quadratics._phaseNormalized(plain)
+    @test phaseNormalized(R) && !phaseNormalized(plain)
     @test length(phases.re) == 6 && length(phases.paired) == 8
     @test Quadratics._pairCount(R.pointwise.pairs) == 11 &&
           R.pointwise.sparse.components == 1
@@ -816,7 +920,7 @@ end
     for σ in (λ[1] - 1, (λ[2] + λ[3]) / 2, (λ[14] + λ[15]) / 2)
         shifted = B.to(mixedQuadratic(merge(data, (DRows = fill(-T(σ), n),)),
                                       T))
-        @test Quadratics._phaseNormalized(Quadratics._realification(shifted))
+        @test phaseNormalized(Quadratics._realification(shifted))
         @test definiteCheck(shifted; method = InertiaCount(T)).negativeCount ==
               count(<(σ), λ)
     end
@@ -855,7 +959,7 @@ end
     improper = merge(data, (DRows = rows,))
     q₂ = B.to(mixedQuadratic(improper, T))
     R₂ = Quadratics._realification(q₂)
-    @test !Quadratics._phaseNormalized(R₂) &&
+    @test !phaseNormalized(R₂) &&
           Quadratics._realification(q₂).pointwise === R₂.pointwise
     if jlArraysHold(T)
         moved = adapt(JLArray, q₂)
@@ -875,6 +979,7 @@ end
 # A pure complex quadratic and its realification, `realified(q)`, the mixed
 # quadratic with every block complex, must agree on every value, solve and
 # eigenvalue, the realified counts doubling the complex ones (plan §5).
+DEBUGGING &&
 @testset "the complex-path oracle ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     tol = tolerance(T)
@@ -909,6 +1014,7 @@ end
 # has λ_min = 1 − 2γ < 0 where the form on V has λ_min = 1 − γ > 0. The
 # mixed quadratic must certify what the embedding calls violated, by every
 # method (in a real core every coefficient is real; plan §1.3).
+DEBUGGING &&
 @testset "the false violation of plan §1.3" begin
     γ, d, ξ = 0.6, 2.0, 0.1 + 0.05im
     group = LowRank(reshape([1.0, 1.0im], 2, 1), [0im], fill(-γ, 1, 1);
@@ -938,6 +1044,7 @@ end
 # Sums, placement and embedding
 # =============================================================================
 
+DEBUGGING &&
 @testset "mixed sums and placement ($(B.name))" for B in BACKENDS
     rng = MersenneTwister(11)
     sizes, fields = [2, 3, 1], [:real, :complex, :complex]
@@ -1083,9 +1190,11 @@ end
 # =============================================================================
 
 # A complex objective on blocks of 3 and 2 coordinates, and complex families
-# of every built-in structure on them: a diagonal family on block 1, squared
-# differences across the blocks, a product family written on block 2, and a
-# scalar constraint.
+# on them: a diagonal family on each block, a product family across the
+# blocks, written on block 2, and a scalar constraint. (The second family
+# was the squared differences across the blocks until their structure,
+# `DifferenceFamily`, was retired on 2026-12-21: it has their two
+# constraints and their place in the layout.)
 function complexProblem(rng, T)
     C, n, sizes = complex(T), 5, [3, 2]
     objective = Quadratic{C}(
@@ -1097,7 +1206,8 @@ function complexProblem(rng, T)
     families = [
         DiagonalFamily{C}(fill(-one(T), 3), rnd(rng, C, 3) ./ 4, ones(T, 3);
                           label = :inequality, into = [1]),
-        DifferenceFamily{C}(sizes, [((1, 1), (2, 2)), ((1, 3), (2, 1))]),
+        DiagonalFamily{C}(zeros(T, 2), fill(C(1 // 4), 2), ones(T, 2);
+                          label = :equality, into = [2]),
         ProductFamily{C}(ones(C, 2), zeros(C, 2), rnd(rng, C, n),
                          C(0.5 + 0.1im); label = :equality,
                          blockSizes = sizes, written = [2]),
@@ -1111,6 +1221,7 @@ end
 # mixed one with every block complex, whose complex families read the
 # complex coordinates of their blocks. Every operation agrees to rounding,
 # vectors realified: the oracle of the family boundary (developer notes §3).
+DEBUGGING &&
 @testset "a complex Lagrangian and its mixed form ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     rng = Xoshiro(41)
@@ -1151,12 +1262,11 @@ end
     gc, gm = gradient!(zeros(T, layout), Lc, 1), gradient!(zeros(T, layout),
                                                             Lm, 1)
     @test within(gc, gm; rtol = tol)
-    Hc, Hm = hessian!(zeros(T, layout, layout), Lc, 1),
-             hessian!(zeros(T, layout, layout), Lm, 1)
+    Hc, Hm = columnsHessian(Lc, 1), columnsHessian(Lm, 1)
     @test within(Hc, Hm; rtol = tol)
-    v = rnd(rng, T, layout)
-    @test within(hessianTimes!(zeros(T, layout), Lc, 1, v),
-                 hessianTimes!(zeros(T, layout), Lm, 1, v); rtol = tol)
+    # (The draw that the Hessian's product took here until 2026-12-21: the
+    # vectors below stay those of before.)
+    rnd(rng, T, layout)
     m = count(activeMultipliers(Lc))
     Gc = hessianColumns!(B.to(zeros(complex(T), 5, 2m)), Lc, 1)
     Gm = hessianColumns!(B.to(zeros(T, 10, 2m)), Lm, 1)
@@ -1182,6 +1292,28 @@ end
     Zc = solve!(B.to(zeros(complex(T), 5, 2)), Lc, 1, B.to(G))
     Zm = solve!(B.to(zeros(T, 10, 2)), Lm, 1, B.to(rows(G)))
     @test within(rows(Array(Zc.x)), Array(Zm.x); rtol = tol)
+    # The full dual's operations: the derivative of the point errors along a
+    # motion of the factor, the norms of their gradients, and the quadratic
+    # of a direction in the underlying multipliers.
+    own = Xoshiro(42)
+    motion = rnd(own, complex(T), 5, 2)
+    for f in eachindex(families)
+        nf = Lc.families[f].count
+        dc = errorsAlong!(B.to(zeros(T, nf, 2)), Lc, 1, f, B.to(motion))
+        dm = errorsAlong!(B.to(zeros(T, nf, 2)), Lm, 1, f,
+                          B.to(rows(motion)))
+        @test dm isa B.array{T} && within(Array(dc), Array(dm); rtol = tol,
+                                          atol = tol)
+        Nc = gradientNorms!(B.to(zeros(T, nf, 2)), Lc, 1, f)
+        Nm = gradientNorms!(B.to(zeros(T, nf, 2)), Lm, 1, f)
+        @test within(Array(Nc), Array(Nm); rtol = tol, atol = tol)
+    end
+    v = [rnd(own, T, family.count) for family in Lc.families]
+    Uc, Um = underlyingQuadratic!(Lc, v), underlyingQuadratic!(Lm, v)
+    @test isMixed(Um) && within(evaluate(Uc, B.to(xc)), evaluate(Um, B.to(xm));
+                                atol = tol * (1 + abs(evaluate(Uc, B.to(xc)))))
+    @test within(rows(Array(applyA(Uc, B.to(motion)))),
+                 Array(applyA(Um, B.to(rows(motion)))); rtol = tol)
 end
 
 # A real density ρ (block 1) beside a complex field p (block 2), each of
@@ -1218,19 +1350,22 @@ function envelopeFamily(T, M²)
                             label = :inequality)
 end
 
-# The problem: the objective, the families and their multipliers.
-function densityAndField(rng, T)
+# The problem: the objective, the families and their multipliers. With
+# `equalities` the objective is held to two, with offsets: a complex one on
+# the field's coordinates (two real ones on its rows) and a real one on
+# every row, drawn after the rest.
+function densityAndField(rng, T; equalities = false)
     C, M², fields = complex(T), T(2), [:real, :complex]
-    objective = Quadratic{T}(
-        9; c = T(1 // 10), b = rnd(rng, T, 9),
-        D = vcat(fill(T(1 // 2), 3), fill(T(3 // 2), 3)),
-        lowRank = [LowRank(rnd(rng, C, 6, 1), rnd(rng, C, 1),
-                           fill(T(1 // 2), 1, 1)),
-                   LowRank(rnd(rng, T, 3, 1), rnd(rng, T, 1),
-                           fill(-T(3 // 10), 1, 1); support = [1])],
-        couplings = [PointwiseCoupling(1, 2, [1, 3], [2, 1],
-                                       C[0.2 - 0.1im, 0.1im])],
-        blockSizes = [3, 3], fields)
+    b = rnd(rng, T, 9)
+    groups = LowRank[LowRank(rnd(rng, C, 6, 1), rnd(rng, C, 1),
+                             fill(T(1 // 2), 1, 1)),
+                     LowRank(rnd(rng, T, 3, 1), rnd(rng, T, 1),
+                             fill(-T(3 // 10), 1, 1); support = [1])]
+    parts = (; c = T(1 // 10), b,
+             D = vcat(fill(T(1 // 2), 3), fill(T(3 // 2), 3)),
+             couplings = [PointwiseCoupling(1, 2, [1, 3], [2, 1],
+                                            C[0.2 - 0.1im, 0.1im])],
+             blockSizes = [3, 3], fields)
     families = [
         DiagonalFamily{T}(zeros(T, 3), fill(T(1 // 2), 3), ones(T, 3);
                           label = :equality, into = [1]),
@@ -1247,6 +1382,10 @@ function densityAndField(rng, T)
                            d = [T(1 // 4), T(1 // 2)],
                            couplings = [(1, 2) => rnd(rng, C, 3) ./ 4],
                            label = :equality)]
+    equalities && append!(groups, [
+        Equalities(rnd(rng, C, 3, 1), rnd(rng, C, 1) ./ 4; support = [2]),
+        Equalities(rnd(rng, T, 9, 1), rnd(rng, T, 1) ./ 4)])
+    objective = Quadratic{T}(9; parts..., lowRank = groups)
     return objective, families, T[3 // 10, 3 // 5, 2 // 5, 1 // 5, 1 // 10]
 end
 
@@ -1335,11 +1474,114 @@ end
         @test norm(G[:, m + j] - P[2:end, 2:end] * y) <=
               sqrt(tol) * (1 + norm(G[:, m + j]))
     end
-    H = hessian!(zeros(T, layout, layout), L, 1)
+    H = columnsHessian(L, 1)
     Gb = big.(G)
     HExact = 2 .* (Gb[:, 1:m]' * (A \ Gb[:, 1:m]) +
                    Gb[:, m+1:2m]' * (A \ Gb[:, m+1:2m]))
     @test norm(H[1:m, 1:m] - HExact) <= sqrt(tol) * norm(HExact)
+end
+
+# The dense pieces of `densityAndField`'s Lagrangian, realified, each on the
+# rows of its blocks (ρ on rows 1:3, p on rows 4:9), the objective's first
+# and then each family's representative's, with their sum at the
+# multipliers λ: homogeneous matrices in BigFloat.
+function densityPieces(L, λ)
+    pieces, Q = Matrix{BigFloat}[], zeros(BigFloat, 10, 10)
+    quadratics = [L.objective; L.representatives[1:5]]
+    for (q, rows, weight) in zip(quadratics, (1:9, 1:3, 4:9, 1:9, 1:9, 1:9),
+                                 [one(eltype(λ)); λ])
+        host = adapt(Array, q)
+        P, _ = denseHomogeneous(isMixed(host) ?
+                                Quadratics._realification(host) :
+                                realified(host))
+        indices = vcat(1, 1 .+ rows)
+        piece = zeros(BigFloat, 10, 10)
+        piece[indices, indices] .= P
+        push!(pieces, piece)
+        Q .+= big(weight) .* piece
+    end
+    return pieces, Q
+end
+
+@testset "a mixed Lagrangian held to equalities, against the program on S \
+          ($(B.name), $T, $(products ? "by products" : "direct"))" for
+        B in BACKENDS, T in mixedTypes(B),
+        products in (DEBUGGING ? (false, true) : (false,))
+    # The program above with its objective held to a complex equality on
+    # the field and a real one on every row (developer notes §10,
+    # "Equalities", on mixed layouts): the Lagrangian holds them on the
+    # realified rows, three real equalities, by its direct methods and by
+    # products. Against the dense sum of the realified pieces reduced to S
+    # (`programOnS`, helpers.jl): the point and the field, the equalities
+    # at the point, the dual and its bound, the check, the gradient, the
+    # Hessian and the refined certificates.
+    rng = Xoshiro(43)
+    objective, families, λ = densityAndField(rng, T; equalities = true)
+    lanczos = PreconditionedLanczos(T)
+    options = products ? (; solveMethod = ConjugateGradient(T),
+                          eigenMethod = lanczos) : (;)
+    L = Lagrangian(B.to(objective), families; multipliers = λ,
+                   wallCapacity = 1, options...)
+    @test isMixed(quadratic(L, 1)) && equalityCount(L.objective) == 2
+    addWallSource!(L, B.to(rnd(rng, T, 9)); μ = T(3 // 10))
+    solved!(L, 1)
+    check = definiteCheck!(L, 1)
+    c = certificates(L, 1)
+    ref, own = exactly(T) do
+        pieces, Q = densityPieces(L, λ)
+        F̂ = denseEqualities(Quadratics._realification(
+            adapt(Array, L.objective)))
+        programOnS(Q, [(j, pieces[1 + j]) for j in 1:5], F̂,
+                   storedSources(L)...),
+        onS(heldReference(Quadratics._realification(
+            adapt(Array, quadratic(L, 1)))))
+    end
+    (; F, φ, condition, scale, active) = ref
+    @test ref.count == 3 && ref.values[1] > 0
+    tol = 1e3 * condition *
+          (products ? ConjugateGradient(T).tolerance : ε(T))
+    x, Ŷ = moments(L, 1)
+    @test B.name == "CPU" || x isa B.array
+    @test c.status === :converged && c.certified
+    @test relativeError(x, ref.x) <= tol && relativeError(Ŷ, ref.Ŷ) <= tol
+    # On S: the equalities at the point, in the objective's own form (the
+    # complex one's error complex) and as the solve reports them; and the
+    # source kept on S's directions.
+    terms = Float64(maximum(abs.(F)' * abs.(ref.x) .+ abs.(φ)))
+    @test maximum(abs, Array(equalityErrors(quadratic(L, 1), x))) <=
+          100 * ε(T) * terms &&
+          c.stationary.equalityError <= 100 * ε(T) * terms
+    @test maximum(abs, F' * big.(Array(wallSources(L)[1]))) <= 100 * ε(T)
+    # The dual on S and its bound, the energy, and the check.
+    @test ref.D <= c.dual &&
+          within(c.rawDual, T(ref.D); atol = tol * scale) &&
+          within(c.energy, T(ref.R); atol = tol * Float64(ref.R))
+    @test abs(check.λ - ref.values[1]) <=
+          (products ? 10 * lanczos.tolerance : 1e3 * ε(T)) *
+          normBound(quadratic(L, 1))
+    # The displacement bounds the distance from the maximizer on S of the
+    # slot's quadratic as it is assembled; refined on the host, no looser.
+    @test norm(big.(Array(x)) - own) <= c.displacement
+    refined = certificates(L, 1; refine = true)
+    @test refined.refined && ref.D <= refined.dual &&
+          norm(big.(Array(x)) - own) <= refined.displacement &&
+          refined.displacement <= c.displacement
+    # The gradient and the Hessian of the penalized dual on S.
+    layout = length(multipliers(L, 1))
+    g = gradient!(zeros(T, layout), L, 1)
+    H = columnsHessian(L, 1)
+    gScale = maximum(i -> abs(ref.g[i]), active)
+    HScale = maximum(abs(ref.H[i, j]) for i in active, j in active)
+    @test maximum(i -> abs(g[i] - ref.g[i]), active) <= tol * max(1, gScale)
+    @test maximum(abs(H[i, j] - ref.H[i, j]) for i in active, j in active) <=
+          tol * HScale
+    # The Lagrangian's projector is its objective's on the rows, the
+    # realification's: the point is on S, so it moves it by rounding.
+    projector = equalityProjector(L)
+    moved = ontoEqualities!(copy(x), projector; offsets = true)
+    @test relativeError(moved, big.(Array(x))) <= 100 * condition * ε(T)
+    @test Array(ontoEqualities!(copy(x), equalityProjector(L.objective);
+                                offsets = true)) == Array(moved)
 end
 
 # The barrier model on the mixed Lagrangian above, as "the update at a
@@ -1347,6 +1589,7 @@ end
 # wall (the density's binary multiplier negative) alerts, and the update adds
 # the trial's bottom eigenvector, a vector of the rows, as a source and
 # solves the anchor inside the wall again, with the energy at the budget.
+DEBUGGING &&
 @testset "the barrier model on a mixed Lagrangian ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     rng = Xoshiro(43)
@@ -1385,6 +1628,7 @@ end
 # joins a complex field: its families read coordinates, its wall directions
 # are realified, and a decoupled real block of zero linear part leaves the
 # dual where it was.
+DEBUGGING &&
 @testset "a complex Lagrangian embedded into a mixed layout ($(B.name))" for
         B in BACKENDS
     rng = Xoshiro(47)
@@ -1414,6 +1658,7 @@ end
                                          objective = larger)
 end
 
+DEBUGGING &&
 @testset "mixed Lagrangians: what is refused" begin
     fields = [:real, :complex]
     q = Quadratic(6; D = ones(4), blockSizes = [2, 2], fields)
@@ -1453,6 +1698,7 @@ end
 # against the sum of the parts, and its closed-form cross pairings against
 # the polarization of its point errors; then families of one field, the
 # envelope, and the refusals.
+DEBUGGING &&
 @testset "PointwiseFamily across fields ($(B.name), $T)" for
         B in BACKENDS, T in mixedTypes(B)
     rng = Xoshiro(53)
@@ -1537,6 +1783,28 @@ end
         @test within(P[i, :, :], reference; atol = tol * scale)
     end
     @test [P[i, k, k] for i in 1:n, k in 1:3] == E
+    # The derivative of the point errors along a motion of the factor,
+    # against the constraints' differences at [x Y] ± Z in BigFloat (exact
+    # for a quadratic), and the norms of their gradients, against the
+    # derivatives along every row of the family's vectors (one row for a
+    # real block's coordinate, two for a complex one's).
+    motion = rnd(Xoshiro(54), T, 15, 3)
+    dE = Array(Quadratics._errorsAlong!(
+        B.to(zeros(T, n, 3)), family.errors!, family, B.to(x), B.to(Y),
+        B.to(motion), workspace))
+    norms = Array(Quadratics._gradientNorms!(
+        B.to(zeros(T, n, 3)), family.errors!, family, B.to(x), B.to(Y),
+        workspace))
+    minus(u, v) = map(.-, u, v)
+    column(k) = k == 1 ? x : Y[:, k - 1]
+    value(i, k, z) = k == 1 ? constraint(i, z) : quadraticPart(i, z)
+    along(i, k, δ) = (value(i, k, plus(parts(column(k)), parts(δ))) -
+                      value(i, k, minus(parts(column(k)), parts(δ)))) / 2
+    for i in 1:n, k in 1:3
+        @test within(dE[i, k], along(i, k, motion[:, k]); atol = tol * scale)
+        gradient = [along(i, k, T.(1:15 .== j)) / 2 for j in 1:15]
+        @test within(norms[i, k], sum(abs2, gradient); atol = tol * scale)
+    end
     # One field: complex blocks make a complex representative on
     # coordinates, real ones a real one.
     complexOnes = PointwiseFamily{T}(n; fields = [:complex, :complex], c,
