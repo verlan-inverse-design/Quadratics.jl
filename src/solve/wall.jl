@@ -53,25 +53,31 @@
 # Without `gram`, ZᴴAZ is left out (K × 0): a check's search starts from
 # it, and the solves by products read nothing of it. `normA` gives the
 # bound in the plan's place (the iterative methods', `_cgNorm`), and then
-# no plan is read.
+# no plan is read. With `held`, the structure of the stiff columns that q
+# holds for another quadratic (`_stiffHeld`), the extended precision reads
+# that one, and the columns (`_stiffInSpan`).
 function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
                    plan::Union{Nothing, BlockPlan},
                    projector = _equalityProjector(q); gram::Bool = true,
-                   normA::Union{Nothing, Real} = nothing
+                   normA::Union{Nothing, Real} = nothing,
+                   held::Union{Nothing, NamedTuple} = nothing
                    )::_WallSpan where {T}
     RealT = real(T)
     Z = _wallBasis(q, wall, projector)
     ΠW = _ontoEqualities!(_offSpan!(applyA!(similar(Z), q, Z), Z), projector,
                           false)
-    host = adapt(Array, q)
+    host = adapt(Array, held === nothing ? q : held.source)
     normA = RealT(normA !== nothing ? normA :
                   _isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
                                      normBound(q))
-    basis, origin, complement = _spanOnHost(host, Array(Z),
-                                            _spanArithmetic(q))
+    TE = _spanArithmetic(q)
+    own = LowRank[adapt(Array, group) for group in _equalityGroups(q)]
+    basis, complement = _spanOnHost(host, own, Array(Z), TE)
     ZAZ = gram ? _spanGram(host, basis) : basis[1:0, 1:0]
+    stiff = held === nothing ? nothing : _stiffInSpan(host, held.stiff, TE)
+    origin = held === nothing ? _spanOrigin(host, own, TE) : nothing
     return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, complement, projector,
-                     origin, copy(wall))
+                     origin, copy(wall), stiff)
 end
 
 # A held to the span's complement: q with Z's columns as equalities on
@@ -237,7 +243,11 @@ end
 # have offsets, S is the translate of its directions by x₀, its point of
 # least norm, and the span's coefficients are Vᴴ(R − Ax₀): the measure
 # takes −VᴴAx₀ as well (`origin`; developer notes §6, "The span on S").
+# Beside stiff columns that are held it is the whole coefficient, V's
+# measure of the stationarity error where their arguments vanish
+# (`_stiffInSpan`).
 function _offsetsMeasure(span::_WallSpan, VQ::Matrix)::Vector
+    span.stiff === nothing || return VQ' * span.stiff.errors
     host = span.host
     TE = eltype(VQ)
     part = zeros(TE, size(VQ, 1))
@@ -698,22 +708,28 @@ _boundedCount(value::Integer, low::Integer, high::Integer)::_Count =
 # (q held to equalities F of its own) the same with P_F Z for Z
 # (`span.basis`) and P⊥ the projector onto the complement of [F Z], the
 # directions of S that Z's columns are orthogonal to: Ṽ lies on S's
-# directions, and (A − μ)V in range([F Z]). Returns S̃'s eigenvalues,
-# ‖r‖²_F, an allowance for the extended precision's rounding, S̃ and Ṽ.
+# directions, and (A − μ)V in range([F Z]). Beside stiff columns that are
+# held (`span.stiff`; by products, at μ = 0) Ṽ is lifted off them, to be
+# A-orthogonal to them as well: S̃ is then the Schur complement of A itself
+# (`_stiffInSpan`). Returns S̃'s eigenvalues, ‖r‖²_F, an allowance for the
+# extended precision's rounding, S̃ and Ṽ.
 function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real)::NamedTuple
-    (; Z, basis, host, normA, complement) = span
+    (; Z, basis, host, normA, complement, stiff) = span
     T = eltype(Z)
     TE = eltype(basis)
     return _extended(real(T)) do
         RE = real(TE)
         V = basis .- _ontoEqualities!(TE.(Array(Y)), complement, false)
+        stiff === nothing || (V .-= stiff.Ztilde * (stiff.lift * V))
         AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
         St = V' * AV
         St = (St .+ St') ./ 2
         r = _ontoEqualities!(copy(AV), complement, false)
         n, held = size(V, 1), size(complement.gram, 1)
-        allowance = 8 * (n + held + 10) * eps(RE) *
-                    (RE(normA) + abs(RE(μ))) * sum(abs2, V)
+        unit = 8 * (n + held + 10) * eps(RE)
+        allowance = stiff === nothing ?
+                    unit * (RE(normA) + abs(RE(μ))) * sum(abs2, V) :
+                    _termsRounding(host, V, unit)
         return (; λ = hermitianEigenvalues(JuliaBackend(), St),
                 ρ² = sum(abs2, r), allowance, S = St, V, r)
     end
@@ -1034,13 +1050,21 @@ end
 # solve without a span holds them, and the span is eliminated on the
 # quadratic that holds them, on their directions: the wall's vectors,
 # which have nothing along the stiff columns to rounding, lose nothing by
-# it, and no product of the elimination passes through a stiff column.
-# The setup is then that of the held quadratic (`inner.stiff` the stiff
+# it, and no product of an iteration passes through a stiff column. The
+# setup is then that of the held quadratic (`inner.stiff` the stiff
 # columns' structure), and a solve is the stiff columns' own
-# (`_stiffHeldSolve!`) with the span's elimination for its inner solve:
-# the stationary point from the point where the stiff arguments vanish,
-# its right-hand side formed without the stiff terms (developer notes §7,
-# "The wall's span by products").
+# (`_stiffHeldSolve!`) with the span's elimination for its inner solve.
+#
+# The stiff columns follow the span into its arithmetic (`_stiffInSpan`).
+# The held quadratic is stored in the working precision, so that its wall
+# is A's to ε·d_max, and so is a right-hand side formed there: read from
+# them, the span's part is right to ε·d_max/λ_min alone. It is read from A
+# itself instead, in the extended precision: Ṽ lifted off the stiff
+# columns, to be A-orthogonal to them, Θ its Schur complement, and the
+# stationary point's coefficients its measure of the stationarity error
+# where the columns' arguments vanish; a caller's right-hand sides are
+# measured as they are given (developer notes §7, "The wall's span by
+# products").
 
 # The setup of conjugate gradients with the span of `wall`'s columns
 # eliminated: a `_WallSetup` whose complement is solved by products
@@ -1072,8 +1096,7 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
     if stiff !== nothing && !haskey(stiff, :negative)
         within = _withFields(method; stiffness = Inf)
         return _spanSetup(method, within, stiff.quadratic, wall, workspace,
-                          _cgNorm(stiff.quadratic, nothing),
-                          stiff.restricted.projector, deflation,
+                          stiff.normA, stiff.restricted.projector, deflation,
                           _cgKept(within, workspace), stiff)
     end
     kept = _cgKept(method, workspace)
@@ -1087,13 +1110,15 @@ end
 # on (the caller's, or the one that holds its stiff columns, `stiff` their
 # structure), by `method` (the caller's `given`, or that method without a
 # search for stiff columns), with `kept` for what its solves share.
-# `normA` is the bound on the norm of q.
+# `normA` is the bound on the norm of the caller's, which the setup's
+# readers take for ‖A‖ (`_setupNormA`).
 function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
                     q::Quadratic{T}, wall::AbstractMatrix,
                     workspace::Workspace, normA::Real, projector, deflation,
                     kept::_CGKept, stiff)::_WallSetup where {T}
     RealT = real(T)
-    span = _wallSpan(q, wall, nothing, projector; gram = false, normA)
+    span = _wallSpan(q, wall, nothing, projector; gram = false, normA,
+                     held = stiff)
     quadratic = _wallQuadratic(q, span)
     restricted = _restricted(quadratic, _equalityProjector(quadratic))
     (; Z, ΠW) = span
@@ -1106,14 +1131,16 @@ function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
     V, θ, offsets = schur === nothing ?
                     (Z, fill(RealT(NaN), K), zeros(T, K)) :
                     _wallDiagonalized(span, schur, T)
-    # Its products with A: AZ, the span's solve, and AṼ on the host.
+    # Its products with A: AZ, the span's solve, and AṼ on the host, where
+    # stiff columns take one each and their errors one.
     inner = _ComplementProducts(
         given, restricted, deflation,
         (; solved.status, solved.residual, solved.iterations,
          solved.products), solved.direction,
         schur === nothing ? Inf : Float64(sqrt(schur.ρ²)),
         schur === nothing ? 0.0 : Float64(schur.allowance),
-        K + solved.products + (schur === nothing ? 0 : K), kept, stiff)
+        K + solved.products + (schur === nothing ? 0 : K) +
+        (stiff === nothing ? 0 : size(stiff.Ztilde, 2) + 1), kept, stiff)
     return _WallSetup(inner, quadratic, span, V, θ, offsets, nothing,
                       nothing, solved.status)
 end
@@ -1163,13 +1190,17 @@ function _wallSolve!(Xout::AbstractVecOrMat,
 end
 
 # `_wallSolve!` for the quadratic q that the setup's span is eliminated on.
+# `measured`: the span's coefficients VᴴR, where the caller reads them
+# itself (`_stiffHeldSolve!`, whose R is not the right-hand side that V
+# measures).
 function _spanSolve!(Xout::AbstractVecOrMat,
                      setup::_WallSetup{<:_ComplementProducts},
                      q::Quadratic{T}, W, workspace::Workspace;
                      method::ConjugateGradient = setup.inner.method,
                      deflation = setup.inner.deflation,
-                     countSetup::Bool = false,
-                     correction::Bool = false)::SolveResult where {T}
+                     countSetup::Bool = false, correction::Bool = false,
+                     measured::Union{Nothing, AbstractMatrix} = nothing
+                     )::SolveResult where {T}
     (; inner, quadratic, span, V, θ) = setup
     (; restricted) = inner
     kept = _servesCG(inner.kept, method) ? inner.kept : nothing
@@ -1192,11 +1223,14 @@ function _spanSolve!(Xout::AbstractVecOrMat,
     complement = _heldSolve!(method, quadratic, Xout, W, workspace;
                              deflation, restricted, kept)
     # The span's part, its coefficients from the right-hand side.
-    rhs = offsets ? _asMatrix(_explicitLinear!(
-              _scratch(workspace, :wallRhs, _prototype(q), T, q.n), q)) :
-          Wmatrix
-    c = _spanMeasure(setup, rhs)
-    offsets && (c .+= setup.offsets)
+    c = measured
+    if c === nothing
+        rhs = offsets ? _asMatrix(_explicitLinear!(
+                  _scratch(workspace, :wallRhs, _prototype(q), T, q.n), q)) :
+              Wmatrix
+        c = _spanMeasure(setup, rhs)
+        offsets && (c .+= setup.offsets)
+    end
     X .+= multiply(V, _onDeviceOf(X, c ./ θ))
     projector = span.equalities
     _ontoEqualities!(X, projector, offsets)
@@ -1300,14 +1334,11 @@ function _spanGram(host::Quadratic{T}, basis::Matrix)::Matrix where {T}
 end
 
 # What the extended precision's products read of the span on the host
-# (`_WallSpan`), for the stored Z (n × K) and q's own equalities F, φ, as
-# (basis, origin, complement):
+# (`_WallSpan`), for the stored Z (n × K) and the equality groups `own` of
+# the quadratic it is eliminated on (F), as (basis, complement):
 #
 # - the span's columns on S's directions, P_F Z, where the working
 #   precision leaves Z to its rounding (Z itself without equalities);
-# - Ax₀ for x₀ = −F(FᴴF)⁻¹φ, the point of least norm on S, which the span's
-#   coefficients at solve(q) take (`_offsetsMeasure`); nothing where the
-#   equalities have no offsets, or there are none;
 # - the projector onto the complement of the held quadratic's equality
 #   columns [F Z] (`_wallQuadratic`), P⊥ = I − ZG⁻¹Zᴴ with G = ZᴴZ without
 #   equalities of q's own: the subspace of the structure's counts, so that
@@ -1315,21 +1346,120 @@ end
 #
 # The Gram matrices are formed and factored in the extended precision
 # (`_projectorIn`).
-function _spanOnHost(host::Quadratic{T}, Z::Matrix,
+function _spanOnHost(host::Quadratic{T}, own::AbstractVector, Z::Matrix,
                      ::Type{TE})::Tuple where {T, TE}
-    own = _equalityGroups(host)
     span = Equalities(Z; support = collect(1:blockCount(host)))
     return _extended(real(T)) do
         complement = _projectorIn(TE, _groupsProjector(host.layout,
                                                        [own; span]))
-        isempty(own) && return TE.(Z), nothing, complement
-        along = _projectorIn(TE, _groupsProjector(host.layout, own))
-        basis = _ontoEqualities!(TE.(Z), along, false)
-        x₀ = _ontoEqualities!(zeros(TE, size(Z, 1), 1), along, true)
-        origin = iszero(x₀) ? nothing :
-                 vec(applyA!(zeros(TE, size(x₀)...), host, x₀))
-        basis, origin, complement
+        _ontoEqualities!(TE.(Z), _projectorOf(host.layout, own, TE), false),
+        complement
     end
+end
+
+# Ax₀ for x₀ = −F(FᴴF)⁻¹φ, the point of least norm on S, in the extended
+# precision, which the span's coefficients at solve(q) take
+# (`_offsetsMeasure`); nothing where the equalities `own` have no offsets,
+# or there are none.
+function _spanOrigin(host::Quadratic{T}, own::AbstractVector, ::Type{TE}
+                     )::Union{Nothing, Vector} where {T, TE}
+    isempty(own) && return nothing
+    return _extended(real(T)) do
+        x₀ = _ontoEqualities!(zeros(TE, host.n, 1),
+                              _projectorOf(host.layout, own, TE), true)
+        iszero(x₀) ? nothing :
+        vec(applyA!(zeros(TE, size(x₀)...), host, x₀))
+    end
+end
+
+# The projector of the equality groups `own`, formed in TE; nothing without
+# any.
+_projectorOf(layout::BlockLayout, own::AbstractVector, ::Type{TE}
+             ) where {TE} =
+    isempty(own) ? nothing :
+    _projectorIn(TE, _groupsProjector(layout, own))
+
+# What the span's arithmetic TE reads of the stiff columns that are held
+# beside it (`_WallSpan`'s `stiff`), on the host: Z (n × k) with the offsets
+# β_Z, as `_stiffColumns` gives them (`columns`), on the directions of the
+# equalities F of `host`, the quadratic A that they are columns of. With
+# Z̃ = P_FZ(ZᴴP_FZ)⁻¹, y = y′ + Z̃Zᴴy splits a direction of F's off them,
+# and E = Z̃ᴴAZ̃ is A along them:
+#
+# - `Ztilde` and `lift` = E⁻¹(AZ̃)ᴴ: V − Z̃E⁻¹(AZ̃)ᴴV, for columns V on the
+#   directions that Z is orthogonal to, is A-orthogonal to Z̃, so that the
+#   span's part of A⁻¹ is that of its Schur complement in A itself: what
+#   the held quadratic, the Schur complement of A on the stiff columns
+#   stored in the working precision, gives to ε·d_max alone;
+# - `errors`: the stationarity error of solve(q) at the point
+#   x_p = x₀ − Z̃β_Z, where the stiff columns' arguments vanish, whose
+#   measure by the lifted V is the stationary point's coefficient on the
+#   span. It is the same from any point of x₀ + range(Z̃), and from this
+#   one no term of the columns' own size enters it (`_joinRepeats!`:
+#   where a column is stated twice, with offsets of its own, neither
+#   argument vanishes, and their sum does).
+#
+# Everything comes from A's stored parts, in k + 1 products. A stiff
+# column enters their rounding at the size of its own coefficient, which
+# is small beside the lifted V (`_termsRounding`).
+function _stiffInSpan(host::Quadratic{T}, columns::NamedTuple, ::Type{TE}
+                      )::NamedTuple where {T, TE}
+    return _extended(real(T)) do
+        along = _projectorOf(host.layout, _equalityGroups(host), TE)
+        Z = TE.(Array(columns.Z))
+        onS = _ontoEqualities!(copy(Z), along, false)
+        G = Z' * onS
+        Ztilde = Matrix(solveLU((G .+ G') ./ 2, Matrix(onS'))')
+        AZ = applyA!(zeros(TE, size(Z)...), host, Ztilde)
+        E = Ztilde' * AZ
+        point = _ontoEqualities!(zeros(TE, host.n, 1), along, true)
+        point .-= Ztilde * TE.(columns.βZ)
+        errors = _pointwiseErrors!(zeros(TE, host.n, 1), host, point)
+        host.b === nothing || (errors .+= host.b)
+        for group in host.lowRank
+            arguments = _measure(host.layout, group, point) .+ group.β
+            _addFactorProduct!(errors, host.layout, group,
+                               _joinRepeats!(group.C * arguments, group.U),
+                               -1)
+        end
+        (; Ztilde, lift = solveLU((E .+ E') ./ 2, Matrix(AZ')),
+         errors = vec(errors))
+    end
+end
+
+# The coefficients c (r × k) of the columns of U, on the host, with those
+# of a column that repeats an earlier one added to that one's: Uc is the
+# same, and what cancels between equal columns does so here, exactly to
+# rounding along the column, and not in each entry of the product.
+function _joinRepeats!(c::AbstractMatrix, U::AbstractMatrix)::AbstractMatrix
+    seen = Dict{AbstractVector, Int}()
+    for j in axes(U, 2)
+        i = get!(seen, view(U, :, j), j)
+        i == j && continue
+        view(c, i, :) .+= view(c, j, :)
+        view(c, j, :) .= 0
+    end
+    return c
+end
+
+# An allowance for the rounding of VᴴAV, formed from q's parts on the host
+# in V's type, where `unit` is that of one of its sums: the pointwise
+# part's at its norm, and a factor column's at its length times its own
+# coefficient in C(UᴴV), which is small where V is nearly orthogonal to
+# the column, however heavy it is; with the rounding of UᴴV itself, which
+# enters twice. `unit`·‖A‖‖V‖² bounds it too, and is far above it beside a
+# stiff column that V is taken off.
+function _termsRounding(q::Quadratic, V::Matrix, unit::Real)::Real
+    ν = norm(V)
+    bound = _pointwiseNorm(q) * ν^2
+    for group in something(q.lowRank, ())
+        group.hard && continue
+        lengths, C = _columnNorms(group.U), Array(group.C)
+        coefficients = C * _measure(q.layout, group, V)
+        bound += 2ν * dot(lengths, norm.(eachrow(coefficients))) +
+                 unit * ν^2 * dot(lengths, abs.(C), lengths)
+    end
+    return unit * bound
 end
 
 # The held quadratic's plan, from q's (`plan`): the path of q's, the whole

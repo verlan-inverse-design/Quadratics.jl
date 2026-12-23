@@ -1296,13 +1296,6 @@ function heldWallProbe(seed, T; target = 1e-10)
             r = solve(q; method, wall = span)
             r.status === :converged || report(
                 "$name's status with the span on S", "$(r.status), " * ratio)
-            # Beside a stiff column that they hold, conjugate gradients
-            # read the span's coefficients off a right-hand side formed
-            # in the working precision, and keep the wall's digits to
-            # ε·d_max/λ_min (developer notes §7, "Stiff columns first":
-            # 0.05 to 13 of it over the extended tier's forty seeds).
-            get(r.details, :stiffColumns, 0) > 0 &&
-                (allowance += 1e2 * ε * dMax / λmin)
             relative(r.x, solved.x) <= allowance || report(
                 "$name's error with the span on S",
                 detail("%.2e for %.2e, ", relative(r.x, solved.x),

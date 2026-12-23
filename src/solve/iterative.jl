@@ -1144,8 +1144,8 @@ end
 # vector v, known before any iteration (`negative`, the unit direction).
 #
 # Returns that held quadratic with Z̃, C, E, the stiff columns' record
-# (`_stiffColumns`, of q itself or of its groups on S, `bare`) and F's
-# projector (`projector`, from a caller that holds it);
+# (`_stiffColumns`, of q itself or of its groups on S, `bare`), F's
+# projector (`projector`, from a caller that holds it) and q (`source`);
 # or the direction of negative curvature that E holds, with the record; or
 # nothing: where no column is stiff (or `stiffness` is Inf), where E is
 # singular to coreTolerance, and on a quadratic with rule parts or mixed
@@ -1234,6 +1234,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
           Equalities(Z))
     quadratic = _withCouplingsOf(q; D = d, lowRank = groups)
     return (; stiff, Ztilde, C, E, quadratic, normA, bare, projector,
+            source = q,
             restricted = _restricted(quadratic,
                                      _equalityProjector(quadratic)))
 end
@@ -1251,6 +1252,10 @@ end
 # "Stiff columns first"), the inner solve is that elimination's
 # (`_spanSolve!`; for a refinement's `correction` its complement's part
 # alone), with what the setup keeps of its set-up, and `kept` is not read.
+# The span's coefficients are then read here, of q's own right-hand sides,
+# since the setup's V is A-orthogonal to the stiff columns (`_stiffInSpan`):
+# the caller's as they are given, and the stationary point's from the
+# extended precision (the setup's `offsets`).
 # A direction of negative curvature p of the held operator, the inner
 # solve's taken onto the held system's directions, is one of A's as
 # p − Z̃E⁻¹Cᴴp. The certificates are those of every conjugate-gradient
@@ -1332,7 +1337,10 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                     deflation = _onDirections(restricted, deflation),
                     _heldKeyword(method, restricted)..., kept) :
             _spanSolve!(Y, wall, held.quadratic, Rheld, below;
-                        method = within, deflation, countSetup, correction)
+                        method = within, deflation, countSetup, correction,
+                        measured = W === nothing ?
+                                   _asMatrix(wall.offsets) :
+                                   _spanMeasure(wall, Wmatrix))
     _ontoEqualities!(Y, restricted.projector, false)
     countSetup && (products += restricted.products)
     # t, and y = y′ + Z̃t.

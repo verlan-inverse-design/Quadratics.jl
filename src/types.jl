@@ -2274,10 +2274,15 @@ end
 # Besides: the bound ‖A‖ ≤ normA, the quadratic on the host, the projector
 # of q's own equalities in the working precision (`equalities`; nothing
 # without any), and a copy of the caller's columns, which a later call's
-# are compared with where a setup is kept (`_sameSpan`).
+# are compared with where a setup is kept (`_sameSpan`). By products,
+# beside stiff columns that are held (`_stiffHeld`), the span is that of
+# the quadratic which holds them, `complement` the projector off their
+# columns too, and `host` the quadratic asked for: `stiff` holds what the
+# extended precision reads of the columns (`_stiffInSpan`), and nothing
+# without any.
 struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
                  RealT<:Real, TQ, TP<:EqualityProjector, TE, TO,
-                 TC<:AbstractMatrix}
+                 TC<:AbstractMatrix, TS}
     Z::TZ
     ΠW::TZ
     basis::TB
@@ -2288,6 +2293,7 @@ struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
     equalities::TE
     origin::TO
     columns::TC
+    stiff::TS
 end
 
 # The complement's structure at the shifts of the counts with the wall's

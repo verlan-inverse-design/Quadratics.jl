@@ -2393,6 +2393,8 @@ end
         structure = wall === nothing ? kept.stiff : made.inner.stiff
         @test kept isa Quadratics._CGKept && kept.asked &&
               (structure !== nothing) == (held > 0)
+        wall === nothing ||
+            @test Quadratics._setupNormA(made) == normBound(quadratic(L, 1))
         # The slot's own solve is that of a call without a setup.
         x, Ŷ = copy.(Array.(moments(L, 1)))
         if held > 0 && wall !== nothing
