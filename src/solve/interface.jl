@@ -360,9 +360,9 @@ function _checkEqualities(q::Quadratic, method,
                           operation::String)::Nothing
     _hasEqualities(q) || return nothing
     _holdsEqualities(method) || throw(ArgumentError(
-        "$operation: the quadratic is held to $(equalityCount(q)) " *
-        "equalities (Equalities), which $(nameof(typeof(method))) does " *
-        "not hold; use a method that holds them (the manual lists them)"))
+        "$operation: the quadratic is held to $(_equalitiesName(q)) " *
+        "(Equalities), which $(nameof(typeof(method))) does not hold; use " *
+        "a method that holds them (the manual lists them)"))
     (q.rules === nothing || _holdsEqualitiesBesideRules(method)) ||
         throw(ArgumentError(
             "$operation: $(nameof(typeof(method))) does not hold equalities " *
@@ -386,15 +386,6 @@ _checkPreconditioner(kind::Symbol; auto::Bool = false)::Bool =
     throw(ArgumentError(
         "preconditioner must be " * (auto ? ":auto, " : "") *
         ":none or :diagonal; got :$kind"))
-
-# How a preconditioner meets a quadratic's equalities (`heldPreconditioner`
-# of `ConjugateGradient`): as it is, held to their directions, or projected
-# onto them.
-_checkHeldPreconditioner(kind::Symbol)::Bool =
-    kind in (:asIs, :restricted, :projected) ||
-    throw(ArgumentError(
-        "heldPreconditioner must be :asIs, :restricted or :projected; " *
-        "got :$kind"))
 
 # The columns of the factored part that a preconditioner keeps
 # (`preconditionerColumns` of `ConjugateGradient`): none, the positive ones,

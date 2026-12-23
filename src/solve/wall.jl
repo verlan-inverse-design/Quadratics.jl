@@ -1009,12 +1009,12 @@ end
 # complement (`_wallQuadratic`) is solved through its restricted quadratic
 # (src/solve/restricted.jl), so that the iteration runs on B, whose
 # spectrum lies above the wall's whatever the span's accuracy, with the
-# method's preconditioner held to the complement where it asks for that
-# (`heldPreconditioner`). The span's part is the direct methods': Ṽ = Z − X_W
-# from one solve of the span's fields on the complement, X_W = B⁺ΠAZ, and
-# S̃ = ṼᴴAṼ formed and diagonalized in the extended precision on the host
-# (`_wallSchur`), which keeps the wall's eigenvalues at their own precision
-# whatever basis of the span the caller named.
+# method's preconditioner held to the complement. The span's part is the
+# direct methods': Ṽ = Z − X_W from one solve of the span's fields on the
+# complement, X_W = B⁺ΠAZ, and S̃ = ṼᴴAṼ formed and diagonalized in the
+# extended precision on the host (`_wallSchur`), which keeps the wall's
+# eigenvalues at their own precision whatever basis of the span the caller
+# named.
 #
 # Nothing is refined. X_W is solved to the method's tolerance, and what its
 # residual r = P⊥AṼ leaves is of that order: S(0) = S̃ − rᴴB⁺r, so Θ is off
@@ -1063,7 +1063,7 @@ end
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::Union{Nothing, BlockPlan};
-                    projector = _equalityProjector(q),
+                    projector = _independentProjector(q),
                     deflation = nothing)::_WallSetup where {T}
     stiff = _stiffHeld(method, q, plan; projector)
     if stiff !== nothing && !haskey(stiff, :negative)
@@ -1091,7 +1091,7 @@ function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
     span = _wallSpan(q, wall, nothing, projector; gram = false,
                      normA = _cgNorm(q, plan))
     quadratic = _wallQuadratic(q, span)
-    restricted = _restricted(quadratic)
+    restricted = _restricted(quadratic, _equalityProjector(quadratic))
     (; Z, ΠW) = span
     K = size(Z, 2)
     XW = similar(ΠW)
@@ -1346,7 +1346,7 @@ function _checkWall(q::Quadratic, wall, operation::String,
     wall === nothing && return nothing
     size(wall, 1) == q.n || throw(DimensionMismatch(
         "wall has $(size(wall, 1)) rows; expected n = $(q.n)"))
-    directions = q.n - equalityCount(q)
+    directions = _directionCount(q)
     1 <= size(wall, 2) <= directions || throw(DimensionMismatch(
         "wall has $(size(wall, 2)) columns; expected 1 to $directions, " *
         "the quadratic's directions"))

@@ -19,8 +19,7 @@
 # Julia 1.11 and later (`STRESS_EXTENDED`). Helpers (rnd, levelOne,
 # ruleQuadratic, denseHomogeneous, denseRuleA, …) come from helpers.jl.
 
-using Quadratics: LiftedFamily, DefinitionFamily, realified, Equalities,
-    equalityCount
+using Quadratics: LiftedFamily, DefinitionFamily, realified, Equalities
 
 struct StressFinding
     kind::String
@@ -549,32 +548,23 @@ function heldSolverProbe!(findings, seed, q, T; exact = exactOnS(q, T),
     scale = iszero(bound) ? one(bound) : bound
     resolvable = max(big(ε)^(2 // 3), 100ε) * scale
     product = 1e2 * ε * scale
-    for (name, method) in (
-            ("Lanczos", PreconditionedLanczos(T)),
-            ("Lanczos, held", PreconditionedLanczos(
-                T; heldPreconditioner = :restricted)))
-        attempt(name, () -> begin
-            r = definiteCheck(q; method)
-            big(r.λ) >= λmin - τ - product || report(
-                "$name's λ below λ_min on S",
-                detail("%.17g < %.17g", r.λ, λmin))
-            r.status === :converged && big(r.λ) - λmin > 10 * resolvable &&
-                report("$name converged above λ_min on S",
-                       detail("%.10g for %.10g, ‖A‖ %.3e", r.λ, λmin, normA))
-            lo, hi = big.(r.bracket)
-            (lo <= λmin + 10 * resolvable && hi >= λmin - τ - product) ||
-                report("$name's bracket misses λ_min on S",
-                       detail("(%.10g, %.10g) for %.10g, :%s", r.bracket[1],
-                                r.bracket[2], λmin, r.status))
-            r.w === nothing || onDirections(name, big.(Array(r.w)))
-        end)
-    end
+    attempt("Lanczos", () -> begin
+        r = definiteCheck(q; method = PreconditionedLanczos(T))
+        big(r.λ) >= λmin - τ - product || report(
+            "Lanczos's λ below λ_min on S",
+            detail("%.17g < %.17g", r.λ, λmin))
+        r.status === :converged && big(r.λ) - λmin > 10 * resolvable &&
+            report("Lanczos converged above λ_min on S",
+                   detail("%.10g for %.10g, ‖A‖ %.3e", r.λ, λmin, normA))
+        lo, hi = big.(r.bracket)
+        (lo <= λmin + 10 * resolvable && hi >= λmin - τ - product) ||
+            report("Lanczos's bracket misses λ_min on S",
+                   detail("(%.10g, %.10g) for %.10g, :%s", r.bracket[1],
+                            r.bracket[2], λmin, r.status))
+        r.w === nothing || onDirections("Lanczos", big.(Array(r.w)))
+    end)
     for (name, method) in (
             ("ConjugateGradient", ConjugateGradient(T)),
-            ("ConjugateGradient, as is", ConjugateGradient(
-                T; heldPreconditioner = :asIs)),
-            ("ConjugateGradient, projected", ConjugateGradient(
-                T; heldPreconditioner = :projected)),
             ("ConjugateGradient, columns", ConjugateGradient(
                 T; preconditionerColumns = :positive)))
         attempt(name, () -> begin
@@ -614,7 +604,7 @@ function heldStressProbe(seed, T; scale = 1.0, couple = true)
     q = stressQuadratic(rng, T, stressSizes(rng, rand(rng, 2:10)); scale,
                         couple, equalities = true)
     findings = StressFinding[]
-    equalityCount(q) > 0 && heldSolverProbe!(findings, seed, q, T)
+    Quadratics._hasEqualities(q) && heldSolverProbe!(findings, seed, q, T)
     return findings
 end
 
@@ -885,7 +875,7 @@ function heldBlockStressProbe(seed, T)
     q = stressQuadratic(rng, T, sizes; spread = true, border = isodd(seed),
                         equalities = true)
     findings = StressFinding[]
-    equalityCount(q) > 0 || return findings
+    Quadratics._hasEqualities(q) || return findings
     report(kind, detail) = push!(findings, StressFinding(kind, seed, detail))
     exact = exactOnS(q, T)
     plan = blockPlan(q; path = seed % 4 in (2, 3) ? :grouped : :blocks)
@@ -1212,12 +1202,11 @@ function heldWallCase(seed, T; target = 1e-10)
 end
 
 # The methods on such a quadratic, at the wall of A on S: the direct ones
-# as `wallProbe` has them, with the exact system on S; Lanczos with its
-# congruence as it is and held to the directions; and, the wall's span
-# named (the lowest direction of S turned by 10⁻⁶), the direct check, the
-# check on the wall's complement, and inside the wall the solves, direct
-# and by conjugate gradients with the preconditioner held (developer notes
-# §6, "The span on S"; §7, "The wall's span by products").
+# as `wallProbe` has them, with the exact system on S; Lanczos; and, the
+# wall's span named (the lowest direction of S turned by 10⁻⁶), the direct
+# check, the check on the wall's complement, and inside the wall the
+# solves, direct and by conjugate gradients (developer notes §6, "The span
+# on S"; §7, "The wall's span by products").
 function heldWallProbe(seed, T; target = 1e-10)
     findings = StressFinding[]
     report(kind, detail) = push!(findings, StressFinding(kind, seed, detail))
@@ -1263,20 +1252,15 @@ function heldWallProbe(seed, T; target = 1e-10)
     end
     # (The restricted operator's bound exceeds ‖A‖'s by its correction's.)
     scale = 2 * big(normBound(q))
-    for (name, method) in (
-            ("Lanczos", PreconditionedLanczos(T)),
-            ("Lanczos, held", PreconditionedLanczos(
-                T; heldPreconditioner = :restricted)))
-        r = definiteCheck(q; method)
-        big(r.λ) >= λmin - 1e3 * ε * scale ||
-            report("$name's λ below λ_min on S", ratio)
-        lo, hi = big.(r.bracket)
-        slack = r.negativeCount === nothing ? 1e3 * ε^(2 / 3) * scale : 0
-        lo <= λmin + τ + slack ||
-            report("$name's bracket's lower end above λ_min on S", ratio)
-        hi >= λmin - 1e3 * ε * scale ||
-            report("$name's bracket's upper end below λ_min on S", ratio)
-    end
+    r = definiteCheck(q; method = PreconditionedLanczos(T))
+    big(r.λ) >= λmin - 1e3 * ε * scale ||
+        report("Lanczos's λ below λ_min on S", ratio)
+    lo, hi = big.(r.bracket)
+    slack = r.negativeCount === nothing ? 1e3 * ε^(2 / 3) * scale : 0
+    lo <= λmin + τ + slack ||
+        report("Lanczos's bracket's lower end above λ_min on S", ratio)
+    hi >= λmin - 1e3 * ε * scale ||
+        report("Lanczos's bracket's upper end below λ_min on S", ratio)
     # With the wall's span named.
     restricted = Z' * A * Z
     lowest = hermitianEigen(JuliaBackend(),

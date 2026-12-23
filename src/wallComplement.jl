@@ -107,17 +107,18 @@ function _wallComplementCheck(method::WallComplement, q::Quadratic{T},
     RealT = real(T)
     normA = RealT(normBound(q))
     reason = !(isfinite(normA) && normA > 0) ? :norm :
-             size(wall, 2) >= q.n - equalityCount(q) ? :span : :none
+             size(wall, 2) >= _directionCount(q) ? :span : :none
     reason === :none || return _wallComplementFallback(
         method, q, warmStart, rng, workspace, restricted, reason)
     unit = RealT(method.roundingUnits) * eps(RealT) * normA
-    projector = shared === nothing ? _equalityProjector(q) :
+    projector = shared === nothing ? _independentProjector(q) :
                                      shared.span.equalities
     Z = shared === nothing ? _wallBasis(q, wall, projector) : shared.span.Z
     r = size(Z, 2)
     held = shared === nothing ? _heldToSpan(q, Z) : shared.quadratic
-    onComplement = shared === nothing ? _restricted(held) :
-                                        shared.inner.restricted
+    onComplement = shared === nothing ?
+                   _restricted(held, _equalityProjector(held)) :
+                   shared.inner.restricted
     # The complement's check: B's bracket (ℓ_B, θ_B) and the vector of θ_B,
     # on the complement.
     complement = _heldCheck(method.inner, held, warmStart, rng,

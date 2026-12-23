@@ -2369,9 +2369,9 @@ DEBUGGING &&
     end
     @test exact.condition < 10
     q, Wd = B.to(q), B.to(W)
-    for form in (:asIs, :restricted), turn in (1e-3, 1e-1)
-        method = ConjugateGradient(T; heldPreconditioner = form)
-        allowed = 1e3 * exact.condition * method.tolerance
+    method = ConjugateGradient(T)
+    allowed = 1e3 * exact.condition * method.tolerance
+    for turn in (1e-3, 1e-1)
         span = V .+ T.(turn .* rnd(rng, T, n, 2))
         wall = B.to(span)
         fields = solve(q, Wd; method, wall)
@@ -2395,7 +2395,7 @@ DEBUGGING &&
         @test found.rank == 2 && found.spanSolve.status === :converged &&
               found.coupling <= 10 * method.tolerance * normBound(q)
         @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-10
-        @test (form === :asIs) == !haskey(fields.details, :heldPreconditioner)
+        @test !haskey(fields.details, :preconditioner)
         # Both from one setup, whose products are counted once.
         x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
         both = solve!(x!, Y!, q, Wd; method, wall)
@@ -3637,8 +3637,7 @@ end
         λB = eigmin(Symmetric(complement' * (Diagonal(d) + U * U' +
                                              core[1] .* v * v') * complement))
         held = Quadratics._heldToSpan(q, Quadratics._wallBasis(q, Z))
-        method = PreconditionedLanczos(T; signCounts = false,
-                                       heldPreconditioner = :restricted)
+        method = PreconditionedLanczos(T; signCounts = false)
         resolvable = max(method.tolerance, ε(T)) * normBound(held)
         for seed in 0:39
             check = definiteCheck(held; method, rng = Xoshiro(seed))

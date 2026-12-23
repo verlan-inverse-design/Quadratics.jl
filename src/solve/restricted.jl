@@ -63,8 +63,12 @@
 # `σ` gives the operator's value on the equalities' span in normBound's
 # place, for the tests: any σ ≥ ‖A‖ gives the same solutions, and a
 # preconditioner held to the directions the same iterations.
+#
+# The equalities are checked to be independent where the projector is made
+# here (`_independentProjector`); a caller that adds columns of its own to
+# a quadratic's gives the projector.
 function _restricted(q::Quadratic{T},
-                     projector::EqualityProjector = _equalityProjector(q);
+                     projector::EqualityProjector = _independentProjector(q);
                      σ::Union{Nothing, Real} = nothing
                      )::_Restricted where {T}
     RealT = real(T)
@@ -347,44 +351,34 @@ end
 # The preconditioner held to the directions
 # =============================================================================
 
-# The restricted quadratic as the keyword of a method that reads it: none
-# for a method that applies its preconditioner as it is, or has none.
-# Conjugate gradients always take it. Their set-up holds the
-# preconditioner to the directions as the method says
-# (`heldPreconditioner`, `preconditionerColumns`; as it is, the set-up is
-# the one made without the keyword), and their solve does not search the
-# restricted quadratic for stiff columns: the held quadratic's own search
-# came first (`_heldSolve!`), and the search would compress the group of
-# the equalities' columns, 2m columns on every row, to find none.
+# The restricted quadratic as the keyword of the methods that read it.
+# Conjugate gradients' set-up holds the preconditioner to the directions,
+# and their solve does not search the restricted quadratic for stiff
+# columns: the held quadratic's own search came first (`_heldSolve!`), and
+# the search would compress the group of the equalities' columns, 2m
+# columns on every row, to find none. Lanczos holds its congruence
+# (`_heldCongruence`, src/solve/iterative.jl; the split's first run is
+# Lanczos's).
 _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
-_heldKeyword(method::ConjugateGradient, restricted::_Restricted)::NamedTuple =
-    (; held = restricted)
-# (Lanczos's congruence held to the directions, `_heldCongruence`,
-# src/solve/iterative.jl; the split's first run is Lanczos's.)
-_heldKeyword(method::PreconditionedLanczos,
-             restricted::_Restricted)::NamedTuple =
-    method.heldPreconditioner === :asIs ? (;) : (; held = restricted)
-_heldKeyword(method::SplitLanczos, restricted::_Restricted)::NamedTuple =
-    _heldKeyword(method.lanczos, restricted)
+_heldKeyword(::Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos},
+             restricted::_Restricted)::NamedTuple = (; held = restricted)
 
 # The preconditioner M of `bare!` held to the directions of the equalities
-# of `restricted` (`_HeldPreconditioner`; developer notes §7): the form
-# asked for (`:restricted` or `:projected`), or `:projected` where the
-# set-up of `:restricted` fails. `bare!(Z, E)` writes M⁻¹E into Z for a
-# block E of columns on the quadratic's device and returns Z, of element
-# type TZ for E of the quadratic's: it is all that is asked of M, a
-# Hermitian positive definite preconditioner made for the quadratic without
-# its equalities.
+# of `restricted` (`_HeldPreconditioner`; developer notes §7), or nothing
+# where it cannot be. `bare!(Z, E)` writes M⁻¹E into Z for a block E of
+# columns on the quadratic's device and returns Z, of element type TZ for
+# E of the quadratic's: it is all that is asked of M, a Hermitian positive
+# definite preconditioner made for the quadratic without its equalities.
 #
-# For `:restricted`, V = M⁻¹F (FᴴM⁻¹F)⁻¹: m applications of M⁻¹ and the
-# m × m Gram matrix G̃ = FᴴM⁻¹F, inverted on the host through the
-# eigenvalues of its scaling to a unit diagonal (so that the equalities'
-# own scales are in no test). A G̃ that is not positive definite to
-# rounding (an M that is not, or columns dependent to rounding once M⁻¹
-# has scaled them) gives no such V, and the projected form is taken. Since
-# P_M = I − VFᴴ projects onto the directions exactly when FᴴV = I, V is
-# corrected once by the FᴴV it has, so that what the inverse of a G̃ of
-# large condition leaves in P_M is the rounding of two thin products.
+# V = M⁻¹F (FᴴM⁻¹F)⁻¹ takes m applications of M⁻¹ and the m × m Gram
+# matrix G̃ = FᴴM⁻¹F, inverted on the host through the eigenvalues of its
+# scaling to a unit diagonal (so that the equalities' own scales are in no
+# test). A G̃ that is not positive definite to rounding (an M that is not,
+# or columns dependent to rounding once M⁻¹ has scaled them) gives no such
+# V: there is nothing to hold then. Since P_M = I − VFᴴ projects onto the
+# directions exactly when FᴴV = I, V is corrected once by the FᴴV it has,
+# so that what the inverse of a G̃ of large condition leaves in P_M is the
+# rounding of two thin products.
 #
 # `negativeCount` is M's certified count of negative eigenvalues, for an M
 # that need not be positive definite (one that keeps columns of the
@@ -394,40 +388,32 @@ _heldKeyword(method::SplitLanczos, restricted::_Restricted)::NamedTuple =
 # eigenvalues as M has (Haynsworth: the saddle-point matrix of M and F has
 # i₋(M) + i₊(G̃) of them, and i₋ of M on the directions plus m), which the
 # m eigenvalues decide. Then (PMP)⁺ is the preconditioner, as for a
-# definite M. Where the count fails, or the projected form is asked of such
-# an M, whose inverse is definite on nothing in particular, there is
-# nothing to hold: nothing is returned, and the caller takes another M.
-function _heldPreconditioner(form::Symbol, restricted::_Restricted, bare!,
-                             ::Type{TZ}; negativeCount::Integer = 0
+# definite M. Where the count fails there is nothing to hold either.
+function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
+                             negativeCount::Integer = 0
                              )::Union{Nothing, _HeldPreconditioner} where {TZ}
     (; F, gramInverse, σ) = restricted
     T, m = eltype(F), size(F, 2)
     RealT = real(T)
     onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
-    spanCore = onDevice(gramInverse ./ σ)
-    projected()::Union{Nothing, _HeldPreconditioner} =
-        negativeCount > 0 ? nothing :
-        _HeldPreconditioner(:projected, F,
-                            multiply(F, onDevice(gramInverse)), spanCore)
-    form === :projected && return projected()
     MF = bare!(similar(F, TZ), F)
     gram = Array(multiply(F', MF))
     gram = (gram .+ gram') ./ 2
     lengths = abs.(real.(diag(gram)))
-    (all(isfinite, gram) && all(>(0), lengths)) || return projected()
+    (all(isfinite, gram) && all(>(0), lengths)) || return nothing
     scaling = inv.(sqrt.(lengths))
     values, vectors = hermitianEigen(gram .* scaling .* scaling')
     least, largest = extrema(abs, values)
     (least > _dependenceThreshold(RealT) * largest &&
-     count(<(0), values) == negativeCount) || return projected()
+     count(<(0), values) == negativeCount) || return nothing
     inverse = vectors * Diagonal(inv.(values)) * vectors'
     V = multiply(MF, onDevice(inverse .* scaling .* scaling'))
     FV = Array(multiply(F', V))
     # FᴴV = I but for the rounding of G̃'s inverse: where it is far from
     # that, the inverse resolved nothing.
-    (all(isfinite, FV) && opnorm(FV - I, 1) < 1 / 2) || return projected()
+    (all(isfinite, FV) && opnorm(FV - I, 1) < 1 / 2) || return nothing
     V = multiply(V, onDevice(solveLU(FV, Matrix{eltype(FV)}(I, m, m))))
-    return _HeldPreconditioner(:restricted, F, V, spanCore)
+    return _HeldPreconditioner(F, V, onDevice(gramInverse ./ σ))
 end
 
 # Z = M_S⁻¹E for the held preconditioner (`_HeldPreconditioner`), with

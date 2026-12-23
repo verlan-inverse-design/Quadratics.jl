@@ -1062,7 +1062,8 @@ if EXTENDED
         # identities held.
         @test F == 1 + n + n + n^2 &&
               sum(f -> f.count, families) == n^3 + 2n^2 + n &&
-              Quadratics.equalityCount(objective) == n * (n + 1) ÷ 2
+              Quadratics.equalityCount(objective) ==
+              equalitiesOf(Float64, n * (n + 1) ÷ 2)
         start = [fill(4.0, n + 1); fill(0.001, n + n^2)]
         source = randn(rng, n * (n + 1))
         function life(to)

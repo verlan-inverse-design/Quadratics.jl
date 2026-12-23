@@ -30,13 +30,30 @@ end
 # their Gram matrix G = FᴴF, formed over the groups that share blocks and
 # factored once, on the host, with their offsets φ, read there once. The
 # columns are taken as independent: the direct methods check it where they
-# take them (`_checkIndependent`), and so does the public
-# `equalityProjector`; the methods by products do not (the plan, W21).
+# take them (`_checkIndependent`), the public `equalityProjector` checks
+# it, and the methods by products, which hold the equalities through the
+# projector alone, take `_independentProjector`.
 function _equalityProjector(q::Quadratic
                             )::Union{Nothing, EqualityProjector}
     groups = _equalityGroups(q)
     isempty(groups) && return nothing
     return _groupsProjector(q.layout, groups)
+end
+
+# The projector of q's equalities for a method by products: their columns
+# checked, to the type's resolution (`_dependenceThreshold`), to be
+# independent. An identity stated twice leaves the Gram matrix singular:
+# exactly, and its solves throw, or to rounding, and a method would hold
+# the quadratic to directions that rounding made (a check by Lanczos
+# converged on a large negative eigenvalue there). A Lagrangian checks its
+# objective's once, where it is built.
+function _independentProjector(q::Quadratic{T}
+                               )::Union{Nothing, EqualityProjector} where {T}
+    projector = _equalityProjector(q)
+    projector === nothing ||
+        _checkIndependent(projector.gram, projector.columns,
+                          _dependenceThreshold(real(T)))
+    return projector
 end
 
 # The projector of q's equalities on its rows: q's own, and for a mixed

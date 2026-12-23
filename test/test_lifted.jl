@@ -1004,7 +1004,8 @@ DEBUGGING &&
                               lowRank = [q.lowRank; identities],
                               blockSizes = sizes, fields = q.layout.fields,
                               completeSquares = false)
-    @test Quadratics.isMixed(held) && equalityCount(held) == 4
+    @test Quadratics.isMixed(held) &&
+          equalityCount(held) == (real = 4, complex = 0)
     Q̂, _ = denseMixed(mixedDataOf(q))
     F̂ = zeros(BigFloat, 1 + 2N, 4)
     F̂[1 .+ (2sum(sizes[1:3])+1 : 2N), :] .= F
@@ -1027,7 +1028,8 @@ DEBUGGING &&
     LS = Lagrangian(heldObjective, families; evalSlots = 1, multipliers = λ)
     c = solved!(LS, 1)
     slot = quadratic(LS, 1)
-    @test Quadratics.isMixed(slot) && equalityCount(slot) == 4
+    @test Quadratics.isMixed(slot) &&
+          equalityCount(slot) == (real = 4, complex = 0)
     xS, _ = moments(LS, 1)
     @test c.status === :converged &&
           relativeError(xS, ref.x) <= 1e3 * ref.condition * eps()

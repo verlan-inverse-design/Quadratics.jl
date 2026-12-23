@@ -70,7 +70,7 @@ end
     # In a quadratic: checked against the layout as a factor group is.
     @test equalityCount(Quadratic{T}(
         7; blockSizes = [3, 2, 2], lowRank = Equalities(F, φ; support = [1, 3]),
-        D = ones(RealT, 7))) == 2
+        D = ones(RealT, 7))) == equalitiesOf(T, 2)
     @test_throws DimensionMismatch Quadratic{T}(
         7; blockSizes = [3, 2, 2], lowRank = Equalities(F, φ; support = [2, 3]),
         D = ones(RealT, 7))
@@ -90,7 +90,10 @@ end
           [false, true, false, true, true]
     @test [group.support for group in held.lowRank] ==
           [[1, 2, 3], [1, 2], [2], [1, 2, 3], [3]]
-    @test equalityCount(held) == 4 && equalityCount(plain) == 0
+    @test equalityCount(held) == equalitiesOf(T, 4) &&
+          equalityCount(plain) == equalitiesOf(T, 0)
+    @test Quadratics._directionCount(held) == n - 4 &&
+          occursin("held to 4 equalities", sprint(show, held))
     @test all(group -> all(iszero, Array(group.C)),
               filter(isEquality, held.lowRank))
     @test occursin("held to 4 equalities", sprint(show, held)) &&
@@ -220,7 +223,8 @@ end
     sizesOf = vec(abs.(F̂[1:1, :]) .+ abs.(v̂)' * abs.(F̂))
     X = retract(held, [3, 1]; at = v)
     G = denseEqualities(X)
-    @test equalityCount(X) == 4 && G[2:end, :] == expected[2:end, :] &&
+    @test equalityCount(X) == equalitiesOf(T, 4) &&
+          G[2:end, :] == expected[2:end, :] &&
           all(abs.(G[1, :] .- expected[1, :]) .<= tolerance(T) .* sizesOf)
     @test sameFunction(X, retract(plain, [3, 1]; at = v))
     @test [isEquality(group) for group in X.lowRank] ==
@@ -232,16 +236,17 @@ end
     # Within: the equality on block 3 alone stays.
     for at in (nothing, v)
         X = retract(held, [3, 1]; at, equalities = :within)
-        @test equalityCount(X) == 1 &&
+        @test equalityCount(X) == equalitiesOf(T, 1) &&
               denseEqualities(X) == F̂[kept, 4:4] &&
               sameFunction(X, retract(plain, [3, 1]; at))
     end
     # An equality on the blocks left out alone is dropped; one kept block
     # of every equality's support keeps them all.
     X = retract(held, [1, 2])
-    @test equalityCount(X) == 3 &&
+    @test equalityCount(X) == equalitiesOf(T, 3) &&
           denseEqualities(X) == F̂[homogeneousRows(layout, [1, 2]), 1:3]
-    @test equalityCount(retract(held, [2]; equalities = :within)) == 0
+    @test equalityCount(retract(held, [2]; equalities = :within)) ==
+          equalitiesOf(T, 0)
     @test_throws ArgumentError retract(held, [1]; equalities = :dropped)
 end
 
@@ -355,7 +360,7 @@ end
         8; parts..., lowRank = [Equalities(Fc, φc; support = [2]),
                                 Equalities(Fr, φr)]))
     plain = B.to(Quadratic{T}(8; parts...))
-    @test isMixed(held) && equalityCount(held) == 2 &&
+    @test isMixed(held) && equalityCount(held) == (real = 1, complex = 1) &&
           [eltype(group) for group in held.lowRank] == [C, T]
     x = B.to(rnd(rng, T, 8))
     @test evaluate(held, x) == evaluate(plain, x)
@@ -373,8 +378,14 @@ end
     # Its realification holds three real equalities: the complex one's real
     # and imaginary parts, and the real one.
     R = Quadratics._realification(held)
-    @test !isMixed(R) && equalityCount(R) == 3 &&
+    @test !isMixed(R) && equalityCount(R) == (real = 3, complex = 0) &&
           all(isEquality, R.lowRank)
+    # The complex one takes two of the eight real dimensions, the real one
+    # a third: the directions that a wall's span or a memory can hold.
+    @test Quadratics._directionCount(held) == 5 ==
+          Quadratics._directionCount(R) &&
+          occursin("held to 1 real and 1 complex equalities",
+                   sprint(show, held))
     r = sort(big.(Array(equalityErrors(R, x))))
     @test all(abs.(r .- sort([real(complexError), imag(complexError),
                               realError])) .<= tolerance(T))
@@ -395,8 +406,9 @@ end
     # A complex quadratic realified: every complex equality two real ones.
     held, plain, _ = heldQuadratic(rng, C)
     M = realified(B.to(held))
-    @test isMixed(M) && equalityCount(M) == 4 &&
-          equalityCount(Quadratics._realification(M)) == 8
+    @test isMixed(M) && equalityCount(M) == (real = 0, complex = 4) &&
+          equalityCount(Quadratics._realification(M)) ==
+          (real = 8, complex = 0)
 end
 
 # =============================================================================
@@ -605,6 +617,35 @@ end
                               lowRank = Equalities(columns)))
         @test_throws ArgumentError solve(q)
         @test_throws ArgumentError definiteCheck(q; method = InertiaCount(T))
+        # By products too, which hold the equalities through their
+        # projector: with a stiff column beside them, with the wall's span,
+        # and where a Lagrangian is built on them.
+        wall = B.to(rnd(rng, T, n, 1))
+        cg = ConjugateGradient(T)
+        heavy = weightedSum([1, 1], [q, B.to(Quadratic{T}(
+            n; lowRank = LowRank(T(1e3) / ε(T)^(1 // 4) .* rnd(rng, T, n),
+                                 zero(T))))])
+        W = B.to(rnd(rng, T, n, 2))
+        for refused in (() -> equalityProjector(q),
+                        () -> solve(q; method = cg),
+                        () -> solve(q, W; method = cg, wall),
+                        () -> solve(heavy, W; method = cg),
+                        () -> definiteCheck(
+                            q; method = PreconditionedLanczos(T)),
+                        () -> definiteCheck(q; method = SplitLanczos(T)),
+                        () -> definiteCheck(q; method = WallComplement(T),
+                                            wall),
+                        () -> Lagrangian(q, [binaryFamily(T, n)];
+                                         multipliers = [zero(RealT)]))
+            message = try
+                refused()
+                ""
+            catch err
+                err isa ArgumentError ? err.msg : sprint(showerror, err)
+            end
+            @test occursin("not independent", message) ||
+                  occursin("zero column", message)
+        end
     end
 
     # The block path holds them in its border ("the block path, the
@@ -638,7 +679,7 @@ end
     only = Quadratic{T}(ruled.n; blockSizes = ruled.layout.sizes,
                         lowRank = Equalities(rnd(rng, T, ruled.n)))
     q = B.to(weightedSum([1, 1], [ruled, only]))
-    @test equalityCount(q) == 1 && q.rules !== nothing
+    @test equalityCount(q) == equalitiesOf(T, 1) && q.rules !== nothing
     @test_throws ArgumentError solve(q; method = DirectSolve(T))
     @test_throws ArgumentError definiteCheck(q; method = InertiaCount(T))
     @test Quadratics._defaultSolveMethod(q) isa ConjugateGradient &&
@@ -677,13 +718,10 @@ end
                           blockSizes = [1, 1],
                           lowRank = Equalities(rnd(rng, T, 1), rnd(rng, T);
                                                support = [1])))
-    for method in (PreconditionedLanczos(T),
-                   PreconditionedLanczos(T; heldPreconditioner = :restricted))
-        check = definiteCheck(q; method)
-        @test check.status === :converged &&
-              abs(check.λ - 1e-12) <= 1e3 * ε(T) &&
-              0 < check.bracket[1] <= 1e-12 <= check.bracket[2] + 1e3 * ε(T)
-    end
+    check = definiteCheck(q; method = PreconditionedLanczos(T))
+    @test check.status === :converged &&
+          abs(check.λ - 1e-12) <= 1e3 * ε(T) &&
+          0 < check.bracket[1] <= 1e-12 <= check.bracket[2] + 1e3 * ε(T)
 
     # A preconditioner's columns (stage B): an M that is singular beside a
     # negative eigenvalue, or zero, has no inverse to apply, and the solve
@@ -697,14 +735,11 @@ end
                                              support = [1]),
                                      Equalities(pins, rnd(rng, T, 2))]))
     ref = heldReference(q)
-    for heldPreconditioner in (:restricted, :asIs)
-        result = solve(q; method = ConjugateGradient(
-            T; heldPreconditioner, preconditionerColumns = :positive))
-        @test result.status === :converged &&
-              result.details.preconditionerColumns === :refused &&
-              relativeError(result.x, onS(ref)) <=
-              1e3 * ref.condition * ε(T)
-    end
+    result = solve(q; method = ConjugateGradient(
+        T; preconditionerColumns = :positive))
+    @test result.status === :converged &&
+          result.details.preconditionerColumns === :refused &&
+          relativeError(result.x, onS(ref)) <= 1e3 * ref.condition * ε(T)
     q = B.to(Quadratic{T}(4; D = zeros(RealT, 4), b = rnd(rng, T, 4),
                           lowRank = LowRank(rnd(rng, T, 4, 4), zeros(T, 4),
                                             Matrix{T}(I, 4, 4))))
@@ -1121,10 +1156,10 @@ end
         held = B.to(held)
         restricted = Quadratics._restricted(held)
         r = restricted.quadratic
-        @test equalityCount(r) == 0 && r.n == held.n &&
+        @test sum(equalityCount(r)) == 0 && r.n == held.n &&
               r.layout == held.layout && eltype(r) === T
         @test restricted.σ == RealT(normBound(held)) &&
-              restricted.products == equalityCount(held)
+              restricted.products == sum(equalityCount(held))
         @test B.name == "CPU" || first(r.lowRank).U isa B.array
         ref, dense = exactly(T) do
             heldReference(held), denseHomogeneous(r)[1]
@@ -1195,7 +1230,7 @@ end
         @test solve(plain).status === :notConcave && ref.values[1] > 0
         result = solve(held; method)
         @test result.status === :converged && result.iterations > 0 &&
-              result.products > equalityCount(held)
+              result.products > sum(equalityCount(held))
         @test B.name == "CPU" || result.x isa B.array
         @test relativeError(result.x, x) <= 1e3 * condition * tolerance
         @test result.residual <= 10 * tolerance
@@ -1301,17 +1336,17 @@ end
 
 # The preconditioner that conjugate gradients with `method` apply on the
 # restricted quadratic of a quadratic held to equalities, as a dense matrix
-# on the host (its columns at the identity), with the form it took (nothing
-# where it is applied as it is).
-function densePreconditioner(method, restricted, B, T)
+# on the host (its columns at the identity), with its setup: held to the
+# equalities' directions, or M⁻¹ as it is given for `held = nothing`.
+function densePreconditioner(method, restricted, B, T; held = restricted)
     r = restricted.quadratic
     workspace = Workspace()
-    setup = Quadratics._cgSetup(method, r, workspace; held = restricted)
+    setup = Quadratics._cgSetup(method, r, workspace; held)
     E = B.to(Matrix{T}(I, r.n, r.n))
     Z = similar(E, Quadratics._preconditionedEltype(setup, E), size(E)...)
     Quadratics._precondition!(Z, E, setup, r, workspace)
     @test B.name == "CPU" || Z isa B.array
-    return Array(Z), setup.held === nothing ? nothing : setup.held.form
+    return Array(Z), setup
 end
 
 @testset "equalities: a preconditioner held to S's directions against its \
@@ -1336,33 +1371,30 @@ end
             (definiteOnS(rng, T; structure)..., nothing)
         n = held.n
         restricted = Quadratics._restricted(B.to(held))
-        method(form) = ConjugateGradient(T; preconditioner = kind,
-                                         heldPreconditioner = form)
+        method = ConjugateGradient(T; preconditioner = kind)
         # M⁻¹ as it is applied without the equalities: the reference's data.
-        bare, form = densePreconditioner(method(:asIs), restricted, B, T)
-        @test form === nothing
+        bare, _ = densePreconditioner(method, restricted, B, T;
+                                      held = nothing)
         ref = exactly(() -> heldReference(held), T)
         (; F, Z) = ref
-        heldForm, projectedForm, Π, gram = exactly(T) do
+        heldForm, Π, gram = exactly(T) do
             Minv = (big.(bare) .+ big.(bare)') ./ 2
             Π = F * ((F' * F) \ F')
-            P = I - Π
             σ = big(restricted.σ)
             # (The Gram matrix's condition from its eigenvalues here:
             # computed in Float64 it stops near 1/ε of that type, below
             # the 1/√ε that BigFloat's graded case has.)
             G = F' * Minv * F
             scales = hermitianEigen(JuliaBackend(), (G .+ G') ./ 2)[1]
-            Z * ((Z' * inv(Minv) * Z) \ Z') .+ Π ./ σ,
-            P * Minv * P .+ Π ./ σ, Π,
+            Z * ((Z' * inv(Minv) * Z) \ Z') .+ Π ./ σ, Π,
             Float64(scales[end] / scales[1])
         end
         graded && @test gram > 1e-2 / sqrt(ε(T))
         # Held: the inverse of M on the directions, and 1/σ on the span, to
         # the rounding of its thin products whatever the Gram matrix's
         # condition.
-        H, form = densePreconditioner(method(:restricted), restricted, B, T)
-        @test form === :restricted
+        H, setup = densePreconditioner(method, restricted, B, T)
+        @test setup.held isa Quadratics._HeldPreconditioner
         @test norm(H .- heldForm) <= 100 * ε(T) * norm(heldForm)
         # Hermitian positive definite, and its range apart from the span:
         # the directions' part of a column stays on them.
@@ -1372,11 +1404,6 @@ end
         end
         @test values[1] > 0
         @test norm(Π * H * (I - Π)) <= 100 * ε(T) * norm(heldForm)
-        # Projected: P M⁻¹ P, and 1/σ on the span.
-        Hp, form = densePreconditioner(method(:projected), restricted, B, T)
-        @test form === :projected
-        @test norm(Hp .- projectedForm) <= 100 * ε(T) * norm(projectedForm)
-        @test norm(Hp .- Hp') <= 100 * ε(T) * norm(Hp)
         thinned === nothing && continue
         # One mechanism: on the directions it is the direct solve of the
         # thinned quadratic, the pointwise part alone held to the
@@ -1390,19 +1417,33 @@ end
                             big.(Array(fields.x))) <=
               1e3 * condition * ε(T)
     end
-    # The guard: a set-up whose Gram matrix FᴴM⁻¹F is not positive definite
-    # (an M that is not) or not finite takes the projected form.
+    # The guard: there is nothing to hold where the Gram matrix FᴴM⁻¹F is
+    # not positive definite (an M that is not) or not finite.
     held, _, _ = positiveOnS(rng, T)
     restricted = Quadratics._restricted(B.to(held))
     for bare! in ((Z, E) -> (Z .= .-E), (Z, E) -> fill!(Z, NaN))
-        @test Quadratics._heldPreconditioner(:restricted, restricted, bare!,
-                                             T).form === :projected
+        @test Quadratics._heldPreconditioner(restricted, bare!, T) === nothing
     end
-    @test Quadratics._heldPreconditioner(:restricted, restricted,
-                                         (Z, E) -> (Z .= E), T).form ===
-          :restricted
-    @test_throws ArgumentError ConjugateGradient(T; heldPreconditioner =
-                                                     :diagonal)
+    @test Quadratics._heldPreconditioner(restricted, (Z, E) -> (Z .= E),
+                                         T) isa
+          Quadratics._HeldPreconditioner
+    # A solve then runs without a preconditioner, and says so: two
+    # equalities on a coordinate whose diagonal entry is ε² of the others,
+    # which M⁻¹ scales into one column to rounding, and which leave A well
+    # conditioned on the directions.
+    n = 7
+    d = real(T).(1 .+ rand(rng, n))
+    d[3] = ε(T)^2
+    tied = Quadratic{T}(n; b = rnd(rng, T, n), D = d,
+                        lowRank = Equalities(rnd(rng, T, n, 2),
+                                             rnd(rng, T, 2)))
+    ref = exactly(() -> heldReference(tied), T)
+    method = ConjugateGradient(T)
+    result = solve(B.to(tied); method)
+    @test result.status === :converged &&
+          result.details == (; preconditioner = :refused) &&
+          relativeError(result.x, exactly(() -> onS(ref), T)) <=
+          1e3 * ref.condition * method.tolerance
 end
 
 @testset "equalities: conjugate gradients on S with the preconditioner \
@@ -1413,8 +1454,7 @@ end
     tolerance = ConjugateGradient(T).tolerance
     for (structure, kind) in ((:none, :auto), (:pairs, :auto),
                               (:chain, :auto), (:none, :diagonal),
-                              (:pairs, :diagonal)),
-        form in (:restricted, :projected)
+                              (:pairs, :diagonal))
 
         held = kind === :auto ? first(positiveOnS(rng, T; structure)) :
                                 first(definiteOnS(rng, T; structure))
@@ -1422,27 +1462,20 @@ end
         ref = exactly(() -> heldReference(held), T)
         (; F, φ, n, condition) = ref
         x = onS(ref)
-        method = ConjugateGradient(T; preconditioner = kind,
-                                   heldPreconditioner = form)
-        # The maximizer over S, with the certificates of the solve as it
-        # is, and the form taken in the details.
+        method = ConjugateGradient(T; preconditioner = kind)
+        # The maximizer over S, with its certificates.
         result = solve(held; method)
-        @test result.status === :converged &&
-              result.details.heldPreconditioner === form
+        @test result.status === :converged && isempty(result.details)
         @test B.name == "CPU" || result.x isa B.array
         @test relativeError(result.x, x) <= 1e3 * condition * tolerance
         @test result.residual <= 10 * tolerance
         terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
         @test result.equalityError <= 100 * ε(T) * terms
-        asItIs = solve(held; method = ConjugateGradient(
-            T; preconditioner = kind, heldPreconditioner = :asIs))
-        @test isempty(asItIs.details) && asItIs.status === :converged
         # The fields, and both from one setup.
         W = rnd(rng, T, n, 2)
         Y = fieldsOnS(ref, W)
         fields = solve(held, B.to(W); method)
-        @test fields.status === :converged &&
-              fields.details.heldPreconditioner === form &&
+        @test fields.status === :converged && isempty(fields.details) &&
               relativeError(fields.x, Y) <= 1e3 * condition * tolerance
         @test fields.residual <= 10 * tolerance
         fieldTerms = Float64(maximum(abs.(F)' * abs.(Y)))
@@ -1467,24 +1500,21 @@ end
     (; n, condition) = ref
     W = rnd(rng, T, n, 2)
     Y = fieldsOnS(ref, W)
-    for form in (:restricted, :projected)
-        method = ConjugateGradient(T; heldPreconditioner = form)
-        counts = map((1, 10^6)) do factor
-            restricted = Quadratics._restricted(
-                held; σ = factor * normBound(held))
-            X = B.to(zeros(T, n, 2))
-            result = Quadratics._heldSolve!(method, held, X, B.to(W),
-                                            Workspace(); restricted)
-            @test result.status === :converged &&
-                  relativeError(X, Y) <= 1e3 * condition * tolerance
-            result.iterations
-        end
-        @test abs(counts[1] - counts[2]) <= 1
+    counts = map((1, 10^6)) do factor
+        restricted = Quadratics._restricted(held;
+                                            σ = factor * normBound(held))
+        X = B.to(zeros(T, n, 2))
+        result = Quadratics._heldSolve!(ConjugateGradient(T), held, X,
+                                        B.to(W), Workspace(); restricted)
+        @test result.status === :converged &&
+              relativeError(X, Y) <= 1e3 * condition * tolerance
+        result.iterations
     end
+    @test abs(counts[1] - counts[2]) <= 1
 
     # D ≻ 0 plus a part of rank k, held to m equalities: on the directions
     # the held pencil is the identity plus a part of rank k at most, about
-    # k + 1 steps, where as it is the span and the correction add theirs.
+    # k + 1 steps.
     n, k, m = 40, 2, 3
     q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
                           D = RealT.(1 .+ rand(rng, n)),
@@ -1492,8 +1522,7 @@ end
                                              RealT[3 0; 0 5]),
                                      Equalities(rnd(rng, T, n, m),
                                                 rnd(rng, T, m))]))
-    result = solve(q; method = ConjugateGradient(T; heldPreconditioner =
-                                                     :restricted))
+    result = solve(q; method = ConjugateGradient(T))
     @test result.status === :converged && result.iterations <= k + 2
 end
 
@@ -1548,52 +1577,34 @@ end
         restricted = Quadratics._restricted(B.to(held))
         ref, (; A, heldForm, valuesOnS) =
             references(held, plain, restricted)
-        method = ConjugateGradient(T; heldPreconditioner = :restricted,
-                                   preconditionerColumns = :positive)
+        method = ConjugateGradient(T; preconditionerColumns = :positive)
         H, setup = applied(method, restricted)
         @test setup.columns.kept == 2 && setup.columns.negativeCount == 0 &&
-              setup.held.form === :restricted
+              setup.held isa Quadratics._HeldPreconditioner
         @test agrees(H, heldForm(A), valuesOnS(A))
         result = solve(B.to(held); method)
         @test result.status === :converged && result.iterations <= 2 &&
               relativeError(result.x, onS(ref)) <=
               1e3 * ref.condition * tolerance
-        @test result.details ==
-              (; heldPreconditioner = :restricted,
-               preconditionerColumns = (; kept = 2, negativeCount = 0))
-        # Applied as it is, the same M serves the restricted operator
-        # where its count is zero: taken, with no form to name.
-        asIs = ConjugateGradient(T; heldPreconditioner = :asIs,
-                                 preconditionerColumns = :positive)
-        _, setup = applied(asIs, restricted)
-        @test setup.columns.kept == 2 && setup.held === nothing
-        result = solve(B.to(held); method = asIs)
-        @test result.status === :converged &&
-              result.details == (; preconditionerColumns =
-                                   (; kept = 2, negativeCount = 0)) &&
-              relativeError(result.x, onS(ref)) <=
-              1e3 * ref.condition * tolerance
+        @test result.details == (; preconditionerColumns =
+                                   (; kept = 2, negativeCount = 0))
 
         # A pointwise part with a negative entry on a coordinate that an
         # equality fixes: it has one negative eigenvalue and none on the
         # directions, which the Gram matrix's one negative eigenvalue
-        # says. Held to the directions it serves, alone (no column) and
-        # with the group's columns; projected or as it is, an M that is
-        # not definite is refused, and the method takes what it would
-        # without the option.
+        # says: it serves, alone (no column) and with the group's columns.
         held, plain = definiteOnS(rng, T; structure)
         restricted = Quadratics._restricted(B.to(held))
         ref, (; A, P, heldForm, valuesOnS) =
             references(held, plain, restricted)
         for (rule, M) in ((0, P), (:positive, A))
-            method = ConjugateGradient(T; heldPreconditioner = :restricted,
-                                       preconditionerColumns = rule)
+            method = ConjugateGradient(T; preconditionerColumns = rule)
             values = valuesOnS(M)
             @test values[1] > 0
             H, setup = applied(method, restricted)
             @test setup.columns.negativeCount == 1 &&
                   setup.columns.kept == (rule == 0 ? 0 : 2) &&
-                  setup.held.form === :restricted
+                  setup.held isa Quadratics._HeldPreconditioner
             @test agrees(H, heldForm(M), values)
             positive = exactly(T) do
                 hermitianEigen(JuliaBackend(), (big.(H) .+ big.(H)') ./ 2)[1]
@@ -1606,23 +1617,12 @@ end
             @test result.details.preconditionerColumns ==
                   (; kept = setup.columns.kept, negativeCount = 1)
             rule === :positive && @test result.iterations <= 2
-            for how in (:projected, :asIs)
-                other = ConjugateGradient(T; heldPreconditioner = how,
-                                          preconditionerColumns = rule)
-                _, setup = applied(other, restricted)
-                @test setup.columns === :refused
-                result = solve(B.to(held); method = other)
-                @test result.status === :converged &&
-                      result.details.preconditionerColumns === :refused
-            end
         end
         # Without the pin the negative coordinate is a direction of S: the
         # count on the directions fails, and M is refused.
         held, _ = definiteOnS(rng, T; structure, pinned = false)
         restricted = Quadratics._restricted(B.to(held))
-        _, setup = applied(ConjugateGradient(T; heldPreconditioner =
-                                                :restricted,
-                                             preconditionerColumns = 0),
+        _, setup = applied(ConjugateGradient(T; preconditionerColumns = 0),
                            restricted)
         @test setup.columns === :refused
     end
@@ -1636,8 +1636,7 @@ end
     # structure is ("The set-up by the block plan"). Three large negative
     # diagonal entries, each on a coordinate that an equality fixes: M has
     # three negative eigenvalues, counted through its plan's border, and
-    # none on the directions, where it is taken; applied as it is, it is
-    # refused.
+    # none on the directions, where it is taken.
     rng = Xoshiro(6127)
     tolerance = ConjugateGradient(T).tolerance
     host = splitQuadratic(rng, T; wide = true, flips = 3)
@@ -1659,14 +1658,8 @@ end
     result = solve(B.to(held); method)
     @test result.status === :converged && result.iterations <= 4 &&
           relativeError(result.x, x) <= 1e3 * κ * tolerance
-    @test result.details ==
-          (; heldPreconditioner = :restricted,
-           preconditionerColumns = (; kept = host.positive,
-                                    negativeCount = 3))
-    asIs = ConjugateGradient(T; heldPreconditioner = :asIs,
-                             preconditionerColumns = :positive)
-    @test solve(B.to(held); method = asIs).details.preconditionerColumns ===
-          :refused
+    @test result.details == (; preconditionerColumns =
+                               (; kept = host.positive, negativeCount = 3))
 end
 
 @testset "equalities: the Lanczos checks on S \
@@ -1755,15 +1748,12 @@ end
 
 @testset "equalities: Lanczos's congruence held to S's directions \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
-    # `heldPreconditioner = :restricted` of `PreconditionedLanczos`: the
-    # run's operator is Ñ = P̃ Fᴴ(A − σ)F P̃ + F̂F̂ᴴ, the congruence of the
-    # restricted operator on the scaled directions and 1 on the scaled span
-    # (developer notes §7, "Lanczos's congruence held").
+    # The run's operator is Ñ = P̃ Fᴴ(A − σ)F P̃ + F̂F̂ᴴ, the congruence of
+    # the restricted operator on the scaled directions and 1 on the scaled
+    # span (developer notes §7, "Lanczos's congruence held").
     rng = Xoshiro(8126)
     RealT = real(T)
-    asIs = PreconditionedLanczos(T; heldPreconditioner = :asIs)
     method = PreconditionedLanczos(T)
-    @test method.heldPreconditioner === :restricted
     resolution = max(method.tolerance, ε(T))
 
     # Applied as the wrap of today's product, against its dense form, with
@@ -1796,63 +1786,61 @@ end
     @test norm(applied .- dense) <= 100 * ε(T) * norm(dense)
     @test norm(onDirections .- exact) <= 1e3 * ε(T) * norm(exact)
 
-    # The span on diagonal entries at the shift. As it is, the span's term
-    # of N is σ over the floor there, ‖N‖ with it, and the confirming
-    # test's rounding leaves the lower end far below λ_min; held, the
-    # lower end is the method's resolution again, at fewer products.
+    # Scaled columns that are dependent to rounding have no basis to hold
+    # to: the run goes without a congruence.
+    steep = fill!(similar(scaling), 1)
+    steep .= ifelse.(B.to(collect(1:n)) .== 1, inv(ε(T)), steep)
+    refused = Quadratics._heldCongruence(
+        Quadratics._Congruence(r, nothing, steep, σ, nothing), restricted,
+        Workspace())
+    @test refused.held === nothing && refused.scaling === nothing
+
+    # The span on diagonal entries at the shift, where its term in the
+    # congruence of the restricted operator as it is would be σ over the
+    # floor, ‖N‖ with it, and the confirming test's rounding would leave
+    # the lower end far below λ_min: the lower end is the method's
+    # resolution.
     floored = flooredOnS(rng, T)
     values = exactly(() -> heldReference(floored).values, T)
     scale = normBound(floored)
     floored = B.to(floored)
-    plain = definiteCheck(floored; method = asIs)
     check = definiteCheck(floored; method)
     @test check.status === :converged &&
-          check.details.heldPreconditioner === :restricted &&
-          !haskey(plain.details, :heldPreconditioner)
-    for found in (plain, check)
-        @test found.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
-              found.bracket[2] + 1e3 * ε(T) * scale
-    end
+          !haskey(check.details, :preconditioner)
+    @test check.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+          check.bracket[2] + 1e3 * ε(T) * scale
     @test abs(check.λ - values[1]) <= 10 * resolution * scale
     @test values[1] - check.bracket[1] <= 10 * resolution * scale
-    @test values[1] - plain.bracket[1] > 100 * resolution * scale
-    @test check.products <= plain.products
 
-    # Elsewhere the check it was, to the same eigenvalue and bracket, with
-    # couplings (the congruence from the factorization at each shift) and
-    # without; nothing to hold without a congruence; and what the option
-    # takes.
+    # With couplings (the congruence from the factorization at each shift)
+    # and without; and without a congruence, where there is nothing to
+    # hold.
     for structure in (:none, :pairs, :chain), pinned in (true, false)
         held, _ = definiteOnS(rng, T; structure, pinned)
         ref = exactly(() -> heldReference(held), T)
         held = B.to(held)
         scale = normBound(held)
-        plain = definiteCheck(held; method = asIs)
         check = definiteCheck(held; method)
         @test check.status === :converged &&
-              check.details.heldPreconditioner === :restricted
+              !haskey(check.details, :preconditioner)
         @test abs(check.λ - ref.values[1]) <= 10 * resolution * scale
         @test check.bracket[1] - 1e3 * ε(T) * scale <= ref.values[1] <=
               check.bracket[2] + 1e3 * ε(T) * scale
-        @test sign(check.λ) == sign(ref.values[1]) == sign(plain.λ)
+        @test sign(check.λ) == sign(ref.values[1])
         @test B.name == "CPU" || check.w isa B.array
         w = big.(Array(check.w))
         @test maximum(abs, ref.F' * w) <=
               100 * ε(T) * maximum(abs.(ref.F)' * abs.(w))
         # The split's first run is Lanczos's, and holds its congruence too.
-        split = definiteCheck(held; method = SplitLanczos(
-            T; lanczos = PreconditionedLanczos(
-                T; signCounts = false, heldPreconditioner = :restricted)))
+        split = definiteCheck(held; method = SplitLanczos(T))
         @test split.status === :converged &&
               split.bracket[1] - 1e3 * ε(T) * scale <= ref.values[1] <=
               split.bracket[2] + 1e3 * ε(T) * scale
     end
     none = definiteCheck(floored; method = PreconditionedLanczos(
-        T; preconditioner = :none, heldPreconditioner = :restricted))
+        T; preconditioner = :none))
     @test none.status === :converged &&
-          none.details.heldPreconditioner === :asIs
-    @test_throws ArgumentError PreconditionedLanczos(T; heldPreconditioner =
-                                                         :projected)
+          !haskey(none.details, :preconditioner)
 end
 
 @testset "equalities: a mixed quadratic by products on S \
@@ -1911,30 +1899,22 @@ end
         W = rnd(rng, T, n, 2)
         Y = fieldsOnS(ref, W)
         terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
-        counts = map((:asIs, :restricted)) do form
-            method = ConjugateGradient(T; heldPreconditioner = form)
-            result = solve(q; method)
-            @test result.status === :converged &&
-                  relativeError(result.x, x) <= 1e3 * condition * tolerance
-            @test B.name == "CPU" || result.x isa B.array
-            @test result.residual <= 10 * tolerance &&
-                  result.equalityError <= 100 * ε(T) * terms
-            form === :asIs ||
-                @test result.details.heldPreconditioner === :restricted
-            fields = solve(q, B.to(W); method)
-            @test fields.status === :converged &&
-                  relativeError(fields.x, Y) <= 1e3 * condition * tolerance
-            # Both from one setup.
-            x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 2))
-            both = solve!(x!, Y!, q, B.to(W); method)
-            @test both[1].status === both[2].status === :converged &&
-                  relativeError(x!, x) <= 1e3 * condition * tolerance &&
-                  relativeError(Y!, Y) <= 1e3 * condition * tolerance
-            result.iterations
-        end
-        # Held to the directions beside the rule's own preconditioner, the
-        # preconditioner costs no iteration.
-        @test counts[2] <= counts[1] + 1
+        method = ConjugateGradient(T)
+        result = solve(q; method)
+        @test result.status === :converged && isempty(result.details) &&
+              relativeError(result.x, x) <= 1e3 * condition * tolerance
+        @test B.name == "CPU" || result.x isa B.array
+        @test result.residual <= 10 * tolerance &&
+              result.equalityError <= 100 * ε(T) * terms
+        fields = solve(q, B.to(W); method)
+        @test fields.status === :converged &&
+              relativeError(fields.x, Y) <= 1e3 * condition * tolerance
+        # Both from one setup.
+        x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 2))
+        both = solve!(x!, Y!, q, B.to(W); method)
+        @test both[1].status === both[2].status === :converged &&
+              relativeError(x!, x) <= 1e3 * condition * tolerance &&
+              relativeError(Y!, Y) <= 1e3 * condition * tolerance
         # By default, those methods: the same solve and the same check.
         @test solve(q).iterations ==
               solve(q; method = ConjugateGradient(T)).iterations &&
@@ -1950,17 +1930,13 @@ end
         w = big.(Array(check.w))
         @test maximum(abs, F' * w) <=
               100 * ε(T) * maximum(abs.(F)' * abs.(w))
-        # Its congruence held to the directions; the split, a split carried
-        # from it, and the check on the wall's complement without a span,
-        # its inner check: the same quadratic.
-        held = definiteCheck(q; method = PreconditionedLanczos(
-            T; heldPreconditioner = :restricted))
-        @test held.details.heldPreconditioner === :restricted
+        # The split, a split carried from it, and the check on the wall's
+        # complement without a span, its inner check: the same quadratic.
         split = definiteCheck(q; method = SplitLanczos(T))
         carried = definiteCheck(q; method = CarriedSplit(SplitLanczos(T),
                                                          split, zero(RealT)))
         complement = definiteCheck(q; method = WallComplement(T))
-        for result in (held, split, carried, complement)
+        for result in (split, carried, complement)
             @test result.status === :converged &&
                   result.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
                   result.bracket[2] + 1e3 * ε(T) * scale

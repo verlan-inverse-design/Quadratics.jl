@@ -308,6 +308,10 @@ onS(ref) = (ref.K \ [ref.b; -ref.φ])[1:ref.n]
 fieldsOnS(ref, W) = (ref.K \ [big.(W); zeros(eltype(ref.K), ref.m,
                                               size(W, 2))])[1:ref.n, :]
 
+# The count of m equalities of element type T, as `equalityCount` gives it.
+equalitiesOf(::Type{T}, m) where {T} =
+    T <: Complex ? (real = 0, complex = m) : (real = m, complex = 0)
+
 # The columns of a matrix as a sorted list, for comparing two sets of
 # equalities whatever their order.
 columnSet(F) = sort([F[:, j] for j in axes(F, 2)];

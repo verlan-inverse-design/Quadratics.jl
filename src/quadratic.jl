@@ -159,7 +159,9 @@ them.
 
 The columns of a quadratic's equality groups, all together, are linearly
 independent: an identity is stated once, which is its builder's to see to.
-[`equalityErrors`](@ref) gives `Fᴴx + φ` at a point.
+A method that holds them refuses a set that is not, and so does a
+[`Lagrangian`](@ref) whose objective states one. [`equalityErrors`](@ref)
+gives `Fᴴx + φ` at a point, and [`equalityCount`](@ref) their number.
 """
 function Equalities(F::AbstractMatrix,
                     φ::AbstractVector = fill!(similar(F, size(F, 2)), 0);
@@ -186,20 +188,29 @@ isEquality(group::LowRank)::Bool = group.hard
 """
     equalityCount(q)
 
-The number of equalities a quadratic is held to: the columns of its
-equality groups ([`Equalities`](@ref)); 0 for a quadratic without any.
+The equalities a quadratic is held to, counted by field: `(; real,
+complex)`, the columns of its equality groups ([`Equalities`](@ref)) of
+real and of complex element type. A real quadratic's are real and a complex
+one's complex; a mixed quadratic may hold both, and a complex equality is
+two real ones there, of its real and imaginary parts, in the real
+dimensions that a mixed quadratic counts in. Both are 0 without any, and
+`sum(equalityCount(q))` is the number as they are stated.
 """
-equalityCount(q::Quadratic)::Int =
-    sum(group -> group.hard ? _rank(group) : 0, something(q.lowRank, ());
-        init = 0)
+function equalityCount(q::Quadratic
+                       )::NamedTuple{(:real, :complex), Tuple{Int, Int}}
+    count(field) = sum(group -> group.hard && eltype(group) <: field ?
+                                _rank(group) : 0,
+                       something(q.lowRank, ()); init = 0)
+    return (real = count(Real), complex = count(Complex))
+end
 
 """
     equalityErrors(q, x)
     equalityErrors(q, F̂::Lifted)
 
 The errors `Fᴴx + φ` of a quadratic's equalities at `x`, stacked over its
-equality groups in their order (a vector of length
-[`equalityCount`](@ref)`(q)`, on q's device); for a lifted array the
+equality groups in their order (a vector with an entry per equality,
+real or complex, on q's device); for a lifted array the
 homogeneous forms `Fᴴbody + φ·top`, a column per column of `F̂`, so that a
 field's column (top 0) reads `Fᴴy`. Zero exactly on S. A complex group of a
 mixed quadratic gives complex errors.
@@ -295,10 +306,24 @@ ontoEqualities!(X::AbstractVecOrMat, q::Quadratic;
                 offsets::Bool = false)::AbstractVecOrMat =
     ontoEqualities!(X, equalityProjector(q); offsets)
 
-# The dimension of S's directions, n less the number of equalities: n
-# without any. What a set of orthonormal directions there holds at most (a
-# barrier model's memory).
-_directionCount(q::Quadratic)::Int = q.n - equalityCount(q)
+# The dimension of S's directions, n less the equalities' own: n without
+# any. A complex equality takes one of a complex quadratic's n, and two of a
+# mixed one's, whose n is in real dimensions. What a set of orthonormal
+# directions there holds at most (a barrier model's memory).
+function _directionCount(q::Quadratic)::Int
+    held = equalityCount(q)
+    return q.n - held.real - (isMixed(q) ? 2 : 1) * held.complex
+end
+
+# A quadratic's equalities in words, for its printing and for errors: their
+# number, and on a mixed layout the number of each field.
+function _equalitiesName(q::Quadratic)::String
+    held = equalityCount(q)
+    counts = isMixed(q) ? ["$count $field" for (field, count) in pairs(held)
+                           if count > 0] : [string(sum(held))]
+    return join(counts, " and ") *
+           (sum(held) == 1 ? " equality" : " equalities")
+end
 
 # A quadratic's equality groups, in their order among its factor groups, and
 # whether it has any.
@@ -687,9 +712,7 @@ function Base.show(io::IO, q::Quadratic{T})::Nothing where {T}
         print(io, " in ", blockCount(q), " blocks of sizes ", q.layout.sizes)
     end
     print(io, ": ", join(parts, " + "))
-    held = equalityCount(q)
-    held == 0 || print(io, "; held to ", held,
-                       held == 1 ? " equality" : " equalities")
+    _hasEqualities(q) && print(io, "; held to ", _equalitiesName(q))
     rule = q.undefinedRule
     rule === nothing || print(io, "; :rule label without a rule term at ", rule)
     print(io, ")")

@@ -1346,7 +1346,6 @@ struct ConjugateGradient <: SolveMethod
     pointwise::PointwiseFactorization
     stiffness::Float64
     coreTolerance::Float64
-    heldPreconditioner::Symbol
     # The factored part's columns that the preconditioner keeps beside the
     # pointwise part (src/solve/iterative.jl, `_columnsPreconditioner`):
     # :none, :positive, :stiff, or how many.
@@ -1356,18 +1355,16 @@ struct ConjugateGradient <: SolveMethod
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
                                stiffness::Real, coreTolerance::Real,
-                               heldPreconditioner::Symbol,
                                preconditionerColumns::Union{Symbol,
                                                             Integer} = :none
                                )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
                           stiffness, coreTolerance)
         _checkPreconditioner(preconditioner; auto = true)
-        _checkHeldPreconditioner(heldPreconditioner)
         _checkPreconditionerColumns(preconditionerColumns)
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   heldPreconditioner, preconditionerColumns)
+                   preconditionerColumns)
     end
 end
 
@@ -1411,10 +1408,11 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   certificate flags that something may be going wrong. 0 for the iterative
   methods.
 - `details`: what a method reports of its own work beside these fields, a
-  NamedTuple, empty for most. Conjugate gradients on a quadratic held to
-  equalities with a preconditioner held to their directions
-  (`heldPreconditioner` of [`ConjugateGradient`](@ref)) name the form it
-  took, `details.heldPreconditioner`.
+  NamedTuple, empty for most. Conjugate gradients report the stiff columns
+  they held (`stiffColumns`), the columns of the factored part in their
+  preconditioner (`preconditionerColumns`), the wall's span (`wall`), and
+  `preconditioner = :refused` where the preconditioner could not be held
+  to a quadratic's equalities ([`ConjugateGradient`](@ref)).
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
@@ -1487,10 +1485,6 @@ struct PreconditionedLanczos <: EigenMethod
     signCounts::Bool
     singularTolerance::Float64
     smallPivot::Float64                 # as DirectSolve's, for signCounts
-    # On the restricted quadratic of one held to equalities, the congruence
-    # as it is (:asIs) or held to their directions (:restricted;
-    # `_heldCongruence`, src/solve/iterative.jl).
-    heldPreconditioner::Symbol
     function PreconditionedLanczos(blockSize::Integer, tolerance::Real,
                                    krylovDimension::Integer,
                                    maxIterations::Integer,
@@ -1499,8 +1493,7 @@ struct PreconditionedLanczos <: EigenMethod
                                    smallDiagonal::Real,
                                    pointwise::PointwiseFactorization,
                                    signCounts::Bool, singularTolerance::Real,
-                                   smallPivot::Real = 0.0,
-                                   heldPreconditioner::Symbol = :restricted
+                                   smallPivot::Real = 0.0
                                    )::PreconditionedLanczos
         blockSize >= 1 || throw(ArgumentError("blockSize must be at least 1"))
         krylovDimension >= 2 * blockSize || throw(ArgumentError(
@@ -1509,13 +1502,9 @@ struct PreconditionedLanczos <: EigenMethod
         _checkNonnegative(; tolerance, maxIterations, innerTolerance,
                           smallDiagonal, singularTolerance, smallPivot)
         _checkPreconditioner(preconditioner)
-        heldPreconditioner in (:asIs, :restricted) || throw(ArgumentError(
-            "heldPreconditioner of PreconditionedLanczos must be :asIs or " *
-            ":restricted; got :$heldPreconditioner"))
         return new(blockSize, tolerance, krylovDimension, maxIterations,
                    innerTolerance, preconditioner, smallDiagonal, pointwise,
-                   signCounts, singularTolerance, smallPivot,
-                   heldPreconditioner)
+                   signCounts, singularTolerance, smallPivot)
     end
 end
 
@@ -2416,9 +2405,11 @@ end
 # rules or a preconditioner), the deflation space (nothing when there is
 # nothing to deflate), the products the setup took, on the restricted
 # quadratic of one held to equalities that preconditioner held to their
-# directions (nothing where it is applied as it is), and the preconditioner
-# that keeps columns of the factored part beside the pointwise one, where
-# the method asks for it and it is taken (`_ColumnsPreconditioner`);
+# directions (nothing without equalities or a preconditioner; `:refused`
+# where it cannot be held, and the setup then has none), and the
+# preconditioner that keeps columns of the factored part beside the
+# pointwise one, where the method asks for it and it is taken
+# (`_ColumnsPreconditioner`);
 # `:refused` where it asks and the preconditioner is not taken, and nothing
 # where it does not ask: M is then the pointwise part's as above.
 struct _CGSetup{RealT<:Real, F, M, R, S, H, C}
@@ -2454,15 +2445,12 @@ end
 #
 # with F the equalities' columns (n × m), G = FᴴF and σ the restricted
 # operator's value on their span. M⁻¹ is the preconditioner as it is given,
-# applied and never read, so that any one serves. `form` names V (n × m,
-# FᴴV = I): `:restricted`, V = M⁻¹F (FᴴM⁻¹F)⁻¹, for which P_M is the
-# projector onto the directions that is orthogonal in M's inner product
-# and P_M M⁻¹ P_Mᴴ the inverse of M on the directions; `:projected`,
-# V = F G⁻¹, for which P_M = P and it is P M⁻¹ P. `spanCore` is G⁻¹/σ. All
-# on the quadratic's device.
+# applied and never read, so that any one serves. V = M⁻¹F (FᴴM⁻¹F)⁻¹
+# (n × m, FᴴV = I), for which P_M is the projector onto the directions that
+# is orthogonal in M's inner product and P_M M⁻¹ P_Mᴴ the inverse of M on
+# the directions. `spanCore` is G⁻¹/σ. All on the quadratic's device.
 struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
                            TS<:AbstractMatrix}
-    form::Symbol
     F::TF
     V::TV
     spanCore::TS

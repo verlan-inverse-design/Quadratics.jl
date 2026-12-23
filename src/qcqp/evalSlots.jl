@@ -2182,7 +2182,6 @@ _sameSetup(a::ConjugateGradient, b::ConjugateGradient)::Bool =
     a.pointwise == b.pointwise &&
     a.stiffness == b.stiffness &&
     a.coreTolerance == b.coreTolerance &&
-    a.heldPreconditioner === b.heldPreconditioner &&
     a.preconditionerColumns === b.preconditionerColumns
 _sameSetup(a::SolveMethod, b::SolveMethod)::Bool = false
 

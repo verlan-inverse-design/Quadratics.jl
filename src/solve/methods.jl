@@ -121,8 +121,7 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance, heldPreconditioner,
-                      preconditionerColumns)
+                      stiffness, coreTolerance, preconditionerColumns)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -182,45 +181,39 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   have none held.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.
-- `heldPreconditioner = :restricted`: on a quadratic held to equalities
-  ([`Equalities`](@ref), or the complement of a wall's span), how the
-  preconditioner meets them (developer notes §7, "The preconditioner held
-  to the directions"). The iteration runs on the restricted quadratic,
-  whose operator is A on the equalities' directions and σ ≥ ‖A‖ on their
-  span. `:restricted` holds M as the operator is held, (PMP)⁺ + Π/σ with P
-  the projector onto the directions and Π = I − P: the inverse of M on the
-  directions, from one application of M⁻¹ per equality at the set-up and
-  thin products after it, whatever M is, so that neither the span nor σ
-  enters the iteration. `:projected` applies PM⁻¹P + Π/σ, which keeps the
-  two apart as well and needs no set-up, but inverts the compression of
-  M⁻¹ and not of M. `:asIs` applies the preconditioner M⁻¹ to the
-  restricted quadratic as it is. Where the set-up of `:restricted` meets
-  columns that are dependent to rounding it takes `:projected`; the
-  result's `details.heldPreconditioner` names the form taken. Without
-  equalities, and where there is no preconditioner to hold (`:none`, or
-  `:auto` on a pointwise part that is not positive definite), it does
-  nothing.
 - `preconditionerColumns = :none`: the columns of the factored part that
   the preconditioner keeps beside the pointwise part P (developer notes §7,
   "Columns in the preconditioner"): M = P + U₁Λ₁U₁ᴴ, with U₁ and Λ₁ columns
   of the direct methods' compression (§6), applied by the direct solve of
   that thinned quadratic. `:positive` keeps every column of positive core
-  value, with which M ⪰ A; `:stiff` those the stiffness test calls
-  stiff (`stiffness`); a number keeps that many, the positive ones first and the
+  value, with which M ⪰ A; `:stiff` those the stiffness test calls stiff
+  (`stiffness`); a number keeps that many, the positive ones first and the
   larger shares |Λᵢ|‖uᵢ‖² first among them (0: P alone). P enters signed,
   not as |P|, and M is taken only where counts certify it invertible (no
   eigenvalue within the direct solve's window of zero) and positive
   definite: of the thinned quadratic's negative eigenvalues, none; and on
-  a quadratic held to equalities with `heldPreconditioner = :restricted`,
-  on the equalities' directions, where a pointwise part of both signs
-  serves once the equalities and the kept columns take its negative
-  directions. Where the count refuses it, the preconditioner is the one
-  `preconditioner` names, as without the option; the result's
+  a quadratic held to equalities, on their directions, where a pointwise
+  part of both signs serves once the equalities and the kept columns take
+  its negative directions. Where the count refuses it, the preconditioner
+  is the one `preconditioner` names, as without the option; the result's
   `details.preconditionerColumns` holds the number kept and M's count of
   negative eigenvalues where it is taken, and `:refused` where it is not.
   It is made for the quadratic without its equalities, at every solve (a
   Lagrangian's slot keeps it with its solve's `SolveSetup`); `:none` for
   `preconditioner`, and rule parts, take none.
+
+On a quadratic held to equalities ([`Equalities`](@ref), or the complement
+of a wall's span) the iteration runs on the restricted quadratic, whose
+operator is A on the equalities' directions and σ ≥ ‖A‖ on their span, and
+the preconditioner M is held as the operator is, (PMP)⁺ + Π/σ with P the
+projector onto the directions and Π = I − P: the inverse of M on the
+directions, from one application of M⁻¹ per equality at the set-up and
+thin products after it, so that neither the span nor σ enters the
+iteration (developer notes §7, "The preconditioner held to the
+directions"). Where the equalities' columns, scaled by M⁻¹, are dependent
+to rounding there is no such inverse, and the iteration runs without a
+preconditioner: `details.preconditioner` is then `:refused`. The
+equalities must be independent, as for the direct methods.
 
 Without stiff columns held, `solve(q)` forms the right-hand side b − UCβ
 explicitly, which loses the precision that the factored offset keeps when β
@@ -233,11 +226,10 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
-                  heldPreconditioner = :restricted,
                   preconditionerColumns = :none)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,
-                      heldPreconditioner, preconditionerColumns)
+                      preconditionerColumns)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
@@ -306,7 +298,7 @@ end
     PreconditionedLanczos(T = Float64; blockSize, tolerance, krylovDimension,
                           maxIterations, innerTolerance, preconditioner,
                           smallDiagonal, pointwise, signCounts,
-                          singularTolerance, smallPivot, heldPreconditioner)
+                          singularTolerance, smallPivot)
 
 Preconditioned block Lanczos with shift updates (after Morgan and Scott
 1993), through `applyA!` only (developer notes §7). For a shift σ and a
@@ -398,19 +390,16 @@ Defaults (ε = `eps(real(T))`):
   `InertiaCount`.
 - `smallPivot = 0`: the small set's pivot test of those counts, as in
   `DirectSolve`.
-- `heldPreconditioner = :restricted`: on a quadratic held to equalities
-  ([`Equalities`](@ref), or the complement of a wall's span), whose check
-  runs on the restricted quadratic, how the congruence meets them
-  (developer notes §7, "Lanczos's congruence held"). `:restricted` holds
-  the congruence to the directions: the scaled span is taken off before
-  and after each product and given the value 1, a congruence of the same
-  operator on the directions, in which neither the span nor its value σ
-  enters. Where the scaled columns are dependent to rounding it runs as
-  `:asIs`; without equalities, and with `preconditioner = :none`, it does
-  nothing. `:asIs` scales the restricted operator as it is, the
-  equalities' span with it, whose term then sets ‖N‖ where the span has
-  weight on diagonal entries at the floor, and with ‖N‖ the rounding of
-  the confirming test: the default until 2026-12-22.
+
+On a quadratic held to equalities ([`Equalities`](@ref), or the complement
+of a wall's span) the check runs on the restricted quadratic, with the
+congruence held to the equalities' directions: the scaled span is taken
+off before and after each product and given the value 1, a congruence of
+the same operator on the directions, in which neither the span nor its
+value σ enters (developer notes §7, "Lanczos's congruence held"). Where
+the scaled columns are dependent to rounding the run goes without a
+congruence, and `details.preconditioner` is `:refused`. The equalities
+must be independent, as for the direct methods.
 """
 PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       tolerance = eps(real(T))^(2 / 3), krylovDimension = 40,
@@ -420,13 +409,11 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                       pointwise = PointwiseFactorization(),
                       signCounts = true,
                       singularTolerance = 100 * eps(real(T)),
-                      smallPivot = 0.0,
-                      heldPreconditioner = :restricted
-                      )::PreconditionedLanczos =
+                      smallPivot = 0.0)::PreconditionedLanczos =
     PreconditionedLanczos(blockSize, tolerance, krylovDimension,
                           maxIterations, innerTolerance, preconditioner,
                           smallDiagonal, pointwise, signCounts,
-                          singularTolerance, smallPivot, heldPreconditioner)
+                          singularTolerance, smallPivot)
 
 """
     InertiaCount(T = Float64; singularTolerance, smallDiagonal, smallPivot,

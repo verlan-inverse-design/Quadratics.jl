@@ -106,7 +106,6 @@ function _servesCG(kept::_CGKept, method::ConjugateGradient)::Bool
            a.pointwise == method.pointwise &&
            a.stiffness == method.stiffness &&
            a.coreTolerance == method.coreTolerance &&
-           a.heldPreconditioner === method.heldPreconditioner &&
            a.preconditionerColumns === method.preconditionerColumns &&
            a.curvatureTolerance == method.curvatureTolerance
 end
@@ -198,9 +197,9 @@ _setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 # are held, not deflated). ‖A‖ is normBound(q), by `plan` where a caller
 # holds q's (an evaluation slot's), which spares planning q again. With
 # `held`, q is the restricted quadratic of one held to equalities, and the
-# preconditioner is held to their directions as the method says
-# (`heldPreconditioner`;
-# `_heldPreconditioner`, src/solve/restricted.jl), where there is one.
+# preconditioner, where there is one, is held to their directions
+# (`_heldPreconditioner`, src/solve/restricted.jl); where it cannot be, the
+# iteration runs without one, and the setup says so (`held = :refused`).
 # Where the method keeps columns of the factored part in its
 # preconditioner (`preconditionerColumns`), that preconditioner is made for
 # the quadratic without its equalities and taken where its count allows
@@ -246,24 +245,25 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                _withColumns(method, bare, kept, q, held, workspace)
         with === nothing || return with
     end
-    (held === nothing || method.heldPreconditioner === :asIs ||
-     (Minv === nothing && rules === nothing)) && return bare
+    (held === nothing || (Minv === nothing && rules === nothing)) &&
+        return bare
     # M⁻¹ as it is, applied to the equalities' columns and never read.
     bare!(Z, E)::AbstractMatrix = _precondition!(Z, E, bare, q, workspace)
-    return _CGSetup(normA, factor, Minv, rules, space, setupProducts,
-                    _heldPreconditioner(method.heldPreconditioner, held,
-                                        bare!,
-                                        _preconditionedEltype(bare, held.F)),
+    form = _heldPreconditioner(held, bare!,
+                               _preconditionedEltype(bare, held.F))
+    form === nothing &&
+        return _CGSetup(normA, nothing, nothing, nothing, space,
+                        setupProducts, :refused, bare.columns)
+    return _CGSetup(normA, factor, Minv, rules, space, setupProducts, form,
                     bare.columns)
 end
 
 # The setup `bare` with the preconditioner `kept`, which keeps columns of
 # the factored part (`_columnsPreconditioner`), where it may be taken, or
 # nothing: it must be positive definite where the iteration runs. Without
-# equalities, and on a held quadratic whose preconditioner is applied as it
-# is or projected, that is a count of no negative eigenvalue. Held to the
-# directions (`:restricted`), it is M on the directions that must be
-# definite, which the equalities' Gram matrix in M⁻¹ decides from M's count
+# equalities that is a count of no negative eigenvalue. Held to their
+# directions, it is M on the directions that must be definite, which the
+# equalities' Gram matrix in M⁻¹ decides from M's count
 # (`_heldPreconditioner`): a pointwise part of both signs serves where the
 # equalities and the kept columns take its negative directions.
 function _withColumns(method::ConjugateGradient, bare::_CGSetup,
@@ -274,12 +274,10 @@ function _withColumns(method::ConjugateGradient, bare::_CGSetup,
     with(form)::_CGSetup =
         _CGSetup(normA, factor, Minv, rules, deflation, setupProducts, form,
                  kept)
-    if held === nothing || method.heldPreconditioner === :asIs
+    held === nothing &&
         return kept.negativeCount == 0 ? with(nothing) : nothing
-    end
     bare!(Z, E)::AbstractMatrix = _preconditionColumns!(Z, E, kept)
-    form = _heldPreconditioner(method.heldPreconditioner, held, bare!,
-                               _setupEltype(kept.setup, held.F);
+    form = _heldPreconditioner(held, bare!, _setupEltype(kept.setup, held.F);
                                kept.negativeCount)
     return form === nothing ? nothing : with(form)
 end
@@ -700,13 +698,13 @@ function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
 end
 
 # What a conjugate-gradient solve reports beside its fields (`details` of
-# its result): the form its preconditioner took where it is held to the
-# directions of a quadratic's equalities; where the method asks for columns
-# of the factored part in it, how many it keeps with its count of negative
-# eigenvalues, or `:refused` where it was not taken; nothing otherwise.
+# its result): that its preconditioner could not be held to the directions
+# of a quadratic's equalities (`preconditioner = :refused`), and it ran
+# without one; where the method asks for columns of the factored part in
+# it, how many it keeps with its count of negative eigenvalues, or
+# `:refused` where it was not taken; nothing otherwise.
 _cgDetails(setup::_CGSetup)::NamedTuple =
-    merge(setup.held === nothing ? (;) :
-          (; heldPreconditioner = setup.held.form),
+    merge(setup.held === :refused ? (; preconditioner = :refused) : (;),
           _columnsDetails(setup.columns))
 _columnsDetails(::Nothing)::NamedTuple = (;)
 _columnsDetails(columns::Symbol)::NamedTuple =
@@ -1146,7 +1144,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                        RealT(normBound(q))) === nothing) && return nothing
         # On S: q's factor groups on the equalities' directions, with
         # their offsets at x₀, the point of least norm on S.
-        projector === nothing && (projector = _equalityProjector(q))
+        projector === nothing && (projector = _independentProjector(q))
         x₀ = _ontoEqualities!(_zerosLike(_prototype(q), T, q.n, 1),
                               projector, true)
         soft = _groupsOnDirections(
@@ -1204,7 +1202,8 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
           Equalities(Z))
     quadratic = _withCouplingsOf(q; D = d, lowRank = groups)
     return (; stiff, Ztilde, C, E, quadratic, normA, bare, projector,
-            restricted = _restricted(quadratic))
+            restricted = _restricted(quadratic,
+                                     _equalityProjector(quadratic)))
 end
 
 # solve(q) (`W === nothing`) or solve(q, W) with the stiff columns held as
@@ -1375,7 +1374,7 @@ end
 function _precondition!(Z::AbstractMatrix, E::AbstractMatrix,
                         setup::_CGSetup, q::Quadratic, workspace::Workspace;
                         capacity::Integer = size(E, 2))::AbstractMatrix
-    setup.held === nothing &&
+    setup.held isa _HeldPreconditioner ||
         return _preconditionBare!(Z, E, setup, q, workspace; capacity)
     bare!(Z, E)::AbstractMatrix =
         _preconditionBare!(Z, E, setup, q, workspace; capacity)
@@ -1430,7 +1429,8 @@ function _preconditionedEltype(setup::_CGSetup, E::AbstractArray)::Type
            Minv === nothing ? eltype(E) :
            factor === nothing ? promote_type(eltype(Minv), eltype(E)) :
            _transformEltype(factor, _transformEltype(factor, E))
-    return held === nothing ? bare : promote_type(bare, eltype(held.V))
+    return held isa _HeldPreconditioner ?
+           promote_type(bare, eltype(held.V)) : bare
 end
 
 # =============================================================================
@@ -1445,8 +1445,8 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
     # Held to equalities: on the restricted quadratic
     # (src/solve/restricted.jl), the caller's when it keeps it. That check
     # comes back here with the restricted quadratic for q and, as `held`,
-    # what restricts it, where the method holds its congruence to the
-    # equalities' directions (`_heldCongruence`).
+    # what restricts it: the congruence is held to the equalities'
+    # directions (`_heldCongruence`).
     _hasEqualities(q) &&
         return _heldCheck(method, q, warmStart, rng, workspace, restricted)
     RealT = real(T)
@@ -1491,9 +1491,9 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
     # shift, or lower by its rounding (the exit test below).
     lowerBound = RealT(-Inf)
     iterations = 0
-    # The form the congruence took at the last run, where it is asked to
-    # hold to a quadratic's equalities (`held`), for the result's details.
-    heldForm = nothing
+    # Whether the last run went without its congruence, which could not be
+    # held to a quadratic's equalities (`held`), for the result's details.
+    refused = false
     while iterations < method.maxIterations
         iterations += 1
         # The run's shift: σ, or for a confirming run σ − resolvable, where
@@ -1514,9 +1514,9 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
                 _scaleRuleRows!(scaling, q, ruleNorms)
             F = _Congruence(q, nothing, scaling, σRun, nothing)
         end
-        if held !== nothing
+        if held !== nothing && scaling !== nothing
             F = _heldCongruence(F, held, workspace)
-            heldForm = F.held === nothing ? :asIs : :restricted
+            refused = F.held === nothing
         end
 
         θ₁, x̃, Nx̃, ritzVectors, runProducts, normN =
@@ -1625,8 +1625,7 @@ function _definiteCheck(method::PreconditionedLanczos, q::Quadratic{T},
     return EigenResult(λ, vec(best), residual, status, iterations,
                        products + 1, negativeCount, factorizationError,
                        coreRank, bracket,
-                       heldForm === nothing ? (;) :
-                       (; heldPreconditioner = heldForm))
+                       refused ? (; preconditioner = :refused) : (;))
 end
 
 # The sign of λ_min where Lanczos's bracket (its lower end from the
@@ -1807,15 +1806,16 @@ end
 # congruence of the restricted operator still: for x a direction,
 # xᴴ(A − σ)x = x̃ᴴÑx̃ with x̃ = F⁻¹x, and the span adds positive values
 # alone, so that Sylvester's law and the exit test read as they do, with
-# ‖Ñ‖ for ‖N‖. The base congruence is returned where there is nothing to
-# hold: no scaling (the operator is then the restricted one as it is), or
-# scaled columns that are dependent to rounding.
+# ‖Ñ‖ for ‖N‖. Scaled columns that are dependent to rounding have no such
+# basis: the run then goes without a congruence, on the restricted
+# operator itself. (`base` has a scaling; without one there is nothing to
+# hold.)
 function _heldCongruence(base::_Congruence, restricted::_Restricted,
                          workspace::Workspace)::_Congruence
-    base.scaling === nothing && return base
     scaled = _congruenceAdjoint(base, restricted.F, workspace)
     basis = _orthonormalColumns(scaled)
-    (basis === nothing || size(basis, 2) < size(scaled, 2)) && return base
+    (basis === nothing || size(basis, 2) < size(scaled, 2)) &&
+        return _Congruence(base.q, nothing, nothing, base.σ, nothing)
     return _Congruence(base.q, base.factor, base.scaling, base.σ, basis)
 end
 
