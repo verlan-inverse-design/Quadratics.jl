@@ -883,7 +883,7 @@ end
     setMultipliers!(L, 3, trial)
     solved!(L, 3)
     @test definiteness(L, 3) === :violated
-    full = @test_logs (:warn, r"at capacity") match_mode = :any (
+    full = @test_logs (:warn, r"at capacity.*face count"s) match_mode = :any (
         updateBarrier!(L, 3))
     @test full.consolidated.truncation.tail == 0 &&
           length(bm.states) == 3
@@ -1465,7 +1465,9 @@ DEBUGGING &&
     # Without growth the model alerts the program, once, and replaces its
     # weakest source each time; the report counts the replacements.
     L, bm = coupled()
-    out = @test_logs (:warn, r"made room.*Grow the model"s) crash!(L)
+    # The alert names the last face count, which nothing has measured yet.
+    alert = r"made room.*Grow the model.*face count is not measured yet"s
+    out = @test_logs (:warn, alert) crash!(L)
     @test out.replaced in 1:3 && out.grown == 0
     @test out.consolidated.truncation.tail == 0
     @test bm.warned && barrierReport(L).replacements == 1
