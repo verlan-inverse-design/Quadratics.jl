@@ -2456,6 +2456,22 @@ struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
     spanCore::TS
 end
 
+# The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
+# pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
+# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
+# `SolveSetup` between the setups of the slot's quadratic, a direct
+# method's and conjugate gradients', with copies of the groups' columns
+# and cores they were formed from, which validate them bit for bit
+# (`_keptGram!`, src/qcqp/evalSlots.jl).
+struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
+                 RealT<:Real}
+    U::VU                             # each group's columns
+    C::VC                             # each group's core
+    pairs::Vector{Tuple{Int, Int}}
+    gram::G                           # on the host
+    factored::RealT
+end
+
 # What conjugate gradients' solves of one quadratic share from one call to
 # the next, where a caller keeps it (`_cgKept`, src/solve/iterative.jl, "The
 # set-up kept"; a `SolveSetup` of a Lagrangian's evaluation slot, and a
@@ -2469,9 +2485,13 @@ end
 # (`deflation`; other directions take the same set-up with their own
 # space, `_keptCGSetup!`); and the same of the solve it calls on a held
 # quadratic (`inner`). Each part is made by the first solve that needs it.
+# `gram`, where the caller holds one, is the Gram matrix of this
+# quadratic's factor groups (`_keptGram!`), which the bound on ‖A‖ and the
+# search for stiff columns then take instead of forming it.
 mutable struct _CGKept
     const workspace::Workspace
     const method::ConjugateGradient
+    const gram::Union{Nothing, _KeptGram}
     asked::Bool
     stiff::Any
     restricted::Union{Nothing, _Restricted}
@@ -2891,21 +2911,6 @@ end
 # 12. The Lagrangian (src/qcqp/lagrangian.jl, src/qcqp/evalSlots.jl)
 # =============================================================================
 
-# The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
-# pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
-# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
-# `SolveSetup` between the direct setups of the slot's quadratic, with
-# copies of the groups' columns and cores they were formed from, which
-# validate them bit for bit (`_keptGram!`, src/qcqp/evalSlots.jl).
-struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
-                 RealT<:Real}
-    U::VU                             # each group's columns
-    C::VC                             # each group's core
-    pairs::Vector{Tuple{Int, Int}}
-    gram::G                           # on the host
-    factored::RealT
-end
-
 """
     SolveSetup()
 
@@ -2934,9 +2939,10 @@ results are those of a fresh setup either way, and only the work differs.
 
 A `SolveSetup` also keeps, across the operations it is given to, the Gram
 matrix of the slot's factor groups (from 64 columns, without rule parts,
-pointwise couplings or a block plan's chunks), which a later setup takes
-where the groups' columns are bit for bit those it was formed from: an
-assembly at other multipliers changes their cores alone.
+pointwise couplings or a block plan's chunks), which a later setup, a
+direct method's or conjugate gradients', takes where the groups' columns
+are bit for bit those it was formed from: an assembly at other
+multipliers changes their cores alone.
 
 One `SolveSetup` holds one solve's setup, which the next solve it is given
 to replaces. A program keeps one beside each point whose solve it reuses

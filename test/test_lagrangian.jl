@@ -1677,6 +1677,50 @@ DEBUGGING &&
         @test all(isequal(getfield(kept, name), getfield(alone, name))
                   for name in fieldnames(EigenResult) if name !== :w)
     end
+    # Conjugate gradients take it too, for ‖A‖ and in their search for stiff
+    # columns (the objective's last here): each solve through a setup that
+    # goes from one assembly to the next is that of a call without one, bit
+    # for bit, on equalities as well, whose own columns the search leaves
+    # out. (Draws of their own, as below.)
+    own = Xoshiro(3341)
+    cg = ConjugateGradient(T)
+    for m in (0, 2)
+        groups = LowRank[LowRank(T.(V), zeros(T, n),
+                                 Matrix{T}(Diagonal(-rand(own, n)))),
+                         LowRank(T(1e5) .* rnd(own, T, n), T(1e5))]
+        m > 0 && push!(groups, Quadratics.Equalities(rnd(own, T, n, m),
+                                                     rnd(own, T, m)))
+        λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
+        P = Lagrangian(B.to(Quadratic{T}(n; b = rnd(own, T, n),
+                                         lowRank = groups)), families;
+                       multipliers = λ, wallCapacity = 1)
+        addWallSource!(P, B.to(rnd(own, T, n)); μ = 0.1)
+        kept = SolveSetup()
+        function solvedAsAlone()
+            μ = multipliers(P, 1)
+            μ[1:6] .= λ
+            setMultipliers!(P, 1, μ)
+            assemble!(P, 1)
+            results = solve!(P, 1; method = cg, setup = kept)
+            fields = copy.(Array.(moments(P, 1)))
+            alone = solve!(P, 1; method = cg)
+            @test all(isequal.(fields, Array.(moments(P, 1)))) &&
+                  all(a.iterations == b.iterations &&
+                      a.products == b.products
+                      for (a, b) in zip(results, alone))
+            @test all(r.status === :converged &&
+                      r.details.stiffColumns == 1 for r in results)
+            @test kept.setup.gram === kept.keptGram
+            return kept.keptGram
+        end
+        formed = solvedAsAlone()
+        λ[1] = 2.5
+        @test formed !== nothing && solvedAsAlone() === formed
+        λ[6] = 0.003
+        @test solvedAsAlone().gram === formed.gram
+        λ[2] = 0.04
+        @test solvedAsAlone().gram !== formed.gram
+    end
     # The same setup given to another Lagrangian's slot, whose groups have
     # other shapes: its Gram matrix is formed anew, into new copies. (Draws
     # of its own: the instance below stays the one of before.)

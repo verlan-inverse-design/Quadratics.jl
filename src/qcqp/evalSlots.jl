@@ -153,7 +153,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     if method isa DirectSolve
         Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
                          (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
-        # (A setup with the span takes no kept Gram matrix: the held
+        # (A direct setup with the span takes no kept Gram matrix: the held
         # quadratic's groups are not the slot's.)
         stationary, fields, made =
             _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, storage;
@@ -167,7 +167,8 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         deflation = _checkDeflation(q, deflation, "solve!")
         made = _wallSetup(method, q, span, storage,
                           isMixed(q) ? nothing : s.blockPlan;
-                          projector = _slotProjector(L, s), deflation)
+                          projector = _slotProjector(L, s), deflation,
+                          gram = _keptGram!(setup, s))
         stationary = _wallSolve!(s.x, made, q, nothing, ws;
                                  countSetup = true)
         fields = K == 0 ? nothing :
@@ -178,7 +179,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         # quadratic, kept from one call to the next while it is assembled.
         # What the solves share of their set-up is the caller's to keep.
         deflation = _checkDeflation(q, deflation, "solve!")
-        made = _newKept(method, setup)
+        made = _newKept(method, setup, s)
         if K == 0
             stationary = _heldSolve!(method, q, s.x, nothing, ws; deflation,
                                      restricted, kept = made)
@@ -192,7 +193,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         # The slot's plan spares the iterative methods planning q again for
         # ‖A‖ (a mixed slot's is its realification's business).
         plan = isMixed(q) ? nothing : s.blockPlan
-        made = _newKept(method, setup)
+        made = _newKept(method, setup, s)
         if K == 0
             stationary = _solveEntry!(s.x, nothing, q, nothing, method, ws,
                                       deflation, plan, nothing; kept = made)
@@ -1943,7 +1944,8 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
     q = _structural(s)
     return _wallSetup(method, q, wall, workspace,
                       isMixed(q) ? nothing : s.blockPlan;
-                      projector = _slotProjector(L, s))
+                      projector = _slotProjector(L, s),
+                      gram = _keptGram!(setup, s))
 end
 
 # The setup with the wall's span that the caller holds of the slot's solve
@@ -1980,10 +1982,12 @@ end
 
 # What conjugate gradients' solves of a slot without a span share of their
 # set-up (`_CGKept`, src/solve/iterative.jl), new, in the caller's
-# `SolveSetup`: nothing without one.
-_newKept(method::ConjugateGradient, setup::SolveSetup)::_CGKept =
-    _cgKept(method, setup.workspace)
-_newKept(method, setup)::Nothing = nothing
+# `SolveSetup`, with the Gram matrix that it keeps from one assembly to the
+# next (`_keptGram!`): nothing without one.
+_newKept(method::ConjugateGradient, setup::SolveSetup,
+         s::_EvalSlot)::_CGKept =
+    _cgKept(method, setup.workspace, _keptGram!(setup, s))
+_newKept(method, setup, s::_EvalSlot)::Nothing = nothing
 
 # That set-up as the caller holds it of the slot's solve (`setup`), where
 # it serves a solve by `method`: the slot assembled as at that solve, and
@@ -2079,29 +2083,30 @@ end
 
 
 # The columns from which a caller's `SolveSetup` keeps a slot's factor
-# groups' Gram matrix across its direct setups (`_keptGram!`). Comparing the
-# groups with
-# the copies reads every entry of U twice, which at 32 columns costs from
-# half as much as forming the Gram matrix and its eigenvalue again to as
-# much, and at 64 from a third to a half (on the host, n = 10⁴ to 10⁵;
-# developer notes §9); below, the copies would double the factor's memory
-# for nothing.
+# groups' Gram matrix across its setups (`_keptGram!`). Comparing the
+# groups with the copies reads every entry of U twice, which at 32 columns
+# costs from half as much as forming the Gram matrix and its eigenvalue
+# again to as much, and at 64 from a third to a half (on the host, n = 10⁴
+# to 10⁵; developer notes §9); below, the copies would double the factor's
+# memory for nothing.
 const _KEPT_GRAM_COLUMNS = 64
 
 # The stacked Gram matrix of the slot's factor groups over its block plan's
-# pairs and its factored term (`_KeptGram`), for a direct setup of the slot's
-# quadratic (`_compress`'s `keptGram`): the ones the caller's `SolveSetup`
-# keeps (`setup`; nothing without one, and the setup then forms its own),
-# while the groups' columns and cores are bit for bit those they were formed
-# from; the factored term formed again from the kept Gram matrix where only
-# cores moved (a family's factor, which its multiplier scales); both formed
-# anew otherwise, into the kept copies. They are formed by the calls the
-# setup makes, so that its results are those of a fresh setup bit for bit,
-# and are checked against the groups at every use, so that nothing that
-# writes the groups (an assembly, a representative's update, a fold, a write
-# into the Lagrangian's objective, a solve of another slot with the same
-# `SolveSetup`) needs to drop them. Nothing where a setup forms no such Gram
-# matrix (rule parts take the coupled systems, pointwise couplings the
+# pairs and its factored term (`_KeptGram`), for a setup of the slot's
+# quadratic, a direct method's (`_compress`'s `keptGram`) or conjugate
+# gradients' (their bound on ‖A‖ and their search for stiff columns,
+# `_stiffHeld`): the ones the caller's `SolveSetup` keeps (`setup`; nothing
+# without one, and the setup then forms its own), while the groups' columns
+# and cores are bit for bit those they were formed from; the factored term
+# formed again from the kept Gram matrix where only cores moved (a family's
+# factor, which its multiplier scales); both formed anew otherwise, into
+# the kept copies. They are formed by the calls the setup makes, so that
+# its results are those of a fresh setup bit for bit, and are checked
+# against the groups at every use, so that nothing that writes the groups
+# (an assembly, a representative's update, a fold, a write into the
+# Lagrangian's objective, a solve of another slot with the same
+# `SolveSetup`) needs to drop them. Nothing where a setup forms no such
+# Gram matrix (rule parts take the coupled systems, pointwise couplings the
 # factor basis, and the block path the chunks') and below
 # `_KEPT_GRAM_COLUMNS` columns.
 function _keptGram!(setup::Union{Nothing, SolveSetup},
@@ -2153,7 +2158,7 @@ _sameShapes(kept::_KeptGram, groups)::Bool =
         size(C) == size(group.C) && typeof(C) == typeof(group.C)
         for (group, U, C) in zip(groups, kept.U, kept.C))
 
-# Whether a direct setup of an evaluation slot's quadratic takes a kept Gram
+# Whether a setup of an evaluation slot's quadratic takes a kept Gram
 # matrix of its factor groups (`_keptGram!`): from `_KEPT_GRAM_COLUMNS`
 # columns, without rule parts or pointwise couplings.
 _keepsGram(q::Quadratic)::Bool =

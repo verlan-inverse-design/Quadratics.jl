@@ -92,10 +92,12 @@ end
 # its call made, the deflation space's among them.
 
 # A new `_CGKept` for the solves of one quadratic by `method`, its set-up
-# to be made in a workspace of its own within `storage`.
-_cgKept(method::ConjugateGradient, storage::Workspace)::_CGKept =
-    _CGKept(_subWorkspace(storage, :cgKept), method, false, nothing, nothing,
-            nothing, nothing, nothing)
+# to be made in a workspace of its own within `storage`; `gram`, the Gram
+# matrix of the quadratic's factor groups where the caller holds it.
+_cgKept(method::ConjugateGradient, storage::Workspace,
+        gram::Union{Nothing, _KeptGram} = nothing)::_CGKept =
+    _CGKept(_subWorkspace(storage, :cgKept), method, gram, false, nothing,
+            nothing, nothing, nothing, nothing)
 
 # Whether a kept set-up serves a solve by `method`: what the set-up reads
 # of the method is the same (the tolerance and the iterations' limit are
@@ -122,7 +124,7 @@ function _keptStiff!(kept::Union{Nothing, _CGKept},
                      plan)::Tuple{Any, Bool}
     kept === nothing && return _stiffHeld(method, q, plan), true
     kept.asked && return kept.stiff, false
-    kept.stiff = _stiffHeld(method, q, plan)
+    kept.stiff = _stiffHeld(method, q, plan; kept.gram)
     kept.asked = true
     return kept.stiff, true
 end
@@ -140,7 +142,7 @@ function _keptCGSetup!(kept::Union{Nothing, _CGKept},
         return _cgSetup(method, q, workspace; deflation, options...)
     if kept.setup === nothing
         kept.setup = _cgSetup(method, q, kept.workspace; deflation,
-                              options...)
+                              kept.gram, options...)
     elseif _sameDirections(kept.deflation, deflation)
         # (Its space's products are the call's that made it.)
         (; normA, factor, Minv, rules, held, columns) = kept.setup
@@ -173,8 +175,8 @@ function _innerKept!(kept::Union{Nothing, _CGKept})::Union{Nothing, _CGKept}
     kept === nothing && return nothing
     kept.inner === nothing &&
         (kept.inner = _CGKept(_subWorkspace(kept.workspace, :inner),
-                              kept.method, false, nothing, nothing, nothing,
-                              nothing, nothing))
+                              kept.method, nothing, false, nothing, nothing,
+                              nothing, nothing, nothing))
     return kept.inner
 end
 
@@ -195,7 +197,8 @@ _setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 # with couplings T⁻ᴴ|D_T|⁻¹T⁻¹ from the factorization at 0, and the deflation
 # space of a caller's directions (`deflation`), or nothing (stiff columns
 # are held, not deflated). ‖A‖ is normBound(q), by `plan` where a caller
-# holds q's (an evaluation slot's), which spares planning q again. With
+# holds q's (an evaluation slot's), which spares planning q again, and
+# from `gram` where it holds the factor groups' Gram matrix. With
 # `held`, q is the restricted quadratic of one held to equalities, and the
 # preconditioner, where there is one, is held to their directions
 # (`_heldPreconditioner`, src/solve/restricted.jl); where it cannot be, the
@@ -208,10 +211,11 @@ _setupCheckStart(::_CGKept, method, workspace::Workspace)::Nothing = nothing
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   workspace::Workspace; deflation = nothing,
                   plan::Union{Nothing, BlockPlan} = nothing,
-                  held::Union{Nothing, _Restricted} = nothing
+                  held::Union{Nothing, _Restricted} = nothing,
+                  gram::Union{Nothing, _KeptGram} = nothing
                   )::_CGSetup where {T}
     RealT = real(T)
-    normA = _cgNorm(q, plan)
+    normA = _cgNorm(q, plan, gram)
     # |D| (with couplings, from the factorization at 0) for :diagonal, and
     # for :auto where the pointwise part is positive definite, the case it
     # is made for (`_positivePointwise`); none for :none, and for :auto
@@ -500,10 +504,18 @@ end
 
 # ‖A‖'s bound for conjugate gradients: normBound(q), by `plan` where a
 # caller holds q's (its factored term by the plan's chunks; a mixed
-# quadratic's plan is its realification's business).
-_cgNorm(q::Quadratic, plan::Union{Nothing, BlockPlan})::Real =
-    isMixed(q) || plan === nothing ? normBound(q) :
-    _normBound(q, _pointwiseNorm(q); plan = _planOf(q, plan))
+# quadratic's plan is its realification's business). From `gram`, the
+# caller's Gram matrix of q's factor groups with that term (`_keptGram!`,
+# held only where q is kept whole and has no couplings), the same value
+# bit for bit.
+function _cgNorm(q::Quadratic{T}, plan::Union{Nothing, BlockPlan},
+                 gram::Union{Nothing, _KeptGram} = nothing
+                 )::Real where {T}
+    gram === nothing ||
+        return real(T)(_pointwiseNorm(q) + real(T)(gram.factored))
+    return isMixed(q) || plan === nothing ? normBound(q) :
+           _normBound(q, _pointwiseNorm(q); plan = _planOf(q, plan))
+end
 
 # Whether the pointwise part is positive definite, where |D| is the
 # preconditioner of A = D + (rank r) that converges in r + 1 steps: every
@@ -992,8 +1004,11 @@ end
 # positions and every column's offset; and the power of two `unit` of Z's
 # columns. Nothing when no column is stiff, when ZᴴZ is singular to
 # coreTolerance or not finite, without a factored part, or with rule parts.
+# `gram`: the Gram matrix of q's factor groups, stacked (`_stackedGram`),
+# from a caller that holds it, or nothing.
 function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
-                       normA::Real)::Union{Nothing, NamedTuple} where {T}
+                       normA::Real, gram::Union{Nothing, Matrix} = nothing
+                       )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
     (isfinite(method.stiffness) && q.lowRank !== nothing &&
      q.rules === nothing) || return nothing
@@ -1006,7 +1021,8 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     # eigenvalue of the Gram matrix of every column stacked, O(p³) for p
     # columns (all but 0.1 s of 6 s at p = 3 700: developer notes §7).
     compressed = _compress(q, method.coreTolerance; bracket = false,
-                           normA = RealT(normA), dMax = dScale)
+                           normA = RealT(normA), dMax = dScale,
+                           keptGram = gram === nothing ? nothing : (; gram))
     p = length(compressed.Λhost)
     p == 0 && return nothing
     weights, norms = zeros(RealT, p), zeros(RealT, p)
@@ -1045,6 +1061,16 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
         return nothing
     return (; Z, gramZ, βZ = s .* offsets[stiff], compressed, stiff, offsets,
             unit = s)
+end
+
+# The Gram matrix of q's factor groups without its equality groups, stacked,
+# from that of all of them (`_KeptGram`); nothing for nothing.
+_softGram(q::Quadratic, ::Nothing)::Nothing = nothing
+function _softGram(q::Quadratic, kept::_KeptGram)::Matrix
+    rows = Int[i for (group, range) in zip(q.lowRank,
+                                           _groupColumns(q.lowRank))
+               if !group.hard for i in range]
+    return kept.gram[rows, rows]
 end
 
 # The stationarity error of solve(q) at x_p, where the stiff columns'
@@ -1124,9 +1150,12 @@ end
 # nothing: where no column is stiff (or `stiffness` is Inf), where E is
 # singular to coreTolerance, and on a quadratic with rule parts or mixed
 # fields (a mixed one's solves run on its realification). The iteration
-# then meets the columns as they are.
+# then meets the columns as they are. `gram`, the Gram matrix of q's factor
+# groups from a caller that keeps it (`_keptGram!`), spares forming it for
+# ‖A‖ and for the columns as given.
 function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
-                    plan::Union{Nothing, BlockPlan}; projector = nothing
+                    plan::Union{Nothing, BlockPlan}; projector = nothing,
+                    gram::Union{Nothing, _KeptGram} = nothing
                     )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
     (isfinite(method.stiffness) && q.rules === nothing && !isMixed(q)) ||
@@ -1139,9 +1168,11 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
         # test of the columns as given spares the projection where it
         # finds none, as it mostly does.
         raw = LowRank[group for group in q.lowRank if !group.hard]
+        normA = RealT(_cgNorm(q, nothing, gram))
         (isempty(raw) ||
          _stiffColumns(method, _withCouplingsOf(q; D = d, lowRank = raw),
-                       RealT(normBound(q))) === nothing) && return nothing
+                       normA, _softGram(q, gram)) === nothing) &&
+            return nothing
         # On S: q's factor groups on the equalities' directions, with
         # their offsets at x₀, the point of least norm on S.
         projector === nothing && (projector = _independentProjector(q))
@@ -1152,13 +1183,14 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
         bare = _withCouplingsOf(q; b = q.b,
                                 D = _shiftedDiagonal(q, nothing),
                                 lowRank = isempty(soft) ? nothing : soft)
-        normA = RealT(normBound(q))
         hard = LowRank[group for group in q.lowRank if group.hard]
+        stiff = _stiffColumns(method, bare, normA)
     else
-        bare, normA, projector, hard = q, RealT(_cgNorm(q, plan)), nothing,
-                                       LowRank[]
+        bare, projector, hard = q, nothing, LowRank[]
+        normA = RealT(_cgNorm(q, plan, gram))
+        stiff = _stiffColumns(method, bare, normA,
+                              gram === nothing ? nothing : gram.gram)
     end
-    stiff = _stiffColumns(method, bare, normA)
     stiff === nothing && return nothing
     (; Z, gramZ, compressed, unit) = stiff
     Λ = compressed.Λhost

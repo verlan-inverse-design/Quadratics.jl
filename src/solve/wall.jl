@@ -1059,37 +1059,41 @@ end
 # for none either (no column is stiff on the span's complement that is
 # not stiff as given); and where the search ends on a direction of
 # negative curvature, the complement's solves find it again on the span's
-# complement, as they did.
+# complement, as they did. `gram`: the Gram matrix of q's factor groups,
+# from a caller that keeps it (`_keptGram!`).
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::Union{Nothing, BlockPlan};
                     projector = _independentProjector(q),
-                    deflation = nothing)::_WallSetup where {T}
-    stiff = _stiffHeld(method, q, plan; projector)
+                    deflation = nothing,
+                    gram::Union{Nothing, _KeptGram} = nothing
+                    )::_WallSetup where {T}
+    stiff = _stiffHeld(method, q, plan; projector, gram)
     if stiff !== nothing && !haskey(stiff, :negative)
         within = _withFields(method; stiffness = Inf)
         return _spanSetup(method, within, stiff.quadratic, wall, workspace,
-                          nothing, stiff.restricted.projector, deflation,
+                          _cgNorm(stiff.quadratic, nothing),
+                          stiff.restricted.projector, deflation,
                           _cgKept(within, workspace), stiff)
     end
     kept = _cgKept(method, workspace)
     stiff === nothing && (kept.asked = true)
-    return _spanSetup(method, method, q, wall, workspace, plan, projector,
-                      deflation, kept, nothing)
+    return _spanSetup(method, method, q, wall, workspace,
+                      _cgNorm(q, plan, gram), projector, deflation, kept,
+                      nothing)
 end
 
 # The setup of `_wallSetup` for the quadratic q that the span is eliminated
 # on (the caller's, or the one that holds its stiff columns, `stiff` their
 # structure), by `method` (the caller's `given`, or that method without a
 # search for stiff columns), with `kept` for what its solves share.
+# `normA` is the bound on the norm of q.
 function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
                     q::Quadratic{T}, wall::AbstractMatrix,
-                    workspace::Workspace,
-                    plan::Union{Nothing, BlockPlan}, projector, deflation,
+                    workspace::Workspace, normA::Real, projector, deflation,
                     kept::_CGKept, stiff)::_WallSetup where {T}
     RealT = real(T)
-    span = _wallSpan(q, wall, nothing, projector; gram = false,
-                     normA = _cgNorm(q, plan))
+    span = _wallSpan(q, wall, nothing, projector; gram = false, normA)
     quadratic = _wallQuadratic(q, span)
     restricted = _restricted(quadratic, _equalityProjector(quadratic))
     (; Z, ΠW) = span
