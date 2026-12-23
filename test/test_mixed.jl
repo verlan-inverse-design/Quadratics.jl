@@ -753,14 +753,18 @@ DEBUGGING &&
         m[1:2] .= 0
         setMultipliers!(L, 1, m)
         assemble!(L, 1)
+        # (ε outside `exactly`: inside, BigFloat's is that of the
+        # reference's precision, and the wall would lie below the
+        # type's rounding.)
+        unit = ε(T)
         t = exactly(T) do
             A₀, _ = system(quadratic(L, 1))
             P = Diagonal([i <= 16 for i in 1:26])
             t = -hermitianEigenvalues(JuliaBackend(), A₀)[end]
             for _ in 1:200
                 values, vectors = hermitianEigen(JuliaBackend(), A₀ + t * P)
-                gap = values[1] - 1e3 * ε(T) * values[end]
-                abs(gap) <= ε(T) * values[end] && break
+                gap = values[1] - 1e3 * unit * values[end]
+                abs(gap) <= unit * values[end] && break
                 t -= gap / sum(abs2, vectors[1:16, 1])
             end
             t
