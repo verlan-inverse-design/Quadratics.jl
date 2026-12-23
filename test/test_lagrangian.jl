@@ -1684,10 +1684,11 @@ DEBUGGING &&
     # out. (Draws of their own, as below.)
     own = Xoshiro(3341)
     cg = ConjugateGradient(T)
+    heavy = 10 / sqrt(sqrt(ε(T)))       # stiff in every element type
     for m in (0, 2)
         groups = LowRank[LowRank(T.(V), zeros(T, n),
                                  Matrix{T}(Diagonal(-rand(own, n)))),
-                         LowRank(T(1e5) .* rnd(own, T, n), T(1e5))]
+                         LowRank(heavy .* rnd(own, T, n), T(heavy))]
         m > 0 && push!(groups, Quadratics.Equalities(rnd(own, T, n, m),
                                                      rnd(own, T, m)))
         λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
