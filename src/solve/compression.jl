@@ -244,7 +244,7 @@ function _checkIndependent(gram::AbstractMatrix, ranges::AbstractVector,
     least > tolerance || throw(ArgumentError(
         "the quadratic's equalities (Equalities) are not independent: the " *
         "least eigenvalue of their columns' Gram matrix, columns of unit " *
-        "norm, is $(Float64(least)), within coreTolerance = $tolerance of " *
+        "norm, is $(Float64(least)), within the tolerance $tolerance of " *
         "zero. State each identity once"))
     return nothing
 end

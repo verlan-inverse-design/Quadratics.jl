@@ -2369,9 +2369,9 @@ DEBUGGING &&
     end
     @test exact.condition < 10
     q, Wd = B.to(q), B.to(W)
-    for form in (:asIs, :restricted), turn in (1e-3, 1e-1)
-        method = ConjugateGradient(T; heldPreconditioner = form)
-        allowed = 1e3 * exact.condition * method.tolerance
+    method = ConjugateGradient(T)
+    allowed = 1e3 * exact.condition * method.tolerance
+    for turn in (1e-3, 1e-1)
         span = V .+ T.(turn .* rnd(rng, T, n, 2))
         wall = B.to(span)
         fields = solve(q, Wd; method, wall)
@@ -2395,7 +2395,7 @@ DEBUGGING &&
         @test found.rank == 2 && found.spanSolve.status === :converged &&
               found.coupling <= 10 * method.tolerance * normBound(q)
         @test maximum(abs.(sort(found.θ) .- θ) ./ θ) <= 1e-10
-        @test (form === :asIs) == !haskey(fields.details, :heldPreconditioner)
+        @test !haskey(fields.details, :preconditioner)
         # Both from one setup, whose products are counted once.
         x!, Y! = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
         both = solve!(x!, Y!, q, Wd; method, wall)
@@ -2545,6 +2545,69 @@ end
     @test result.status === :negativeCurvature
     d = big.(Array(result.direction))
     @test real(d' * A * d) < 0
+end
+
+@testset "conjugate gradients with the wall's span beside a stiff column: \
+          the wall's digits kept, on equalities, with the column stated \
+          twice or joined to another: $(B.name), $T" for
+        B in BACKENDS, T in precisionTypes(B)
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    # The stiff columns follow the span into its arithmetic (developer
+    # notes §7, "The wall's span by products"). The quadratic that holds
+    # them is stored in the working precision, so that its wall is A's to
+    # ε·d_max alone, and on equalities, whose projection rounds the stiff
+    # column's direction, the solution was right to ε·d_max/λ_min: off by
+    # 10⁻¹⁰ to 8 × 10⁻⁶ on these instances until 2026-12-22. Read from A's
+    # parts in the extended precision it is right to rounding, whose size
+    # a column stated twice, with two offsets that no point meets both of,
+    # does not raise.
+    n = 60
+    RealT = real(T)
+    method = ConjugateGradient(T)
+    for (bottom, weight) in ((1e-9, 1e20), (1e-12, 1e27)),
+        shape in (:held, :twice, :joined)
+
+        planted(extra = []) = (r = Xoshiro(933);
+                               plantedQuadratic(r, T, n, [bottom, 3bottom];
+                                                extra, b = rnd(r, T, n),
+                                                β = rnd(r, T, 3)))
+        _, V = planted()
+        rng = Xoshiro(936)
+        W = rnd(rng, T, n, 3)
+        # Columns off the wall's vectors, which keep the wall as planted.
+        off() = (v = rnd(rng, T, n); v .-= V * (V' * v); v ./ norm(v))
+        size = RealT(sqrt(weight))
+        u = size .* off()
+        extra = shape === :held ?
+                [LowRank(u, T(size / 2)),
+                 Quadratics.Equalities([off() off()], rnd(rng, T, 2))] :
+                shape === :twice ?
+                [LowRank([u u], T[size / 2, size / 3], RealT[1 0; 0 2])] :
+                [LowRank([u off()], T[size / 2, 1],
+                         RealT[1 0.5; 0.5 3])]
+        q, _ = planted(extra)
+        exact = exactly(T) do
+            shape === :held && return (r = heldReference(q);
+                                       (; x = onS(r), Y = fieldsOnS(r, W)))
+            A, b = exactSystem(q)
+            (; x = A \ b, Y = A \ big.(W))
+        end
+        # Of the solution's norm, 1/λ_min, the complement's part, which has
+        # the iteration's tolerance, is λ_min times a few units.
+        allowed = 1e4 * (ε(T) + 10 * method.tolerance * bottom)
+        wall = B.to(V .+ T.(1e-3 .* rnd(rng, T, n, 2)))
+        q, Wd = B.to(q), B.to(W)
+        x, Y = B.to(zeros(T, n)), B.to(zeros(T, n, 3))
+        point, fields = solve!(x, Y, q, Wd; method, wall)
+        @test point.status === fields.status === :converged &&
+              point.details.stiffColumns == 1
+        @test relativeError(x, exact.x) <= allowed &&
+              relativeError(Y, exact.Y) <= allowed
+        # The setup's ‖A‖ is A's own, not that of the quadratic which
+        # holds the stiff column: a Lagrangian's certificates read it.
+        setup = Quadratics._wallSetup(method, q, wall, Workspace(), nothing)
+        @test Quadratics._setupNormA(setup) == normBound(q) >= weight / 2
+    end
 end
 
 DEBUGGING &&
@@ -3637,8 +3700,7 @@ end
         λB = eigmin(Symmetric(complement' * (Diagonal(d) + U * U' +
                                              core[1] .* v * v') * complement))
         held = Quadratics._heldToSpan(q, Quadratics._wallBasis(q, Z))
-        method = PreconditionedLanczos(T; signCounts = false,
-                                       heldPreconditioner = :restricted)
+        method = PreconditionedLanczos(T; signCounts = false)
         resolvable = max(method.tolerance, ε(T)) * normBound(held)
         for seed in 0:39
             check = definiteCheck(held; method, rng = Xoshiro(seed))

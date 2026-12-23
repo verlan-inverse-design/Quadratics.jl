@@ -1062,7 +1062,8 @@ if EXTENDED
         # identities held.
         @test F == 1 + n + n + n^2 &&
               sum(f -> f.count, families) == n^3 + 2n^2 + n &&
-              Quadratics.equalityCount(objective) == n * (n + 1) ÷ 2
+              Quadratics.equalityCount(objective) ==
+              equalitiesOf(Float64, n * (n + 1) ÷ 2)
         start = [fill(4.0, n + 1); fill(0.001, n + n^2)]
         source = randn(rng, n * (n + 1))
         function life(to)
@@ -1675,6 +1676,51 @@ DEBUGGING &&
         alone = definiteCheck(copy(quadratic(L, 1)); method = check)
         @test all(isequal(getfield(kept, name), getfield(alone, name))
                   for name in fieldnames(EigenResult) if name !== :w)
+    end
+    # Conjugate gradients take it too, for ‖A‖ and in their search for stiff
+    # columns (the objective's last here): each solve through a setup that
+    # goes from one assembly to the next is that of a call without one, bit
+    # for bit, on equalities as well, whose own columns the search leaves
+    # out. (Draws of their own, as below.)
+    own = Xoshiro(3341)
+    cg = ConjugateGradient(T)
+    heavy = 10 / sqrt(sqrt(ε(T)))       # stiff in every element type
+    for m in (0, 2)
+        groups = LowRank[LowRank(T.(V), zeros(T, n),
+                                 Matrix{T}(Diagonal(-rand(own, n)))),
+                         LowRank(heavy .* rnd(own, T, n), T(heavy))]
+        m > 0 && push!(groups, Quadratics.Equalities(rnd(own, T, n, m),
+                                                     rnd(own, T, m)))
+        λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
+        P = Lagrangian(B.to(Quadratic{T}(n; b = rnd(own, T, n),
+                                         lowRank = groups)), families;
+                       multipliers = λ, wallCapacity = 1)
+        addWallSource!(P, B.to(rnd(own, T, n)); μ = 0.1)
+        kept = SolveSetup()
+        function solvedAsAlone()
+            μ = multipliers(P, 1)
+            μ[1:6] .= λ
+            setMultipliers!(P, 1, μ)
+            assemble!(P, 1)
+            results = solve!(P, 1; method = cg, setup = kept)
+            fields = copy.(Array.(moments(P, 1)))
+            alone = solve!(P, 1; method = cg)
+            @test all(isequal.(fields, Array.(moments(P, 1)))) &&
+                  all(a.iterations == b.iterations &&
+                      a.products == b.products
+                      for (a, b) in zip(results, alone))
+            @test all(r.status === :converged &&
+                      r.details.stiffColumns == 1 for r in results)
+            @test kept.setup.gram === kept.keptGram
+            return kept.keptGram
+        end
+        formed = solvedAsAlone()
+        λ[1] = 2.5
+        @test formed !== nothing && solvedAsAlone() === formed
+        λ[6] = 0.003
+        @test solvedAsAlone().gram === formed.gram
+        λ[2] = 0.04
+        @test solvedAsAlone().gram !== formed.gram
     end
     # The same setup given to another Lagrangian's slot, whose groups have
     # other shapes: its Gram matrix is formed anew, into new copies. (Draws
@@ -2348,6 +2394,8 @@ end
         structure = wall === nothing ? kept.stiff : made.inner.stiff
         @test kept isa Quadratics._CGKept && kept.asked &&
               (structure !== nothing) == (held > 0)
+        wall === nothing ||
+            @test Quadratics._setupNormA(made) == normBound(quadratic(L, 1))
         # The slot's own solve is that of a call without a setup.
         x, Ŷ = copy.(Array.(moments(L, 1)))
         if held > 0 && wall !== nothing

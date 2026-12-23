@@ -1522,7 +1522,8 @@ end
                           eigenMethod = lanczos) : (;)
     L = Lagrangian(B.to(objective), families; multipliers = λ,
                    wallCapacity = 1, options...)
-    @test isMixed(quadratic(L, 1)) && equalityCount(L.objective) == 2
+    @test isMixed(quadratic(L, 1)) &&
+          equalityCount(L.objective) == (real = 1, complex = 1)
     addWallSource!(L, B.to(rnd(rng, T, 9)); μ = T(3 // 10))
     solved!(L, 1)
     check = definiteCheck!(L, 1)

@@ -328,9 +328,9 @@ function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
          (q.D === nothing || !any(!iszero, q.D.diag))) &&
             return _factoredEigen(q, compressed, method, rng)
     end
-    equalityCount(q) < q.n || throw(ArgumentError(
-        "the quadratic's $(equalityCount(q)) equalities leave no " *
-        "direction among its n = $(q.n): A on S has no eigenvalue"))
+    _directionCount(q) > 0 || throw(ArgumentError(
+        "the quadratic's $(_equalitiesName(q)) leave no direction among " *
+        "its n = $(q.n): A on S has no eigenvalue"))
     # A = 0 (held to equalities, or parts that are all zero): no shift has
     # a scale to stand on, and a count at a subnormal one would form its
     # reciprocal.

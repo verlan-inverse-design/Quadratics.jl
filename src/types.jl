@@ -1346,7 +1346,6 @@ struct ConjugateGradient <: SolveMethod
     pointwise::PointwiseFactorization
     stiffness::Float64
     coreTolerance::Float64
-    heldPreconditioner::Symbol
     # The factored part's columns that the preconditioner keeps beside the
     # pointwise part (src/solve/iterative.jl, `_columnsPreconditioner`):
     # :none, :positive, :stiff, or how many.
@@ -1356,18 +1355,16 @@ struct ConjugateGradient <: SolveMethod
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
                                stiffness::Real, coreTolerance::Real,
-                               heldPreconditioner::Symbol,
                                preconditionerColumns::Union{Symbol,
                                                             Integer} = :none
                                )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
                           stiffness, coreTolerance)
         _checkPreconditioner(preconditioner; auto = true)
-        _checkHeldPreconditioner(heldPreconditioner)
         _checkPreconditionerColumns(preconditionerColumns)
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   heldPreconditioner, preconditionerColumns)
+                   preconditionerColumns)
     end
 end
 
@@ -1411,10 +1408,11 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   certificate flags that something may be going wrong. 0 for the iterative
   methods.
 - `details`: what a method reports of its own work beside these fields, a
-  NamedTuple, empty for most. Conjugate gradients on a quadratic held to
-  equalities with a preconditioner held to their directions
-  (`heldPreconditioner` of [`ConjugateGradient`](@ref)) name the form it
-  took, `details.heldPreconditioner`.
+  NamedTuple, empty for most. Conjugate gradients report the stiff columns
+  they held (`stiffColumns`), the columns of the factored part in their
+  preconditioner (`preconditionerColumns`), the wall's span (`wall`), and
+  `preconditioner = :refused` where the preconditioner could not be held
+  to a quadratic's equalities ([`ConjugateGradient`](@ref)).
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
@@ -1487,10 +1485,6 @@ struct PreconditionedLanczos <: EigenMethod
     signCounts::Bool
     singularTolerance::Float64
     smallPivot::Float64                 # as DirectSolve's, for signCounts
-    # On the restricted quadratic of one held to equalities, the congruence
-    # as it is (:asIs) or held to their directions (:restricted;
-    # `_heldCongruence`, src/solve/iterative.jl).
-    heldPreconditioner::Symbol
     function PreconditionedLanczos(blockSize::Integer, tolerance::Real,
                                    krylovDimension::Integer,
                                    maxIterations::Integer,
@@ -1499,8 +1493,7 @@ struct PreconditionedLanczos <: EigenMethod
                                    smallDiagonal::Real,
                                    pointwise::PointwiseFactorization,
                                    signCounts::Bool, singularTolerance::Real,
-                                   smallPivot::Real = 0.0,
-                                   heldPreconditioner::Symbol = :restricted
+                                   smallPivot::Real = 0.0
                                    )::PreconditionedLanczos
         blockSize >= 1 || throw(ArgumentError("blockSize must be at least 1"))
         krylovDimension >= 2 * blockSize || throw(ArgumentError(
@@ -1509,13 +1502,9 @@ struct PreconditionedLanczos <: EigenMethod
         _checkNonnegative(; tolerance, maxIterations, innerTolerance,
                           smallDiagonal, singularTolerance, smallPivot)
         _checkPreconditioner(preconditioner)
-        heldPreconditioner in (:asIs, :restricted) || throw(ArgumentError(
-            "heldPreconditioner of PreconditionedLanczos must be :asIs or " *
-            ":restricted; got :$heldPreconditioner"))
         return new(blockSize, tolerance, krylovDimension, maxIterations,
                    innerTolerance, preconditioner, smallDiagonal, pointwise,
-                   signCounts, singularTolerance, smallPivot,
-                   heldPreconditioner)
+                   signCounts, singularTolerance, smallPivot)
     end
 end
 
@@ -2285,10 +2274,15 @@ end
 # Besides: the bound ‖A‖ ≤ normA, the quadratic on the host, the projector
 # of q's own equalities in the working precision (`equalities`; nothing
 # without any), and a copy of the caller's columns, which a later call's
-# are compared with where a setup is kept (`_sameSpan`).
+# are compared with where a setup is kept (`_sameSpan`). By products,
+# beside stiff columns that are held (`_stiffHeld`), the span is that of
+# the quadratic which holds them, `complement` the projector off their
+# columns too, and `host` the quadratic asked for: `stiff` holds what the
+# extended precision reads of the columns (`_stiffInSpan`), and nothing
+# without any.
 struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
                  RealT<:Real, TQ, TP<:EqualityProjector, TE, TO,
-                 TC<:AbstractMatrix}
+                 TC<:AbstractMatrix, TS}
     Z::TZ
     ΠW::TZ
     basis::TB
@@ -2299,6 +2293,7 @@ struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
     equalities::TE
     origin::TO
     columns::TC
+    stiff::TS
 end
 
 # The complement's structure at the shifts of the counts with the wall's
@@ -2416,9 +2411,11 @@ end
 # rules or a preconditioner), the deflation space (nothing when there is
 # nothing to deflate), the products the setup took, on the restricted
 # quadratic of one held to equalities that preconditioner held to their
-# directions (nothing where it is applied as it is), and the preconditioner
-# that keeps columns of the factored part beside the pointwise one, where
-# the method asks for it and it is taken (`_ColumnsPreconditioner`);
+# directions (nothing without equalities or a preconditioner; `:refused`
+# where it cannot be held, and the setup then has none), and the
+# preconditioner that keeps columns of the factored part beside the
+# pointwise one, where the method asks for it and it is taken
+# (`_ColumnsPreconditioner`);
 # `:refused` where it asks and the preconditioner is not taken, and nothing
 # where it does not ask: M is then the pointwise part's as above.
 struct _CGSetup{RealT<:Real, F, M, R, S, H, C}
@@ -2454,18 +2451,31 @@ end
 #
 # with F the equalities' columns (n × m), G = FᴴF and σ the restricted
 # operator's value on their span. M⁻¹ is the preconditioner as it is given,
-# applied and never read, so that any one serves. `form` names V (n × m,
-# FᴴV = I): `:restricted`, V = M⁻¹F (FᴴM⁻¹F)⁻¹, for which P_M is the
-# projector onto the directions that is orthogonal in M's inner product
-# and P_M M⁻¹ P_Mᴴ the inverse of M on the directions; `:projected`,
-# V = F G⁻¹, for which P_M = P and it is P M⁻¹ P. `spanCore` is G⁻¹/σ. All
-# on the quadratic's device.
+# applied and never read, so that any one serves. V = M⁻¹F (FᴴM⁻¹F)⁻¹
+# (n × m, FᴴV = I), for which P_M is the projector onto the directions that
+# is orthogonal in M's inner product and P_M M⁻¹ P_Mᴴ the inverse of M on
+# the directions. `spanCore` is G⁻¹/σ. All on the quadratic's device.
 struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
                            TS<:AbstractMatrix}
-    form::Symbol
     F::TF
     V::TV
     spanCore::TS
+end
+
+# The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
+# pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
+# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
+# `SolveSetup` between the setups of the slot's quadratic, a direct
+# method's and conjugate gradients', with copies of the groups' columns
+# and cores they were formed from, which validate them bit for bit
+# (`_keptGram!`, src/qcqp/evalSlots.jl).
+struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
+                 RealT<:Real}
+    U::VU                             # each group's columns
+    C::VC                             # each group's core
+    pairs::Vector{Tuple{Int, Int}}
+    gram::G                           # on the host
+    factored::RealT
 end
 
 # What conjugate gradients' solves of one quadratic share from one call to
@@ -2481,9 +2491,13 @@ end
 # (`deflation`; other directions take the same set-up with their own
 # space, `_keptCGSetup!`); and the same of the solve it calls on a held
 # quadratic (`inner`). Each part is made by the first solve that needs it.
+# `gram`, where the caller holds one, is the Gram matrix of this
+# quadratic's factor groups (`_keptGram!`), which the bound on ‖A‖ and the
+# search for stiff columns then take instead of forming it.
 mutable struct _CGKept
     const workspace::Workspace
     const method::ConjugateGradient
+    const gram::Union{Nothing, _KeptGram}
     asked::Bool
     stiff::Any
     restricted::Union{Nothing, _Restricted}
@@ -2903,21 +2917,6 @@ end
 # 12. The Lagrangian (src/qcqp/lagrangian.jl, src/qcqp/evalSlots.jl)
 # =============================================================================
 
-# The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
-# pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
-# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
-# `SolveSetup` between the direct setups of the slot's quadratic, with
-# copies of the groups' columns and cores they were formed from, which
-# validate them bit for bit (`_keptGram!`, src/qcqp/evalSlots.jl).
-struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
-                 RealT<:Real}
-    U::VU                             # each group's columns
-    C::VC                             # each group's core
-    pairs::Vector{Tuple{Int, Int}}
-    gram::G                           # on the host
-    factored::RealT
-end
-
 """
     SolveSetup()
 
@@ -2946,9 +2945,10 @@ results are those of a fresh setup either way, and only the work differs.
 
 A `SolveSetup` also keeps, across the operations it is given to, the Gram
 matrix of the slot's factor groups (from 64 columns, without rule parts,
-pointwise couplings or a block plan's chunks), which a later setup takes
-where the groups' columns are bit for bit those it was formed from: an
-assembly at other multipliers changes their cores alone.
+pointwise couplings or a block plan's chunks), which a later setup, a
+direct method's or conjugate gradients', takes where the groups' columns
+are bit for bit those it was formed from: an assembly at other
+multipliers changes their cores alone.
 
 One `SolveSetup` holds one solve's setup, which the next solve it is given
 to replaces. A program keeps one beside each point whose solve it reuses

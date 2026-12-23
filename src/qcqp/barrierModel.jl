@@ -1162,7 +1162,9 @@ end
 # The alert that the model is full: neither its compaction try nor growth
 # made room, so it is too small for this wall, and what it does instead
 # (`action`) loses something. Given once, until the alert is withdrawn
-# (`_withdrawAlert!`, or the model grown). It says how to grow the model.
+# (`_withdrawAlert!`, or the model grown). It says how to grow the model,
+# and how many of its sources the last face count found on the face: all
+# of them, where the wall needs what the model cannot hold.
 function _alertFull!(bm::BarrierModel, L::Lagrangian, found::String,
                      action::String)::Nothing
     bm.warned && return nothing
@@ -1179,8 +1181,11 @@ function _alertFull!(bm::BarrierModel, L::Lagrangian, found::String,
          " (growthLimit = $(options.growthLimit) is reached)." : ".")
     m = count(activeMultipliers(L))
     T = eltype(L.Ŵ)
+    face = bm.faceCount < 0 ? "The face count is not measured yet." :
+           "The last face count is $(bm.faceCount), of $(length(L.μ)) " *
+           "sources."
     @warn "BarrierModel: $found, and neither compaction nor growth made " *
-          "room; $action. $advice Barvinok–Pataki's " *
+          "room; $action. $advice $face Barvinok–Pataki's " *
           "p = $(_patakiRank(m, T <: Complex)) for $m active multipliers " *
           "(a diagnostic, never a cap)."
     return nothing

@@ -170,12 +170,6 @@ function assembledReference(L, k)
                       storedSources(L)...)
 end
 
-# How conjugate gradients' preconditioner meets the equalities in the
-# testsets by products (`heldPreconditioner`): as it is and held to S's
-# directions, and projected onto them in the debugging tier.
-const HELD_FORMS = DEBUGGING ? (:asIs, :restricted, :projected) :
-                               (:asIs, :restricted)
-
 # How far the columns of V are off S's directions: the largest cosine
 # |fᴴv|/(‖f‖‖v‖) between an equality's column and a column of V (0 for no
 # columns, and for a zero one).
@@ -211,7 +205,7 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     # the sum of the terms.
     F̂ = denseEqualities(objective)
     q = quadratic(L, 1)
-    @test equalityCount(q) == 2 &&
+    @test equalityCount(q) == equalitiesOf(T, 2) &&
           sameEqualities(denseEqualities(q), F̂, T; tol = 0)
     m = multipliers(L, 1)
     @test denseHomogeneous(q)[1] ≈ denseProgram(L, m)[1] rtol = tolerance(T)
@@ -842,7 +836,7 @@ end
               multipliers = [4.0, 0.01, 0.5])
     F̂ = denseEqualities(objective₂)
     F = F̂[2:end, :]
-    @test equalityCount(E.objective) == 4 &&
+    @test equalityCount(E.objective) == equalitiesOf(T, 4) &&
           sameEqualities(denseEqualities(E.objective), F̂, T; tol = 0)
     @test [(group.support, isEquality(group))
            for group in E.objective.lowRank] ==
@@ -916,7 +910,8 @@ end
     # objective with the equalities on it alone, the identities dropped
     # with the moments that leave. It is level one's program again.
     R = retract(E, [1])
-    @test length(R.families) == 1 && equalityCount(R.objective) == 1 &&
+    @test length(R.families) == 1 &&
+          equalityCount(R.objective) == equalitiesOf(T, 1) &&
           sameEqualities(denseEqualities(R.objective),
                          denseEqualities(objective₁), T; tol = 0)
     @test denseHomogeneous(R.objective)[1] ==
@@ -940,10 +935,10 @@ end
     # Held instead, the identities that reach the copy stay, with the copy
     # at zero: another program, whose equalities the sources follow.
     heldObjective = retract(E.objective, [1])
-    @test equalityCount(heldObjective) == 3
+    @test equalityCount(heldObjective) == equalitiesOf(T, 3)
     Rh = retract(E, [1]; objective = heldObjective)
     Fh = denseEqualities(heldObjective)[2:end, :]
-    @test equalityCount(Rh.objective) == 3 &&
+    @test equalityCount(Rh.objective) == equalitiesOf(T, 3) &&
           offDirections(Fh, wallSources(Rh)[1]) <= 100 * ε(T)
 end
 
@@ -1013,18 +1008,13 @@ end
 # By products
 # =============================================================================
 
-# With conjugate gradients' preconditioner as it is and held to S's
-# directions (`heldPreconditioner`; its battery is test_equalities.jl's):
-# every claim below is the solve's own, whatever preconditions it.
 @testset "a slot on S by products: conjugate gradients, the split \
           certificate, the certificates and the Hessian's columns \
-          ($(B.name), $T, preconditioner :$form)" for B in BACKENDS,
-                                                      T in precisionTypes(B),
-                                                      form in HELD_FORMS
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     rng = Xoshiro(8209)
     RealT = real(T)
     n = 7
-    cg = ConjugateGradient(T; heldPreconditioner = form)
+    cg = ConjugateGradient(T)
     lanczos = SplitLanczos(T)
     tolerance = cg.tolerance
     L, objective = heldLevelOne(rng, T, B.to; n, wallCapacity = 2,
@@ -1041,10 +1031,9 @@ end
     @test stationary.status === :converged && fields.status === :converged
     @test relativeError(x, ref.x) <= 1e3 * condition * tolerance &&
           relativeError(Ŷ, ref.Ŷ) <= 1e3 * condition * tolerance
-    # The form the preconditioner took, in both solves' details.
-    @test all(form === :asIs ? isempty(result.details) :
-              result.details.heldPreconditioner === form
-              for result in (stationary, fields))
+    # Their preconditioner is held to S's directions, which the details
+    # name only where it cannot be.
+    @test isempty(stationary.details) && isempty(fields.details)
     # On S, as the direct solves leave them.
     pointTerms = Float64(maximum(abs.(F)' * abs.(ref.x) .+ abs.(φ)))
     @test stationary.equalityError <= 100 * ε(T) * pointTerms &&
@@ -1161,8 +1150,8 @@ end
 end
 
 @testset "a slot on S by products: conjugate gradients' set-up kept with \
-          the solve's setup, bit for bit ($(B.name), $T, preconditioner \
-          :$form)" for B in BACKENDS, T in machineTypes(B), form in HELD_FORMS
+          the solve's setup, bit for bit ($(B.name), $T)" for B in BACKENDS,
+                                                         T in machineTypes(B)
     # Held to equalities, what the solves of a slot share of their set-up
     # goes into the caller's setup, as without them (test_lagrangian.jl,
     # the testset of the same name): the preconditioner held to the
@@ -1173,9 +1162,9 @@ end
     n = 9
     @testset "weights to $weights, columns $(method.preconditionerColumns)" for
             (weights, held) in ((40, 0), (2^30, 1)),
-            method in (ConjugateGradient(T; heldPreconditioner = form),
-                       ConjugateGradient(T; heldPreconditioner = form,
-                                         preconditionerColumns = :positive))
+            method in (ConjugateGradient(T),
+                       ConjugateGradient(T; preconditionerColumns =
+                                                :positive))
 
         s = Float64.(rand(rng, 1:weights, n))
         v = floor(sum(s) / 2) + 1

@@ -158,8 +158,7 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
     like === nothing && throw(ArgumentError(
         "the objective holds no arrays, so it fixes no device"))
     # The objective's equalities are the program's: every slot is solved and
-    # checked on them, by methods that hold them. (A mixed program's on
-    # its rows, the realification's: `_rowsProjector`.)
+    # checked on them, by methods that hold them.
     if _hasEqualities(objective)
         _checkEqualities(objective, solveMethod, "Lagrangian")
         _checkEqualities(objective, eigenMethod, "Lagrangian")
@@ -206,6 +205,9 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
         _isScalar(families[f]) ? nothing : copy(firsts[f])
         for f in 1:F for _ in 1:storeCounts[f]]
     q₀ = copy(objective)                           # owned, and never rescaled
+    # The projector of its equalities, their columns checked here, once, to
+    # be independent. (A mixed program's on its rows, the realification's.)
+    projector = _independentProjector(isMixed(q₀) ? _realification(q₀) : q₀)
 
     # λ_{f,1} from `multipliers`; every other multiplier zero.
     start = zeros(RealT, sum(counts) + sum(storeCounts))
@@ -223,7 +225,7 @@ function Lagrangian(objective::Quadratic{T}, families::AbstractVector;
     ruleNorms = _lagrangianRuleNorms(q₀, firsts)
     L = Lagrangian{T, RealT, typeof(q₀), eltype(evalSlotList), typeof(Ŵ),
                    typeof(solveMethod), typeof(eigenMethod)}(
-        q₀, _rowsProjector(q₀), families, counts, offsets,
+        q₀, projector, families, counts, offsets,
         representatives, written, storeCounts, storeOffsets, compressed,
         falses(length(compressed)), into, ruleNorms,
         evalSlotList, 1, [Workspace() for _ in 1:workspaces],
@@ -245,7 +247,6 @@ function Base.show(io::IO, L::Lagrangian{T})::Nothing where {T}
     F, slots, workspaces =
         length(L.families), length(L.evalSlots), length(L.workspaces)
     M, Mν = length(L.representatives), length(L.compressed)
-    held = equalityCount(L.objective)
     print(io, "Lagrangian{", T, "}(n = ", L.objective.n, ", ", F, " famil",
           F == 1 ? "y" : "ies", M == F ? "" : " with $M representatives",
           Mν == F ? "" : (M == F ? " with " : " and ") *
@@ -255,8 +256,8 @@ function Base.show(io::IO, L::Lagrangian{T})::Nothing where {T}
           workspaces == 1 ? "" : "s", ", ", length(L.μ), " of ",
           size(L.Ŵ, 2), " wall sources",
           L.barrier === nothing ? "" : " with a barrier model",
-          held == 0 ? "" : ", held to $held equalit" *
-                           (held == 1 ? "y" : "ies"),
+          _hasEqualities(L.objective) ?
+          ", held to " * _equalitiesName(L.objective) : "",
           "; current evaluation slot ", L.current, ")")
 end
 
