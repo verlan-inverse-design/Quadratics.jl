@@ -963,8 +963,11 @@ end
         @test sign * λ > 0 && abs(λ) < 2e4 * ε(T) && ref.values[2] > 0.01
         v = T.(ref.vectors[:, 1]) .+ zero(T)
         along = T.(F[:, 1]) .+ zero(T)
-        x, W = onS(ref), rnd(rng, T, n, 2)
-        Y = fieldsOnS(ref, W)
+        # The reference's own solves beyond the working precision too: K
+        # is as near to singular as the wall, and its solutions at
+        # BigFloat's own precision are off by the wall's 1/λ_min.
+        W = rnd(rng, T, n, 2)
+        x, Y = exactly(() -> (onS(ref), fieldsOnS(ref, W)), T)
         terms = Float64(maximum(abs.(F)' * abs.(x) .+ abs.(φ)))
         fieldTerms = Float64(maximum(abs.(F)' * abs.(Y)))
         negative = sign > 0 ? 0 : 1
@@ -1345,9 +1348,14 @@ end
             Π = F * ((F' * F) \ F')
             P = I - Π
             σ = big(restricted.σ)
+            # (The Gram matrix's condition from its eigenvalues here:
+            # computed in Float64 it stops near 1/ε of that type, below
+            # the 1/√ε that BigFloat's graded case has.)
+            G = F' * Minv * F
+            scales = hermitianEigen(JuliaBackend(), (G .+ G') ./ 2)[1]
             Z * ((Z' * inv(Minv) * Z) \ Z') .+ Π ./ σ,
             P * Minv * P .+ Π ./ σ, Π,
-            Float64(cond(ComplexF64.(F' * Minv * F)))
+            Float64(scales[end] / scales[1])
         end
         graded && @test gram > 1e-2 / sqrt(ε(T))
         # Held: the inverse of M on the directions, and 1/σ on the span, to
@@ -1957,7 +1965,12 @@ end
                   result.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
                   result.bracket[2] + 1e3 * ε(T) * scale
         end
-        @test values[1] - split.bracket[1] <= 1e3 * ε(T) * scale
+        # The split's bound is tight here, to its allowance for the
+        # products' rounding and to its bisection's resolution: 200
+        # steps at most on an interval of θ₁'s size, which leave the
+        # last bits of BigFloat's 256 (`_bisectedBound`).
+        @test values[1] - split.bracket[1] <=
+              1e3 * ε(T) * scale + ldexp(Float64(values[1]), -198)
         # The direct methods, whose systems of rule parts do not hold the
         # columns, refuse by name.
         @test_throws "the Lanczos checks hold them" solve(
