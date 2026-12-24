@@ -1415,9 +1415,12 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                                     deflation, countSetup, kept, wall,
                                     correction, given)
     if inner === nothing
-        inner = _solvedInDouble(method, given, Wmatrix,
-                                wall === nothing ? nothing :
-                                _spanColumns(wall), deflation)
+        # (Compiled when a solve first comes to it, as in
+        # `_refineCancelled!`.)
+        inDouble = Base.inferencebarrier(_solvedInDouble)
+        inner = inDouble(method, given, Wmatrix,
+                         wall === nothing ? nothing : _spanColumns(wall),
+                         deflation)::SolveResult
         products += inner.products
         X .= eltype(X).(_asMatrix(inner.x))
     end
@@ -1475,8 +1478,10 @@ function _heldInPlace!(X::AbstractMatrix, held::NamedTuple,
         single && cancelled && return nothing, products
         R = _scratch(workspace, :shiftedRhs, X, promote_type(T, eltype(X)),
                      size(X)...)
-        cancelled ? _errorsWhereCancelled!(R, X, held, given, ratio) :
-                    _restRightHandSide!(R, bare, X, stiff, workspace)
+        cancelled ?
+            Base.inferencebarrier(_errorsWhereCancelled!)(R, X, held, given,
+                                                          ratio) :
+            _restRightHandSide!(R, bare, X, stiff, workspace)
         products += 1
         # (The setup's own coefficients are those of the error at x_p
         # without the stiff terms.)
