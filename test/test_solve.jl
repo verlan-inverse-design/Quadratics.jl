@@ -2811,7 +2811,7 @@ DEBUGGING &&
         A, _ = exactSystem(ruled)
         values = hermitianEigenvalues(JuliaBackend(), A)
         (; Y = A \ big.(Wr), values,
-         lost = Float64(eps(T) * values[end] / values[1]),
+         lost = Float64(ε(T) * values[end] / values[1]),
          condition = Float64(values[end] / values[3]))
     end
     @test Quadratics._spanArithmetic(ruled) === T
