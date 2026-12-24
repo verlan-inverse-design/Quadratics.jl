@@ -1595,18 +1595,24 @@ DEBUGGING &&
           bit ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(334)
     RealT = real(T)
-    # Max-Cut's form, n orthonormal columns under a diagonal core, with level
-    # one's families: the product families' written columns move with their
-    # multipliers and updates, the scalar interval's core with its own.
-    n = Quadratics._KEPT_GRAM_COLUMNS + 6
-    s = Float64.(rand(rng, 1:2^12, n))
-    _, families = levelOne(rng, T, s, floor(sum(s) / 2) + 1; l = 2.0,
-                           u = 4.0)
-    V = Matrix(qr(randn(rng, n, n)).Q)
+    # Orthonormal columns under a diagonal core in twice their dimension, a
+    # product family, whose written column moves with its multiplier and its
+    # updates, and a scalar constraint, whose core moves with its own. Every
+    # column is apart from the others, so that the slot's quadratic is solved
+    # as it is (where they are not: test_columnBasis.jl).
+    r = Quadratics._KEPT_GRAM_COLUMNS + 6
+    n = 2r
+    V = Matrix(qr(randn(rng, n, r)).Q)
+    families = [binaryFamily(T, n),
+                ProductFamily(ones(T, n), zeros(T, n), rnd(rng, T, n), T(-2);
+                              label = :inequality, weights = rand(rng, n)),
+                ScalarConstraint(
+                    Quadratic{T}(n; lowRank = LowRank(rnd(rng, T, n), T(1)));
+                    label = :inequality)]
     objective = Quadratic{T}(n; b = rnd(rng, T, n), lowRank = LowRank(
-        T.(V), zeros(T, n), Matrix{T}(Diagonal(-rand(rng, n)))))
-    L = Lagrangian(B.to(objective), families;
-                   multipliers = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001],
+        T.(V), zeros(T, r), Matrix{T}(Diagonal(-rand(rng, r)))))
+    λ = [3.0, 0.02, 0.001]
+    L = Lagrangian(B.to(objective), families; multipliers = λ,
                    wallCapacity = 1)
     addWallSource!(L, B.to(rnd(rng, T, n)); μ = 0.1)
     slot = L.evalSlots[1]
@@ -1621,10 +1627,11 @@ DEBUGGING &&
                        name === :residual && abs(u - v) <= eps(RealT)
     function solvedAsPlain(λ)
         m = multipliers(L, 1)
-        m[1:6] .= λ
+        m[1:3] .= λ
         setMultipliers!(L, 1, m)
         assemble!(L, 1)
         results = solve!(L, 1; setup)
+        @test slot.solved === quadratic(L, 1)
         q, W = copy(quadratic(L, 1)), wallSources(L)[1]
         x, Y = similar(slot.x), similar(W)
         plain = solve!(x, Y, q, W; method)
@@ -1643,32 +1650,31 @@ DEBUGGING &&
               isequal(Quadratics._slotNormBound(L, slot), normBound(q))
         return setup.keptGram
     end
-    λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
     first = solvedAsPlain(λ)
     @test first !== nothing
     # The binary family's multiplier moves the diagonal alone: all is kept.
     λ[1] = 2.5
     @test solvedAsPlain(λ) === first
-    # The interval's moves its core: the Gram matrix is kept, its norm
-    # formed again.
-    λ[6] = 0.003
+    # The scalar constraint's moves its core: the Gram matrix is kept, its
+    # norm formed again.
+    λ[3] = 0.003
     cores = solvedAsPlain(λ)
     @test cores.gram === first.gram &&
           all(isequal(Array(group.C), Array(C))
               for (group, C) in zip(quadratic(L, 1).lowRank, cores.C))
-    # A product family's moves its written column, and so does an update:
+    # The product family's moves its written column, and so does an update:
     # both formed again.
     λ[2] = 0.04
     moved = solvedAsPlain(λ)
     @test moved.gram !== cores.gram
-    updateRepresentative!(L, 3, B.to(rand(rng, RealT, n)))
+    updateRepresentative!(L, 2, B.to(rand(rng, RealT, n)))
     @test solvedAsPlain(λ).gram !== moved.gram
     # A direct check of the slot assembled anew, which the setup's solve no
     # longer serves, from the Gram matrix it keeps: that of a fresh call,
     # bit for bit.
     λ[1] = 2.75
     m = multipliers(L, 1)
-    m[1:6] .= λ
+    m[1:3] .= λ
     setMultipliers!(L, 1, m)
     assemble!(L, 1)
     for check in (InertiaCount(T), DirectEigen(T))
@@ -1686,12 +1692,12 @@ DEBUGGING &&
     cg = ConjugateGradient(T)
     heavy = 10 / sqrt(sqrt(ε(T)))       # stiff in every element type
     for m in (0, 2)
-        groups = LowRank[LowRank(T.(V), zeros(T, n),
-                                 Matrix{T}(Diagonal(-rand(own, n)))),
+        groups = LowRank[LowRank(T.(V), zeros(T, r),
+                                 Matrix{T}(Diagonal(-rand(own, r)))),
                          LowRank(heavy .* rnd(own, T, n), T(heavy))]
         m > 0 && push!(groups, Quadratics.Equalities(rnd(own, T, n, m),
                                                      rnd(own, T, m)))
-        λ = [3.0, 0.02, 0.01, 0.03, 0.01, 0.001]
+        λ = [3.0, 0.02, 0.001]
         P = Lagrangian(B.to(Quadratic{T}(n; b = rnd(own, T, n),
                                          lowRank = groups)), families;
                        multipliers = λ, wallCapacity = 1)
@@ -1699,7 +1705,7 @@ DEBUGGING &&
         kept = SolveSetup()
         function solvedAsAlone()
             μ = multipliers(P, 1)
-            μ[1:6] .= λ
+            μ[1:3] .= λ
             setMultipliers!(P, 1, μ)
             assemble!(P, 1)
             results = solve!(P, 1; method = cg, setup = kept)
@@ -1711,13 +1717,13 @@ DEBUGGING &&
                       for (a, b) in zip(results, alone))
             @test all(r.status === :converged &&
                       r.details.stiffColumns == 1 for r in results)
-            @test kept.setup.gram === kept.keptGram
+            @test kept.setup.gram.gram === kept.keptGram.gram
             return kept.keptGram
         end
         formed = solvedAsAlone()
         λ[1] = 2.5
         @test formed !== nothing && solvedAsAlone() === formed
-        λ[6] = 0.003
+        λ[3] = 0.003
         @test solvedAsAlone().gram === formed.gram
         λ[2] = 0.04
         @test solvedAsAlone().gram !== formed.gram
@@ -1727,8 +1733,8 @@ DEBUGGING &&
     # of its own: the instance below stays the one of before.)
     own = Xoshiro(3340)
     small = Lagrangian(B.to(Quadratic{T}(n + 3; lowRank = LowRank(
-                           rnd(own, T, n + 3, n), zeros(T, n),
-                           Matrix{T}(Diagonal(-rand(own, n)))))),
+                           rnd(own, T, n + 3, r), zeros(T, r),
+                           Matrix{T}(Diagonal(-rand(own, r)))))),
                        [binaryFamily(T, n + 3)]; multipliers = [3.0])
     assemble!(small, 1)
     before = setup.keptGram
@@ -1741,9 +1747,9 @@ DEBUGGING &&
     # check rescales, as a fresh one does.
     k = (exponent(floatmax(RealT)) - 3) ÷ 2
     far = Lagrangian(B.to(Quadratic{T}(n; lowRank = LowRank(
-                         rnd(rng, T, n, n) .* exp2(RealT(k)), zeros(T, n),
+                         rnd(rng, T, n, r) .* exp2(RealT(k)), zeros(T, r),
                          Matrix{T}(Diagonal(-exp2(RealT(-2k)) .*
-                                            rand(rng, n)))))),
+                                            rand(rng, r)))))),
                      [binaryFamily(T, n)]; multipliers = [3.0])
     assemble!(far, 1)
     @test_throws "rescale the objective" solve!(far, 1; setup)
@@ -1815,8 +1821,8 @@ DEBUGGING &&
     end
     # The stiff column twice, the objective's and a scalar constraint's with
     # another offset, −(sᵀx + 1)², and three times, beside an interval on
-    # sᵀx, (sᵀx − l)(u − sᵀx) ≥ 0, whose sides are s and −s. The compression
-    # collapses them into one column (developer notes §6); kept apart, they
+    # sᵀx, (sᵀx − l)(u − sᵀx) ≥ 0, whose sides are s and −s. On the basis
+    # of their group they are one column (developer notes §6); kept apart, they
     # made the bordered system singular to within sᵀD⁻¹s (the solve singular
     # in Float64, or x off by 22%).
     l, u = v - 0.1 * sum(s), v + 0.1 * sum(s)

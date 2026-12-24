@@ -69,12 +69,11 @@ longer serves it: the quadratic is another.
 function assemble!(L::Lagrangian, evalSlot::Integer)::Lagrangian
     s = _evalSlot(L, evalSlot)
     _assembleInto!(s.quadratic, s.plan, s.copies, L, s.multipliers, true)
-    # A mixed slot's solves and checks run on its realification, made here
-    # once per assembly (developer notes §3).
-    isMixed(s.quadratic) && (s.realification = _realification(s.quadratic))
     s.stage = :assembled
     s.assembly += 1                  # a caller's setup of the last is past
-    s.restricted = nothing           # formed again at its first use
+    s.solved = nothing               # all formed again at their first use
+    s.gram = nothing
+    s.restricted = nothing
     return L
 end
 
@@ -142,7 +141,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "solve!")
     K = length(L.μ)
-    q = _structural(s)
+    q = _structural(L, s, setup)
     span = _slotWall(L, evalSlot, method, wall, "solve!")
     # The setup is made in the caller's storage, or in the workspace for
     # this call alone; the caller's holds none until the solve has
@@ -160,7 +159,8 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
                                 keptGram = span === nothing ?
                                            _keptGram!(setup, s) : nothing,
-                                projector = _slotProjector(L, s), wall = span)
+                                projector = _slotProjector(L, s), wall = span,
+                                given = s.quadratic)
     elseif span !== nothing
         # By products with the wall's span eliminated (src/solve/wall.jl):
         # one setup for both solves, kept as a direct solve's is.
@@ -170,10 +170,10 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                           projector = _slotProjector(L, s), deflation,
                           gram = _keptGram!(setup, s))
         stationary = _wallSolve!(s.x, made, q, nothing, ws;
-                                 countSetup = true)
+                                 countSetup = true, given = s.quadratic)
         fields = K == 0 ? nothing :
                  _wallSolve!(view(s.Ŷ, :, 1:K), made, q,
-                             view(L.Ŵ, :, 1:K), ws)
+                             view(L.Ŵ, :, 1:K), ws; given = s.quadratic)
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
         # quadratic, kept from one call to the next while it is assembled.
@@ -182,12 +182,13 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         made = _newKept(method, setup, s)
         if K == 0
             stationary = _heldSolve!(method, q, s.x, nothing, ws; deflation,
-                                     restricted, kept = made)
+                                     restricted, kept = made,
+                                     given = s.quadratic)
             fields = nothing
         else
             stationary, fields = _heldSolveBoth!(
                 method, q, s.x, view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K), ws;
-                deflation, restricted, kept = made)
+                deflation, restricted, kept = made, given = s.quadratic)
         end
     else
         # The slot's plan spares the iterative methods planning q again for
@@ -196,12 +197,14 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         made = _newKept(method, setup, s)
         if K == 0
             stationary = _solveEntry!(s.x, nothing, q, nothing, method, ws,
-                                      deflation, plan, nothing; kept = made)
+                                      deflation, plan, nothing; kept = made,
+                                      solved = q, given = s.quadratic)
             fields = nothing
         else
             stationary, fields = _solveEntry!(
                 s.x, view(s.Ŷ, :, 1:K), q, view(L.Ŵ, :, 1:K), method, ws,
-                deflation, plan, nothing; kept = made)
+                deflation, plan, nothing; kept = made, solved = q,
+                given = s.quadratic)
         end
     end
     setup === nothing || _keepSetup!(setup, s, made)
@@ -386,6 +389,7 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "definiteCheck!")
+    q = _structural(L, s, setup)
     span = _slotWall(L, evalSlot, method, wall, "definiteCheck!")
     # The caller's start is checked and read before the eigenvector is
     # written into the wall direction, which it may be.
@@ -404,7 +408,6 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     # Held to equalities, the iterative checks run on the slot's restricted
     # quadratic, kept while it is assembled.
     systems === nothing && (systems = _slotRestricted(L, s, method))
-    q = _structural(s)
     result = _definiteCheckInto!(s.wall, q, method, warmStart, rng, ws,
                                  systems; plan = s.blockPlan,
                                  norms = _keptNorms(L, q), keptGram,
@@ -1536,148 +1539,6 @@ function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot, lower::Real;
     return RealT(energy), _upperBound(RealT, bound)
 end
 
-# The errors W − AX of a refinement, or b − … for W = nothing, as
-# `_solveErrors!` forms them, in X's type on the host, with the terms of the
-# heavy blocks (`_heavyBlocks`; none for `heavy` = nothing) taken apart: the
-# rest's by `_solveErrors!`, theirs by `_addHeavyTerms!`. Returns the errors
-# and, column by column, the scale of the heavy terms' rounding (zeros
-# without them).
-function _refinedErrors(host::Quadratic, heavy::Union{Nothing, NamedTuple},
-                        X::Matrix, W)::Tuple{Matrix, Vector}
-    E = zeros(eltype(X), size(X))
-    heavy === nothing &&
-        return _solveErrors!(E, host, X, W), zeros(real(eltype(X)), size(X, 2))
-    _solveErrors!(E, heavy.rest, X, W)
-    return E, _addHeavyTerms!(E, host.layout, heavy, X, W === nothing)
-end
-
-# The core blocks of q's factor groups that outweigh the rest of A, for the
-# refinement's residuals (developer notes §1, "The extended residual's own
-# rounding"). A term U C (Uᴴx + β) rounds at the size of what it sums, ε_E
-# times |U||C|(|Uᴴ||x| + |β|), whatever cancels in it: a block of a core far
-# heavier than the rest of A sets the rounding of a residual it hardly
-# enters (a stiff column that x is nearly orthogonal to, as at a wall's
-# corner), and A⁻¹ amplifies that by up to 1/λ_min. The blocks are the
-# connected components of each core's nonzero pattern (`_coreComponents`,
-# src/solve/compression.jl: the sets of columns it couples), weighed by
-# ‖U_J‖²_F‖C_J‖_F, a bound on their terms' norms; in descending order, the
-# heavy ones are those down to the last whose weight is above `units` times
-# all that is lighter with the pointwise part (`_pointwiseNorm`): the blocks
-# whose own rounding, at one unit, is above the allowance of the rest
-# (`units` = the certificates' `roundingUnits`; none for 0, the arithmetic
-# without allowances). Returns nothing where there is none, or the
-# quadratic `rest` with those blocks of its cores zero, its norm bound
-# `normA`, and each heavy block as a group of its own (`group`: its columns,
-# offsets and core on its group's support) with `frobenius` = ‖U_J‖_F. On
-# the host, for a quadratic without rule parts, equalities or a mixed
-# layout.
-function _heavyBlocks(q::Quadratic{T},
-                      units::Real)::Union{Nothing, NamedTuple} where {T}
-    RealT = real(T)
-    (units > 0 && q.lowRank !== nothing && q.rules === nothing &&
-     !isMixed(q) && !_hasEqualities(q)) || return nothing
-    blocks = NamedTuple[]
-    for (g, group) in enumerate(q.lowRank)
-        C = Array(group.C)
-        squares = RealT.(_columnNorms(group.U)) .^ 2
-        for columns in _coreComponents(C)
-            weight = sum(view(squares, columns)) *
-                     RealT(norm(view(C, columns, columns)))
-            weight > 0 && push!(blocks, (; g, columns, weight,
-                                         frobenius = sqrt(sum(view(
-                                             squares, columns)))))
-        end
-    end
-    sort!(blocks; by = block -> block.weight, rev = true)
-    lighter = _pointwiseNorm(q)
-    count = 0
-    for m in length(blocks):-1:1
-        blocks[m].weight > units * lighter && (count = m; break)
-        lighter += blocks[m].weight
-    end
-    count == 0 && return nothing
-    heavy = blocks[1:count]
-    groups = map(enumerate(q.lowRank)) do (g, group)
-        C = copy(Array(group.C))
-        for block in heavy
-            block.g == g && (C[block.columns, block.columns] .= 0)
-        end
-        LowRank{T}(_GivenParts(), group.U, group.β, C, group.support,
-                   group.hard)
-    end
-    rest = Quadratic{T}(q, q.c, q.b, q.D, groups, q.couplings, q.offsets,
-                        q.rules)
-    apart = map(heavy) do block
-        group = q.lowRank[block.g]
-        (; group = LowRank{T}(_GivenParts(), group.U[:, block.columns],
-                              group.β[block.columns],
-                              Array(group.C)[block.columns, block.columns],
-                              group.support, false),
-         block.frobenius)
-    end
-    return (; rest, normA = normBound(rest), blocks = apart)
-end
-
-# The heavy blocks' terms of a refinement's errors, −Σ_J U_J C_J (U_JᴴX + β_J)
-# (the offsets with `offsets`: the errors of solve(q); without, those of
-# W − AX), into E, which holds the rest's (`_refinedErrors`). The
-# measurements and their products with the cores are taken in BigFloat at
-# twice the precision of E's type and 64 bits more, where a product of two
-# of its numbers is exact, so that what cancels in them leaves the rounding
-# of their values; the products with U_J are E's type's, and round at
-# ‖U_J‖_F‖c_J‖, whose sum over the blocks is returned for each column of X.
-function _addHeavyTerms!(E::Matrix, layout::BlockLayout, heavy::NamedTuple,
-                         X::Matrix, offsets::Bool)::Vector
-    TE = eltype(E)
-    scales = zeros(real(TE), size(X, 2))
-    for block in heavy.blocks
-        (; U, β, C, support) = block.group
-        c = setprecision(BigFloat, 2 * precision(real(TE)) + 64) do
-            wideU = big.(U)
-            wide = LowRank{eltype(wideU)}(_GivenParts(), wideU, big.(β),
-                                          big.(C), support, false)
-            ζ = _measure(layout, wide, big.(X))
-            offsets && (ζ .+= wide.β)
-            TE.(wide.C * ζ)
-        end
-        _addFactorProduct!(E, layout, block.group, c, -1)
-        scales .+= block.frobenius .* norm.(eachcol(c))
-    end
-    return scales
-end
-
-# Twice the working precision, where the package has it: Float64 for Float16
-# and Float32, Double64 for Float64, BigFloat beyond, and for BigFloat
-# itself BigFloat at twice the precision in force (`_extended`).
-_extendedType(::Type{<:Union{Float16, Float32}})::Type = Float64
-_extendedType(::Type{Float64})::Type = Double64
-_extendedType(::Type{<:AbstractFloat})::Type = BigFloat
-(_extendedType(::Type{Complex{T}})::Type) where {T} =
-    Complex{_extendedType(T)}
-
-# f(), the computations in the extended type, at twice BigFloat's precision
-# where the working type is BigFloat: a BigFloat rounds to the precision in
-# force where it is computed, so at its own the extended residual would be
-# mostly its rounding, and a refined bound fall below what it bounds. The
-# values come back at that precision; the working type's are taken from
-# them outside (`_upperBound`), and the solves in working precision run
-# outside too. Any other type is its own extended type's: f() as it is.
-_extended(f, ::Type{T}) where {T} =
-    real(T) <: BigFloat ? setprecision(f, BigFloat, 2 * precision(BigFloat)) :
-                          f()
-
-# A bound computed in the extended type, in the working type RealT without
-# rounding down: RealT's nearest value, or the next one up where that lies
-# below the bound, compared after converting it back to the extended type
-# (DoubleFloats compares a Double64 with a BigFloat in Double64). A Double64's
-# next value steps its low word, by more than its rounding from BigFloat.
-# Rounded to nearest, a refined bound tight to less than half an ulp would
-# fall below what it bounds (developer notes §1, "Into the working type").
-function _upperBound(::Type{RealT}, x::Real)::RealT where {RealT <: Real}
-    r = RealT(x)
-    return typeof(x)(r) < x ? nextfloat(r) : r
-end
-
 # A bound on |pair(q, x⊛, Y⊛) − pair(q, x̃, Ỹ)| from ‖x̃‖, the columns' norms
 # ‖ỹₖ‖ and the displacements δ ≥ ‖x⊛ − x̃‖ and δₖ ≥ ‖yₖ − ỹₖ‖:
 # 2(‖b_q‖ + ‖A_q‖‖x̃‖)δ + ‖A_q‖δ² + Σₖ (2‖A_q‖‖ỹₖ‖δₖ + ‖A_q‖δₖ²), with ‖b_q‖
@@ -1761,9 +1622,9 @@ function _keptNorms(L::Lagrangian, q::Quadratic)::Vector{_RuleNorms}
 end
 
 # The rule whose norms a term's rule reads: a realified rule's, the complex
-# rule it wraps (a mixed slot's realification is made at each assembly,
-# its rules with it; the Lagrangian keeps the norms of the rules its
-# quadratics hold).
+# rule it wraps (a mixed slot's realification is made again after each
+# assembly, its rules with it; the Lagrangian keeps the norms of the rules
+# its quadratics hold).
 _keptRule(rule::RulePart)::RulePart = rule
 _keptRule(rule::_RealifiedRule)::RulePart = rule.rule
 
@@ -1787,10 +1648,15 @@ _keptNormBound(L::Lagrangian, q::Quadratic;
 # (`_chunkScales`, the largest of the chunks' factored terms in place of
 # the whole's, equal up to rounding, and with a border plus the border's
 # term, at most twice it): that of the caller's setup of the slot's solve,
-# or formed from the chunks.
+# or formed from the chunks. Held to equalities, the quadratic that the
+# methods run on may be the slot's on S alone (`_onColumnBasis`), and what is
+# off S is bounded here too (`_offEqualities!`): the bound is then of the
+# slot's quadratic itself, unless they are the same.
 function _slotNormBound(L::Lagrangian, s::_EvalSlot,
                         setup::Union{Nothing, SolveSetup} = nothing)::Real
-    q = _structural(s)
+    q = _structural(L, s, setup)
+    L.projector === nothing || q === s.quadratic ||
+        return _keptNormBound(L, s.quadratic; plan = s.blockPlan)
     if _isChunked(s.blockPlan)
         # (A setup with the wall's span holds the same bound,
         # `_wallSpan`.)
@@ -1798,11 +1664,10 @@ function _slotNormBound(L::Lagrangian, s::_EvalSlot,
         kept isa Union{_ChunkedSetup, _WallSetup} && return _setupNormA(kept)
         return last(_chunkQuadratics(q, s.blockPlan)).normA
     end
-    _keepsGram(q) || return _keptNormBound(L, q; plan = s.blockPlan)
     kept = _keptGram!(setup, s)
     kept === nothing && return _keptNormBound(L, q; plan = s.blockPlan)
     RealT = real(eltype(q))
-    return RealT(_pointwiseNorm(q) + RealT(kept.factored))
+    return RealT(_pointwiseNorm(q) + RealT(_factoredTerm!(kept)))
 end
 
 # The rule parts' bound of `_evaluationScale` likewise (nothing without
@@ -1843,7 +1708,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      kept::Union{Nothing, SolveSetup} = nothing;
                      correction::Bool = false)::SolveResult
     T = eltype(s.quadratic)
-    q = _structural(s)
+    q = _structural(L, s, kept)
     if wall !== nothing && method isa ConjugateGradient &&
        _sameDevice(Z, s.x) && _sameDevice(G, s.x)
         # By products with the span: through the setup of the slot's solve,
@@ -1852,6 +1717,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         _checkUnaliased(q, G, Z)
         setup = _slotSetup(L, s, method, ws, wall, kept)
         return _wallSolve!(Z, setup, q, G, ws; method, correction,
+                           given = s.quadratic,
                            countSetup = setup !== _keptSetup(s, kept),
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"))
@@ -1864,7 +1730,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         return _heldSolve!(method, q, Z, G, ws;
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"),
-                           restricted,
+                           restricted, given = s.quadratic,
                            kept = _servingKept(s, kept, method))
     end
     if method isa ConjugateGradient && wall === nothing &&
@@ -1874,12 +1740,14 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         serving = _servingKept(s, kept, method)
         serving === nothing ||
             return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
-                                s.blockPlan, nothing; kept = serving)
+                                s.blockPlan, nothing; kept = serving,
+                                solved = q, given = s.quadratic)
     end
     (method isa DirectSolve && q.rules === nothing &&
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
-        return solve!(Z, q, G; method, workspace = ws, deflation,
-                      plan = s.blockPlan, wall)
+        return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
+                            s.blockPlan, wall; solved = q,
+                            given = s.quadratic)
     setup = _slotSetup(L, s, method, ws, wall, kept)
     try
         setup isa _WallSetup ?
@@ -1921,7 +1789,7 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
     kept = _keptSetup(s, setup)
     kept !== nothing && _sameSetup(_setupMethod(kept), method) &&
         _sameSpan(kept, wall) && return kept
-    q = _structural(s)
+    q = _structural(L, s, setup)
     wall === nothing ||
         return _wallSetup(_withoutStatusCounts(method), q, wall, workspace,
                           s.blockPlan; projector = _slotProjector(L, s))
@@ -1941,7 +1809,7 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
     kept = _keptSetup(s, setup)
     kept isa _WallSetup && _sameSetup(_setupMethod(kept), method) &&
         _sameSpan(kept, wall) && return kept
-    q = _structural(s)
+    q = _structural(L, s, setup)
     return _wallSetup(method, q, wall, workspace,
                       isMixed(q) ? nothing : s.blockPlan;
                       projector = _slotProjector(L, s),
@@ -1960,7 +1828,7 @@ function _refinementSetup(s::_EvalSlot, method, wall,
                           setup::Union{Nothing, SolveSetup}
                           )::Union{Nothing, _WallSetup}
     (method isa ConjugateGradient && wall !== nothing &&
-     s.realification === nothing && s.x isa Array) || return nothing
+     !isMixed(s.quadratic) && s.x isa Array) || return nothing
     kept = _keptSetup(s, setup)
     return kept isa _WallSetup{<:_ComplementProducts} &&
            _sameSetup(_setupMethod(kept), method) &&
@@ -1968,16 +1836,14 @@ function _refinementSetup(s::_EvalSlot, method, wall,
 end
 
 # The setup that a caller's `SolveSetup` holds of the slot as it is
-# assembled now: one made by a solve of this slot (of its quadratic, or of
-# its realification of this assembly) that no assembly has followed.
-# Nothing otherwise, and without a `SolveSetup`.
+# assembled now: one made by a solve of this slot (of its solved form,
+# `_structural`) that no assembly has followed. Nothing otherwise, and
+# without a `SolveSetup`.
 function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
                     )::Union{Nothing, _DirectSetup, _ChunkedSetup,
                              _WallSetup, _CGKept}
     setup === nothing && return nothing
-    (setup.quadratic === _structural(s) && setup.assembly == s.assembly) ||
-        return nothing
-    return setup.setup
+    return _isSetupOf(setup, s) ? setup.setup : nothing
 end
 
 # What conjugate gradients' solves of a slot without a span share of their
@@ -2016,11 +1882,17 @@ end
 function _setupOf(s::_EvalSlot, setups)::Union{Nothing, SolveSetup}
     for setup in setups
         setup === nothing && continue
-        setup.quadratic === _structural(s) && setup.assembly == s.assembly &&
-            return setup
+        _isSetupOf(setup, s) && return setup
     end
     return nothing
 end
+
+# Whether a caller's `SolveSetup` was filled by a solve of the slot as it is
+# assembled now: the setup's quadratic is the slot's solved form, which that
+# solve formed, and no assembly has followed.
+_isSetupOf(setup::SolveSetup, s::_EvalSlot)::Bool =
+    setup.assembly == s.assembly && setup.quadratic !== nothing &&
+    setup.quadratic === s.solved
 
 # The wall's span that a `SolveSetup`'s solve took, as its columns were
 # named, or nothing: the default span of the operations given the setup
@@ -2046,9 +1918,49 @@ function _slotWall(L::Lagrangian, evalSlot::Integer, method, wall,
     return _checkWall(q, wall, operation, method)
 end
 
+"""
+    holdsBasis(setup)
+
+Whether a [`SolveSetup`](@ref) carries the basis of some factor group's
+columns, as it does once one of them was in the span of others, or near it, at
+a point it served (developer notes §6, "The columns' basis"). It serves later
+points while it costs them few times the rounding of a basis of their own; a
+program that wants a point's own, before steps that ask for the last digits,
+solves the point with a new `SolveSetup`.
+"""
+holdsBasis(setup::SolveSetup)::Bool = any(!isempty, setup.bases)
+
 # The quadratic an evaluation slot's solves, checks and setups run on: its
-# own, or a mixed one's realification, made at its assembly (assemble!).
-_structural(s::_EvalSlot)::Quadratic = something(s.realification, s.quadratic)
+# assembled quadratic's solved form (`_solvedForm`, src/solve/interface.jl),
+# made at the first of them after an assembly and kept with the slot until it
+# is assembled again or its quadratic is reset (`assemble!`, `_invalidate!`).
+# With the caller's `SolveSetup` its columns' bases are those that it holds,
+# where they serve, and are left there for the next assembly. Where it holds
+# none (its columns were apart, or are not known yet) the Gram matrix of the
+# groups as assembled is formed first, or taken from the `SolveSetup`: where
+# nothing is folded it is the solved form's too (`_keptGram!`).
+_structural(s::_EvalSlot)::Quadratic =
+    s.solved === nothing ? _solvedForm!(s, nothing) : s.solved
+function _structural(L::Lagrangian, s::_EvalSlot,
+                     setup::Union{Nothing, SolveSetup})::Quadratic
+    s.solved === nothing || return s.solved
+    if setup !== nothing && setup.projector !== L.projector
+        foreach(empty!, setup.bases)         # held beside other equalities
+        setup.projector = L.projector
+    end
+    return _solvedForm!(s, setup)
+end
+function _solvedForm!(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
+                      )::Quadratic
+    q = s.quadratic
+    bases = setup === nothing ? (nothing, nothing) : setup.bases
+    own = !isMixed(q) && (setup === nothing || isempty(first(bases)))
+    kept = own ? _groupsGram!(setup, q, s.blockPlan) :
+           setup === nothing ? nothing : setup.keptGram
+    s.solved = _solvedForm(q, bases; kept)
+    s.gram = own && s.solved === q ? kept : nothing
+    return s.solved
+end
 
 # The projector of the equalities of that quadratic: the Lagrangian's, its
 # objective's, whose equality groups every slot's quadratic copies in their
@@ -2057,8 +1969,7 @@ _structural(s::_EvalSlot)::Quadratic = something(s.realification, s.quadratic)
 # objective's realification's, the same columns).
 _slotProjector(L::Lagrangian, s::_EvalSlot
                )::Union{Nothing, EqualityProjector} =
-    s.realification === nothing ? L.projector :
-                                  _equalityProjector(s.realification)
+    isMixed(s.quadratic) ? _equalityProjector(_structural(s)) : L.projector
 
 # The restricted quadratic of a slot held to equalities, for a method that
 # holds them through it (conjugate gradients and the Lanczos checks, the
@@ -2091,63 +2002,72 @@ end
 # memory for nothing.
 const _KEPT_GRAM_COLUMNS = 64
 
-# The stacked Gram matrix of the slot's factor groups over its block plan's
-# pairs and its factored term (`_KeptGram`), for a setup of the slot's
-# quadratic, a direct method's (`_compress`'s `keptGram`) or conjugate
-# gradients' (their bound on ‖A‖ and their search for stiff columns,
-# `_stiffHeld`): the ones the caller's `SolveSetup` keeps (`setup`; nothing
-# without one, and the setup then forms its own), while the groups' columns
-# and cores are bit for bit those they were formed from; the factored term
-# formed again from the kept Gram matrix where only cores moved (a family's
-# factor, which its multiplier scales); both formed anew otherwise, into
-# the kept copies. They are formed by the calls the setup makes, so that
-# its results are those of a fresh setup bit for bit, and are checked
-# against the groups at every use, so that nothing that writes the groups
-# (an assembly, a representative's update, a fold, a write into the
-# Lagrangian's objective, a solve of another slot with the same
-# `SolveSetup`) needs to drop them. Nothing where a setup forms no such
-# Gram matrix (rule parts take the coupled systems, pointwise couplings the
-# factor basis, and the block path the chunks') and below
-# `_KEPT_GRAM_COLUMNS` columns.
+# The Gram matrix of the slot's factor groups, of its solved form
+# (`_KeptGram`), for a setup of that quadratic, a direct method's
+# (`_compress`'s `keptGram`) or conjugate gradients' (their bound on ‖A‖ and
+# their search for stiff columns, `_stiffHeld`), and for its norm bound:
+# formed at the first call after an assembly and kept with the slot until
+# the next. Nothing where a setup forms none (`_groupsGram`).
 function _keptGram!(setup::Union{Nothing, SolveSetup},
                     s::_EvalSlot)::Union{Nothing, _KeptGram}
-    setup === nothing && return nothing
-    q, plan = _structural(s), s.blockPlan
-    groups = q.lowRank
-    (_keepsGram(q) && !_isChunked(plan)) || return nothing
-    kept = setup.keptGram
-    if kept !== nothing && kept.pairs == plan.pairs &&
-       length(kept.U) == length(groups) &&
-       all(isequal(group.U, U) for (group, U) in zip(groups, kept.U))
-        all(isequal(group.C, C) for (group, C) in zip(groups, kept.C)) &&
-            return kept
-        foreach(copyto!, kept.C, (group.C for group in groups))
-        setup.keptGram = _KeptGram(kept.U, kept.C, kept.pairs, kept.gram,
-                                   _factoredScale(groups, kept.gram))
-        return setup.keptGram
-    end
-    if kept === nothing || !_sameShapes(kept, groups)
-        U = [copy(group.U) for group in groups]
-        C = [copy(group.C) for group in groups]
-    else
-        U, C = kept.U, kept.C
-        foreach(copyto!, U, (group.U for group in groups))
-        foreach(copyto!, C, (group.C for group in groups))
-    end
-    gram = _stackedGram(q.layout, groups, plan.pairs)
-    # Not finite, the quadratic is beyond the direct methods' range (the
-    # solve refuses it and the check rescales it before any Gram matrix,
-    # `_rangeExponents`) or its columns are: none is kept, and the setup
-    # goes on as without one, its eigenvalue not taken here first (faer's
-    # eigensolver does not converge on infinities, LAPACK's refuses them).
-    if !all(isfinite, gram)
-        setup.keptGram = nothing
-        return nothing
-    end
-    setup.keptGram = _KeptGram(U, C, copy(plan.pairs), gram,
-                               _factoredScale(groups, gram))
-    return setup.keptGram
+    q = _structural(s)
+    s.gram === nothing && (s.gram = _groupsGram!(setup, q, s.blockPlan))
+    return s.gram
 end
+
+# `_groupsGram` of a slot's quadratic q with what the caller's `SolveSetup`
+# keeps from one assembly to the next (`setup`; nothing without one, and
+# from `_KEPT_GRAM_COLUMNS` columns): the Gram matrix and the factored term
+# that it keeps, while the groups' columns, on the same rows, and cores are
+# bit for bit those they were formed from; the Gram matrix alone, the term to
+# be formed again, where only cores moved (a family's factor, which its
+# multiplier scales); both formed anew otherwise. They are formed by the
+# calls that a setup without them makes, so that its results are those of a
+# fresh setup bit for bit, and are checked against the groups at every
+# assembly, so that nothing that writes the groups (an assembly, a
+# representative's update, a fold, a write into the Lagrangian's objective, a
+# solve of another slot with the same `SolveSetup`) needs to drop them. The
+# one returned has q's own arrays: another slot's assembly writes the
+# `SolveSetup`'s copies while this slot's point stands.
+function _groupsGram!(setup::Union{Nothing, SolveSetup}, q::Quadratic{T},
+                      plan::BlockPlan)::Union{Nothing, _KeptGram} where {T}
+    (setup !== nothing && _sharesGram(q) && !_isChunked(plan) &&
+     _rank(q.lowRank) >= _KEPT_GRAM_COLUMNS) || return _groupsGram(q, plan)
+    groups, kept = q.lowRank, setup.keptGram
+    if kept !== nothing && _sameColumns(kept, q, eachindex(groups))
+        if !all(isequal(group.C, C) for (group, C) in zip(groups, kept.C))
+            foreach(copyto!, kept.C, (group.C for group in groups))
+            kept = _KeptGram(kept.layout, kept.supports, kept.columns, kept.U,
+                             kept.held, kept.C, kept.gram,
+                             Ref{Union{Nothing, real(T)}}(nothing))
+            setup.keptGram = kept
+        end
+        return _ofGroups(q, kept.gram, kept.factored)
+    end
+    formed = _groupsGram(q, plan)
+    formed === nothing && return setup.keptGram = nothing
+    # Into the copies already there where they have the groups' shapes.
+    again = kept !== nothing && _sameShapes(kept, groups)
+    held = [_isHeldBasis(setup, g, group) for (g, group) in enumerate(groups)]
+    U = [held[g] ? group.U :
+         again && !kept.held[g] ? copyto!(kept.U[g], group.U) : copy(group.U)
+         for (g, group) in enumerate(groups)]
+    C = [again ? copyto!(kept.C[g], group.C) : copy(group.C)
+         for (g, group) in enumerate(groups)]
+    setup.keptGram = _KeptGram(formed.layout, formed.supports, formed.columns,
+                               U, held, C, formed.gram, formed.factored)
+    return formed
+end
+
+# Whether group g's columns are those of a basis that the setup holds, or of
+# the group on it (`_HeldBasis`'s `folded`).
+_isHeldBasis(setup::SolveSetup, g::Integer, group)::Bool =
+    any(setup.bases) do holds
+        haskey(holds, g) || return false
+        (; columns, folded) = holds[g]
+        return columns === group.U ||
+               (folded !== nothing && folded.form.group.U === group.U)
+    end
 
 # Whether the kept copies have the groups' shapes, so that the groups can be
 # copied into them: a `SolveSetup` may have served another slot, or another
@@ -2157,13 +2077,6 @@ _sameShapes(kept::_KeptGram, groups)::Bool =
     all(size(U) == size(group.U) && typeof(U) == typeof(group.U) &&
         size(C) == size(group.C) && typeof(C) == typeof(group.C)
         for (group, U, C) in zip(groups, kept.U, kept.C))
-
-# Whether a setup of an evaluation slot's quadratic takes a kept Gram
-# matrix of its factor groups (`_keptGram!`): from `_KEPT_GRAM_COLUMNS`
-# columns, without rule parts or pointwise couplings.
-_keepsGram(q::Quadratic)::Bool =
-    q.rules === nothing && q.pointwise === nothing &&
-    _rank(q.lowRank) >= _KEPT_GRAM_COLUMNS
 
 # The method with `statusCounts = false` and every other option as it is
 # (field by field, so that an option added to DirectSolve is kept too).

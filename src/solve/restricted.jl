@@ -203,11 +203,13 @@ end
 # slot), is formed here when nothing; the results are the same either way,
 # its products with the pointwise part counted as when it is formed.
 # `kept`: what a caller keeps of conjugate gradients' set-up from one call
-# to the next (`_CGKept`, src/solve/iterative.jl), or nothing.
+# to the next (`_CGKept`, src/solve/iterative.jl), or nothing. `given`: the
+# quadratic whose solved form q is.
 function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
                      restricted::Union{Nothing, _Restricted} = nothing,
-                     kept::Union{Nothing, _CGKept} = nothing)::SolveResult
+                     kept::Union{Nothing, _CGKept} = nothing,
+                     given::Quadratic = q)::SolveResult
     # The stiff columns are held with the equalities (`_stiffHeld`,
     # src/solve/iterative.jl).
     stiff, made = method isa ConjugateGradient ?
@@ -215,7 +217,7 @@ function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
     stiff === nothing ||
         return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
                                 deflation, countSetup = made,
-                                kept = _innerKept!(kept))
+                                kept = _innerKept!(kept), given)
     restricted === nothing && (restricted = _keptRestricted!(kept, q))
     Wmatrix = _columns(q, W)
     inner = _solve!(method, restricted.quadratic, X,
@@ -232,16 +234,18 @@ function _heldSolveBoth!(method::SolveMethod, q::Quadratic,
                          x::AbstractVecOrMat, Y::AbstractVecOrMat, W,
                          workspace::Workspace; deflation = nothing,
                          restricted::Union{Nothing, _Restricted} = nothing,
-                         kept::Union{Nothing, _CGKept} = nothing
+                         kept::Union{Nothing, _CGKept} = nothing,
+                         given::Quadratic = q
                          )::Tuple{SolveResult, SolveResult}
     stiff, made = method isa ConjugateGradient ?
                   _keptStiff!(kept, method, q, nothing) : (nothing, false)
     if stiff !== nothing
         inner = _innerKept!(kept)
         return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;
-                                deflation, countSetup = made, kept = inner),
+                                deflation, countSetup = made, kept = inner,
+                                given),
                _stiffHeldSolve!(Y, stiff, method, q, W, workspace; deflation,
-                                kept = inner)
+                                kept = inner, given)
     end
     restricted === nothing && (restricted = _keptRestricted!(kept, q))
     Wmatrix = _columns(q, W)

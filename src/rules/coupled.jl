@@ -457,7 +457,7 @@ function _coupledFormation(system::_CoupledSystem)::_Formation
     products = Any[f.products;
                    [(block.W, block.Z, rows) for block in system.rules]]
     return _Formation(f.compressed, f.σ, f.small, f.loose, f.S, f.dS, f.terms,
-                      products, f.workspace)
+                      products, f.solves, f.workspace)
 end
 
 # Solve (A − σ)X = rhs (the stationarity system with the groups' offsets when

@@ -83,13 +83,16 @@ function hermitianInertia(::LapackBackend, A::AbstractMatrix)::NTuple{3, Int}
 end
 
 # The same factorization by the same call, with LinearAlgebra's L and
-# permutation (A[p, p] = L D Lᴴ) from LAPACK's factors.
-function _factorLBLt(::LapackBackend, A::AbstractMatrix)::_LBLtFactors
+# permutation (A[p, p] = L D Lᴴ) from LAPACK's factors. `rook`: with rook
+# pivoting (sytrf_rook / hetrf_rook), which bounds L's entries, where partial
+# pivoting bounds the growth of A's alone (`_blockedElimination`).
+function _factorLBLt(::LapackBackend, A::AbstractMatrix;
+                     rook::Bool = false)::_LBLtFactors
     n = _checkSquare(A)
     T = eltype(A)
     n == 0 && return _LBLtFactors(zeros(T, 0, 0), real(T)[], T[], Int[],
                                   (0, 0, 0))
-    F = bunchkaufman(Hermitian(A, :L); check = false)
+    F = bunchkaufman(Hermitian(A, :L), rook; check = false)
     D = F.D
     d, s = real.(diag(D)), [D.dl; zero(T)]
     return _LBLtFactors(Matrix(F.L), d, s, F.p, _blockInertia(d, s))

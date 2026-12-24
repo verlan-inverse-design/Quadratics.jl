@@ -59,11 +59,13 @@ include("blockPlan.jl")            # how the direct methods split blocks
 include("solve/interface.jl")      # solve and definiteCheck: the entry points,
 include("solve/methods.jl")        # the methods' options,
 include("solve/direct.jl")         # the direct methods,
-include("solve/compression.jl")    # their compression
+include("solve/columnBasis.jl")    # the factored part's columns' basis,
+include("solve/compression.jl")    # the direct methods' compression
 include("solve/bordered.jl")       # and bordered systems,
 include("solve/iterative.jl")      # the iterative methods,
 include("solve/hessian.jl")        # the solve of the Hessian's columns,
 include("solve/helpers.jl")        # the helpers they share,
+include("solve/refinement.jl")     # the refinement in extended precision,
 include("solve/restricted.jl")     # equalities by products,
 include("solve/wall.jl")           # and the wall's span eliminated
 include("splitCertificate.jl")       # the split certificate of λ_min,
@@ -197,7 +199,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                removeWallSource!, growWalls!, setWallMagnitudes!, accept!
 @compat public setMultipliers!, assemble!, certificates, DualCertificates,
                gradient!, errors!, hessianColumns!, directionQuadratic!,
-               wallSpan
+               wallSpan, holdsBasis
 #   the wall sources recombined without a solve, their Grams and Ritz pairs,
 #   the fields' cross pairings with the underlying constraints, and the
 #   moment's columns paired with each of them

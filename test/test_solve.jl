@@ -870,7 +870,7 @@ end
                     f = formation
                     products = Q._Formation(f.compressed, f.σ, f.small,
                                             f.loose, f.S, f.dS, f.terms,
-                                            Any[(L, R, columns)],
+                                            Any[(L, R, columns)], Any[],
                                             f.workspace)
                     term = Array(Q.multiply(L', R))
                     termExact = big.(L)' * big.(R)
@@ -2681,6 +2681,16 @@ DEBUGGING &&
     @test both[1].status === both[2].status === :converged &&
           relativeError(x, exact.x) <= allowance &&
           relativeError(Y, exact.Y) <= allowance
+    # Whatever the lengths the columns are given with: the same A from
+    # columns 2ᵏ longer or shorter, k up to ±30, under cores 2⁻²ᵏ as large.
+    lengths = RealT(2) .^ [30, -30, 0, 10, -10]
+    rescaled = solve(B.to(Quadratic{T}(
+        n; b = q.b, D = d, lowRank = LowRank(
+            U .* transpose(lengths), only(q.lowRank).β .* lengths,
+            core ./ (lengths .* transpose(lengths))))); method = cg)
+    @test rescaled.status === :converged &&
+          rescaled.details.stiffColumns == 2 &&
+          relativeError(rescaled.x, exact.x) <= allowance
     # The regular columns kept in the preconditioner beside it: the
     # complement is then the identity, to the cores' correction.
     columns = ConjugateGradient(T; preconditionerColumns = :positive)
@@ -2811,7 +2821,7 @@ DEBUGGING &&
         A, _ = exactSystem(ruled)
         values = hermitianEigenvalues(JuliaBackend(), A)
         (; Y = A \ big.(Wr), values,
-         lost = Float64(eps(T) * values[end] / values[1]),
+         lost = Float64(ε(T) * values[end] / values[1]),
          condition = Float64(values[end] / values[3]))
     end
     @test Quadratics._spanArithmetic(ruled) === T

@@ -632,8 +632,8 @@ function _eigen2(a::RealT, c::RealT,
     return (a - t * h, c + t * h, cs, t * cs, φ)
 end
 
-# A factorization H = QΛQᴴ of a small Hermitian matrix on the host, accurate
-# to the sizes of its entries rather than to ε‖H‖, with only the values it
+# A factorization H = QΛQᴴ of a Hermitian matrix on the host, accurate to
+# the sizes of its entries rather than to ε‖H‖, with only the values it
 # resolves: Bunch and Parlett's symmetric elimination with complete pivoting,
 # H = Σₛ ℓₛδₛℓₛᴴ + S. Each step takes a 1 × 1 pivot, the largest diagonal
 # entry of the Schur complement S, when it is at least α times S's largest
@@ -646,86 +646,178 @@ end
 # is kept only when its determinant, formed to relative accuracy
 # (`_determinant2`), is resolved the same way. Returns (Λ, Q), the values in
 # nondecreasing order and Q m × p (developer notes §6).
+#
+# S and its magnitudes M are lower triangles. A step's pivots are swapped to
+# their first rows and columns, which it then leaves, so that its one pass
+# runs down contiguous columns: O(m³/3) in all (developer notes §9, "The
+# core's factorization"). An entry's size is |re| + |im| wherever only its
+# order matters (`_size1`): the modulus does not vectorize.
 function _pivotedFactor(H::AbstractMatrix{T},
                         tolerance::Real)::Tuple{Vector, Matrix{T}} where {T}
+    values, Q, _ = _pivotedElimination(H, tolerance)
+    kept = _keptValues(values)
+    return values[kept], Q[:, kept]
+end
+
+# The values that a factorization keeps, in nondecreasing order.
+function _keptValues(values::Vector)::Vector{Int}
+    kept = findall(_invertible, values)
+    return kept[sortperm(values[kept])]
+end
+
+# That factorization with a vector along: c = Qz + ρ, as (Λ, Q, z, ρ), by
+# forward substitution in the order of the pivots, Q being block lower
+# triangular on their rows with the pivots' rotations on its diagonal. ρ is
+# what the kept columns do not reach, an entry at or below `tolerance`
+# times the magnitude of its terms being zero.
+function _pivotedFactor(H::AbstractMatrix{T}, c::AbstractVector{T},
+                        tolerance::Real)::Tuple where {T}
+    values, Q, rows = _pivotedElimination(H, tolerance)
+    m = length(values)
+    z, ρ, magnitudes = zeros(T, m), Vector{T}(c), abs.(c)
+    function without!(j::Integer)::Nothing            # ρ ← ρ − Q_j z_j
+        iszero(z[j]) && return nothing
+        ρ .-= view(Q, :, j) .* z[j]
+        magnitudes .+= abs.(view(Q, :, j)) .* abs(z[j])
+        return nothing
+    end
+    s = 1
+    while s <= m
+        # (A pivot pair's columns meet on its first row; a column of zeros
+        # is one the elimination did not reach.)
+        pivots = s < m && !iszero(Q[rows[s], s+1]) ? (s:s+1) : (s:s)
+        at = rows[pivots]
+        z[pivots] .= Q[at, pivots]' * ρ[at]
+        foreach(without!, pivots)
+        s = last(pivots) + 1
+    end
+    kept = _keptValues(values)
+    for j in setdiff(1:m, kept)                       # (the others go back)
+        ρ .+= view(Q, :, j) .* z[j]
+    end
+    ρ[abs.(ρ) .<= tolerance .* magnitudes] .= 0
+    return values[kept], Q[:, kept], z[kept], ρ
+end
+
+# The elimination of `_pivotedFactor`: every pivot's value, zero for one
+# that is not resolved, the columns of Q that belong to them (zero from
+# where S is) and the rows of H in the order they were taken. By blocks where
+# H is large and every pivot is resolved (`_blockedElimination`).
+function _pivotedElimination(H::AbstractMatrix{T}, tolerance::Real
+                             )::Tuple{Vector, Matrix{T}, Vector{Int}} where {T}
     RealT = real(T)
+    tolerance = RealT(tolerance)
     m = size(H, 1)
+    if T <: LinearAlgebra.BlasFloat && m >= _BLOCKED_ORDER
+        blocked = _blockedElimination(H, tolerance)
+        blocked === nothing || return blocked
+    end
     S = Matrix{T}(H)
     M = Matrix{RealT}(abs.(S))           # the magnitudes of S's terms
     α = _bunchKaufmanα(RealT)
-    active = collect(1:m)
-    values, columns = RealT[], Vector{T}[]
-    while length(active) > 2
-        _zeroUnresolved!(S, M, active, tolerance)
-        k = active[argmax([abs(S[i, i]) for i in active])]
-        γ, i, j = zero(RealT), 0, 0           # S's largest off-diagonal entry
-        for (position, b) in enumerate(active), a in active[position+1:end]
-            abs(S[a, b]) > γ && ((γ, i, j) = (abs(S[a, b]), a, b))
-        end
-        abs(S[k, k]) == 0 && γ == 0 && break  # S is zero
-        if abs(S[k, k]) >= α * γ
-            pivots, W, μ = [k], ones(T, 1, 1), [real(S[k, k])]
+    values, Q = zeros(RealT, m), zeros(T, m, m)
+    rows = collect(1:m)                  # the rows of H that S's stand for
+    largest = [_largestBelow(S, y) for y in 1:m]
+    L = zeros(T, m, 2)
+    s = 1                                # S's first row left
+    while s <= m - 2
+        d = _argmax(x -> abs(real(S[x, x])), s:m)
+        j = _argmax(y -> largest[y], s:m-1)   # S's largest off-diagonal entry
+        iszero(S[d, d]) && iszero(largest[j]) && break           # S is zero
+        if abs(real(S[d, d])) >= α * largest[j]
+            _swapRows!(S, M, rows, s, s, d)
+            values[s], Q[rows[s], s] = real(S[s, s]), one(T)
+            G = S[:, s:s]
+            pivots = s:s
         else
-            μ₁, μ₂, cs, sn, φ = _accurateEigen2(real(S[i, i]), real(S[j, j]),
-                                                S[i, j])
-            pivots, W, μ = [i, j], [cs sn; -conj(φ)*sn conj(φ)*cs], [μ₁, μ₂]
+            i = _argmax(x -> _size1(S[x, j]), j+1:m)
+            _swapRows!(S, M, rows, s, s, j)
+            _swapRows!(S, M, rows, s, s + 1, i)
+            W = _pivotPair!(values, Q, S, rows, s)
+            G = S[:, s:s+1] * W
+            pivots = s:s+1
         end
-        rest = setdiff(active, pivots)
         # S = [W; G μ⁻¹] μ [W; G μ⁻¹]ᴴ + S′ on the pivots and the rest, with
-        # G = S_rest,pivots W and S′ = S_rest,rest − G μ⁻¹ Gᴴ, whose entries
-        # add the magnitudes |G_at||G_bt|/|μ_t| of their terms to M.
-        G = multiply(S[rest, pivots], W)
-        for t in eachindex(μ)
-            ℓ = zeros(T, m)
-            ℓ[pivots] .= W[:, t]
-            ℓ[rest] .= G[:, t] ./ μ[t]
-            push!(values, μ[t])
-            push!(columns, ℓ)
+        # G = S_rest,pivots W and S′ = S_rest,rest − G μ⁻¹ Gᴴ.
+        s = last(pivots) + 1
+        for (t, pivot) in enumerate(pivots), x in s:m
+            Q[rows[x], pivot] = L[x, t] = G[x, t] / values[pivot]
         end
-        for (y, b) in enumerate(rest), x in y:length(rest)
-            a = rest[x]
-            S[a, b] -= sum(G[x, t] * conj(G[y, t]) / μ[t] for t in eachindex(μ))
-            M[a, b] += sum(abs(G[x, t]) * abs(G[y, t]) / abs(μ[t])
-                           for t in eachindex(μ))
-            a == b && (S[a, a] = real(S[a, a]))
-            S[b, a], M[b, a] = conj(S[a, b]), M[a, b]
-        end
-        active = rest
+        _schurStep!(S, M, largest, G, L, abs.(L), s, tolerance)
     end
-    _zeroUnresolved!(S, M, active, tolerance)
-    if length(active) == 2
-        i, j = active
-        a, c, ξ = real(S[i, i]), real(S[j, j]), S[i, j]
-        μ₁, μ₂, cs, sn, φ = _accurateEigen2(a, c, ξ)
+    if s == m - 1
+        a, c, ξ = real(S[s, s]), real(S[m, m]), conj(S[m, s])
+        _pivotPair!(values, Q, S, rows, s)
         # The determinant against its error to first order in the entries'
         # errors, at the scale `_accurateEigen2` forms it at.
         e = iszero(ξ) ? 0 : _scaleExponent(a, c, ξ)
         a′, c′, ξ′ = _atScale(a, e), _atScale(c, e), _atScale(ξ, e)
         if !iszero(ξ) && abs(_determinant2(a′, c′, ξ′)) <=
-           tolerance * (abs(c′) * _atScale(M[i, i], e) +
-                        abs(a′) * _atScale(M[j, j], e) +
-                        2 * abs(ξ′) * _atScale(M[i, j], e))
-            abs(μ₁) < abs(μ₂) ? (μ₁ = zero(RealT)) : (μ₂ = zero(RealT))
+           tolerance * (abs(c′) * _atScale(M[s, s], e) +
+                        abs(a′) * _atScale(M[m, m], e) +
+                        2 * abs(ξ′) * _atScale(M[m, s], e))
+            values[abs(values[s]) < abs(values[m]) ? s : m] = zero(RealT)
         end
-        for (μ, w) in ((μ₁, (cs, -conj(φ) * sn)), (μ₂, (sn, conj(φ) * cs)))
-            ℓ = zeros(T, m)
-            ℓ[i], ℓ[j] = w
-            push!(values, μ)
-            push!(columns, ℓ)
+    elseif s == m
+        values[m], Q[rows[m], m] = real(S[m, m]), one(T)
+    end
+    return values, Q, rows
+end
+
+# The order from which the elimination is LAPACK's, in the types it has: about
+# where that takes half the time (developer notes §9, "The core's
+# factorization").
+const _BLOCKED_ORDER = 48
+
+# The same elimination by LAPACK's, which works by blocks of columns. Its rook
+# pivoting bounds the factor's entries as complete pivoting does (Ashcraft,
+# Grimes and Lewis 1998), so that it too is accurate to the sizes of H's
+# entries; but it goes on with whatever a cancellation leaves. So this
+# returns nothing where a pivot is within `tolerance` of the terms that it
+# was formed from, |h_kk| + Σₛ|q_ks|²|λₛ| over the pivots before it, and what
+# is zero is decided by the elimination above.
+function _blockedElimination(H::AbstractMatrix{T}, tolerance::Real
+                             )::Union{Nothing, Tuple} where {T}
+    F = _factorLBLt(LapackBackend(), H; rook = true)
+    (; L, d, s, p) = F
+    values, terms = copy(d), abs.(real.(diag(H)))[p]
+    for (k, order) in _lbltBlocks(F)
+        block = k:k+order-1
+        resolved = order == 1 ? abs(d[k]) > tolerance * terms[k] :
+                   abs(s[k]) > tolerance * (max(terms[k], terms[k+1]) +
+                                            abs(H[p[k+1], p[k]]))
+        resolved || return nothing
+        if order == 2
+            values[block], W = _pivotPair(d[k], d[k+1], conj(s[k]))
+            L[:, block] = L[:, block] * W
         end
-    elseif length(active) == 1
-        ℓ = zeros(T, m)
-        ℓ[only(active)] = one(T)
-        push!(values, real(S[only(active), only(active)]))
-        push!(columns, ℓ)
+        for j in block
+            weight = abs(values[j])
+            @inbounds @simd for x in k+order:length(d)
+                terms[x] += abs2(L[x, j]) * weight
+            end
+        end
     end
-    kept = filter(s -> _invertible(values[s]), eachindex(values))
-    kept = kept[sortperm(values[kept])]
-    Q = zeros(T, m, length(kept))
-    for (column, s) in enumerate(kept)
-        Q[:, column] .= columns[s]
-    end
-    return values[kept], Q
+    return values, L[invperm(p), :], p
+end
+
+# The pivot pair on S's rows s and s + 1 (`_pivotedFactor`): its values and
+# its rotation W into the factorization's, on the rows of H that S's stand
+# for. Returns W.
+function _pivotPair!(values::Vector, Q::Matrix{T}, S::Matrix{T},
+                     rows::Vector{Int}, s::Integer)::Matrix{T} where {T}
+    values[s:s+1], W = _pivotPair(real(S[s, s]), real(S[s+1, s+1]),
+                                  conj(S[s+1, s]))
+    Q[rows[s:s+1], s:s+1] .= W
+    return W
+end
+
+# The pivot pair [a ξ; conj(ξ) c] = W μ Wᴴ: its values μ and its rotation W.
+function _pivotPair(a::RealT, c::RealT, ξ::T
+                    )::Tuple{Vector{RealT}, Matrix{T}} where {RealT<:Real,
+                                                              T<:Number}
+    μ₁, μ₂, cs, sn, φ = _accurateEigen2(a, c, ξ)
+    return [μ₁, μ₂], T[cs sn; -conj(φ)*sn conj(φ)*cs]
 end
 
 # The eigendecomposition of the Hermitian [a ξ; conj(ξ) c] as `_eigen2`'s,
@@ -778,15 +870,84 @@ function _determinant2(a::RealT, c::RealT,
     return fma(a, c, -w) + ((ex + ey) - ew)
 end
 
-# Set the entries of S on `active` at or below `tolerance` times their
-# magnitudes M to zero (`_pivotedFactor`).
-function _zeroUnresolved!(S::AbstractMatrix, M::AbstractMatrix,
-                          active::AbstractVector,
-                          tolerance::Real)::AbstractMatrix
-    for b in active, a in active
-        abs(S[a, b]) <= tolerance * M[a, b] && (S[a, b] = zero(eltype(S)))
+# An entry's size up to a factor of √2, by operations that vectorize.
+_size1(x::Real)::Real = abs(x)
+_size1(z::Complex)::Real = abs(real(z)) + abs(imag(z))
+
+# Where f is largest over a range, the first such place; an f that is not a
+# number is never chosen before one that is.
+function _argmax(f, range::AbstractUnitRange)::Int
+    at, largest = first(range), f(first(range))
+    for i in range
+        value = f(i)
+        (value > largest || (isnan(largest) && !isnan(value))) &&
+            ((at, largest) = (i, value))
     end
-    return S
+    return at
+end
+
+# The largest size below the diagonal of S's column y (`_pivotedFactor`).
+function _largestBelow(S::Matrix{T}, y::Integer)::real(T) where {T}
+    largest = zero(real(T))
+    @inbounds @simd for x in y+1:size(S, 1)
+        value = _size1(S[x, y])
+        largest = @fastmath max(largest, value)
+    end
+    return largest
+end
+
+# Swap the rows and columns p ≤ q of the Hermitian S, whose lower triangle
+# from row s on is stored, of its magnitudes M, and what they stand for.
+function _swapRows!(S::Matrix, M::Matrix, rows::Vector{Int}, s::Integer,
+                    p::Integer, q::Integer)::Nothing
+    p == q && return nothing
+    rows[p], rows[q] = rows[q], rows[p]
+    for A in (S, M)
+        for y in s:p-1
+            A[p, y], A[q, y] = A[q, y], A[p, y]
+        end
+        A[p, p], A[q, q] = A[q, q], A[p, p]
+        for x in p+1:q-1
+            A[x, p], A[q, x] = conj(A[q, x]), conj(A[x, p])
+        end
+        A[q, p] = conj(A[q, p])
+        for x in q+1:size(A, 1)
+            A[x, p], A[x, q] = A[x, q], A[x, p]
+        end
+    end
+    return nothing
+end
+
+# One elimination step of `_pivotedFactor` on the rows from s on: the lower
+# triangle of the Schur complement S − LGᴴ, L = Gμ⁻¹, over S's, its
+# magnitudes, M plus those of the terms, over M's (`B` holds the |Lₓₜ|), its
+# unresolved entries zero, and each column's largest size below the diagonal.
+function _schurStep!(S::Matrix{T}, M::Matrix, largest::Vector, G::Matrix{T},
+                     L::Matrix{T}, B::Matrix, s::Integer,
+                     tolerance::Real)::Nothing where {T}
+    m = size(S, 1)
+    resolved(value, magnitude) =
+        ifelse(_size1(value) <= tolerance * magnitude, zero(T), value)
+    for y in s:m
+        if size(G, 2) == 1
+            g, a = conj(G[y, 1]), abs(G[y, 1])
+            @inbounds @simd ivdep for x in y:m
+                M[x, y] += B[x, 1] * a
+                S[x, y] = resolved(S[x, y] - L[x, 1] * g, M[x, y])
+            end
+        else
+            g₁, g₂ = conj(G[y, 1]), conj(G[y, 2])
+            a₁, a₂ = abs(g₁), abs(g₂)
+            @inbounds @simd ivdep for x in y:m
+                M[x, y] += B[x, 1] * a₁ + B[x, 2] * a₂
+                S[x, y] = resolved(S[x, y] - (L[x, 1] * g₁ + L[x, 2] * g₂),
+                                   M[x, y])
+            end
+        end
+        S[y, y] = real(S[y, y])
+        largest[y] = _largestBelow(S, y)
+    end
+    return nothing
 end
 
 # Whether a core value can be kept: nonzero, with a finite reciprocal, its

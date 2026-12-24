@@ -39,11 +39,10 @@ system.
   through it amplifies rounding by up to aᵢ/|dᵢ|, which the refinement,
   through the same elimination, does not remove; the test caps that at
   1/smallPivot. `0` turns it off.
-- `coreTolerance = 100ε`: the compression's resolution. Columns of a group
-  that are parallel to within coreTolerance collapse into one, and in each
-  connected component of a group's core a value, or an entry formed while
-  factoring it, at or below coreTolerance times the magnitude of the terms
-  it was formed from is zero to its rounding and dropped. Every decision is
+- `coreTolerance = 100ε`: the compression's resolution. In each connected
+  component of a group's core a value, or an entry formed while factoring
+  it, at or below coreTolerance times the magnitude of the terms it was
+  formed from is zero to its rounding and dropped. Every decision is
   relative to the component it is about, never to ‖C‖, since a component's
   small values decide λ_min when D is as small. `weightedSum` keeps the
   columns of zero-weight terms, so C can be singular; dropping its null
@@ -55,7 +54,19 @@ system.
   taken only while the residual is above ε. Each computes the errors
   e = rhs − Ax from the parts of q (the factored form, so that β is never
   expanded), solves for a correction with the same system, and keeps it in
-  the columns whose residual it reduces.
+  the columns whose residual it reduces. Where stiff columns of different
+  groups depend on each other, as those of a constraint across blocks on
+  single blocks' do, x is formed from terms that cancel, and is off by their
+  rounding, which no residual in the working precision shows. Such a
+  solution, and every one beside a stiff core of negative sign, whose terms
+  need not show what they lost, is refined further with its errors in twice
+  that precision until it is right to the working precision. Where these
+  rounds do not settle it the quadratic is solved whole in that precision,
+  if that costs little (always in single precision), and its count of
+  negative eigenvalues and status are taken from there where the counts
+  leave them open. `details.refinement` says what was done
+  ([`SolveResult`](@ref); developer notes §6, "Terms that cancel"). `0`
+  turns off both.
 - `pointwise = PointwiseFactorization()`: with couplings, the solve runs in
   the factor basis of P − σ = T D_T Tᴴ, with D_T in place of D − σ and d_max
   bounded by ‖D + Ξ‖ (row sums). It factors at σ = 0 for the solve and the
@@ -177,7 +188,13 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   counts them. A negative eigenvalue of that system is a negative
   curvature of A: `:negativeCurvature`, with its direction, before any
   iteration. On a quadratic held to equalities the columns are tested and
-  held on the equalities' directions. `Inf` holds none, and rule parts
+  held on the equalities' directions. The columns of all groups are held
+  together, on a basis of theirs, so that they may depend on each other;
+  where the groups' terms cancel at that point, `solve(q)` takes its errors
+  there in twice the working precision, as the direct method's refinement
+  does, and in single precision a solve whose terms cancel, there or in its
+  solution, or whose stiff columns cannot be held because their cores cancel,
+  is made in double (`details.refinement`). `Inf` holds none, and rule parts
   have none held.
 - `coreTolerance = 100ε`: the compression's resolution, as for
   `DirectSolve`.

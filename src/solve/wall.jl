@@ -1082,8 +1082,9 @@ end
 # whose solves look for none; without any, the complement's solves look
 # for none either (no column is stiff on the span's complement that is
 # not stiff as given); and where the search ends on a direction of
-# negative curvature, the complement's solves find it again on the span's
-# complement, as they did. `gram`: the Gram matrix of q's factor groups,
+# negative curvature, or on columns that single precision cannot hold, the
+# complement's solves find it again on the span's complement, and are made in
+# double for the latter. `gram`: the Gram matrix of q's factor groups,
 # from a caller that keeps it (`_keptGram!`).
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
@@ -1093,7 +1094,7 @@ function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     gram::Union{Nothing, _KeptGram} = nothing
                     )::_WallSetup where {T}
     stiff = _stiffHeld(method, q, plan; projector, gram)
-    if stiff !== nothing && !haskey(stiff, :negative)
+    if stiff !== nothing && haskey(stiff, :restricted)
         within = _withFields(method; stiffness = Inf)
         return _spanSetup(method, within, stiff.quadratic, wall, workspace,
                           stiff.normA, stiff.restricted.projector, deflation,
@@ -1180,13 +1181,14 @@ function _wallSolve!(Xout::AbstractVecOrMat,
                      method::ConjugateGradient = setup.inner.method,
                      deflation = setup.inner.deflation,
                      countSetup::Bool = false,
-                     correction::Bool = false)::SolveResult
+                     correction::Bool = false,
+                     given::Quadratic = q)::SolveResult
     stiff = setup.inner.stiff
     stiff === nothing &&
         return _spanSolve!(Xout, setup, q, W, workspace; method, deflation,
                            countSetup, correction)
     return _stiffHeldSolve!(Xout, stiff, method, q, W, workspace; deflation,
-                            countSetup, wall = setup, correction)
+                            countSetup, wall = setup, correction, given)
 end
 
 # `_wallSolve!` for the quadratic q that the setup's span is eliminated on.

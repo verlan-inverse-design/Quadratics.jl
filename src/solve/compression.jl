@@ -1,7 +1,7 @@
 # The compression of the factored part that the direct methods work with
-# (developer notes §6): columns that add nothing leave, parallel ones
-# collapse, and each core component is factored to the accuracy of its
-# entries.
+# (developer notes §6), on a rough basis of its columns already
+# (`_onColumnBasis`): zero columns leave, and each core component is factored
+# to the accuracy of its entries.
 
 # =============================================================================
 # The direct methods: the compression
@@ -11,11 +11,10 @@
 # (zeros when absent) and the factored part with its core compressed to an
 # invertible diagonal, A = D + UΛUᴴ. The core is block diagonal over the
 # factor groups, so each group is compressed on its own and keeps its
-# support; Λ stacks the groups' values. In each group the columns that add
-# nothing to A leave first, exactly zero columns and parallel columns whose
-# cores cancel, and the other parallel columns collapse into one
-# (`_reduceGroup`); the linear part of what leaves is kept apart, exactly,
-# for the right-hand side of solve(q). Then the core is factored per
+# support; Λ stacks the groups' values. In each group the exactly zero
+# columns, which add nothing to A, leave first (`_reduceGroup`); the linear
+# part of what leaves is kept apart, exactly, for the right-hand side of
+# solve(q). Then the core is factored per
 # connected component of its pattern (`_keptDecomposition`), C = QΛQᴴ with
 # the values that are zero to their rounding dropped: U ← UQ₊, β ← Q₊ᴴβ.
 # This is exact: (Uᴴx + β)ᴴC(Uᴴx + β) = (U₊ᴴx + β₊)ᴴΛ₊(U₊ᴴx + β₊). A column
@@ -123,16 +122,17 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
     # stacked U formed once: both take ‖U|C|Uᴴ‖ (`_factoredScale`).
     factored = normA !== nothing && dMax !== nothing ? zero(RealT) :
                keptGram === nothing ? RealT(_factoredScale(groups, gram)) :
-                                      RealT(keptGram.factored)
+                                      RealT(_factoredTerm!(keptGram))
     normA === nothing && (normA = pointwiseNorm + factored)
+    _checkFinite(normA)              # (what follows factors the groups' cores)
     if dMax === nothing
         largest = _maxAbs(d)
         dMax = largest > 0 ? largest : factored
     end
     # A's norm and scale are those of the groups as given; then each group's
-    # columns that add nothing to A leave, and its parallel columns collapse,
-    # into a core over the columns it keeps (`_reduceColumns`).
-    cores, gram, ρs = _reduceColumns(groups, gram, coreTolerance)
+    # zero columns leave, with a core over the columns it keeps
+    # (`_reduceColumns`).
+    cores, gram, ρs = _reduceColumns(groups, gram)
     remainder = _remainder(layout, groups, ρs, prototype, length(d))
     ends = cumsum([length(core.kept) for core in cores])
     rawColumns = [end_-length(core.kept)+1:end_
@@ -179,7 +179,12 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
                           group.U, Q̂device)
             β = multiply(_onDeviceOf(group.U, Q)', core.β)
         else                                     # several components
-            U, β = _compressByPieces(group, core, pieces, workspace, g)
+            U = _componentColumns(group.U, core.kept, pieces, length(values),
+                                  promote_type(eltype(group.U),
+                                               eltype(core.C)), workspace, g)
+            β = _componentOffsets(core.β, pieces, length(values),
+                                  promote_type(eltype(group.U),
+                                               eltype(core.C)))
         end
         columns = length(Λhost)+1:length(Λhost)+length(values)
         append!(Λhost, values)
@@ -277,12 +282,11 @@ end
 # which are the group's own (kept = 1:r) when nothing is reduced; the stacked
 # Gram matrix of the columns that remain; and for each group the coefficients
 # ρ_g of the linear part of what left it (nothing for none).
-function _reduceColumns(groups, gram::AbstractMatrix,
-                        tolerance::Real)::Tuple
+function _reduceColumns(groups, gram::AbstractMatrix)::Tuple
     columns = _groupColumns(groups)
     # An equality group is not reduced: its columns stay as they are.
     reductions = [_isHard(group) ? nothing :
-                  _reduceGroup(group, gram[columns[g], columns[g]], tolerance)
+                  _reduceGroup(group, gram[columns[g], columns[g]])
                   for (g, group) in enumerate(groups)]
     cores = [reduction === nothing ?
              (kept = 1:size(group.U, 2), β = group.β, C = group.C) :
@@ -313,110 +317,37 @@ function _remainder(layout::BlockLayout, groups, ρs, prototype::AbstractMatrix,
     return remainder
 end
 
-# One group with the columns that add nothing to A removed and its parallel
-# columns collapsed into one, as ((kept, β′, C′), ρ): the columns of U it
-# keeps, their offsets and core; or nothing when it has neither. ρ (nothing
-# when zero) gives the linear part Uρ that the reduced group no longer
-# carries, which solve(q) takes into its right-hand side
-# (`_borderedSolve!`). Columns u_c = α_c u_k (to within
-# `tolerance`, coreTolerance, of ‖u_c‖, by the residual), and exactly zero
-# columns (α_c = 0), give U = U′P with U′ the columns kept and P (r′ × r)
-# their coefficients, so that
-#
-#     UCUᴴ = U′C′U′ᴴ,   C′ = PCPᴴ,   UCβ = U′c,   c = PCβ,
-#
-# with the entries of C′ that cancel to their rounding (at or below
-# `tolerance` times the magnitude of their terms) set to zero: the cores of
-# equal columns with opposite signs, which add nothing to A, leave a zero
-# row. C′ is block diagonal over its connected components, so the offsets β′
-# are chosen component by component, for the columns K of each:
-#
-# - nothing folded into K: the stored core C_KK and offsets β_K, exactly,
-#   and ρ_K = Σ_{j∉K} C_Kj β_j, the coupling to the columns that left or
-#   that cancel against K's;
-# - folded columns, and no eigenvalue of C′_KK at or below `tolerance` times
-#   its largest: β′_K = C′_KK⁻¹c_K completes the square, so A sees U′C′U′ᴴ,
-#   the stationary equation the same linear part, and only the constant
-#   changes, which no solve sees;
-# - otherwise β′_K = 0 and ρ_K = c_K, the component's whole linear part.
-#
-# The columns kept are copies, so U′ is exact, and a component that keeps
-# its offsets (an objective's column) keeps the factored form that protects
-# x⊛ when they are large. Without the reduction, an interval's sides u and −u
-# rotate together into a column of rounding noise with a large offset,
-# columns in different components (a column the objective and a constraint
-# share with different offsets) both reach the bordered system, singular to
-# within its condition number, about uᴴD⁻¹u, and columns that cancel in A, or
-# that span less than their number (two product stars on the sides u and
-# −u), reach it with rows that differ only through Λ⁻¹, which it loses once
-# ‖u‖²/(d − σ) exceeds 1/ε: the counts were wrong (developer notes §6).
-function _reduceGroup(group, G::AbstractMatrix,
-                      tolerance::Real)::Union{Nothing, Tuple}
-    r = size(group.U, 2)
-    r == 0 && return nothing
-    norms² = real.(diag(G))
-    # A zero column has a zero Gram entry; so does a column whose squares
-    # underflow, so those are checked entry by entry.
-    zeroColumn = falses(r)
-    possible = findall(iszero, norms²)
-    isempty(possible) ||
-        (zeroColumn[possible] .=
-             vec(Array(_columnMaxima(abs, group.U[:, possible]))) .== 0)
-    into = collect(1:r)                     # u_c = α_c u_(into c)
-    α = ones(eltype(G), r)
-    # The residual test below takes a pair whose sin² is at most tolerance²,
-    # and the Gram matrix gives cos² = |gᵢⱼ|²/(gᵢᵢgⱼⱼ) to its rounding, about
-    # nε, so only pairs above 1 − tolerance² − 5nε (or 1/2) are tried by the
-    # residual itself: a filter that saves work and decides nothing, at any
-    # tolerance (it took 1 − 5nε, which excluded pairs a tolerance above
-    # about √(5nε) would collapse).
-    candidate = max(1 - 5 * size(group.U, 1) * eps(real(eltype(G))) -
-                    tolerance^2, 1 / 2)
-    for a in 1:r, b in a+1:r
-        (into[a] == a && into[b] == b && norms²[a] > 0 && norms²[b] > 0) ||
-            continue
-        abs2(G[a, b]) >= candidate * norms²[a] * norms²[b] || continue
-        ratio = G[a, b] / norms²[a]
-        residual² = _sumOf((x, y, s) -> abs2(y - s * x), view(group.U, :, a),
-                           view(group.U, :, b), ratio)
-        residual² <= tolerance^2 * norms²[b] || continue
-        into[b], α[b] = a, ratio
-    end
-    kept = findall(c -> into[c] == c && !zeroColumn[c], 1:r)
-    length(kept) == r && return nothing
+# One group without its exactly zero columns, which add nothing to A, as
+# ((kept, β, C), ρ): the columns of U it keeps, their offsets and core,
+# exactly, and the coefficients ρ of the linear part Uρ that the reduced
+# group no longer carries, the coupling ρ_K = C_KZ β_Z of the columns K kept
+# to the offsets of the zero ones (nothing when zero), which solve(q) takes
+# into its right-hand side (`_borderedSolve!`); or nothing when it has no zero
+# column. (Columns that depend on others have left before, with the zero
+# columns of their group: `_onColumnBasis`.) Without the reduction a product
+# core that couples a zero column to a nonzero one rotates them into columns
+# along the nonzero one whose cores cancel in A, and which the bordered
+# systems tell apart by Λ⁻¹ alone: the counts were wrong (developer notes §6).
+function _reduceGroup(group, G::AbstractMatrix)::Union{Nothing, Tuple}
+    zeroColumns = _zeroColumns(group.U, axes(group.U, 2), G)
+    isempty(zeroColumns) && return nothing
     C, β = Array(group.C), Array(group.β)
-    P = zeros(promote_type(eltype(G), eltype(C)), length(kept), r)
-    for c in 1:r
-        zeroColumn[c] || (P[searchsortedfirst(kept, into[c]), c] = α[c])
-    end
-    collapsed = multiply(multiply(P, C), P')
-    collapsed = (collapsed + collapsed') / 2
-    # (Both triangles by one threshold: the products associate differently.)
-    magnitudes = multiply(multiply(abs.(P), abs.(C)), abs.(P'))
-    magnitudes = max.(magnitudes, magnitudes')
-    collapsed[abs.(collapsed) .<= tolerance .* magnitudes] .= 0
-    linear = multiply(P, multiply(C, β))
-    offsets = zeros(eltype(linear), length(kept))
-    ρ = zeros(eltype(linear), r)
-    for component in _coreComponents(collapsed)
-        K = kept[component]
-        if !any(c -> into[c] != c && insorted(into[c], K), 1:r)
-            collapsed[component, component] .= C[K, K]
-            offsets[component] .= β[K]
-            outside = setdiff(1:r, K)
-            ρ[K] .= multiply(C[K, outside], β[outside])
-        else
-            block = collapsed[component, component]
-            values = hermitianEigen(block)[1]
-            if minimum(abs, values) > tolerance * maximum(abs, values)
-                offsets[component] .= solveLU(block, linear[component])
-            else
-                ρ[K] .= linear[component]
-            end
-        end
-    end
-    return (kept = kept, β = _onDeviceOf(group.β, offsets), C = collapsed),
-           _nonzero(ρ)
+    kept = setdiff(axes(C, 1), zeroColumns)
+    ρ = zeros(eltype(C), length(β))
+    ρ[kept] .= multiply(C[kept, zeroColumns], β[zeroColumns])
+    return (kept = kept, β = _onDeviceOf(group.β, β[kept]),
+            C = C[kept, kept]), _nonzero(ρ)
+end
+
+# Which of the columns `columns` of U, of Gram matrix G, are exactly zero. A
+# zero column has a zero Gram entry; so does a column whose squares underflow,
+# so those are checked entry by entry.
+function _zeroColumns(U::AbstractMatrix, columns::AbstractVector{Int},
+                      G::AbstractMatrix)::Vector{Int}
+    possible = findall(iszero, real.(diag(G)))
+    isempty(possible) && return possible
+    maxima = Array(_columnMaxima(abs, U[:, _indexSet(U, columns[possible])]))
+    return possible[iszero.(vec(maxima))]
 end
 
 # A vector, or nothing when it is zero.
@@ -513,31 +444,37 @@ function _coreComponents(core::AbstractMatrix)::Vector{Vector{Int}}
     return [findall(==(k), roots) for k in unique(roots)]
 end
 
-# U₊ and β₊ of a group whose core (over the columns `core.kept` of U, with
-# the offsets `core.β`) has several components (`_keptDecomposition`): the
-# column of a component of one column is copied, exactly, and a larger
-# component's columns are rotated by its factor. U₊ goes into the caller's
-# storage when there is a workspace.
-function _compressByPieces(group, core, pieces, workspace,
-                           g)::Tuple{AbstractMatrix, AbstractVector}
-    T = promote_type(eltype(group.U), eltype(core.C))
-    rows = size(group.U, 1)
-    p = last(last(last(pieces)))
-    U = workspace === nothing ? similar(group.U, T, rows, p) :
-        _scratch(workspace, (:compressedU, g), group.U, T, rows, p)
-    β = similar(group.β, T, p)
-    for (columns, V, positions) in pieces
+# U₊ of a group whose core, over the columns `columns` of U, has the
+# components `pieces` (`_keptDecomposition`), p columns of element type T:
+# the column of a component of one column is copied, exactly, and a larger
+# component's columns are rotated by its factor. Into the caller's storage
+# when there is a workspace.
+function _componentColumns(U::AbstractMatrix, columns::AbstractVector,
+                           pieces::Vector, p::Integer, ::Type{T}, workspace,
+                           g)::AbstractMatrix where {T}
+    U₊ = workspace === nothing ? similar(U, T, size(U, 1), p) :
+         _scratch(workspace, (:compressedU, g), U, T, size(U, 1), p)
+    for (K, V, positions) in pieces
         if V === nothing
-            j = only(columns)
-            k = core.kept[j]
-            view(U, :, positions) .= view(group.U, :, k:k)
-            view(β, positions) .= view(core.β, j:j)
+            k = columns[only(K)]
+            view(U₊, :, positions) .= view(U, :, k:k)
         else
-            V₊ = _onDeviceOf(group.U, V)
-            multiply!(view(U, :, positions), group.U[:, core.kept[columns]],
-                      V₊)
-            view(β, positions) .= multiply(V₊', core.β[columns])
+            from = columns[K]
+            multiply!(view(U₊, :, positions),
+                      from == axes(U, 2) ? U : U[:, from], _onDeviceOf(U, V))
         end
     end
-    return U, β
+    return U₊
+end
+
+# Its offsets β₊, those of the columns alone copied and a larger component's
+# rotated likewise, β₊ = Vᴴβ.
+function _componentOffsets(β::AbstractVector, pieces::Vector, p::Integer,
+                           ::Type{T})::AbstractVector where {T}
+    β₊ = similar(β, T, p)
+    for (K, V, positions) in pieces
+        view(β₊, positions) .= V === nothing ? view(β, K) :
+                               multiply(_onDeviceOf(β, V)', β[K])
+    end
+    return β₊
 end

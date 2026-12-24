@@ -2118,12 +2118,15 @@ end
 # `_groupColumns(groups)[g]`. The blocks are assembled on the groups' device
 # and brought to the host in one transfer, where one per pair of groups
 # would make O(G²) synchronizations.
-function _stackedGram(layout::BlockLayout, groups,
-                      pairs = _groupPairs(layout, [group.support
-                                                   for group in groups])
-                      )::Matrix
+_stackedGram(layout::BlockLayout, groups,
+             pairs = _groupPairs(layout, [group.support for group in groups])
+             )::Matrix = Array(_deviceGram(layout, groups, pairs))
+function _deviceGram(layout::BlockLayout, groups,
+                     pairs = _groupPairs(layout, [group.support
+                                                  for group in groups])
+                     )::AbstractMatrix
     length(groups) == 1 &&
-        return Array(_crossGram(layout, only(groups), only(groups)))
+        return _crossGram(layout, only(groups), only(groups))
     columns = _groupColumns(groups)
     T = mapreduce(group -> eltype(group.U), promote_type, groups)
     p = last(last(columns))
@@ -2135,7 +2138,7 @@ function _stackedGram(layout::BlockLayout, groups,
         view(G, columns[g], columns[h]) .= block
         g == h || (view(G, columns[h], columns[g]) .= block')
     end
-    return Array(G)
+    return G
 end
 
 # The columns of each group in the stacked U.
@@ -2213,23 +2216,25 @@ function _couplingEnergy(q::Quadratic, F::AbstractVecOrMat,
     return energy
 end
 
-# A bound on ‖D + Ξ‖₂ by row sums: maxᵢ (|dᵢ| + Σ |ξ| over the couplings at
-# i), which is max|dᵢ| without couplings.
-function _pointwiseNorm(q::Quadratic{T})::real(T) where {T}
+# A bound on ‖D + Ξ‖₂ by row sums (`_pointwiseRows`), which is max|dᵢ|
+# without couplings.
+_pointwiseNorm(q::Quadratic{T}) where {T} =
+    (q.couplings !== nothing ? _maxAbs(_pointwiseRows(q)) :
+     q.D === nothing ? zero(real(T)) : _maxAbs(q.D.diag))::real(T)
+
+# |dᵢ| + Σ |ξ| over the couplings at i, for every row i, on q's device.
+function _pointwiseRows(q::Quadratic{T})::AbstractVector{real(T)} where {T}
     # A mixed quadratic's couplings join coordinates: its realification's
     # join rows.
-    isMixed(q) && return _pointwiseNorm(_realification(q))
-    RealT = real(T)
-    q.couplings === nothing &&
-        return q.D === nothing ? zero(RealT) : _maxAbs(q.D.diag)
+    isMixed(q) && return _pointwiseRows(_realification(q))
     rowSums = q.D === nothing ?
-              fill!(similar(_prototype(q), RealT, q.n), 0) : abs.(q.D.diag)
-    for x in q.couplings
+              fill!(similar(_prototype(q), real(T), q.n), 0) : abs.(q.D.diag)
+    for x in something(q.couplings, ())
         _isPlain(x) || continue          # on a rule's port: with the rule
         view(rowSums, x.globalRows) .+= abs.(x.ξ)
         view(rowSums, x.globalCols) .+= abs.(x.ξ)
     end
-    return _maxAbs(rowSums)
+    return rowSums
 end
 
 # The pairs of two couplings on the same blocks that hit the same entry, as
@@ -2403,7 +2408,14 @@ end
 # and infinite for a core that is not finite (which the direct methods then
 # refuse, on every backend, where the backends' eigensolvers fail each its
 # own way). normBound(q), the compression's ‖A‖ and its d_max without a
-# diagonal all take it.
+# diagonal all take it, through a kept Gram matrix where there is one, whose
+# groups' it is (`_factoredTerm!`).
+function _factoredTerm!(kept::_KeptGram)::Real
+    kept.factored[] === nothing &&
+        (kept.factored[] = _factoredScale(
+             [(; U, C) for (U, C) in zip(kept.U, kept.C)], kept.gram))
+    return kept.factored[]
+end
 function _factoredScale(groups, gram::AbstractMatrix)::Real
     RealT = real(eltype(gram))
     isempty(gram) && return zero(RealT)

@@ -250,7 +250,8 @@ end
 # blocks over the pairs of groups (`_weightedGram`).
 function _formation(compressed::_Compressed, σ::Real, small, S,
                     dS::Vector, loose, workspace::Workspace;
-                    products::Vector{Any} = Any[])::_Formation
+                    products::Vector{Any} = Any[],
+                    solves::Vector{Any} = Any[])::_Formation
     (; layout, d, groups) = compressed
     eliminated = loose === nothing ? length(d) - length(S) :
                                      count(loose .& .!small)
@@ -260,7 +261,7 @@ function _formation(compressed::_Compressed, σ::Real, small, S,
                 compressed.pairs; init = 1)
     return _Formation(compressed, real(eltype(d))(σ), small, loose,
                       Vector{Int}(Array(S)), dS, eliminated + runs, products,
-                      workspace)
+                      solves, workspace)
 end
 
 # The core block −G of a bordered matrix, G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄,
@@ -591,10 +592,13 @@ end
 #     and its subtraction: γ_{k+1}(|L|ᴴ|R| + |R|ᴴ|L|)/2 at its columns, γ in
 #     the product's own arithmetic (complex for a chunk in complex
 #     coordinates, whose real part a real border takes);
+#   - each chunk's solve for its R above: (L′ᴴR′ + R′ᴴL′)/2 for its
+#     (L′, R′) (`_solveRounding`), whatever T: B formed again reads the
+#     same R;
 # U_S is copied exactly.
 function _formationTimes(formation::_Formation, ::Type{T},
                          z::AbstractVector)::Vector where {T}
-    (; compressed, σ, S, dS, terms, products) = formation
+    (; compressed, σ, S, dS, terms, products, solves) = formation
     Λ = compressed.Λhost
     a, b, unitS, unitΛ = _formationUnits(T)
     R = eltype(z)
@@ -621,6 +625,9 @@ function _formationTimes(formation::_Formation, ::Type{T},
         aP, bP = _formationUnits(P)
         x[columns] .+= γ(size(L, 1) + 1, aP, bP) / 2 .*
                        R.(_absProductTimes(L, Rt, z[columns]))
+    end
+    for (L, Rt, columns) in solves
+        x[columns] .+= R.(_absProductTimes(L, Rt, z[columns])) ./ 2
     end
     return x
 end
@@ -800,32 +807,67 @@ _formationUnits(::Type{T}) where {T} =
 # system of the shift, into X (which must not alias rhs; element type that of
 # rhs and the factored part promoted), with the factored correction formed in
 # workspace storage. Throws SingularException when the small system is
-# singular.
+# singular. With `again` (without offsets) it is solved a second time with
+# the forces η that the first solution puts on the columns taken off the
+# right-hand side, W = rhs − U₊η, and Λ⁻¹η in their place on the core's rows:
+#
+#     (D − σ)X + U₊η′ = W,    U₊ᴴX − Λ⁻¹η′ = Λ⁻¹η,
+#
+# the same X, with the small η′ left to find. On an eliminated coordinate X
+# is (rhs − U₊η)/(d − σ), and where rhs lies along stiff columns the two
+# terms cancel; W/(d − σ) is what is left of them. W stays in the workspace
+# (`:lessForces`).
 function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
                          system::_BorderedSystem, rhs::AbstractMatrix,
-                         offsets::Bool, workspace::Workspace)::AbstractMatrix
+                         offsets::Bool, workspace::Workspace;
+                         again::Bool = false)::AbstractMatrix
+    rhs = _lessRemainder(rhs, compressed, offsets, workspace)
+    solution = _smallSolution!(X, compressed, system, rhs, offsets)
+    if again
+        forces = solution[length(system.S)+1:end, :]
+        W = _scratch(workspace, :lessForces, X, eltype(X), size(X)...)
+        W .= rhs .- _factorTimes!(W, compressed, forces)
+        solution = _smallSolution!(X, compressed, system, W,
+                                   .-forces ./ compressed.Λhost)
+    end
+    return _fromSmallSolution!(X, compressed, system, solution, workspace)
+end
+
+# The two halves of a bordered solve: X = (D − σ)⁻¹rhs on S̄, zero on S, and
+# the small system's solution [x_S; η] on the host, with the groups' offsets
+# (`offsets` true) or given ones, p rows on the host; then X with the
+# columns' forces η substituted, and x_S on S.
+function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
+                         system::_BorderedSystem, rhs::AbstractMatrix,
+                         offsets::Union{Bool, AbstractMatrix})::Matrix
     (; layout, groups, Λhost) = compressed
     (; inverseDiagonal, S, B) = system
     m, p = length(S), length(Λhost)
-    rhs = _lessRemainder(rhs, compressed, offsets, workspace)
     X .= inverseDiagonal .* rhs              # (D_S̄ − σ)⁻¹ rhs_S̄, zero on S
-    m + p == 0 && return X
     smallRhs = zeros(promote_type(eltype(rhs), eltype(B)), m + p, size(rhs, 2))
+    m + p == 0 && return smallRhs
     m > 0 && (smallRhs[1:m, :] .= Array(rhs[S, :]))
     # The groups' measurements stay on the device until all are taken, and
     # are read with one transfer (`_allOnHost`).
     tops = AbstractMatrix[]
     for group in groups
         top = _measure(layout, group, X)
-        offsets && (top .+= group.β)
+        offsets === true && (top .+= group.β)
         push!(tops, top)
     end
     for (group, top) in zip(groups, _allOnHost(tops))
         _setEntries!(smallRhs, m .+ group.columns, top)
     end
     core = view(smallRhs, m+1:m+p, :)
+    offsets isa Bool || (core .+= offsets)
     core .= .-core
-    solution = _smallSolve(system, smallRhs)
+    return _smallSolve(system, smallRhs)
+end
+function _fromSmallSolution!(X::AbstractMatrix, compressed::_Compressed,
+                             system::_BorderedSystem, solution::Matrix,
+                             workspace::Workspace)::AbstractMatrix
+    (; inverseDiagonal, S) = system
+    m, p = length(S), length(compressed.Λhost)
     if p > 0
         correction = _scratch(workspace, :factorTimes, X,
                               promote_type(eltype(compressed.prototype),
@@ -833,7 +875,7 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
         X .= X .- inverseDiagonal .*
                   _factorTimes!(correction, compressed, solution[m+1:m+p, :])
     end
-    m > 0 && (view(X, S, :) .+= _onDeviceOf(rhs, solution[1:m, :]))
+    m > 0 && (view(X, S, :) .+= _onDeviceOf(X, solution[1:m, :]))
     return X
 end
 
