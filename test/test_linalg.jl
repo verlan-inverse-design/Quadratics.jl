@@ -393,6 +393,66 @@ end
           Quadratics._Count(1)
 end
 
+@testset "the pivoted factorization with a vector along ($T)" for
+        T in (EXTENDED ? BACKENDS[1].eltypes : (Float64, ComplexF64))
+    # c = Qz + ρ beside H = QΛQᴴ: nothing is left of c where H is invertible,
+    # and what H does not reach where it is not; Λ and Q are those without it.
+    rng = Xoshiro(4)
+    for m in (1, 2, 3, 6, 9), deficient in (false, true)
+        G = rnd(rng, T, m, deficient ? cld(m, 2) : m)
+        signs = Diagonal(real(T).(rand(rng, (-1, 1), size(G, 2))))
+        H = G * signs * G'
+        H = (H + H') / 2
+        c = deficient ? G * rnd(rng, T, size(G, 2)) : rnd(rng, T, m)
+        Λ, Q, z, ρ = Quadratics._pivotedFactor(H, c, 1000 * ε(T))
+        @test (Λ, Q) == Quadratics._pivotedFactor(H, 1000 * ε(T))
+        @test norm(Q * z .+ ρ .- c) <= 1e4 * ε(T) * norm(c)
+        @test norm(ρ) <= 1e6 * ε(T) * norm(c)
+        deficient && m > 1 || continue
+        # A direction that H does not reach stays in ρ.
+        w = rnd(rng, T, m)
+        w .-= G * (qr(G) \ w)
+        ρ = last(Quadratics._pivotedFactor(H, c .+ w, 1000 * ε(T)))
+        @test norm(w' * ρ .- w' * w) <= 1e6 * ε(T) * norm(w)^2
+    end
+end
+
+@testset "a large core is factored by blocks where its pivots are resolved \
+          ($T)" for T in (Float32, Float64, ComplexF32, ComplexF64)
+    # As accurate to the sizes of the core's entries as the elimination by
+    # steps, whose place it takes from `_BLOCKED_ORDER` on, with the signs of
+    # the exact values; the grading is by powers of two over 2^±12.
+    rng = Xoshiro(20)
+    tol = 100 * ε(T)
+    m = Quadratics._BLOCKED_ORDER + 12
+    hermitian(A) = (A .+ A') ./ 2
+    G, N = rnd(rng, T, m, m), real(T)(2) .^ rand(rng, -12:12, m)
+    indefinite = hermitian(G)
+    hollow = indefinite .- Diagonal(diag(indefinite))
+    for H in (hermitian(G * G') + I, indefinite, hollow,
+              N .* indefinite .* N')
+        values, Q, rows = Quadratics._blockedElimination(H, tol)
+        @test isperm(rows) && maximum(abs, Q) <= 10
+        R, V, Λ = big.(H), big.(Q), big.(values)
+        @test all(abs.(V * (Λ .* V') .- R) .<=
+                  20 * ε(T) .* (abs.(R) .+ abs.(V) * (abs.(Λ) .* abs.(V)')))
+        @test (count(>(0), values), count(<(0), values), 0) ==
+              hermitianInertia(JuliaBackend(), R)
+        order = sortperm(values)
+        @test Quadratics._pivotedFactor(H, tol) ==
+              (values[order], Q[:, order])
+        c = rnd(rng, T, m)
+        Λ, Q, z, ρ = Quadratics._pivotedFactor(H, c, tol)
+        @test Λ == values[order] && norm(Q * z .+ ρ .- c) <=
+              1e4 * ε(T) * norm(abs.(Q) * abs.(z))
+    end
+    # What a core of lower rank leaves is the steps' to decide.
+    half = G[:, 1:m÷2]
+    H = hermitian(half * half')
+    @test Quadratics._blockedElimination(H, tol) === nothing
+    @test length(first(Quadratics._pivotedFactor(H, tol))) == m ÷ 2
+end
+
 DEBUGGING &&
 @testset "BigFloat reference: Float64 errors at the expected scale" begin
     # The pure-Julia BigFloat pipeline as a reference for the faer Float64 one:
