@@ -83,7 +83,10 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
             "the quadratic's scales lie beyond what the direct methods hold " *
             "unscaled in $(real(eltype(q))): rescale the objective and the " *
             "constraints"))
-        q, W = _rescaled(q, a, k), _rescaledRightHandSide(W, a)
+        # (Beyond the range the columns' Gram matrices need not be finite,
+        # and the quadratic may not be on its columns' basis yet.)
+        q = _onColumnBasis(_rescaled(q, a, k))
+        W = _rescaledRightHandSide(W, a)
         norms = keptGram = nothing
         projector = missing
     end

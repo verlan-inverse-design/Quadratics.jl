@@ -77,6 +77,7 @@ const TEST_FILES = [
     "test_solve.jl",           # solve and definiteCheck
     "test_blockedSolve.jl",    # the solvers on blocks and couplings
     "test_blockPlan.jl",       # block plans and the block path
+    "test_columnBasis.jl",     # the factored part's columns' basis
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
     "test_lagrangian.jl",      # families and the Lagrangian
     "test_barrierModel.jl",    # the wall sources' barrier model

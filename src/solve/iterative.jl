@@ -512,7 +512,7 @@ function _cgNorm(q::Quadratic{T}, plan::Union{Nothing, BlockPlan},
                  gram::Union{Nothing, _KeptGram} = nothing
                  )::Real where {T}
     gram === nothing ||
-        return real(T)(_pointwiseNorm(q) + real(T)(gram.factored))
+        return real(T)(_pointwiseNorm(q) + real(T)(_factoredTerm!(gram)))
     return isMixed(q) || plan === nothing ? normBound(q) :
            _normBound(q, _pointwiseNorm(q); plan = _planOf(q, plan))
 end
@@ -998,12 +998,17 @@ end
 # The stiff columns conjugate gradients hold as equalities (`_stiffHeld`;
 # developer notes §7): the compressed factor columns u₊ᵢ (developer notes §6)
 # with |Λᵢ|‖u₊ᵢ‖² ≥ stiffness·d_max, whose products with a direction round at
-# about ε|Λᵢ|‖u₊ᵢ‖², beyond what the rest of A resolves. Returns Z (n × k)
-# on the device; the Gram matrix ZᴴZ and the columns' offsets β_Z on the
-# host; for `_restRightHandSide!` the compression, the stiff columns'
-# positions and every column's offset; and the power of two `unit` of Z's
-# columns. Nothing when no column is stiff, when ZᴴZ is singular to
-# coreTolerance or not finite, without a factored part, or with rule parts.
+# about ε|Λᵢ|‖u₊ᵢ‖², beyond what the rest of A resolves, those of all groups
+# on a rough basis of them (developer notes §6, "The columns' basis"):
+# columns of different groups may depend on each other, as a constraint's do
+# with those of its parts on their own blocks. Returns the basis Z (n × k) on
+# the device; on the host its Gram matrix ZᴴZ, the offsets β_Z, the core and
+# the vector c with which yᴴCy + 2 Re(yᴴc), C the core and y = Zᴴx + β_Z, is
+# the stiff columns' part up to a constant (zero where their offsets agree);
+# and for `_restRightHandSide!` the compression, the stiff columns'
+# positions and every column's offset.
+# Nothing when no column is stiff, when ZᴴZ is singular to coreTolerance all
+# the same or not finite, without a factored part, or with rule parts.
 # `gram`: the Gram matrix of q's factor groups, stacked (`_stackedGram`),
 # from a caller that holds it, or nothing.
 function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
@@ -1036,31 +1041,34 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     stiff = findall(>=(RealT(method.stiffness) * dScale), weights)
     isempty(stiff) && return nothing
     k = length(stiff)
-    # Z is the stiff columns times one power of two s, which brings the
-    # longest to a norm in [1/2, 1): exactly, so that ZᴴZ and the coarse
-    # matrix are those of the columns as given times powers of s, and every
-    # solve with them the same bits, where they may overflow as given
-    # (subset-sum weights of 30 bits in Float32; developer notes §7). Z's
-    # offsets βZ scale with it.
-    s = inv(_powerOfTwo(maximum(norms[stiff])) * 2)
+    # The stiff columns, each times a power of two that brings its norm into
+    # [1/2, 1): exactly, and so that their Gram matrix is finite where the
+    # columns' own overflows (subset-sum weights of 30 bits in Float32;
+    # developer notes §7) and tells how near they are to dependent whatever
+    # their lengths: a column that stands alone in its core keeps its own,
+    # one of a factored component has about one. Their offsets and cores
+    # scale with them.
+    units = inv.(_powerOfTwo.(norms[stiff]) .* 2)
     selection = zeros(eltype(compressed.prototype), p, k)
     for (j, i) in enumerate(stiff)
-        selection[i, j] = s
+        selection[i, j] = units[j]
     end
     TZ = promote_type(T, eltype(compressed.prototype))
-    Z = _factorTimes!(similar(compressed.prototype, TZ, q.n, k), compressed,
-                      selection)
-    gramZ = Array(multiply(Z', Z))
-    gramZ = (gramZ + gramZ') / 2
-    # Stiff columns that are nearly dependent are not resolved by their own
-    # Gram matrix, and would do harm: then none is held, nor where it is
-    # not finite (an overflow on the way).
-    all(isfinite, gramZ) || return nothing
-    values = abs.(hermitianEigen(gramZ)[1])
+    columns = _factorTimes!(similar(compressed.prototype, TZ, q.n, k),
+                            compressed, selection)
+    products = Array(multiply(columns', columns))
+    products = (products + products') / 2
+    all(isfinite, products) || return nothing
+    core = Matrix{TZ}(Diagonal(compressed.Λhost[stiff] ./ units .^ 2))
+    apart = _apartColumns(columns, products, core,
+                          TZ.(units .* offsets[stiff]))
+    # Columns that their own Gram matrix does not resolve would do harm: then
+    # none is held.
+    values = abs.(hermitianEigen(apart.gram)[1])
     minimum(values) > method.coreTolerance * maximum(values) ||
         return nothing
-    return (; Z, gramZ, βZ = s .* offsets[stiff], compressed, stiff, offsets,
-            unit = s)
+    return (; Z = apart.U, gramZ = apart.gram, βZ = apart.β, core = apart.C,
+            apart.c, compressed, stiff, offsets)
 end
 
 # The Gram matrix of q's factor groups without its equality groups, stacked,
@@ -1079,13 +1087,17 @@ end
 # Σᵢ u₊ᵢΛᵢ(u₊ᵢᴴx_p + β₊ᵢ) over the other columns i, ρ the compression's
 # remainder. Leaving them out perturbs the stiff offsets by the rounding of
 # Zᴴx_p, where the raw form's evaluation of the stiff arguments adds that
-# rounding, of size ε‖A‖‖x_p‖, along Z to the right-hand side. Into E.
+# rounding, of size ε‖A‖‖x_p‖, along Z to the right-hand side. Where their
+# offsets disagree they leave Zρ there (`_stiffHeld`), of the rest's size,
+# ρ = `left`. Into E.
 function _restRightHandSide!(E::AbstractMatrix, q::Quadratic,
                              Xp::AbstractMatrix, columns::NamedTuple,
                              workspace::Workspace)::AbstractMatrix
-    (; compressed, stiff, offsets) = columns
+    (; Z, left, compressed, stiff, offsets) = columns
     _pointwiseErrors!(E, q, Xp)
     compressed.remainder === nothing || (E .-= compressed.remainder)
+    all(iszero, left) ||
+        multiply!(E, Z, _onDeviceOf(Z, left), -1, true)
     ζ = zeros(eltype(offsets), length(offsets), 1)
     for group in compressed.groups
         ζ[group.columns, :] .= Array(_measure(compressed.layout, group, Xp))
@@ -1104,16 +1116,16 @@ end
 
 # A's stiff columns held as the equalities they are in the limit, with
 # their finite cores kept exactly (developer notes §7, "Stiff columns
-# held"). With Z the stiff columns (`_stiffColumns`) and Λ_Z their cores,
-# A = A_r + ZΛ_ZZᴴ, and A y = r is, with t = Zᴴy and η = Λ_Z t,
+# held"). With Z a basis of the stiff columns and Λ_Z their core on it
+# (`_stiffColumns`), A = A_r + ZΛ_ZZᴴ, and A y = r is
 #
-#     A_r y + Z η = r,    Zᴴy − Λ_Z⁻¹η = 0:
+#     A_r y + Z η = r,    Zᴴy = t,    η = Λ_Z t:
 #
-# an equality Zᴴy = t whose right-hand side its own multiplier gives. Write
+# an equality whose right-hand side its own multiplier η gives. Write
 # y = y′ + Z̃t with Z̃ = Z(ZᴴZ)⁻¹, so that Zᴴy′ = 0. The equations along Z̃
 # give t, E t = Z̃ᴴr − Cᴴy′, with C = A_rZ̃ and E = Z̃ᴴA_rZ̃ + Λ_Z (k × k: the
-# stiff cores and a term of the rest's size); those on the directions
-# Zᴴy′ = 0 are then
+# stiff core, which may be singular where columns' cores cancel, and a term
+# of the rest's size); those on the directions Zᴴy′ = 0 are then
 #
 #     (A_r − C E⁻¹Cᴴ) y′ = r − C E⁻¹Z̃ᴴr,
 #
@@ -1192,7 +1204,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                               gram === nothing ? nothing : gram.gram)
     end
     stiff === nothing && return nothing
-    (; Z, gramZ, compressed, unit) = stiff
+    (; Z, gramZ, compressed) = stiff
     Λ = compressed.Λhost
     Ztilde = multiply(Z, _onDeviceOf(Z, inv(gramZ)))
     # The rest of A as a quadratic: the compression's groups with the stiff
@@ -1209,22 +1221,32 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     rest = _withCouplingsOf(q; D = d,
                             lowRank = isempty(groups) ? nothing : groups)
     C = applyA!(similar(Ztilde), rest, Ztilde)
-    E = Array(multiply(Ztilde', C))
-    E = (E + E') / 2 + Diagonal(Λ[stiff.stiff] ./ unit^2)
+    Eᵣ = Array(multiply(Ztilde', C))
+    Eᵣ = (Eᵣ + Eᵣ') / 2
+    E = Eᵣ + stiff.core
     all(isfinite, E) || return nothing
-    values, vectors = hermitianEigen(E)
+    # Judged and inverted with its diagonal near one, since the stiff cores
+    # may lie any number of orders apart.
+    N = _columnScales(abs.(E))
+    values, vectors = hermitianEigen(E ./ (N .* transpose(N)))
     level = method.coreTolerance * maximum(abs, values)
     if minimum(values) < -level
-        v = reshape(eltype(Ztilde).(vectors[:, argmin(values)]), :, 1)
+        v = reshape(eltype(Ztilde).(vectors[:, argmin(values)] ./ N), :, 1)
         negative = vec(multiply(Ztilde, _onDeviceOf(Ztilde, v)))
         negative ./= sqrt(sum(abs2, negative))
         return (; negative, stiff, normA, projector)
     end
     minimum(values) > level || return nothing
-    Einverse = inv(E)
-    Einverse = (Einverse + Einverse') / 2
+    Einverse = inv(E ./ (N .* transpose(N)))
+    Einverse = (Einverse + Einverse') ./ (2 .* N .* transpose(N))
     all(isfinite, Einverse) || return nothing
     push!(groups, LowRank(C, _onDeviceOf(C, -Einverse)))
+    # The point x_p: where the stiff offsets disagree (c ≠ 0) no point makes
+    # every argument zero, but at Zᴴx + β_Z = −E⁻¹c the stiff terms add up
+    # to Zρ with ρ = c − Λ_ZE⁻¹c = Z̃ᴴA_rZ̃ E⁻¹c, of the rest's size.
+    τ = Einverse * stiff.c
+    stiff = merge(stiff, (; βZ = stiff.βZ + τ,
+                          left = reshape(Eᵣ * τ, :, 1)))
     # The equalities: q's own with their offsets, and the stiff columns,
     # beside them with theirs, so that the point of least norm on all of
     # them is x_p (`_stiffHeldSolve!`).

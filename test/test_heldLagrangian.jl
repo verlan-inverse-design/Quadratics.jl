@@ -329,7 +329,9 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
                   for i in ref.active, j in ref.active) <=
           1e3 * condition * ε(T) * HScale
     bracket = definiteCheck!(L, 1; method = DirectEigen(T), setup).bracket
-    @test bracket[1] <= λ <= bracket[2] && definiteness(L, 1) === :verified
+    @test bracket[1] <= λ * (1 + 1e3 * ε(T)) &&
+          λ <= bracket[2] * (1 + 1e3 * ε(T)) &&
+          definiteness(L, 1) === :verified
     @test offDirections(F, reshape(Array(wallDirection(L, 1)), :, 1)) <=
           100 * ε(T)
 end

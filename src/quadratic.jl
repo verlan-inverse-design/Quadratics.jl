@@ -2118,12 +2118,15 @@ end
 # `_groupColumns(groups)[g]`. The blocks are assembled on the groups' device
 # and brought to the host in one transfer, where one per pair of groups
 # would make O(G²) synchronizations.
-function _stackedGram(layout::BlockLayout, groups,
-                      pairs = _groupPairs(layout, [group.support
-                                                   for group in groups])
-                      )::Matrix
+_stackedGram(layout::BlockLayout, groups,
+             pairs = _groupPairs(layout, [group.support for group in groups])
+             )::Matrix = Array(_deviceGram(layout, groups, pairs))
+function _deviceGram(layout::BlockLayout, groups,
+                     pairs = _groupPairs(layout, [group.support
+                                                  for group in groups])
+                     )::AbstractMatrix
     length(groups) == 1 &&
-        return Array(_crossGram(layout, only(groups), only(groups)))
+        return _crossGram(layout, only(groups), only(groups))
     columns = _groupColumns(groups)
     T = mapreduce(group -> eltype(group.U), promote_type, groups)
     p = last(last(columns))
@@ -2135,7 +2138,7 @@ function _stackedGram(layout::BlockLayout, groups,
         view(G, columns[g], columns[h]) .= block
         g == h || (view(G, columns[h], columns[g]) .= block')
     end
-    return Array(G)
+    return G
 end
 
 # The columns of each group in the stacked U.
@@ -2403,7 +2406,14 @@ end
 # and infinite for a core that is not finite (which the direct methods then
 # refuse, on every backend, where the backends' eigensolvers fail each its
 # own way). normBound(q), the compression's ‖A‖ and its d_max without a
-# diagonal all take it.
+# diagonal all take it, through a kept Gram matrix where there is one, whose
+# groups' it is (`_factoredTerm!`).
+function _factoredTerm!(kept::_KeptGram)::Real
+    kept.factored[] === nothing &&
+        (kept.factored[] = _factoredScale(
+             [(; U, C) for (U, C) in zip(kept.U, kept.C)], kept.gram))
+    return kept.factored[]
+end
 function _factoredScale(groups, gram::AbstractMatrix)::Real
     RealT = real(eltype(gram))
     isempty(gram) && return zero(RealT)

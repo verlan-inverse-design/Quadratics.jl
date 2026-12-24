@@ -39,11 +39,10 @@ system.
   through it amplifies rounding by up to aᵢ/|dᵢ|, which the refinement,
   through the same elimination, does not remove; the test caps that at
   1/smallPivot. `0` turns it off.
-- `coreTolerance = 100ε`: the compression's resolution. Columns of a group
-  that are parallel to within coreTolerance collapse into one, and in each
-  connected component of a group's core a value, or an entry formed while
-  factoring it, at or below coreTolerance times the magnitude of the terms
-  it was formed from is zero to its rounding and dropped. Every decision is
+- `coreTolerance = 100ε`: the compression's resolution. In each connected
+  component of a group's core a value, or an entry formed while factoring
+  it, at or below coreTolerance times the magnitude of the terms it was
+  formed from is zero to its rounding and dropped. Every decision is
   relative to the component it is about, never to ‖C‖, since a component's
   small values decide λ_min when D is as small. `weightedSum` keeps the
   columns of zero-weight terms, so C can be singular; dropping its null

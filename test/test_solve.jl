@@ -2681,6 +2681,16 @@ DEBUGGING &&
     @test both[1].status === both[2].status === :converged &&
           relativeError(x, exact.x) <= allowance &&
           relativeError(Y, exact.Y) <= allowance
+    # Whatever the lengths the columns are given with: the same A from
+    # columns 2ᵏ longer or shorter, k up to ±30, under cores 2⁻²ᵏ as large.
+    lengths = RealT(2) .^ [30, -30, 0, 10, -10]
+    rescaled = solve(B.to(Quadratic{T}(
+        n; b = q.b, D = d, lowRank = LowRank(
+            U .* transpose(lengths), only(q.lowRank).β .* lengths,
+            core ./ (lengths .* transpose(lengths))))); method = cg)
+    @test rescaled.status === :converged &&
+          rescaled.details.stiffColumns == 2 &&
+          relativeError(rescaled.x, exact.x) <= allowance
     # The regular columns kept in the preconditioner beside it: the
     # complement is then the identity, to the cores' correction.
     columns = ConjugateGradient(T; preconditionerColumns = :positive)

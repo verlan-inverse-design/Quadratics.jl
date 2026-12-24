@@ -623,13 +623,13 @@ end
     end
 end
 
-@testset "parallel columns collapse into one: exact columns, exact \
+@testset "parallel columns are folded into one: exact columns, exact \
           results ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # A column twice with different offsets, the objective's −(sᵀx − v)² and
     # a constraint's −(sᵀx + 1)², and three times, beside an interval on sᵀx
-    # whose sides are s and −s in one core component: the compression
-    # collapses each group to one column, a copy of the stored s, with the
-    # core PCPᴴ and offsets that keep the linear part (developer notes §6),
+    # whose sides are s and −s in one core component: the basis of each
+    # group's columns is one column, a copy of the stored s, with the core
+    # RCRᴴ and offsets that keep the linear part (developer notes §6),
     # and the solvers agree with the exact references.
     rng = Xoshiro(210)
     n = 10
@@ -647,7 +647,8 @@ end
                weightedSum([1.0, 1.0, 0.01], [objective, diagonal, interval]))
         q = B.to(q₀)
         @test size(only(q.lowRank).U, 2) > 1
-        compressed = Quadratics._compress(q, 100 * ε(T))
+        compressed = Quadratics._compress(Quadratics._onColumnBasis(q),
+                                          100 * ε(T))
         @test length(compressed.Λhost) == 1
         @test Array(only(compressed.groups).U)[:, 1] ==
               Array(only(q.lowRank).U)[:, 1]
@@ -665,7 +666,7 @@ end
         @test abs(definiteCheck(q).λ - λexact) <=
               1e3 * ε(T) * max(abs(λexact), 1)
     end
-    # A collapsed core that cancels, s(1 − 1)sᴴ, adds nothing to A: it
+    # A core that cancels on the basis, s(1 − 1)sᴴ, adds nothing to A: it
     # leaves, and its linear part, UCβ = −s, goes into the right-hand side of
     # solve(q). Kept, the pair reached the bordered system with rows that
     # differ only through Λ⁻¹, and the counts were wrong. The refinement's
@@ -681,8 +682,9 @@ end
                                        lowRank = LowRank(T.(hcat(s, s)),
                                                          T[0, 1],
                                                          T[1 0; 0 -1])))
-        compressed = Quadratics._compress(cancelling, 100 * ε(T))
-        @test isempty(compressed.Λhost) && compressed.remainder !== nothing
+        folded = Quadratics._onColumnBasis(cancelling)
+        @test isempty(Quadratics._compress(folded, 100 * ε(T)).Λhost)
+        @test Array(folded.b) ≈ Array(cancelling.b) .+ s
         A, rhs = exactSystem(cancelling)
         unrefined = solve(cancelling; method = DirectSolve(T;
                                                           refinementSteps = 0))
@@ -696,20 +698,6 @@ end
         @test definiteCheck(cancelling;
                             method = InertiaCount(T)).status === :definite
     end
-    # A coreTolerance far above the rounding collapses the columns within
-    # it: u and u + w/20 with w ⊥ u, ‖w‖ = ‖u‖, are parallel to 0.05, so
-    # 0.1 takes them as one column (the filter of candidates took only pairs
-    # within 5nε of parallel, and kept these two), and 100ε does not.
-    u = rnd(rng, T, n)
-    w = rnd(rng, T, n)
-    w .-= (dot(u, w) / dot(u, u)) .* u
-    w .*= norm(u) / norm(w)
-    near = B.to(Quadratic{T}(n; D = Diagonal(ones(real(T), n)),
-                             lowRank = LowRank(hcat(u, u .+ w ./ 20),
-                                               zeros(T, 2),
-                                               Matrix{T}(I, 2, 2))))
-    @test length(Quadratics._compress(near, 0.1).Λhost) == 1
-    @test length(Quadratics._compress(near, 100 * ε(T)).Λhost) == 2
 end
 
 @testset "columns that add nothing to A leave the compression, their \

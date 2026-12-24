@@ -1171,11 +1171,14 @@ function _invalidate!(s::_EvalSlot)::_EvalSlot
     s.stage = :multipliers
     s.definiteness = :unverified
     s.definitenessFailureProbability = 0.0
-    # The wall direction, the last check and the restricted quadratic
-    # belong to the quadratic that is about to change (and a caller's
-    # setup of it, which the next assembly leaves behind: `_keptSetup`).
+    # The wall direction, the last check, the solved form and the restricted
+    # quadratic belong to the quadratic that is about to change (and a
+    # caller's setup of it, which the next assembly leaves behind:
+    # `_keptSetup`).
     s.hasWall = false
     s.check = nothing
+    s.solved = nothing
+    s.gram = nothing
     s.restricted = nothing
     return s
 end
@@ -1196,7 +1199,7 @@ function _newEvalSlot(q₀::Quadratic{T}, families, representatives, into,
                      _zerosLike(like, T, q₀.n, wallCapacity),
                      _zerosLike(like, T, q₀.n), false, nothing, nothing,
                      nothing, :unverified, 0.0, :multipliers, 0, 0, nothing,
-                     nothing)
+                     nothing, nothing)
 end
 
 # The structure of an evaluation slot's sum: copies of the families'

@@ -2462,20 +2462,81 @@ struct _HeldPreconditioner{TF<:AbstractMatrix, TV<:AbstractMatrix,
     spanCore::TS
 end
 
-# The stacked Gram matrix UᴴU of an evaluation slot's factor groups over the
-# pairs of its setups' plan, and normBound's factored term ‖U|C|Uᴴ‖ formed
-# from it (`_stackedGram`, `_factoredScale`), kept in a caller's
-# `SolveSetup` between the setups of the slot's quadratic, a direct
-# method's and conjugate gradients', with copies of the groups' columns
-# and cores they were formed from, which validate them bit for bit
-# (`_keptGram!`, src/qcqp/evalSlots.jl).
+# A factor group's columns on a rough basis of them, whose members are apart
+# from each other (src/solve/columnBasis.jl; developer notes §6, "The
+# columns' basis"). Each of the basis's m columns u′_a is a column of the
+# group (`own[a]`) or one of `rests`, on the group's device (`rest[a]`; zero
+# for a copy): what is left of a column off the others, or a column of the
+# equalities beside the group. Those are the first of `rests`, numbered in
+# `own` after the group's r columns, and stand before its own in the basis.
+# The group's columns and factored arguments are, x whatever it is,
+#
+#     u_j = U′R_j,   u_jᴴx + β_j = R_jᴴ(U′ᴴx + β′) + δ_j.
+#
+# R (m × r, and a column more for each equality's) has a copy's column as a
+# unit vector, and δ_j is the constant that a column in the span of the
+# others leaves, zero for one that is not. `gram` is U′ᴴU′, `order` the
+# basis's columns as they were taken, each apart from the span of those
+# before it, and `L` the Cholesky factor of their Gram matrix in that order,
+# the columns scaled to unit norm. All but `rests` on the host. Nothing
+# writes one that is made.
+struct _ColumnBasis{T<:Number, TU<:AbstractMatrix}
+    own::Vector{Int}
+    rest::Vector{Int}
+    rests::Union{Nothing, TU}
+    gram::Matrix{T}
+    R::Matrix{T}
+    β::Vector{T}                          # β′
+    δ::Vector{T}
+    order::Vector{Int}
+    L::Matrix{T}
+end
+
+# The basis of a factor group's columns as a caller's `SolveSetup` holds it
+# from one assembly of the quadratic to the next (`_groupBasis!`,
+# src/solve/columnBasis.jl): of the columns that stay as they are, found by
+# comparing the group with copies of what the basis was made for. The others
+# (`written`: every column seen to change) join it anew at each use. It holds
+# for the equalities it was made beside, whose offsets and products stand
+# after the group's columns' in `offsets` and `gram`.
+mutable struct _HeldBasis{T<:Number, RealT<:Real, TU<:AbstractMatrix}
+    const given::TU                       # the group's columns then,
+    const offsets::Vector{T}              # their offsets (on the host)
+    const gram::Matrix{T}                 # and their Gram matrix (likewise)
+    const written::Vector{Bool}
+    basis::_ColumnBasis{T, TU}
+    # For each column of the basis, the weight that arrived on it from the
+    # columns folded onto it over its own when the basis was made
+    # (`_arrivals`): how far it may drift is relative to that.
+    ratios::Vector{RealT}
+    columns::Union{Nothing, TU}           # U′, once formed
+    # The group on it at the last point, where no column is written, with the
+    # core that it had there (`_foldedGroup!`).
+    folded::Union{Nothing, NamedTuple}
+end
+
+# The stacked Gram matrix UᴴU of a quadratic's factor groups over the pairs of
+# its block plan (`_stackedGram`), and normBound's factored term ‖U|C|Uᴴ‖
+# once it is asked for (`_factoredTerm!`), which the step to the columns'
+# basis, the setups of a direct method and of conjugate gradients and the
+# bound on ‖A‖ all read. An evaluation slot has the one of its solved form,
+# with that form's own arrays, until its next assembly. A caller's
+# `SolveSetup` keeps the Gram matrix and the term from one assembly to the
+# next with copies of the groups' columns and cores, which validate them bit
+# for bit with the rows that the groups stand on, their blocks of the layout
+# (`_sameColumns`; `_keptGram!`, src/qcqp/evalSlots.jl); the columns of a
+# basis that the `SolveSetup` holds itself (`_HeldBasis`) are kept as they
+# are, not copied, since nothing writes them.
 struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
                  RealT<:Real}
-    U::VU                             # each group's columns
-    C::VC                             # each group's core
-    pairs::Vector{Tuple{Int, Int}}
+    layout::BlockLayout               # the quadratic's; and each group's
+    supports::Vector{Vector{Int}}     # blocks of it,
+    columns::Vector{UnitRange{Int}}   # columns' places in `gram`,
+    U::VU                             # columns
+    held::Vector{Bool}                # (those of a held basis, not copies)
+    C::VC                             # and core
     gram::G                           # on the host
-    factored::RealT
+    factored::Base.RefValue{Union{Nothing, RealT}}
 end
 
 # What conjugate gradients' solves of one quadratic share from one call to
@@ -2967,7 +3028,17 @@ mutable struct SolveSetup
     # Valid while its copies match the quadratic's groups, whatever happens
     # to the slot in between (`_keptGram!`).
     keptGram::Union{Nothing, _KeptGram}
-    SolveSetup() = new(Workspace(), nothing, nothing, 0, nothing)
+    # The bases of the slot's factor groups' columns, by the group's number,
+    # for the groups where one was folded (`_onColumnBasis`): a mixed slot's
+    # in the groups' own fields, and of its realification. Each is checked
+    # against its group at every use, and all are dropped with the
+    # equalities that they were made beside (`projector`, the Lagrangian's:
+    # `_structural`).
+    const bases::NTuple{2, Dict{Int, _HeldBasis}}
+    projector::Union{Nothing, EqualityProjector}
+    SolveSetup() = new(Workspace(), nothing, nothing, 0, nothing,
+                       (Dict{Int, _HeldBasis}(), Dict{Int, _HeldBasis}()),
+                       nothing)
 end
 
 # One evaluation slot of a Lagrangian: its multipliers (λ, ν), its copies T_f
@@ -3013,10 +3084,15 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # `SolveSetup` to be known as made for it.
     assembly::Int
     solves::Int                          # solves so far: which fields it holds
-    # A mixed slot's quadratic realified at its last assembly, on which its
-    # solves, checks and setups run (`_structural`, src/qcqp/evalSlots.jl);
-    # nothing for a slot of one field.
-    realification::Union{Nothing, Quadratic}
+    # The form of its assembled quadratic on which its solves, checks and
+    # setups run (`_solvedForm`, src/solve/interface.jl: its columns' basis
+    # and a mixed one's realification), formed at the first use after an
+    # assembly and kept until the next (`_structural`,
+    # src/qcqp/evalSlots.jl); nothing until then.
+    solved::Union{Nothing, Quadratic}
+    # The Gram matrix of that form's factor groups, once formed: the setups
+    # and checks of this point share it (`_keptGram!`).
+    gram::Union{Nothing, _KeptGram}
     # Held to equalities, the restricted quadratic of its assembled
     # quadratic, on which its solves and checks by products run: formed at
     # the first of them after an assembly and kept until the next
