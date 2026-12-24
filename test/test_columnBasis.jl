@@ -214,13 +214,15 @@ end
         basis = Quadratics._madeBasis(B.to(U), U' * U, C, zeros(T, r + count))
         kept = findall(<=(r), basis.own)
         @test length(kept) == r && length(basis.own) == r + stays
-        U′ = big.(Array(Quadratics._basisColumns(B.to(U), basis)))
-        lengths, sizes = norm.(eachcol(U′)), norm.(eachcol(U))
-        missed = big.(U) .- U′ * big.(basis.R)
+        lengths, sizes, missed, off = exactly(T) do
+            U′ = big.(Array(Quadratics._basisColumns(B.to(U), basis)))
+            lengths = norm.(eachcol(U′))
+            missed = big.(U) .- U′ * big.(basis.R)
+            V′ = U′ ./ lengths'
+            lengths, norm.(eachcol(U)), missed, missed .- V′ * (V′ \ missed)
+        end
         @test all(norm.(eachcol(missed)) .<=
                   ε(T) .* (abs.(basis.R)' * lengths))
-        V′ = U′ ./ lengths'
-        off = missed .- V′ * (V′ \ missed)
         left = [a for a in eachindex(basis.own) if basis.rest[a] > 0]
         @test all(norm.(eachcol(off)) .<=
                   ε(T) .* (abs.(basis.R[left, :])' * lengths[left] .+
@@ -238,6 +240,17 @@ end
                                   zeros(T, 3))
     @test basis.own == 1:3 && basis.rest == [0, 0, 1] &&
           !iszero(basis.R[1, 3]) && iszero(basis.R[2, 3])
+    # One that is two others' sum to its rounding stands on those two alone,
+    # and so joins no others in the core: what its rounding has along the
+    # rest is left in its remainder.
+    U = rnd(rng, T, n, r)
+    U = hcat(U, (U[:, 2] .+ U[:, 5]) ./ 3)
+    C = Matrix{T}(Diagonal(T[fill(2^10, r); 1]))
+    basis = Quadratics._madeBasis(B.to(U), U' * U, C, zeros(T, r + 1))
+    @test sort(basis.own[findall(!iszero, basis.R[:, end])]) == [2, 5, r + 1]
+    core = first(Quadratics._coreOnBasis(basis, C, 100 * ε(T)))
+    @test sort(length.(Quadratics._coreComponents(core))) ==
+          [fill(1, r - 2); 3]
 end
 
 @testset "what a column folded again puts on a soft one is right to its own \
@@ -332,8 +345,12 @@ end
 @testset "cores that cancel on equal columns leave their linear part \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # −|sᴴx|² + |sᴴx + 1|² = 2Re(sᴴx) + 1: no column is left, the linear part
-    # is in b and the constant in c, exactly; beside a column of its own the
-    # cancelling pair leaves, and the column stays as it is.
+    # is in b and the constant in c, exactly (to rounding in a wide type,
+    # whose quotient of equal numbers is not one); beside a column of its own
+    # the cancelling pair leaves, and the column stays as it is.
+    left(p, b) = real(T) <: Union{Float32, Float64} ?
+                 Array(p.b) == b && p.c == 1 :
+                 relativeError(p.b, b) <= 10ε(T) && abs(p.c - 1) <= 10ε(T)
     rng = Xoshiro(3)
     n = 9
     s, v = whole(rng, T, n), whole(rng, T, n)
@@ -341,12 +358,12 @@ end
     q = B.to(Quadratic{T}(n; b, lowRank = LowRank(hcat(s, s), T[0, 1],
                                                   T[1 0; 0 -1])))
     p = Quadratics._onColumnBasis(q)
-    @test Array(p.b) == b .+ s && p.c == 1
+    @test left(p, b .+ s)
     @test iszero(Array(only(p.lowRank).U)) && iszero(Array(only(p.lowRank).C))
     q = B.to(Quadratic{T}(n; b, lowRank = LowRank(hcat(s, v, s), T[0, 3, 1],
                                                   Diagonal(T[1, 2, -1]))))
     p = Quadratics._onColumnBasis(q)
-    @test Array(p.b) == b .+ s && p.c == 1
+    @test left(p, b .+ s)
     scale = only(Array(only(p.lowRank).β)) / 3
     @test ispow2(real(scale)) &&
           Array(only(p.lowRank).U) == scale .* reshape(v, n, 1) &&
@@ -618,13 +635,18 @@ end
           ($(B.name), $T)" for B in BACKENDS, T in mixedTypes(B)
     # A real block of four and a complex one of five, with a real and a
     # complex group and equalities of both fields. Every quadratic is
-    # compared with its realification's exact reference.
+    # compared with its realification's exact reference. The complex group
+    # goes to its basis in its own field where only that field's columns
+    # share its block, and keeps the form of a realified one there; otherwise
+    # with the real ones.
     S = Complex{T}
     sizes, kinds = [4, 5], [:real, :complex]
     rows = 4 + 2 * 5
     offsets(U, S) = S.([-sum(U[:, j]) / 2 + j for j in axes(U, 2)])
-    for equalities in (DEBUGGING ? (:none, :complex, :real, :both) : (:both,)),
-        name in (:sum, :cancel)
+    cases = DEBUGGING ? Iterators.product((:none, :complex, :real, :both),
+                                          (true, false)) :
+                        ((:both, true), (:complex, false))
+    for (equalities, merged) in cases, name in (:sum, :cancel)
         rng = Xoshiro(11)
         z, z₂, f = (whole(rng, S, 5) for _ in 1:3)
         r, r₂ = whole(rng, T, 4), whole(rng, T, 4)
@@ -636,11 +658,11 @@ end
         groups = LowRank[
             LowRank(UC, offsets(UC, S), CC; support = [2]),
             LowRank(hcat(r, r₂, r .- r₂), offsets(hcat(r, r₂, r .- r₂), T),
-                    Matrix{T}(I, 3, 3); support = [1]),
-            # A real group on the complex block's coordinates (Re, Im).
-            LowRank(hcat(u, equalities === :none ? 2 .* u : u .+ g),
-                    offsets(hcat(u, u), T), Matrix{T}(I, 2, 2);
-                    support = [2])]
+                    Matrix{T}(I, 3, 3); support = [1])]
+        # A real group on the complex block's coordinates (Re, Im).
+        merged && push!(groups, LowRank(
+            hcat(u, equalities === :none ? 2 .* u : u .+ g),
+            offsets(hcat(u, u), T), Matrix{T}(I, 2, 2); support = [2]))
         beside && push!(groups, Equalities(f, S(-3); support = [2]))
         equalities in (:real, :both) &&
             push!(groups, Equalities(g, T(-5); support = [2]))
@@ -653,8 +675,13 @@ end
             ref = heldReference(whole_)
             ref, onS(ref), fieldsOnS(ref, Array(W))
         end
-        @test sameFunction(Quadratics._solvedForm(q), whole_, T, ref;
-                           tol = 1e3)
+        solvedForm = Quadratics._solvedForm(q)
+        @test sameFunction(solvedForm, whole_, T, ref; tol = 1e3)
+        if !merged && equalities in (:none, :complex)
+            @test any(group -> group.support == [2] && !group.hard &&
+                               Quadratics._isRealifiedGroup(group),
+                      solvedForm.lowRank)
+        end
         for method in (DirectSolve(T), iterating(T))
             solved, fields = solve(q; method), solve(q, W; method)
             @test relativeError(solved.x, x) <= allowance(whole_, solved, T)
@@ -665,6 +692,44 @@ end
     end
 end
 
+@testset "mixed layouts: columns of the two fields that pull against each \
+          other are on one basis ($(B.name), $T)" for
+        B in BACKENDS, T in mixedTypes(B)
+    # A complex group of two columns near each other, whose difference is
+    # along v, and the real part of vᴴx again, as a real group's column or as
+    # an equality's, with an offset that disagrees by one. Brought to a basis
+    # in the complex field first, the pair has its difference rounded there,
+    # and what the two large and opposite terms leave of that rounding was
+    # the solution's error, which the terms on the last basis do not show.
+    S = Complex{T}
+    rng = Xoshiro(1)
+    z, v = whole(rng, S, 5), whole(rng, S, 5)
+    pair = hcat(z, z .+ v ./ 16)
+    column = reduce(vcat, [[real(w), imag(w)] for w in v])
+    # (At x = 1/2 the pair's arguments vanish.)
+    offset(u) = -conj(sum(u)) / 2
+    β = real(offset(v)) + 1
+    for other in (LowRank(column, β, 2^10; support = [2]),
+                  Equalities(column, β; support = [2]))
+        q = B.to(Quadratic{T}(
+            14; b = rnd(rng, T, 14), D = fill(T(2), 14), blockSizes = [4, 5],
+            fields = [:real, :complex],
+            lowRank = LowRank[LowRank(pair, offset.(eachcol(pair)),
+                                      Matrix{S}(2^10 * I, 2, 2);
+                                      support = [2]), other]))
+        x = exactly(T) do
+            onS(heldReference(Quadratics._realification(q)))
+        end
+        # (The columns held in the wide types too.)
+        for method in (DirectSolve(T),
+                       iterating(T; stiffness = inv(sqrt(eps()))))
+            solved = solve(q; method)
+            @test solved.status === :converged
+            @test relativeError(solved.x, x) <= 100 * ε(T)
+        end
+    end
+end
+
 # -----------------------------------------------------------------------------
 # Columns of different groups
 # -----------------------------------------------------------------------------
@@ -672,8 +737,9 @@ end
 # Groups on blocks of seven whose columns depend on each other across them,
 # with offsets that no point meets all at once, and how many of the columns
 # are apart: a column on each of two blocks and their sum on both; the same
-# but for a small part; one on two blocks and its opposite on three; a sum
-# beside one part, the other held as an equality.
+# but for a small part; one on two blocks and its opposite on three; the same
+# with one offset and the cores' sum 2⁻¹² of each; a sum beside one part, the
+# other held as an equality.
 function acrossGroups(name, rng, T)
     s₁, s₂, v = whole(rng, T, 7), whole(rng, T, 7), whole(rng, T, 7)
     both, off = [s₁; s₂], zeros(T, 7)
@@ -689,10 +755,30 @@ function acrossGroups(name, rng, T)
     name === :cancel &&
         return LowRank[column(both, 1, 1, [1, 2]),
                        column([both; off], 5, -1, [1, 2, 3])], 1
+    name === :opposed &&
+        return LowRank[column(both, 1, 1, [1, 2]),
+                       column([both; off], 1, -1 + 2.0^-12, [1, 2, 3])], 1
     name === :equality &&
         return LowRank[first_, column(both, 5, 2, [1, 2]),
                        Equalities(s₂, -sum(s₂) / 2; support = [2])], 1
     error("no groups $name")
+end
+
+# Those groups beside a diagonal on three blocks of seven, right-hand sides
+# W, the exact solution, fields and eigenvalues, and the number of columns
+# apart.
+function acrossQuadratic(name, rng, T, to)
+    n = 21
+    groups, rank = acrossGroups(name, rng, T)
+    q = to(Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                        blockSizes = [7, 7, 7], lowRank = groups))
+    W = to(rnd(rng, T, n, 2))
+    x, Y, values = exactly(T) do
+        ref = heldReference(q)
+        onS(ref), fieldsOnS(ref, Array(W)), ref.values
+    end
+    return (; q, W, x, Y, values, rank)
 end
 
 @testset "conjugate gradients: stiff columns of different groups that \
@@ -701,23 +787,14 @@ end
     # The basis is of each group's columns, and conjugate gradients hold the
     # stiff columns of all of them, on a basis of theirs (`_stiffColumns`).
     # As they were given none was held, and x was wrong by 80%, :converged.
-    n = 21
     for name in (DEBUGGING ? (:parts, :near, :cancel, :equality) :
                              (:parts, :cancel))
         rng = Xoshiro(21)
-        groups, rank = acrossGroups(name, rng, T)
-        q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
-                              D = Diagonal(real(T).(1 .+ rand(rng, n))),
-                              blockSizes = [7, 7, 7], lowRank = groups))
-        W = B.to(rnd(rng, T, n, 2))
-        ref, x, Y = exactly(T) do
-            ref = heldReference(q)
-            ref, onS(ref), fieldsOnS(ref, Array(W))
-        end
+        (; q, W, x, Y, rank) = acrossQuadratic(name, rng, T, B.to)
         # (Held in the wide types too, whose own stiffness is higher.)
         method = iterating(T; stiffness = inv(sqrt(eps())))
         # With a wall's span named, whose part is read beside them.
-        for wall in (nothing, B.to(rnd(rng, T, n, 1)))
+        for wall in (nothing, B.to(rnd(rng, T, q.n, 1)))
             solved = solve(q; method, wall)
             fields = solve(q, W; method, wall)
             @test solved.status === fields.status === :converged
@@ -726,6 +803,334 @@ end
             @test relativeError(solved.x, x) <= 1e4 * ε(T)
             @test relativeError(fields.x, Y) <= 1e4 * ε(T)
         end
+    end
+end
+
+@testset "a border whose column lies along a chunk's, their cores of \
+          opposite signs: the whole's counts ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
+    # What the cores leave of the column that they share decides the border's
+    # count, and it is formed with the chunk's solve for the column, which has
+    # lost it at first. (By that count, certified, there was a negative
+    # eigenvalue, and λ_min was −10⁴ for 1.)
+    for seed in 1:(DEBUGGING ? 4 : 2)
+        (; q, values) = acrossQuadratic(:cancel, Xoshiro(seed), T, B.to)
+        plan = blockPlan(q; path = :blocks)
+        @test length(plan.border) == 1
+        solved, check = solve(q; plan), definiteCheck(q; plan)
+        counts = definiteCheck(q; plan, method = InertiaCount(T))
+        @test solved.status === check.status === :converged
+        @test counts.status === :definite
+        @test solved.negativeCount == check.negativeCount ==
+              counts.negativeCount == 0
+        @test abs(check.λ - minimum(values)) <= 0.02
+    end
+end
+
+@testset "an ordinary border's counts are certain near λ_min, where what its \
+          chunks' solves round off moves no eigenvalue ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
+    # Eight chunks with columns of their own and a group across them. The
+    # estimate of that rounding leaves the counts nearest to λ_min open, and
+    # beside an open one a search bisects both sides to full resolution: 41
+    # counts a check where 12 close the bracket, some of them the whole's.
+    seeds, steps = 1:(DEBUGGING ? 6 : 3), 0
+    for seed in seeds
+        rng = Xoshiro(seed)
+        across(m, k; options...) = LowRank(
+            rnd(rng, T, m, k) ./ T(sqrt(m)), zeros(T, k),
+            (A = rnd(rng, T, k, k); Matrix(Hermitian(A * A' + I))); options...)
+        q = B.to(Quadratic{T}(
+            320; D = Diagonal(real(T).(1 .+ rand(rng, 320))),
+            blockSizes = fill(40, 8),
+            lowRank = LowRank[[across(40, 4; support = [k]) for k in 1:8];
+                              across(320, 2)]))
+        plan = blockPlan(q; path = :blocks)
+        @test length(plan.border) == 1
+        check = definiteCheck(q; plan)
+        whole = definiteCheck(q; plan = blockPlan(q; path = :whole))
+        @test check.status === whole.status === :converged
+        @test abs(check.λ - whole.λ) <= 16 * ε(T)
+        steps += check.iterations
+    end
+    @test steps <= 20 * length(seeds)
+end
+
+@testset "a border along the stiff columns of many chunks: its counts are \
+          certified by the chunks' second solves ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # A stiff column on each of more blocks than the whole's bordered matrix
+    # is formed again for, and one group across them whose column is made of
+    # theirs, its core of their sign or of the opposite one. The chunks' first
+    # solves for it leave the counts near λ_min open: with nothing after them
+    # but the whole's, the bracket was 6e-3 wide.
+    rng, R = Xoshiro(23), real(T)
+    G, m = Quadratics._REFORMED_ORDER + 5, 3
+    stiff = R(2)^round(Int, -3 / 4 * log2(ε(T)))
+    columns = [rnd(rng, T, m) for _ in 1:G]
+    diagonals = [R.(1 .+ rand(rng, m)) for _ in 1:G]
+    # A's eigenvalues below λ, by Haynsworth's formula.
+    function below(λ, core)
+        weights = [sum(abs2.(big.(u)) ./ (big.(d) .- λ))
+                   for (u, d) in zip(columns, diagonals)]
+        chunks = [1 / big(stiff) + w for w in weights]
+        border = 1 / big(core) + sum(weights ./ (big(stiff) .* chunks))
+        return sum(d -> count(<(λ), d), diagonals) - count(<(0), chunks) +
+               (border > 0) - (core > 0)
+    end
+    for core in (stiff, -stiff / 2G)
+        λ = exactly(T) do
+            lo, hi = big(0.0), big(3.0)
+            for _ in 1:precision(BigFloat)
+                middle = (lo + hi) / 2
+                below(middle, core) == 0 ? (lo = middle) : (hi = middle)
+            end
+            hi
+        end
+        q = B.to(Quadratic{T}(
+            G * m; D = Diagonal(reduce(vcat, diagonals)),
+            blockSizes = fill(m, G),
+            lowRank = LowRank[[LowRank(columns[k], zero(T), stiff;
+                                       support = [k]) for k in 1:G];
+                              LowRank(reduce(vcat, columns), zero(T), core)]))
+        plan = blockPlan(q; path = :blocks)
+        @test length(plan.chunks) == G && length(plan.border) == 1
+        check = definiteCheck(q; plan)
+        lo, hi = check.bracket
+        @test check.status === :converged && check.negativeCount == 0
+        @test lo <= λ <= hi && hi - lo <= 100 * ε(T)
+        @test definiteCheck(q; plan,
+                            method = InertiaCount(T)).status === :definite
+    end
+end
+
+# -----------------------------------------------------------------------------
+# Solutions refined in twice the working precision
+# -----------------------------------------------------------------------------
+
+@testset "a direct solve whose terms cancel between groups is refined to \
+          the working precision ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
+    # By both paths, and with a wall's span named. Without the refinement the
+    # solutions are off by 10⁵ to 10¹⁵ roundings and say `:converged`, with a
+    # residual at the rounding. Cores of opposite signs lose their sum in the
+    # bordered system in Float64, and where their offsets agree (`:opposed`)
+    # the terms do not show it.
+    for name in (DEBUGGING ?
+                 (:parts, :near, :cancel, :opposed, :equality) :
+                 (:parts, :opposed))
+        rng = Xoshiro(22)
+        (; q, W, x, Y) = acrossQuadratic(name, rng, T, B.to)
+        for path in (:whole, :blocks),
+            wall in (nothing, B.to(rnd(rng, T, 21, 1)))
+
+            plan = blockPlan(q; path)
+            solved, fields = solve(q; plan, wall), solve(q, W; plan, wall)
+            @test relativeError(solved.x, x) <= 100 * ε(T)
+            @test relativeError(fields.x, Y) <= 100 * ε(T)
+            # (Rounded back from the extended type.)
+            real(T) === BigFloat &&
+                @test all(v -> precision(real(v)) == precision(imag(v)) ==
+                               precision(BigFloat), solved.x)
+            for result in (solved, fields)
+                # (With the wall's span named, beside nearly equal columns,
+                # the counts may be open, and with them the status.)
+                @test result.negativeCount == 0 || name === :near &&
+                      wall !== nothing && result.negativeCount === nothing
+                wall === nothing && @test result.status === :converged
+                # (The fields have no offsets, whose terms may be the ones
+                # that cancel.)
+                result === fields && isempty(result.details) && continue
+                # (With the span, the rounds may gain too little beside nearly
+                # equal columns, and the whole is then solved.)
+                (; rounds, outcome) = result.details.refinement
+                @test outcome === :settled || name === :near &&
+                      wall !== nothing && outcome === :extended
+                @test 2 <= rounds <= result.iterations
+            end
+            name === :opposed ||
+                @test solved.details.refinement.cancellation > 1e4
+            plain = solve(q; plan, wall,
+                          method = DirectSolve(T; refinementSteps = 0))
+            @test isempty(plain.details) && plain.iterations == 0
+            # (By blocks the chunks' second solves keep the sum of the
+            # opposite cores.)
+            (name !== :opposed || real(T) === Float64 && path === :whole) &&
+                @test relativeError(plain.x, x) > 1e4 * ε(T)
+        end
+    end
+end
+
+@testset "a solution whose terms do not cancel is left as it is \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Stiff columns of three groups, apart from each other.
+    rng = Xoshiro(25)
+    n = 21
+    column(m, support) = (u = whole(rng, T, m);
+                          LowRank(u, -sum(u) / 2 + T(1), 1; support))
+    q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
+                          D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                          blockSizes = [7, 7, 7],
+                          lowRank = LowRank[column(7, [1]), column(14, [1, 2]),
+                                            column(21, [1, 2, 3])]))
+    W = B.to(rnd(rng, T, n, 2))
+    for solved in (solve(q), solve(q, W))
+        @test isempty(solved.details) && solved.iterations <= 1
+    end
+    x = exactly(() -> onS(heldReference(q)), T)
+    @test relativeError(solve(q).x, x) <= 100 * ε(T)
+    # Where groups share no block, and beside a group's own equalities, from
+    # whose columns its own are apart, nothing can cancel or is measured.
+    among(groups...) = B.to(Quadratic{T}(
+        n; b = rnd(rng, T, n), D = Diagonal(real(T).(1 .+ rand(rng, n))),
+        blockSizes = [7, 7, 7], lowRank = LowRank[groups...]))
+    held(support) = Equalities(whole(rng, T, 7 * length(support)), zero(T);
+                               support)
+    @test Quadratics._mayCancel(q)
+    for apart in (among(column(7, [1]), column(14, [2, 3])),
+                  among(column(14, [1, 2]), held([2]), held([3])))
+        @test !Quadratics._mayCancel(apart) && isempty(solve(apart).details)
+    end
+    @test Quadratics._mayCancel(among(column(14, [1, 2]), held([2, 3])))
+end
+
+@testset "terms that cancel beside a heavy diagonal entry are refined as \
+          without it ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # Two blocks with a stiff column each, a third column made of both whose
+    # offset disagrees with theirs, and a coordinate that no column touches.
+    # The terms are weighed by the rows' own diagonal: by its largest entry
+    # they were below the threshold, and x was off by 10⁻⁵ in Float64,
+    # `:converged`. (The heaviest entry leaves the other rows to the direct
+    # methods' small set.)
+    stiff = real(T)(ε(T)^(-2 / 3))
+    group(u, β, support) = LowRank(T.(u), T(β), stiff; support)
+    for heavy in (1, ε(T)^(-1 / 4), ε(T)^(-5 / 8))
+        q = B.to(Quadratic{T}(
+            5; b = T[1, -1, 2, 1, 1], blockSizes = [2, 2, 1],
+            D = Diagonal(real(T)[1, 1, 1, 2, heavy]),
+            lowRank = LowRank[group([1, 2], 0.25, [1]),
+                              group([1, -1], 0.5, [2]),
+                              group([1, 2, 1, -1], 1.75, [1, 2])]))
+        x = exactly(() -> onS(heldReference(q)), T)
+        solved = solve(q)
+        @test solved.status === :converged
+        @test relativeError(solved.x, x) <= 100 * ε(T)
+        @test solved.details.refinement.outcome in (:settled, :extended)
+    end
+end
+
+@testset "a solution beyond the refinement's reach is solved in the extended \
+          type, where that costs little ($(B.name), $T)" for
+        B in BACKENDS, T in filter(T -> real(T) === Float64, B.eltypes)
+    # In single precision, whose digits the same data exceed by five decades:
+    # a solve in double, on the quadratic's device, without a round of
+    # refinement. The small system of some is singular in single precision
+    # (`:parts` with these numbers), and the counts say that A is not; beside
+    # cores of opposite signs they leave it open, and are the double's.
+    S = T <: Complex ? ComplexF32 : Float32
+    for name in (:parts, :near, :cancel, :opposed, :equality)
+        (; q, W, x, Y) = acrossQuadratic(name, Xoshiro(22), S, B.to)
+        solved, fields = solve(q), solve(q, W)
+        for result in (solved, fields)
+            @test result.status === :converged && result.negativeCount == 0
+            @test eltype(result.x) === S
+            (; rounds, outcome) = result.details.refinement
+            @test outcome === :extended && rounds == 0
+        end
+        @test relativeError(solved.x, x) <= 100 * ε(S)
+        @test relativeError(fields.x, Y) <= 100 * ε(S)
+        # The solves without it. (Some are right by their numbers' luck.)
+        plain = solve(q; method = DirectSolve(S; refinementSteps = 0))
+        name in (:near, :opposed) &&
+            @test plain.status === :singular ||
+                  relativeError(plain.x, x) > 1e3 * ε(S)
+    end
+    # So do conjugate gradients, where cores cancel because they cannot hold
+    # the columns.
+    for name in (:parts, :near, :cancel, :opposed, :equality)
+        (; q, W, x, Y) = acrossQuadratic(name, Xoshiro(22), S, B.to)
+        method = ConjugateGradient(S; tolerance = 10 * ε(S))
+        for wall in (nothing, B.to(rnd(Xoshiro(23), S, 21, 1)))
+            solved = solve(q; method, wall)
+            @test solved.status === :converged && eltype(solved.x) === S
+            # (With a wall's span named the terms may not cancel, and beside
+            # opposed cores they are the rounding of x, which may be none.)
+            refinement = get(solved.details, :refinement, nothing)
+            @test refinement === nothing ?
+                  wall !== nothing || name === :opposed :
+                  refinement.outcome === :extended
+            @test relativeError(solved.x, x) <= 1e3 * ε(S)
+            fields = solve(q, W; method, wall)
+            @test fields.status === :converged && eltype(fields.x) === S
+            @test relativeError(fields.x, Y) <= 1e3 * ε(S)
+        end
+    end
+    # A mixed one beyond the direct methods' range (its columns' squares
+    # overflow), rescaled by powers of two with its realification, whose
+    # groups are not its own: a real and a complex one on the same block are
+    # one there.
+    rng = Xoshiro(26)
+    z, u, r = whole(rng, ComplexF32, 5), whole(rng, Float32, 10),
+              whole(rng, Float32, 4)
+    far(u, shift, core, support) = LowRank(
+        u .* 2f0^50, (-sum(u) / 2 + shift) * 2f0^50, core * 2f0^-100; support)
+    q = B.to(Quadratic{Float32}(
+        14; b = rnd(rng, Float32, 14), D = ones(Float32, 14),
+        blockSizes = [4, 5], fields = [:real, :complex],
+        lowRank = LowRank[far(z, 1f0, 1f0, [2]), far(u, 2f0, 1f0, [2]),
+                          far(r, -3f0, 1f0, [1]),
+                          far([r; u], 5f0, 2f0, [1, 2])]))
+    x = onS(heldReference(Quadratics._realification(q)))
+    solved = solve(q)
+    @test solved.details.refinement.outcome === :extended
+    @test relativeError(solved.x, x) <= 100 * eps(Float32)
+    # A type that the hardware does not have is for small quadratics: a
+    # large one that the rounds do not settle, whose cores of opposite signs
+    # leave 2⁻¹³ of a stiffness of 10¹⁶, keeps the nearest solution, and
+    # says so.
+    m, p = 90, 90
+    U = whole(rng, T, m * p)
+    U = reshape(U, m, p)
+    β = T.(-vec(sum(U; dims = 1)) ./ 2)
+    core = Matrix{T}(2.0^10 * I, p, p)
+    large = B.to(Quadratic{T}(
+        3m; b = rnd(rng, T, 3m), D = Diagonal(real(T).(1 .+ rand(rng, 3m))),
+        blockSizes = [m, m, m],
+        lowRank = LowRank[LowRank([U; U], β .+ 1, core; support = [1, 2]),
+                          LowRank([U; U; zero(U)], β .+ 5,
+                                  (2.0^-13 - 1) .* core;
+                                  support = [1, 2, 3])]))
+    solved = solve(large)
+    @test solved.details.refinement.outcome === :unsettled
+    @test all(isfinite, Array(solved.x))
+end
+
+@testset "a slot's solves are refined from its point's quadratic \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # The groups of `acrossGroups`, one the objective's and two of
+    # constraints whose multipliers move.
+    rng = Xoshiro(27)
+    n = 21
+    groups, _ = acrossGroups(:parts, rng, T)
+    part(group; options...) = Quadratic{T}(n; blockSizes = [7, 7, 7],
+                                           lowRank = group, options...)
+    L = Lagrangian(B.to(part(groups[1]; b = rnd(rng, T, n),
+                             D = Diagonal(real(T).(1 .+ rand(rng, n))))),
+                   [ScalarConstraint(part(group); label = :inequality)
+                    for group in groups[2:3]]; multipliers = ones(2))
+    setup = SolveSetup()
+    W = B.to(rnd(rng, T, n, 2))
+    for λ in ([1.0, 1.0], [0.3, 7.0])
+        placeAt!(L, 1, λ)
+        q = quadratic(L, 1)
+        x = exactly(() -> onS(heldReference(q)), T)
+        solved, _ = solve!(L, 1; setup)
+        @test solved.details.refinement.outcome === :settled
+        @test relativeError(moments(L, 1)[1], x) <= 100 * ε(T)
+        @test Array(moments(L, 1)[1]) == Array(solve(q).x)
     end
 end
 

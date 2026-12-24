@@ -261,20 +261,43 @@ end
 # part on a rough basis of its columns (`_onColumnBasis`,
 # src/solve/columnBasis.jl; q itself where no column is near the others and
 # the equalities'), and of a mixed quadratic its realification
-# (src/mixed.jl). The mixed one's groups are brought to their bases first, in
-# their own fields, so that a complex group's realification keeps the form a
-# proper chunk reads back (`_isRealifiedGroup`), and then those that the
-# realification merged from both fields or that have equalities of the other
-# field beside them.
+# (src/mixed.jl). The mixed one's groups are brought to their bases in their
+# own fields, so that a complex group's realification keeps the form a proper
+# chunk reads back (`_isRealifiedGroup`); only those that the realification
+# brings together with the other field's (`_acrossFields`) are there, and
+# there alone. (A basis's columns are right to their rounding, and what a
+# second step folds onto them it folds onto columns that are off by it: where
+# the two fields' columns pull against each other that is magnified, and the
+# terms on the last basis do not show it.)
 # `bases`: the bases of the groups' columns that a caller holds, of both
 # steps (`SolveSetup`), or nothing; `kept`, a Gram matrix that it has of the
 # groups (`_onColumnBasis`).
 function _solvedForm(q::Quadratic, bases = (nothing, nothing);
                      kept::Union{Nothing, _KeptGram} = nothing)::Quadratic
     isMixed(q) || return _onColumnBasis(q; holds = bases[1], kept)
-    inFields = _onColumnBasis(q; holds = bases[1])
-    return _onColumnBasis(_realification(inFields); leave = _isRealifiedGroup,
+    across = _acrossFields(q)
+    inFields = _onColumnBasis(q; leave = group -> group.support in across,
+                              holds = bases[1])
+    return _onColumnBasis(_realification(inFields);
+                          leave = group -> !(group.support in across),
                           holds = bases[2], kept)
+end
+
+# The supports of the factor groups that the realification of a mixed
+# quadratic brings together with columns of the other field: a group's of
+# that field on the same support, which it merges with them, or an equality's
+# beside them.
+function _acrossFields(q::Quadratic)::Set{Vector{Int}}
+    across = Set{Vector{Int}}()
+    q.lowRank === nothing && return across
+    fieldOf = Dict{Vector{Int}, Type}()             # the first group's
+    for (group, others) in zip(q.lowRank, _equalitiesBeside(q, !==))
+        group.hard && continue
+        field = get!(fieldOf, group.support, eltype(group))
+        field === eltype(group) && isempty(others) ||
+            push!(across, group.support)
+    end
+    return across
 end
 
 # The Gram matrix of q's factor groups over the pairs of its plan
@@ -338,7 +361,7 @@ function _solveEntry(q::Quadratic, W, method::SolveMethod,
     deflation = _checkDeflation(q, deflation, "solve")
     X = W === nothing ? similar(_prototype(q), eltype(q), q.n) :
         similar(W, promote_type(eltype(q), eltype(W)), size(W))
-    return _solve!(method, solved, X, W, workspace; deflation,
+    return _solve!(method, solved, X, W, workspace; deflation, given = q,
                    plan = _solvedPlan(q, solved, plan, method),
                    _wallKeyword(solved, method, wall, "solve")...)
 end
@@ -349,13 +372,15 @@ end
 # both, from one setup (`_solveBoth!`). The checks, and the solves on the
 # quadratic's solved form into the caller's arrays (`_intoCallerArrays`).
 # `solved`: that form from a caller that keeps it (a Lagrangian's evaluation
-# slot, `_structural`, which passes it as q too). `kept`: what a caller keeps
-# of conjugate gradients' set-up of it from one call to the next (`_CGKept`;
-# the slot's solves), or nothing.
+# slot, `_structural`, which passes it as q too, and as `given` the quadratic
+# whose solved form it is). `kept`: what a caller keeps of conjugate
+# gradients' set-up of it from one call to the next (`_CGKept`; the slot's
+# solves), or nothing.
 function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
                       workspace::Workspace, deflation, plan, wall;
                       kept = nothing,
-                      solved::Union{Nothing, Quadratic} = nothing
+                      solved::Union{Nothing, Quadratic} = nothing,
+                      given::Quadratic = q
                       )::Union{SolveResult, Tuple{SolveResult, SolveResult}}
     _checkRules(q, "solve!")
     _checkEqualities(q, method, "solve!")
@@ -373,9 +398,9 @@ function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
     return _intoCallerArrays(q, "solve!", outputs...) do X...
         length(X) == 2 ?
             _solveBoth!(method, solved, X..., W, workspace; deflation, plan,
-                        keyword...) :
+                        given, keyword...) :
             _solve!(method, solved, X..., W, workspace; deflation, plan,
-                    keyword...)
+                    given, keyword...)
     end
 end
 

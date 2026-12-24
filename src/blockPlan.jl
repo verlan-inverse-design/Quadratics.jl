@@ -733,9 +733,15 @@ end
 # The composition at the shift σ (`_BorderedShift`): each chunk's structure
 # at σ, from its shifted systems `systemsOf(c)` in their workspace, or given
 # by `at(c)` (a solve's setup at 0); the chunk's count and X_c, in tasks; the
-# border's system in `workspace`. Nothing where a chunk is singular at σ, or
-# nearly so in a direction the border reaches (above): the caller takes the
-# whole quadratic's systems there.
+# border's system in `workspace`. Where what the chunks' solves for X_c round
+# off (`_solveRounding`) leaves the border's count open, and is more than a
+# rounding of A's own (`_withinRounding`), they solve again with their first
+# solutions' forces taken off the border's columns (`_borderedSolve!`), after
+# which nothing cancels in X_c. Nothing where a chunk is singular at σ, or
+# nearly so in a direction the border reaches (above), or where the count
+# stays open by the solves and the whole quadratic's bordered matrix is small
+# enough to be formed again (`_REFORMED_ORDER`): the caller takes the whole
+# quadratic's systems there.
 function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
                         scales::NamedTuple, σ::Real, systemsOf,
                         workspace::Workspace, workspaces = nothing;
@@ -745,6 +751,7 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
     limit = RealT(method.smallDiagonal) * scales.dMax
     parts = _inRuns(plan) do c
         systems = systemsOf(c)
+        σᵦ = zero(RealT)
         factor, compressed, system = if at === nothing
             f, k, σᵦ = _shifted(systems, σ)
             (f, k, _solvingSystem(systems, f, k, σᵦ, σ))
@@ -754,9 +761,10 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
         count = _realDimension(plan.chunks[c], quadratics[c]) *
                 _inertiaCount(compressed, system)
         rows = border.rows[c]
-        rows === nothing && return (; structure = (factor, compressed, system),
-                                    count, X = nothing, ok = true)
         ws = workspaces === nothing ? systems.workspace : workspaces[c]
+        rows === nothing && return (; structure = (factor, compressed, system),
+                                    σᵦ, ws, count, X = nothing,
+                                    rounding = nothing, ok = true)
         X = _scratch(ws, :borderSolution, rows,
                      _shiftedEltype(factor, compressed, rows), size(rows)...)
         ok = try
@@ -768,31 +776,147 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
             err isa SingularException || rethrow()
             false
         end
-        (; structure = (factor, compressed, system), count, X, ok)
+        (; structure = (factor, compressed, system), σᵦ, ws, count, X,
+         rounding = ok ? _solveRounding(factor, compressed, system, σᵦ, rows,
+                                        X, ws) : nothing, ok)
     end
     all(part -> part.ok, parts) || return nothing
-    # (A proper chunk's Ũ_b,cᴴX_c in complex coordinates, whose real part is
-    # the realified one.)
-    terms = [part.X === nothing ? nothing :
-             _runsComplex(plan.chunks[c], quadratics[c]) ?
-             real.(Array(multiply(border.rows[c]', part.X))) :
-             Array(multiply(border.rows[c]', part.X))
-             for (c, part) in enumerate(parts)]
-    # Each term's factors, for the count's formation bound
-    # (`_borderSystem`).
-    factors = [part.X === nothing ? nothing : (border.rows[c], part.X)
-               for (c, part) in enumerate(parts)]
-    # (Not `system` or `count`, which the tasks above would share.)
-    borderSystem = _borderSystem(border, σ, RealT(method.smallDiagonal) *
-                                            scales.dMax, terms, workspace;
-                                 pivot = method.smallPivot, factors)
-    total = _inertiaCount(border.compressed, borderSystem)
+    # The border's system from the parts, its count, and whether that is
+    # open by what the chunks' solves lose (and not at an eigenvalue of A).
+    function composed(parts)::Tuple{_BorderedSystem, _Count, Bool}
+        # (A proper chunk's Ũ_b,cᴴX_c in complex coordinates, whose real
+        # part is the realified one.)
+        terms = [part.X === nothing ? nothing :
+                 _runsComplex(plan.chunks[c], quadratics[c]) ?
+                 real.(Array(multiply(border.rows[c]', part.X))) :
+                 Array(multiply(border.rows[c]', part.X))
+                 for (c, part) in enumerate(parts)]
+        # Each term's factors, for the count's formation bound
+        # (`_borderSystem`).
+        factors = [part.X === nothing ? nothing : (border.rows[c], part.X)
+                   for (c, part) in enumerate(parts)]
+        system = _borderSystem(border, σ, RealT(method.smallDiagonal) *
+                                          scales.dMax, terms, workspace;
+                               pivot = method.smallPivot, factors,
+                               roundings = [part.rounding for part in parts])
+        count = _inertiaCount(border.compressed, system)
+        _isCertain(count) && return system, count, false
+        without = _inertiaCount(border.compressed, _withoutSolves(system))
+        _isCertain(without) || return system, count, false
+        within = _withinRounding(system, scales.dMax)
+        return system, within ? without : count, !within
+    end
+    borderSystem, total, unsure = composed(parts)
+    if unsure
+        parts = _solvedAgain(parts, border, quadratics, plan)
+        borderSystem, total, unsure = composed(parts)
+        columns = sum(part -> length(part.structure[2].Λhost), parts) +
+                  length(border.compressed.Λhost)
+        unsure && columns <= _REFORMED_ORDER && return nothing
+    end
     for part in parts                    # (a loop: see `_CountBracket`)
         total = total + part.count
     end
     return _BorderedShift{RealT, typeof(borderSystem)}(
         σ, Any[part.structure for part in parts], Any[part.X for part in parts],
         borderSystem, total)
+end
+
+# The parts of a composition (`_borderedShift`) with each X_c solved a second
+# time, the forces of the first solution taken off the border's columns
+# (`_borderedSolve!`), and what that solve may round off.
+function _solvedAgain(parts, border::_Border, quadratics,
+                      plan::BlockPlan)::Vector
+    return _inRuns(plan) do c
+        part = parts[c]
+        part.X === nothing && return part
+        rows = border.rows[c]
+        _shiftedSolve!(part.X, part.structure..., quadratics[c], rows, false,
+                       part.ws; again = true)
+        merge(part, (; rounding = _solveRounding(
+            part.structure..., part.σᵦ, rows, part.X, part.ws; again = true)))
+    end
+end
+
+# What a chunk's solve for X_c, the border's columns Ũ = `rows` through its
+# structure at the shift, may round off in the border's term ŨᴴX_c: (L, R),
+# on the chunk's coordinates (in its factor basis, `σᵦ` the shift of its
+# diagonal there), whose product LᴴR estimates it entry by entry. On an
+# eliminated coordinate x = (w − Uη)/(d − σ), so that the terms are w and
+# |Uη| ≤ |w| + |d − σ||x|, whatever cancels in x, and a rounding there meets
+# |ũ| + |ũ − (d − σ)x| in the term. In a first solve w is ũ itself: where Ũ
+# lies along stiff columns of the chunk, X_c is small beside Ũ/(d − σ) and
+# has that many fewer digits, while the border's cores are held against
+# ŨᴴX_c, and where they have the opposite sign what is left of the two
+# decides the count. Solved `again`, w is what the forces of the first
+# solution leave of ũ (`_borderedSolve!`), of X_c's own size. An estimate
+# and not a bound: `_SOLVE_ROUNDINGS` roundings of the terms, for a bordered
+# solve on columns that are apart from each other (developer notes §6, "The
+# border").
+function _solveRounding(factor, compressed::_Compressed, system, σᵦ::Real,
+                        rows::AbstractMatrix, X::AbstractMatrix,
+                        workspace::Workspace; again::Bool = false)::Tuple
+    # (With couplings, the arrays that `_shiftedSolve!` has just written.)
+    Z, Y = rows, X
+    if factor !== nothing
+        Z = _scratch(workspace, :factorBasisRhs, rows,
+                     _transformEltype(factor, rows), size(rows)...)
+        Y = _scratch(workspace, :factorBasisSolution, Z,
+                     _solveEltype(compressed, Z), size(Z)...)
+    end
+    W = again ? _scratch(workspace, :lessForces, Y, eltype(Y), size(Y)...) : Z
+    z, y = abs.(Z), abs.(Y)
+    units = _SOLVE_ROUNDINGS * eps(eltype(z))
+    return units .* (2 .* abs.(W) .+ abs.(compressed.d .- σᵦ) .* y),
+           2 .* abs.(system.inverseDiagonal) .* z .+ y
+end
+const _SOLVE_ROUNDINGS = 32
+
+# Whether what the chunks' solves round off in a border's system moves no
+# eigenvalue of A by more than δ = 4ε·d_max a rounding, the resolution of a
+# bisection by default: its count without them is then A's at a shift within
+# that of σ. B, equilibrated, changes with σ by −M, the Gram matrix of what
+# its vectors v are on A's coordinates, v itself on S and −X_cv on the
+# chunks. So with E for the solves' estimate, the vectors of B's eigenvalues
+# below zero are a subspace on which B + E − δM is negative definite, and
+# those of the others one on which B + E + δM is positive definite, where
+# with K = |κ| + δM on each, |K⁻¹|E has a norm below one. A sum of cores
+# that cancels in B is a direction of small M, and fails here.
+function _withinRounding(system::_BorderedSystem, dMax::Real)::Bool
+    (; B, S, equilibration, formation) = system
+    T, N = eltype(B), length(equilibration)
+    κ, Z = hermitianEigen(B)
+    V = equilibration .* Z
+    E, M = zeros(real(T), N, N), zeros(T, N, N)
+    for i in eachindex(S)
+        M[i, i] = 1
+    end
+    for (L, R, columns) in formation.solves
+        E[columns, columns] .+= Array(multiply(L', R))
+    end
+    for (_, X, columns) in formation.products
+        XX = Array(multiply(X', X))
+        M[columns, columns] .+= T <: Real ? real.(XX) : XX
+    end
+    E = abs.(V)' * ((E .+ E') ./ 2) * abs.(V)
+    M = V' * M * V
+    δ = 4 * _SOLVE_ROUNDINGS * eps(real(T)) * dMax
+    return all((findall(<(0), κ), findall(>=(0), κ))) do side
+        isempty(side) && return true
+        K = cholesky(Hermitian(Diagonal(abs.(κ[side])) + δ .* M[side, side]);
+                     check = false)
+        return issuccess(K) && opnorm(abs.(inv(K)) * E[side, side], Inf) < 1
+    end
+end
+
+# A border's system whose count leaves the chunks' solves out.
+function _withoutSolves(system::_BorderedSystem)::_BorderedSystem
+    f = system.formation
+    formation = _Formation(f.compressed, f.σ, f.small, f.loose, f.S, f.dS,
+                           f.terms, f.products, Any[], f.workspace)
+    return _BorderedSystem(system.inverseDiagonal, system.S, system.B,
+                           system.equilibration, system.negativeRest,
+                           formation, _noFactorization())
 end
 
 # The border's bordered system at σ: over the loose coordinates of its small
@@ -807,10 +931,11 @@ end
 # nothing, makes the terms product terms of the system's pieces
 # (`_Formation`): a count is then certified for the products of Ũ_b,c and
 # X_c as the chunks' solves formed X_c (developer notes §6, "The bordered
-# matrix's formation"). Without factors the count is for B as stored.
+# matrix's formation"), and with `roundings[c]` (`_solveRounding`) against
+# what those solves round off. Without factors the count is for B as stored.
 function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
                        workspace::Workspace; pivot::Real = 0,
-                       factors = nothing)::_BorderedSystem
+                       factors = nothing, roundings = ())::_BorderedSystem
     compressed = border.compressed
     (; layout, d, groups, Λhost) = compressed
     RealT = eltype(d)
@@ -858,7 +983,11 @@ function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
                    products = Any[(factor..., m .+ columns)
                                   for (columns, factor) in
                                       zip(border.columns, factors)
-                                  if factor !== nothing])
+                                  if factor !== nothing],
+                   solves = Any[(rounding..., m .+ columns)
+                                for (columns, rounding) in
+                                    zip(border.columns, roundings)
+                                if rounding !== nothing])
     return _BorderedSystem(inverseDiagonal, S, B, equilibration, negativeRest,
                            formation, _noFactorization())
 end

@@ -1384,7 +1384,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `residual`: the largest over columns of ‖e‖/(‖A‖‖x‖ + ‖rhs‖), the normwise
   backward error of the error e = rhs − Ax, computed from the parts of q (the
   factored form for x⊛), with ‖A‖ = `normBound(q)`.
-- `iterations`: refinement steps (direct) or iterations (conjugate gradients).
+- `iterations`: refinement steps (direct, those in twice the working
+  precision among them) or iterations (conjugate gradients).
 - `products`: products of A with a single vector, the cost measure of the
   iterative methods (the direct methods count their residuals).
 - `direction`: the unit direction of negative curvature (`:negativeCurvature`
@@ -1408,11 +1409,23 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   certificate flags that something may be going wrong. 0 for the iterative
   methods.
 - `details`: what a method reports of its own work beside these fields, a
-  NamedTuple, empty for most. Conjugate gradients report the stiff columns
-  they held (`stiffColumns`), the columns of the factored part in their
-  preconditioner (`preconditionerColumns`), the wall's span (`wall`), and
-  `preconditioner = :refused` where the preconditioner could not be held
-  to a quadratic's equalities ([`ConjugateGradient`](@ref)).
+  NamedTuple, empty for most. The direct method reports `refinement` where
+  the terms of a solution cancelled, or a stiff core of negative sign may
+  keep them from showing it, so that it was refined in twice the working
+  precision (`refinementSteps`, [`DirectSolve`](@ref)): the
+  `cancellation`, the largest over the columns of the terms' size over that
+  of what holds x, about what the solution would have lost to them in units
+  of ε; the `rounds` taken; and the `outcome`, `:settled` where x is right
+  to the working precision, `:extended` where it was solved whole in the
+  extended type instead, and `:unsettled` where neither was had: x is then
+  as near as the rounds brought it, and may be off by far more than
+  `residual` says. Conjugate gradients report it for a solve in single
+  precision that they made in double (`:extended`), its terms cancelling or
+  its stiff columns beyond what single precision holds, and the
+  stiff columns they held (`stiffColumns`), the columns of the factored part
+  in their preconditioner (`preconditionerColumns`), the wall's span
+  (`wall`), and `preconditioner = :refused` where the preconditioner could
+  not be held to a quadratic's equalities ([`ConjugateGradient`](@ref)).
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
@@ -2013,7 +2026,9 @@ end
 # for a border), and each product term (L, R, columns) taken off B at
 # `columns`: a coupled system's rule blocks (W, Z) and a border's chunks
 # (Ũ_b,c, X_c; for a chunk in complex coordinates, the product's real part),
-# L and R as the working precision formed them. `workspace` holds the
+# L and R as the working precision formed them. `solves` are what a border's
+# chunks round off in their solves for X_c, each (L, R, columns), LᴴR its
+# estimate (`_solveRounding`, src/blockPlan.jl). `workspace` holds the
 # bound's scratch arrays.
 struct _Formation{TC, TM, TL, RealT}
     compressed::TC
@@ -2026,6 +2041,7 @@ struct _Formation{TC, TM, TL, RealT}
     # weighted Gram (`_weightedGram`).
     terms::Int
     products::Vector{Any}
+    solves::Vector{Any}
     workspace::Workspace
 end
 
@@ -3009,7 +3025,11 @@ matrix of the slot's factor groups (from 64 columns, without rule parts,
 pointwise couplings or a block plan's chunks), which a later setup, a
 direct method's or conjugate gradients', takes where the groups' columns
 are bit for bit those it was formed from: an assembly at other
-multipliers changes their cores alone.
+multipliers changes their cores alone. And it keeps, for each group with
+columns that others span or nearly do, the basis of its columns that the
+methods run on, checked against the group's columns and cores at each point
+and made again where it no longer serves them: the results of a point are
+then those of a fresh setup to rounding, not bit for bit.
 
 One `SolveSetup` holds one solve's setup, which the next solve it is given
 to replaces. A program keeps one beside each point whose solve it reuses

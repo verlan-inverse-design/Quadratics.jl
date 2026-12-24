@@ -2216,23 +2216,25 @@ function _couplingEnergy(q::Quadratic, F::AbstractVecOrMat,
     return energy
 end
 
-# A bound on ‖D + Ξ‖₂ by row sums: maxᵢ (|dᵢ| + Σ |ξ| over the couplings at
-# i), which is max|dᵢ| without couplings.
-function _pointwiseNorm(q::Quadratic{T})::real(T) where {T}
+# A bound on ‖D + Ξ‖₂ by row sums (`_pointwiseRows`), which is max|dᵢ|
+# without couplings.
+_pointwiseNorm(q::Quadratic{T}) where {T} =
+    (q.couplings !== nothing ? _maxAbs(_pointwiseRows(q)) :
+     q.D === nothing ? zero(real(T)) : _maxAbs(q.D.diag))::real(T)
+
+# |dᵢ| + Σ |ξ| over the couplings at i, for every row i, on q's device.
+function _pointwiseRows(q::Quadratic{T})::AbstractVector{real(T)} where {T}
     # A mixed quadratic's couplings join coordinates: its realification's
     # join rows.
-    isMixed(q) && return _pointwiseNorm(_realification(q))
-    RealT = real(T)
-    q.couplings === nothing &&
-        return q.D === nothing ? zero(RealT) : _maxAbs(q.D.diag)
+    isMixed(q) && return _pointwiseRows(_realification(q))
     rowSums = q.D === nothing ?
-              fill!(similar(_prototype(q), RealT, q.n), 0) : abs.(q.D.diag)
-    for x in q.couplings
+              fill!(similar(_prototype(q), real(T), q.n), 0) : abs.(q.D.diag)
+    for x in something(q.couplings, ())
         _isPlain(x) || continue          # on a rule's port: with the rule
         view(rowSums, x.globalRows) .+= abs.(x.ξ)
         view(rowSums, x.globalCols) .+= abs.(x.ξ)
     end
-    return _maxAbs(rowSums)
+    return rowSums
 end
 
 # The pairs of two couplings on the same blocks that hit the same entry, as

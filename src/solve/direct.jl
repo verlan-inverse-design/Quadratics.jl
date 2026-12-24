@@ -12,23 +12,25 @@
 # solution in the shape the caller asked for; or both, from one setup
 # (`_directSolves!`). (A deflation space is a hint for the iterative methods:
 # ignored here.) `norms`: the rules' kept norms (`_ShiftedSystems`), or
-# nothing.
+# nothing. `given`: the quadratic whose solved form q is.
 function _solve!(method::DirectSolve, q::Quadratic, X, W,
                  workspace::Workspace; deflation = nothing,
                  plan::Union{Nothing, BlockPlan} = nothing,
-                 norms = nothing, wall = nothing)::SolveResult
+                 norms = nothing, wall = nothing,
+                 given::Quadratic = q)::SolveResult
     x, Y = W === nothing ? (X, nothing) : (nothing, X)
     stationary, fields, _ = _directSolves!(x, Y, q, W, method, workspace,
-                                           workspace, plan; norms, wall)
+                                           workspace, plan; norms, wall, given)
     return something(stationary, fields)
 end
 
 function _solveBoth!(method::DirectSolve, q::Quadratic, x, Y, W,
                      workspace::Workspace; deflation = nothing,
                      plan::Union{Nothing, BlockPlan} = nothing,
-                     wall = nothing)::Tuple{SolveResult, SolveResult}
+                     wall = nothing, given::Quadratic = q
+                     )::Tuple{SolveResult, SolveResult}
     stationary, fields, _ = _directSolves!(x, Y, q, W, method, workspace,
-                                           workspace, plan; wall)
+                                           workspace, plan; wall, given)
     return stationary, fields
 end
 
@@ -44,20 +46,22 @@ end
 # (that of q's equalities): what the caller keeps (`_ShiftedSystems`,
 # `_directSolves!`), or nothing (missing for a projector formed here).
 # `wall`: the wall's span, checked (`_checkWall`), for a setup with the span
-# eliminated (src/solve/wall.jl), which takes none of the three.
+# eliminated (src/solve/wall.jl), which takes none of the three. `given`: the
+# quadratic whose solved form q is (`_directSolves!`).
 function _solveKeepingSetup!(x::AbstractVector, Y, q::Quadratic, W,
                              method::DirectSolve, workspace::Workspace,
                              setupWorkspace::Workspace;
                              plan::BlockPlan = blockPlan(q; path = :whole),
                              norms = nothing, keptGram = nothing,
-                             projector = missing, wall = nothing)::Tuple
+                             projector = missing, wall = nothing,
+                             given::Quadratic = q)::Tuple
     _checkRules(q, "solve!")
     _checkSolution(q, x, nothing, "x")
     Y === nothing || _checkSolution(q, Y, W, "Y")
     _checkUnaliased(q, W, (Y === nothing ? (x,) : (x, Y))...)
     return _directSolves!(x, Y, q, W, method, workspace, setupWorkspace,
                           plan; rescale = false, norms, keptGram, projector,
-                          wall)
+                          wall, given)
 end
 
 # The direct solves of one call from one setup, built in `setupWorkspace`:
@@ -71,12 +75,17 @@ end
 # not used when q is rescaled (with rule parts it never is); so is the
 # projector of its equalities, which both solves share, formed here unless
 # the caller keeps it (`projector`, an `EqualityProjector` or nothing).
+# `given`: the quadratic as it was given, whose solved form q is, from which
+# a solution whose terms cancel is refined (`_refineCancelled!`,
+# src/solve/refinement.jl), to the working precision or to the `accuracy` that
+# is asked for.
 function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                         workspace::Workspace, setupWorkspace::Workspace,
                         plan::Union{Nothing, BlockPlan};
                         rescale::Bool = true, norms = nothing,
                         keptGram = nothing, projector = missing,
-                        wall = nothing)::Tuple
+                        wall = nothing, given::Quadratic = q,
+                        accuracy::Union{Nothing, Real} = nothing)::Tuple
     a, k = _rangeExponents(q)
     if !iszero(a) || any(!iszero, k)
         rescale || throw(ArgumentError(
@@ -85,6 +94,8 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
             "constraints"))
         # (Beyond the range the columns' Gram matrices need not be finite,
         # and the quadratic may not be on its columns' basis yet.)
+        # `given`'s groups need not be q's (a mixed one's merge).
+        given = _rescaled(given, a, _columnExponents(given))
         q = _onColumnBasis(_rescaled(q, a, k))
         W = _rescaledRightHandSide(W, a)
         norms = keptGram = nothing
@@ -99,9 +110,10 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                        projector)
     stationary = x === nothing ? nothing :
                  _directSolve!(x, setup, method, q, nothing, workspace;
-                               projector)
+                               projector, given, accuracy)
     fields = Y === nothing ? nothing :
-             _directSolve!(Y, setup, method, q, W, workspace; projector)
+             _directSolve!(Y, setup, method, q, W, workspace; projector,
+                           given, accuracy)
     return stationary, fields, setup
 end
 
@@ -157,12 +169,15 @@ end
 
 # The solve of one right-hand side from the setup, into Xout (a vector for x⊛
 # or a vector W, otherwise a matrix), with its own refinement. `projector`:
-# that of q's equalities (`_directSolves!`).
+# that of q's equalities, and `given` and `accuracy` as `_directSolves!`
+# takes them.
 function _directSolve!(Xout::AbstractVecOrMat,
                        setup::Union{_DirectSetup, _ChunkedSetup, _WallSetup},
                        method::DirectSolve, q::Quadratic{T}, W,
                        workspace::Workspace;
-                       projector = _equalityProjector(q)
+                       projector = _equalityProjector(q),
+                       given::Quadratic = q,
+                       accuracy::Union{Nothing, Real} = nothing
                        )::SolveResult where {T}
     RealT = real(T)
     (; negativeCount) = setup
@@ -185,17 +200,25 @@ function _directSolve!(Xout::AbstractVecOrMat,
     end
 
     X = _asMatrix(Xout)          # the caller's array, the only one returned
+    # What the refinement in twice the working precision did (below).
+    refined = nothing
     try
         _setupSolve!(X, setup, q, rhs, offsets, workspace)
     catch err
         err isa SingularException || rethrow()
-        fill!(X, NaN)
-        return SolveResult(Xout, :singular, Inf, 0, 0, nothing, negativeCount,
-                           _setupFactorizationError(setup),
-                           _setupCoreRank(setup),
-                           projector === nothing ? 0.0 : Inf,
-                           _setupReformations(setup))
+        # Where the certified counts find A itself not singular, the solution
+        # is the extended type's, if there is one.
+        refined = _solveBrokenDown!(X, setup, method, q, given, rhs, Wmatrix)
+        if refined === nothing
+            fill!(X, NaN)
+            return SolveResult(Xout, :singular, Inf, 0, 0, nothing,
+                               negativeCount, _setupFactorizationError(setup),
+                               _setupCoreRank(setup),
+                               projector === nothing ? 0.0 : Inf,
+                               _setupReformations(setup))
+        end
     end
+    brokenDown = refined !== nothing
     _ontoEqualities!(X, projector, offsets)
 
     # Iterative refinement, column by column, keeping only improvements. The
@@ -207,8 +230,8 @@ function _directSolve!(Xout::AbstractVecOrMat,
     residuals = _residuals(E, X, normA, rhsNorms)
     products = size(X, 2)
     steps = 0
-    for step in 1:(inexact ? method.ruleRefinementSteps :
-                             method.refinementSteps)
+    for step in 1:(brokenDown ? 0 : inexact ? method.ruleRefinementSteps :
+                                              method.refinementSteps)
         maximum(residuals) <= eps(RealT) && break   # at the rounding level
         correction = _scratch(workspace, :correction, E,
                               _setupEltype(setup, E), size(E)...)
@@ -236,6 +259,19 @@ function _directSolve!(Xout::AbstractVecOrMat,
         E .= ifelse.(betterRow, candidateE, E)
         residuals = min.(residuals, candidateResiduals)
     end
+    # Solutions whose terms cancel, refined in twice the working precision.
+    if !brokenDown && method.refinementSteps > 0 && all(isfinite, residuals)
+        refined = _refineCancelled!(X, setup, method, q, given, rhs, Wmatrix,
+                                    workspace, accuracy)
+    end
+    refined === nothing || refined.counted === nothing ||
+        ((; negativeCount, status) = refined.counted)
+    if refined !== nothing && !brokenDown
+        residuals = _residuals(_trueErrors(q, X, Wmatrix, projector,
+                                           workspace), X, normA, rhsNorms)
+        steps += refined.rounds
+        products += refined.products + size(X, 2)
+    end
     any(!isfinite, residuals) && (status = :singular)
     inexact && status !== :singular &&
         (status = maximum(residuals) <= method.ruleTolerance ? :converged :
@@ -244,7 +280,8 @@ function _directSolve!(Xout::AbstractVecOrMat,
                        products, nothing, negativeCount,
                        _setupFactorizationError(setup), _setupCoreRank(setup),
                        _equalityError(X, projector, offsets),
-                       _setupReformations(setup))
+                       _setupReformations(setup),
+                       refined === nothing ? (;) : refined.details)
 end
 
 # What _directSolve! reads of a setup: ‖A‖, the largest backward error of the
@@ -667,11 +704,13 @@ end
 # (A − σ)X = rhs into X (which must not alias rhs) through the bordered
 # system of `compressed` at the shift, with the groups' offsets β when
 # `offsets` (solve(q)): right-hand sides go into the factor basis by T⁻¹ and
-# solutions come back by T⁻ᴴ, both in workspace storage.
+# solutions come back by T⁻ᴴ, both in workspace storage. (`again`, for a
+# bordered system: see `_borderedSolve!`.)
 function _shiftedSolve!(X, factor, compressed, system, q, rhs, offsets::Bool,
-                        workspace::Workspace)::AbstractMatrix
+                        workspace::Workspace; again...)::AbstractMatrix
     factor === nothing &&
-        return _borderedSolve!(X, compressed, system, rhs, offsets, workspace)
+        return _borderedSolve!(X, compressed, system, rhs, offsets, workspace;
+                               again...)
     Z = _transform!(_scratch(workspace, :factorBasisRhs, rhs,
                              _transformEltype(factor, rhs), size(rhs)...),
                     factor, q.pointwise, rhs, :inverse, workspace)
@@ -679,7 +718,7 @@ function _shiftedSolve!(X, factor, compressed, system, q, rhs, offsets::Bool,
                          _solveEltype(compressed, Z), size(Z)...)
     return _transform!(X, factor, q.pointwise,
                        _borderedSolve!(Zsolution, compressed, system, Z,
-                                       offsets, workspace),
+                                       offsets, workspace; again...),
                        :inverseAdjoint, workspace)
 end
 
@@ -1381,6 +1420,12 @@ function _rangeExponents(q::Quadratic{T})::Tuple{Int, Vector{Int}} where {T}
     return 2 * fld(lo + hi, 4), k
 end
 
+# The exponents of the largest entries of the columns of q's factor groups,
+# which bring them to one (`_rescaled`); zero for a zero group.
+_columnExponents(q::Quadratic)::Vector{Int} =
+    [m > 0 && isfinite(m) ? exponent(m) : 0
+     for m in _maxAbsAll([group.U for group in something(q.lowRank, ())])]
+
 # The exponent beyond which the quantities the direct methods form leave a
 # type's range, less room for the dimensions' sums: 960 in Float64 and
 # Double64 (they failed from products of 2^±520), 120 in Float32; BigFloat's
@@ -1397,7 +1442,7 @@ end
 function _rescaled(q::Quadratic{T}, a::Integer,
                    k::AbstractVector{<:Integer})::Quadratic{T} where {T}
     groups = q.lowRank === nothing ? nothing :
-             [_groupLike(T, group, _atScale.(group.U, kg),
+             [_groupLike(eltype(group), group, _atScale.(group.U, kg),
                          _atScale.(group.β, kg), _atScale.(group.C, a - 2kg),
                          group.support)
               for (group, kg) in zip(q.lowRank, k)]

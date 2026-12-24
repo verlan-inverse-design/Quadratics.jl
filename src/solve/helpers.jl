@@ -166,13 +166,15 @@ end
 
 # The projector with its Gram matrix formed and factored in T, for errors
 # computed in another precision than the quadratic's (a refinement's
-# residuals in twice the working precision): F's columns in T, then FᴴF.
-# The offsets stay as they are stored.
+# residuals in twice the working precision): F's columns, as a product with
+# the identity in their own type, which is exact there, then FᴴF in T. The
+# offsets stay as they are stored.
 function _projectorIn(::Type{T}, projector::EqualityProjector
                       )::EqualityProjector where {T}
     m = last(last(projector.columns))
-    F = _subtractEqualities!(zeros(T, _dimension(projector.layout), m),
-                             projector, -Matrix{T}(I, m, m))
+    own = eltype(projector.gram)
+    F = T.(_subtractEqualities!(zeros(own, _dimension(projector.layout), m),
+                                projector, -Matrix{own}(I, m, m)))
     G = _equalityMeasure(projector, F)
     G = (G .+ G') ./ 2
     return EqualityProjector(projector.layout, projector.groups,
@@ -228,58 +230,6 @@ function _onDirections(w::AbstractVector,
     w ./= norm(w)
     return w
 end
-
-# Conjugate residuals on M·y = r from zero, column by column, in r's element
-# type on the host: `times(X)` is M·X for a Hermitian M, and for the columns
-# of a subspace that M keeps where the caller projects inside it. The steps
-# go on while each brings ‖r‖_F to half or less, at most `steps` of them,
-# one product apiece and one more. Returns y, or nothing where the steps do
-# not bring ‖r‖_F to half of what it was.
-#
-# What it is for: a solve through the structure in the working precision
-# leaves ε‖A‖ of its solution's length as residual along a direction that
-# is stiff against the rest of A (a column's weight ‖u‖²|c| far above the
-# other parts': the solution's component there is small, and rounds at ε of
-# its length), and a refinement through the same structure gains nothing
-# there, its right-hand side cancelling along that direction. In a Krylov
-# space of r each such direction is an isolated eigenvalue, which one step
-# removes (developer notes §6, "A stiff direction beside the span"). The
-# caller sets the precision of an extended type (`_extended`).
-function _conjugateResiduals(times, r::Matrix,
-                             steps::Integer)::Union{Nothing, Matrix}
-    RE = real(eltype(r))
-    columnDots(X, V)::Vector = [real(dot(view(X, :, k), view(V, :, k)))
-                                for k in axes(X, 2)]
-    ratio(a, b)::Real = iszero(b) || !isfinite(a / b) ? zero(RE) : a / b
-    y = zeros(eltype(r), size(r))
-    ρ, p = copy(r), copy(r)
-    Bρ = times(ρ)
-    Bp = copy(Bρ)
-    ρBρ = columnDots(ρ, Bρ)
-    initial = previous = sum(abs2, ρ)
-    for step in 1:steps
-        α = ratio.(ρBρ, columnDots(Bp, Bp))
-        y .+= p .* transpose(α)
-        ρ .-= Bp .* transpose(α)
-        current = sum(abs2, ρ)
-        progress = 4 * current <= previous
-        previous = current
-        (progress && step < steps) || break
-        Bρ = times(ρ)
-        next = columnDots(ρ, Bρ)
-        β = ratio.(next, ρBρ)
-        ρBρ = next
-        p .= ρ .+ p .* transpose(β)
-        Bp .= Bρ .+ Bp .* transpose(β)
-    end
-    return 4 * previous <= initial ? y : nothing
-end
-
-# The most steps of conjugate residuals that a polish takes
-# (`_conjugateResiduals`): one for each level of stiffness in A, of which a
-# quadratic has few (an objective's column above its constraints'
-# multipliers).
-const _STIFF_POLISH_STEPS = 6
 
 # Column norms and column inner products, one scalar per column on the host.
 _columnNorms(X::AbstractMatrix)::Vector{<:Real} =

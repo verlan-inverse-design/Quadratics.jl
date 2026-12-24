@@ -628,9 +628,10 @@ end
     # A column twice with different offsets, the objective's −(sᵀx − v)² and
     # a constraint's −(sᵀx + 1)², and three times, beside an interval on sᵀx
     # whose sides are s and −s in one core component: the basis of each
-    # group's columns is one column, a copy of the stored s, with the core
-    # RCRᴴ and offsets that keep the linear part (developer notes §6),
-    # and the solvers agree with the exact references.
+    # group's columns is one column, the stored s times the power of two that
+    # brings its norm into [1/2, 1), with the core RCRᴴ and offsets that keep
+    # the linear part (developer notes §6), and the solvers agree with the
+    # exact references.
     rng = Xoshiro(210)
     n = 10
     s = Float64.(rand(rng, 1:2^20, n))
@@ -650,8 +651,9 @@ end
         compressed = Quadratics._compress(Quadratics._onColumnBasis(q),
                                           100 * ε(T))
         @test length(compressed.Λhost) == 1
+        stored = Array(only(q.lowRank).U)[:, 1]
         @test Array(only(compressed.groups).U)[:, 1] ==
-              Array(only(q.lowRank).U)[:, 1]
+              stored ./ real(T)(2)^(exponent(norm(stored)) + 1)
         result = solve(q)
         @test result.status === :converged && result.coreRank == 1
         W = B.to(rnd(rng, T, q.n, 2))

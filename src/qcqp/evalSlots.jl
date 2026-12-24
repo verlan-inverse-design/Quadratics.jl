@@ -159,7 +159,8 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
                                 keptGram = span === nothing ?
                                            _keptGram!(setup, s) : nothing,
-                                projector = _slotProjector(L, s), wall = span)
+                                projector = _slotProjector(L, s), wall = span,
+                                given = s.quadratic)
     elseif span !== nothing
         # By products with the wall's span eliminated (src/solve/wall.jl):
         # one setup for both solves, kept as a direct solve's is.
@@ -169,10 +170,10 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                           projector = _slotProjector(L, s), deflation,
                           gram = _keptGram!(setup, s))
         stationary = _wallSolve!(s.x, made, q, nothing, ws;
-                                 countSetup = true)
+                                 countSetup = true, given = s.quadratic)
         fields = K == 0 ? nothing :
                  _wallSolve!(view(s.Ŷ, :, 1:K), made, q,
-                             view(L.Ŵ, :, 1:K), ws)
+                             view(L.Ŵ, :, 1:K), ws; given = s.quadratic)
     elseif (restricted = _slotRestricted(L, s, method)) !== nothing
         # Held to equalities, by products: on the slot's restricted
         # quadratic, kept from one call to the next while it is assembled.
@@ -181,12 +182,13 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         made = _newKept(method, setup, s)
         if K == 0
             stationary = _heldSolve!(method, q, s.x, nothing, ws; deflation,
-                                     restricted, kept = made)
+                                     restricted, kept = made,
+                                     given = s.quadratic)
             fields = nothing
         else
             stationary, fields = _heldSolveBoth!(
                 method, q, s.x, view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K), ws;
-                deflation, restricted, kept = made)
+                deflation, restricted, kept = made, given = s.quadratic)
         end
     else
         # The slot's plan spares the iterative methods planning q again for
@@ -196,12 +198,13 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         if K == 0
             stationary = _solveEntry!(s.x, nothing, q, nothing, method, ws,
                                       deflation, plan, nothing; kept = made,
-                                      solved = q)
+                                      solved = q, given = s.quadratic)
             fields = nothing
         else
             stationary, fields = _solveEntry!(
                 s.x, view(s.Ŷ, :, 1:K), q, view(L.Ŵ, :, 1:K), method, ws,
-                deflation, plan, nothing; kept = made, solved = q)
+                deflation, plan, nothing; kept = made, solved = q,
+                given = s.quadratic)
         end
     end
     setup === nothing || _keepSetup!(setup, s, made)
@@ -1536,148 +1539,6 @@ function _refinedEnergy(L::Lagrangian{T, RealT}, s::_EvalSlot, lower::Real;
     return RealT(energy), _upperBound(RealT, bound)
 end
 
-# The errors W − AX of a refinement, or b − … for W = nothing, as
-# `_solveErrors!` forms them, in X's type on the host, with the terms of the
-# heavy blocks (`_heavyBlocks`; none for `heavy` = nothing) taken apart: the
-# rest's by `_solveErrors!`, theirs by `_addHeavyTerms!`. Returns the errors
-# and, column by column, the scale of the heavy terms' rounding (zeros
-# without them).
-function _refinedErrors(host::Quadratic, heavy::Union{Nothing, NamedTuple},
-                        X::Matrix, W)::Tuple{Matrix, Vector}
-    E = zeros(eltype(X), size(X))
-    heavy === nothing &&
-        return _solveErrors!(E, host, X, W), zeros(real(eltype(X)), size(X, 2))
-    _solveErrors!(E, heavy.rest, X, W)
-    return E, _addHeavyTerms!(E, host.layout, heavy, X, W === nothing)
-end
-
-# The core blocks of q's factor groups that outweigh the rest of A, for the
-# refinement's residuals (developer notes §1, "The extended residual's own
-# rounding"). A term U C (Uᴴx + β) rounds at the size of what it sums, ε_E
-# times |U||C|(|Uᴴ||x| + |β|), whatever cancels in it: a block of a core far
-# heavier than the rest of A sets the rounding of a residual it hardly
-# enters (a stiff column that x is nearly orthogonal to, as at a wall's
-# corner), and A⁻¹ amplifies that by up to 1/λ_min. The blocks are the
-# connected components of each core's nonzero pattern (`_coreComponents`,
-# src/solve/compression.jl: the sets of columns it couples), weighed by
-# ‖U_J‖²_F‖C_J‖_F, a bound on their terms' norms; in descending order, the
-# heavy ones are those down to the last whose weight is above `units` times
-# all that is lighter with the pointwise part (`_pointwiseNorm`): the blocks
-# whose own rounding, at one unit, is above the allowance of the rest
-# (`units` = the certificates' `roundingUnits`; none for 0, the arithmetic
-# without allowances). Returns nothing where there is none, or the
-# quadratic `rest` with those blocks of its cores zero, its norm bound
-# `normA`, and each heavy block as a group of its own (`group`: its columns,
-# offsets and core on its group's support) with `frobenius` = ‖U_J‖_F. On
-# the host, for a quadratic without rule parts, equalities or a mixed
-# layout.
-function _heavyBlocks(q::Quadratic{T},
-                      units::Real)::Union{Nothing, NamedTuple} where {T}
-    RealT = real(T)
-    (units > 0 && q.lowRank !== nothing && q.rules === nothing &&
-     !isMixed(q) && !_hasEqualities(q)) || return nothing
-    blocks = NamedTuple[]
-    for (g, group) in enumerate(q.lowRank)
-        C = Array(group.C)
-        squares = RealT.(_columnNorms(group.U)) .^ 2
-        for columns in _coreComponents(C)
-            weight = sum(view(squares, columns)) *
-                     RealT(norm(view(C, columns, columns)))
-            weight > 0 && push!(blocks, (; g, columns, weight,
-                                         frobenius = sqrt(sum(view(
-                                             squares, columns)))))
-        end
-    end
-    sort!(blocks; by = block -> block.weight, rev = true)
-    lighter = _pointwiseNorm(q)
-    count = 0
-    for m in length(blocks):-1:1
-        blocks[m].weight > units * lighter && (count = m; break)
-        lighter += blocks[m].weight
-    end
-    count == 0 && return nothing
-    heavy = blocks[1:count]
-    groups = map(enumerate(q.lowRank)) do (g, group)
-        C = copy(Array(group.C))
-        for block in heavy
-            block.g == g && (C[block.columns, block.columns] .= 0)
-        end
-        LowRank{T}(_GivenParts(), group.U, group.β, C, group.support,
-                   group.hard)
-    end
-    rest = Quadratic{T}(q, q.c, q.b, q.D, groups, q.couplings, q.offsets,
-                        q.rules)
-    apart = map(heavy) do block
-        group = q.lowRank[block.g]
-        (; group = LowRank{T}(_GivenParts(), group.U[:, block.columns],
-                              group.β[block.columns],
-                              Array(group.C)[block.columns, block.columns],
-                              group.support, false),
-         block.frobenius)
-    end
-    return (; rest, normA = normBound(rest), blocks = apart)
-end
-
-# The heavy blocks' terms of a refinement's errors, −Σ_J U_J C_J (U_JᴴX + β_J)
-# (the offsets with `offsets`: the errors of solve(q); without, those of
-# W − AX), into E, which holds the rest's (`_refinedErrors`). The
-# measurements and their products with the cores are taken in BigFloat at
-# twice the precision of E's type and 64 bits more, where a product of two
-# of its numbers is exact, so that what cancels in them leaves the rounding
-# of their values; the products with U_J are E's type's, and round at
-# ‖U_J‖_F‖c_J‖, whose sum over the blocks is returned for each column of X.
-function _addHeavyTerms!(E::Matrix, layout::BlockLayout, heavy::NamedTuple,
-                         X::Matrix, offsets::Bool)::Vector
-    TE = eltype(E)
-    scales = zeros(real(TE), size(X, 2))
-    for block in heavy.blocks
-        (; U, β, C, support) = block.group
-        c = setprecision(BigFloat, 2 * precision(real(TE)) + 64) do
-            wideU = big.(U)
-            wide = LowRank{eltype(wideU)}(_GivenParts(), wideU, big.(β),
-                                          big.(C), support, false)
-            ζ = _measure(layout, wide, big.(X))
-            offsets && (ζ .+= wide.β)
-            TE.(wide.C * ζ)
-        end
-        _addFactorProduct!(E, layout, block.group, c, -1)
-        scales .+= block.frobenius .* norm.(eachcol(c))
-    end
-    return scales
-end
-
-# Twice the working precision, where the package has it: Float64 for Float16
-# and Float32, Double64 for Float64, BigFloat beyond, and for BigFloat
-# itself BigFloat at twice the precision in force (`_extended`).
-_extendedType(::Type{<:Union{Float16, Float32}})::Type = Float64
-_extendedType(::Type{Float64})::Type = Double64
-_extendedType(::Type{<:AbstractFloat})::Type = BigFloat
-(_extendedType(::Type{Complex{T}})::Type) where {T} =
-    Complex{_extendedType(T)}
-
-# f(), the computations in the extended type, at twice BigFloat's precision
-# where the working type is BigFloat: a BigFloat rounds to the precision in
-# force where it is computed, so at its own the extended residual would be
-# mostly its rounding, and a refined bound fall below what it bounds. The
-# values come back at that precision; the working type's are taken from
-# them outside (`_upperBound`), and the solves in working precision run
-# outside too. Any other type is its own extended type's: f() as it is.
-_extended(f, ::Type{T}) where {T} =
-    real(T) <: BigFloat ? setprecision(f, BigFloat, 2 * precision(BigFloat)) :
-                          f()
-
-# A bound computed in the extended type, in the working type RealT without
-# rounding down: RealT's nearest value, or the next one up where that lies
-# below the bound, compared after converting it back to the extended type
-# (DoubleFloats compares a Double64 with a BigFloat in Double64). A Double64's
-# next value steps its low word, by more than its rounding from BigFloat.
-# Rounded to nearest, a refined bound tight to less than half an ulp would
-# fall below what it bounds (developer notes §1, "Into the working type").
-function _upperBound(::Type{RealT}, x::Real)::RealT where {RealT <: Real}
-    r = RealT(x)
-    return typeof(x)(r) < x ? nextfloat(r) : r
-end
-
 # A bound on |pair(q, x⊛, Y⊛) − pair(q, x̃, Ỹ)| from ‖x̃‖, the columns' norms
 # ‖ỹₖ‖ and the displacements δ ≥ ‖x⊛ − x̃‖ and δₖ ≥ ‖yₖ − ỹₖ‖:
 # 2(‖b_q‖ + ‖A_q‖‖x̃‖)δ + ‖A_q‖δ² + Σₖ (2‖A_q‖‖ỹₖ‖δₖ + ‖A_q‖δₖ²), with ‖b_q‖
@@ -1856,6 +1717,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         _checkUnaliased(q, G, Z)
         setup = _slotSetup(L, s, method, ws, wall, kept)
         return _wallSolve!(Z, setup, q, G, ws; method, correction,
+                           given = s.quadratic,
                            countSetup = setup !== _keptSetup(s, kept),
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"))
@@ -1868,7 +1730,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         return _heldSolve!(method, q, Z, G, ws;
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"),
-                           restricted,
+                           restricted, given = s.quadratic,
                            kept = _servingKept(s, kept, method))
     end
     if method isa ConjugateGradient && wall === nothing &&
@@ -1879,12 +1741,13 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         serving === nothing ||
             return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
                                 s.blockPlan, nothing; kept = serving,
-                                solved = q)
+                                solved = q, given = s.quadratic)
     end
     (method isa DirectSolve && q.rules === nothing &&
      _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
         return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
-                            s.blockPlan, wall; solved = q)
+                            s.blockPlan, wall; solved = q,
+                            given = s.quadratic)
     setup = _slotSetup(L, s, method, ws, wall, kept)
     try
         setup isa _WallSetup ?

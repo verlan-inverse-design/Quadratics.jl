@@ -68,10 +68,9 @@ const _LEFT_TO = 4
 # with an offset of its own, which moves the offsets of those it was folded
 # onto, it comes back decomposed (`_completedSquare`), with what the core
 # does not reach in the linear part. An equality group, a group of one column
-# with no equality beside it and one for which `leave` holds, as for the
-# equalities beside it, stay as they are, unread; so does a group whose
-# numbers are not finite (the direct methods rescale such a quadratic and
-# call this again, `_rangeExponents`).
+# with no equality beside it and one for which `leave` holds stay as they are,
+# unread; so does a group whose numbers are not finite (the direct methods
+# rescale such a quadratic and call this again, `_rangeExponents`).
 #
 # From a caller that assembles its quadratic again and again: `holds`, the
 # groups' bases as they were at the last assembly (`_HeldBasis`, by the
@@ -84,10 +83,9 @@ function _onColumnBasis(q::Quadratic{T}; leave = _ -> false,
                         )::Quadratic{T} where {T}
     q.lowRank === nothing && return q
     beside = _equalitiesBeside(q)
-    stands(g) = leave(q.lowRank[g]) && all(e -> leave(q.lowRank[e]), beside[g])
     several = [g for (g, group) in enumerate(q.lowRank)
                if !group.hard && size(group.U, 2) + length(beside[g]) > 1 &&
-                  !stands(g)]
+                  !leave(group)]
     isempty(several) && return q
     held = [_heldFor(holds, g, q.lowRank[g]) for g in several]
     parts = _tuplesOnHost([_basisParts(q, g, beside[g], hold, kept)
@@ -125,8 +123,9 @@ end
 # For each factor group the equality groups beside it: those on blocks of its
 # own support, in its field, whose columns its own can be folded onto without
 # leaving its rows. (A column that depends on equalities elsewhere keeps that
-# dependence, as one that depends on other groups' columns does.)
-function _equalitiesBeside(q::Quadratic)::Vector{Vector{Int}}
+# dependence, as one that depends on other groups' columns does.) With `!==`
+# for `fields`, those in the other field.
+function _equalitiesBeside(q::Quadratic, fields = ===)::Vector{Vector{Int}}
     groups = q.lowRank
     beside = fill(Int[], length(groups))
     _hasEqualities(q) || return beside
@@ -138,7 +137,7 @@ function _equalitiesBeside(q::Quadratic)::Vector{Vector{Int}}
         group.hard && continue
         found = Int[]
         for k in group.support, e in get(from, k, ())
-            eltype(groups[e]) === eltype(group) &&
+            fields(eltype(groups[e]), eltype(group)) &&
                 all(l -> insorted(l, group.support), groups[e].support) &&
                 push!(found, e)
         end
@@ -295,17 +294,20 @@ end
 
 # Columns U of norms in [1/2, 1), with their Gram matrix, core C and offsets
 # β on the host, on a rough basis of them: (; U, gram, C, β, c) with
-# yᴴCy + 2 Re(yᴴc), y = Uᴴx + β, the same function of x up to a constant.
+# yᴴCy + 2 Re(yᴴc), y = Uᴴx + β, the same function of x up to a constant,
+# and `left`, the norms of what the basis's columns are of the given ones.
 # Themselves, with c = 0, where nothing is folded. (For the stiff columns that
 # conjugate gradients gather from all groups, `_stiffColumns`.)
 function _apartColumns(U::AbstractMatrix{T}, gram::Matrix, C::Matrix,
                        β::Vector)::NamedTuple where {T}
     basis = _madeBasis(U, gram, C, β)
-    basis === nothing && return (; U, gram, C, β, c = zero(β))
+    basis === nothing &&
+        return (; U, gram, C, β, c = zero(β), left = _gramNorms(gram))
     C, c, _ = _coreOnBasis(basis, C, 100 * eps(real(T)))
     N = _unitScales(basis)
     return (; U = _unitColumns(U, basis),
-            gram = N .* basis.gram .* transpose(N), C, β = N .* basis.β, c)
+            gram = N .* basis.gram .* transpose(N), C, β = N .* basis.β, c,
+            left = _gramNorms(basis.gram))
 end
 
 # From the held one: checked first against the columns and the offsets,
@@ -661,8 +663,12 @@ end
 # rounding: a column that leaves is then its multiples of those kept to that
 # rounding, along the columns kept, where the Gram matrix's leave a hundred
 # times as much of it in any direction. A coefficient zero to what the
-# correction rounds is zero, so that columns that have nothing to do with
-# each other stay apart in the core.
+# correction rounds is zero, and a remainder has only to stay apart from the
+# span: the smallest coefficients are left out, one after another, while what
+# they take off together is no more than what is left off the span. So a
+# column that is the sum of two others stands on those two, whatever its
+# rounding has along the rest, and the core joins those columns alone, which
+# are all that a method then rotates.
 #
 # A column is in the span where nothing of it is left off the span to the
 # rounding of that residual, not to the working precision's: what is left at
@@ -703,6 +709,16 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
                                            _columnNorms(left)))
     more = ifelse.(iszero.(r), .-first_, more)
     off = _columnNorms(_lessMultiples!(left, U, basis, K, more))
+    # The smallest left out, `along` what they take off together (in the
+    # coordinates of the unit columns' Gram matrix LLᴴ, where it is as long).
+    for p in eachindex(J)
+        along = zeros(T, length(K))
+        for a in sortperm(abs.(view(r, :, p)) .* norms[K])
+            along .+= conj.(view(taken.L, a, :)) .* (r[a, p] * norms[K[a]])
+            norm(along) <= off[p] || break
+            r[a, p] = 0
+        end
+    end
     largest = [maximum(abs(r[a, p]) * norms[k] for (a, k) in enumerate(K))
                for p in eachindex(J)]
     return r, off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
@@ -814,19 +830,20 @@ function _lostColumns(basis::_ColumnBasis, lost, J)::Union{Nothing,
 end
 
 # u′_J − U′_K r, the remainders among them with what their rounding lost
-# (`lost`), to more than the working precision, and how much of the working
-# precision's rounding is left in it. In double precision by products whose
-# rounding is a small part of ε of their terms: each factor is split into its
-# leading bits, so few that the product of those is exact, sums included,
-# whatever a kernel's order and fusing, and the rest, whose products are that
-# much smaller (Ozaki, Ogita, Oishi and Rump's splitting). The columns and the
-# coefficients are brought below powers of two first. In the others by
-# `_remainders`.
+# (`lost`), to more than the working precision, and a bound on how much of the
+# working precision's rounding is left in it. In double precision by products
+# whose rounding is a small part of ε of their terms: each factor is split
+# into its leading bits, so few that the product of those is exact, sums
+# included (of two terms each for complex numbers), whatever a kernel's order
+# and fusing, and the rest, whose products are that much smaller (Ozaki,
+# Ogita, Oishi and Rump's splitting). The columns and the coefficients are
+# brought below powers of two first. In the others by `_remainders`.
 function _leftOver(U::AbstractMatrix{T}, basis::_ColumnBasis, lost,
                    J::Vector{Int}, K::Vector{Int}, r::Matrix{T},
                    norms::Vector)::Tuple where {T<:Union{Float64, ComplexF64}}
     RealT = real(T)
-    bits = (precision(RealT) - 2 - ceil(Int, log2(length(K)))) ÷ 2
+    terms = length(K) * (T <: Complex ? 2 : 1)
+    bits = (precision(RealT) - 2 - ceil(Int, log2(terms))) ÷ 2
     # What x is added to and taken from for its leading bits, a multiple of
     # 2^-bits times the power of two next above `top`, which |x| does not
     # exceed.
@@ -848,7 +865,7 @@ function _leftOver(U::AbstractMatrix{T}, basis::_ColumnBasis, lost,
     lostJ, lostK = _lostColumns(basis, lost, J), _lostColumns(basis, lost, K)
     lostJ === nothing || (X .+= lostJ)
     lostK === nothing || multiply!(X, lostK, _onDeviceOf(U, r), -1, true)
-    return X, min(one(RealT), max(length(K) * exp2(-RealT(bits)),
+    return X, min(one(RealT), max(8 * terms * exp2(-RealT(bits)),
                                   sqrt(eps(RealT))))
 end
 _leftOver(U::AbstractMatrix{T}, basis::_ColumnBasis, lost, J::Vector{Int},
