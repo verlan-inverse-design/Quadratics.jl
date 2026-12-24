@@ -175,17 +175,33 @@ function _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve,
                            )::Union{Nothing, NamedTuple}
     found = _cancellation(q, X, rhs, Wmatrix === nothing)
     found === nothing && return nothing
-    (; ratios) = found
-    d = found.d / found.light            # where the terms are
-    T = eltype(X)
-    RealT = real(T)
+    RealT = real(eltype(X))
     accuracy = something(accuracy, eps(RealT))
     cancelled = RealT <: Base.IEEEFloat ? _CANCELLED :
                 max(_CANCELLED, accuracy / eps(RealT))
     negative = _stiffNegative(found)
-    columns = iszero(negative) ? findall(>(cancelled), ratios) :
+    columns = iszero(negative) ? findall(>(cancelled), found.ratios) :
               collect(axes(X, 2))
     isempty(columns) && return nothing
+    # Compiled when a solve first comes to it and never inferred for a
+    # caller's, as `_countBelow` (src/solve/direct.jl): behind it is the
+    # whole solve in the extended type, which few solves need.
+    refine = Base.inferencebarrier(_refineColumns!)
+    return refine(X, setup, method, q, given, Wmatrix, workspace, accuracy,
+                  found, negative, columns)::NamedTuple
+end
+
+# The `columns` of X that `_refineCancelled!` refines, for what
+# `_cancellation` `found` and the weight `negative` of `_stiffNegative`.
+function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
+                         q::Quadratic, given::Quadratic, Wmatrix,
+                         workspace::Workspace, accuracy::Real,
+                         found::NamedTuple, negative::Real,
+                         columns::Vector{Int})::NamedTuple
+    (; ratios) = found
+    d = found.d / found.light            # where the terms are
+    T = eltype(X)
+    RealT = real(T)
     host = _movedTo(T[], given)
     W = Wmatrix === nothing ? nothing : Array(Wmatrix)
     # A⁻¹R by the setup, on the host; nothing where it breaks down.
@@ -277,9 +293,11 @@ function _solveBrokenDown!(X::AbstractMatrix, setup, method::DirectSolve,
     (method.refinementSteps > 0 && q.rules === nothing &&
      real(T) <: Base.IEEEFloat &&
      (!open || _extendedType(real(T)) === Float64)) || return nothing
-    whole = _solvedInExtended(method, setup, given, _movedTo(T[], given),
-                              Wmatrix === nothing ? nothing : Array(Wmatrix),
-                              real(T))
+    # (Compiled when a solve first comes to it, as in `_refineCancelled!`.)
+    solved = Base.inferencebarrier(_solvedInExtended)
+    whole = solved(method, setup, given, _movedTo(T[], given),
+                   Wmatrix === nothing ? nothing : Array(Wmatrix),
+                   real(T))::Union{Nothing, NamedTuple}
     (whole === nothing || open && whole.counted === nothing) && return nothing
     _copyColumns!(X, axes(X, 2), whole.X)
     found = _cancellation(q, X, rhs, Wmatrix === nothing)
