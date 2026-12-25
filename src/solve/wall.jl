@@ -767,13 +767,16 @@ end
 # conjugate residuals: of the steps so far the combination that leaves the
 # least residual, column by column (`_leastResidual!`), which takes a stiff
 # direction out of r once a step has reached it, so that the next solve sees
-# the rest. Each round ends with the residual taken afresh, so that nothing
-# stays of what a larger Ṽ before it rounded. Ends once `settled(parts)`
-# holds, where a round after the first, whose solve may miss, gains nothing,
-# or where one does not halve ‖r‖ within the extended precision's rounding
-# (the allowance of S̃'s, over ‖Ṽ‖; above it ‖r‖ may stay while the rounds
-# find the stiff directions). Returns the last parts, or nothing where the
-# first solve fails (the held quadratic's system singular at ν).
+# the rest. Where the solve's step does not halve ‖r‖, r itself is a second
+# one: the solve may miss a direction altogether, in the first round along
+# the stiff columns, and in any where the bordered system has lost the sum
+# of two cores of opposite signs. Each round ends with the residual taken
+# afresh, so that nothing stays of what a larger Ṽ before it rounded. Ends
+# once `settled(parts)` holds, where a round gains nothing, or where one does
+# not halve ‖r‖ within the extended precision's rounding (the allowance of
+# S̃'s, over ‖Ṽ‖; above it ‖r‖ may stay while the rounds find the stiff
+# directions). Returns the last parts, or nothing where the first solve fails
+# (the held quadratic's system singular at ν).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
@@ -786,8 +789,12 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                              _wallSchur(span, ΔY, μ, schur.V)
         settled(plain) && return plain
         least = _leastResidual!(steps, schur, plain, RealT)
+        4 * sum(abs2, least.r) > schur.ρ² &&
+            (least = _leastResidual!(steps, least,
+                                     _wallSchur(span, least.r, μ, least.V),
+                                     RealT))
         next = _extended(() -> _wallParts(span, least.V, μ), RealT)
-        round == 1 || next.ρ² < schur.ρ² || return schur
+        next.ρ² < schur.ρ² || return schur
         halved = 4 * next.ρ² <= schur.ρ²
         schur = next
         settled(schur) && return schur
@@ -798,7 +805,7 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
 end
 
 # The most rounds of `_wallRefined`, which took at most 13 beside up to 40
-# stiff columns (developer notes §6, "The wall's span eliminated").
+# stiff columns (developer notes §6, "The span's columns corrected").
 const _WALL_ROUNDS = 20
 
 # Ṽ and its residual r at the combination of the `steps` so far and the one

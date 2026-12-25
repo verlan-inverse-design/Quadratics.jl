@@ -1063,6 +1063,38 @@ end
     end
 end
 
+@testset "the wall's span where the solves miss a stiff direction \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # A bordered system that has lost a column, as one that two cores of
+    # opposite signs cancel on, finds nothing along it, solved once or twice.
+    # The residual itself is a step of the span's columns there. (Here the
+    # direction is a coordinate, in which the solves return zeros: any
+    # rounding along it would be a step already.)
+    rng, n = Xoshiro(3), 12
+    d, u, W = real(T).(1 .+ rand(rng, n)), whole(rng, T, n), rnd(rng, T, n, 2)
+    d[1], u[1], W[1, :] = 1 / ε(T), 1, zeros(T, 2)
+    q = B.to(Quadratic{T}(n; D = Diagonal(d),
+                          lowRank = LowRank(u, zero(T), one(real(T)))))
+    span = Quadratics._wallSpan(q, B.to(W), blockPlan(q))
+    inverse = exactly(T) do
+        Z = big.(Array(span.Z))
+        P = I - Z * ((Z' * Z) \ Z')
+        A = P * (Diagonal(big.(d)) + big.(u) * big.(u)') * P
+        values, vectors = Quadratics.hermitianEigen(
+            Quadratics.JuliaBackend(), Matrix((A + A') / 2))
+        kept = vectors[:, 3:n]         # all but Z's zeros
+        kept * (kept' ./ values[3:n])
+    end
+    inverse[1, :] .= 0
+    lossy(r, again = false) = B.to(T.(inverse * big.(Array(r))))
+    settled(parts) = parts.ρ² * sum(abs2, parts.V) <=
+                     (ε(T) * minimum(abs, parts.λ))^2
+    Y = lossy(span.ΠW)
+    start = Quadratics._wallSchur(span, Y, 0)
+    @test !settled(start)
+    @test settled(Quadratics._wallRefined(span, lossy, Y, start, 0, settled))
+end
+
 @testset "the wall's span beside stiff columns of one group \
           ($(B.name), $T)" for
         B in BACKENDS,
