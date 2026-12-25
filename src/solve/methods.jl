@@ -28,7 +28,9 @@ system.
 - `smallDiagonal = √ε`: coordinates with |dᵢ| ≤ smallDiagonal·d_max form the
   small set S and join the bordered system instead of being divided by.
   Eliminating through a small dᵢ amplifies rounding by up to d_max/|dᵢ|, which
-  the threshold caps at 1/smallDiagonal and one refinement step removes. The
+  the threshold caps at 1/smallDiagonal and one refinement step removes where
+  the residual shows it. (Beside stiff columns it need not, since the residual
+  is measured against ‖A‖: up to ε·d_max/|dᵢ| of the solution may be left.) The
   cost is O(n r²) and a dense solve of order |S| + r; `smallDiagonal = Inf`
   keeps every coordinate in the system, the dense bordered solve, as a
   reference.

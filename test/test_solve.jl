@@ -354,6 +354,22 @@ DEBUGGING &&
           :converged
 end
 
+@testset "solve(q, W) without a column has none to state \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(45)
+    q = B.to(Quadratic{T}(8; b = rnd(rng, T, 8), D = 1 .+ rand(rng, 8),
+                          blockSizes = [4, 4],
+                          lowRank = LowRank(rnd(rng, T, 8, 2), ones(T, 2),
+                                            T[2 0; 0 3])))
+    for method in (DirectSolve(T), ConjugateGradient(T)),
+        wall in (nothing, B.to(rnd(rng, T, 8, 1)))
+
+        result = solve(q, B.to(zeros(T, 8, 0)); method, wall)
+        @test result.status === :converged && iszero(result.residual)
+        @test size(result.x) == (8, 0) && eltype(result.x) === T
+    end
+end
+
 # =============================================================================
 # Direct eigenvalue method
 # =============================================================================

@@ -279,9 +279,10 @@ end
 # the chunk's rows, in tasks, through the border's system where there is one.
 _setupNormA(setup::_ChunkedSetup)::Real = setup.scales.normA
 _setupReformations(setup::_ChunkedSetup)::Int = setup.reformations
-_setupSystems(setup::_ChunkedSetup)::Vector{_BorderedSystem} =
-    [[chunk.system for chunk in setup.setups];
-     setup.shift === nothing ? [] : [setup.shift.system]]
+# (A border's system is formed with the chunks' solves, whose roundings its
+# inverse alone does not show.)
+_isResolved(setup::_ChunkedSetup)::Bool =
+    setup.border === nothing && all(_isResolved, setup.setups)
 _setupFactorizationError(setup::_ChunkedSetup)::Float64 =
     maximum(_setupFactorizationError, setup.setups; init = 0.0)
 _setupCoreRank(setup::_ChunkedSetup)::Int =

@@ -244,8 +244,11 @@ or factored again but the bordered matrix) and through a setup of its own
 otherwise, by the bordered system of the energy split with one
 step of refinement of the split: the products gᴴz with columns along the
 factored directions keep their accuracy, which the Hessian formed from them
-reads (developer notes §10). With `wall` the split is that of the quadratic with
-the span eliminated, and the span's part comes from its Schur complement.
+reads (developer notes §10). Columns whose terms cancel between factor
+groups are refined further, as in every direct solve ([`DirectSolve`](@ref),
+`refinementSteps`; `details.refinement`). With `wall` the split is that of the
+quadratic with the span eliminated, and the span's part comes from its Schur
+complement.
 The status is `:converged`, or `:singular` where the solution is not finite,
 and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
 product per column. Conjugate gradients solve through `setup` where it
@@ -1699,9 +1702,12 @@ end
 # solve (`kept`, a `SolveSetup`) where it serves (`_slotSetup`; with the
 # wall's span `wall`, checked, `_slotWall`), held to equalities by products
 # on its restricted quadratic (`_slotRestricted`), with solve!'s checks,
-# and else `solve!(Z, q, G)`. For a refinement's `correction`, G the errors
-# of solutions, a setup with the span solves the complement's part alone
-# (`_setupCorrection!`, src/solve/wall.jl).
+# and else `solve!(Z, q, G)`. Through a direct method's setup, those of its
+# columns whose terms cancel are refined as `_directSolve!` refines its own
+# (`_refineCancelled!`, `_solveBrokenDown!`; src/solve/refinement.jl). For a
+# refinement's `correction`, G the errors of solutions, a setup with the span
+# solves the complement's part alone (`_setupCorrection!`, src/solve/wall.jl)
+# and nothing is refined.
 function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      G::AbstractMatrix, method::SolveMethod, ws::Workspace,
                      deflation, wall = nothing,
@@ -1774,8 +1780,6 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         normA, norms)
     residuals, products = certified(), size(G, 2)
     finite = all(isfinite, residuals)
-    # Solutions whose terms cancel, refined as those of the slot's own solve
-    # are.
     if finite && !brokenDown && !correction && method.refinementSteps > 0
         refined = _refineCancelled!(Z, setup, method, q, s.quadratic, G, G,
                                     ws, nothing)
