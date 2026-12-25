@@ -775,8 +775,11 @@ end
 # once `settled(parts)` holds, where a round gains nothing, or where one does
 # not halve ‖r‖ within the extended precision's rounding (the allowance of
 # S̃'s, over ‖Ṽ‖; above it ‖r‖ may stay while the rounds find the stiff
-# directions). Returns the last parts, or nothing where the first solve fails
-# (the held quadratic's system singular at ν).
+# directions). Within it a round is kept whatever it gained: ‖r‖ is then what
+# A rounds along the stiff directions, and shows nothing of the rest of r,
+# which fields meet and which the round's solve has taken down by ε. Returns
+# the last parts, or nothing where the first solve fails (the held
+# quadratic's system singular at ν).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
@@ -794,17 +797,16 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                                      _wallSchur(span, least.r, μ, least.V),
                                      RealT))
         next = _extended(() -> _wallParts(span, least.V, μ), RealT)
-        next.ρ² < schur.ρ² || return schur
+        within = next.ρ² * sum(abs2, next.V) <= next.allowance^2
+        next.ρ² < schur.ρ² || within || return schur
         halved = 4 * next.ρ² <= schur.ρ²
         schur = next
-        settled(schur) && return schur
-        halved || schur.ρ² * sum(abs2, schur.V) > schur.allowance^2 ||
-            return schur
+        (settled(schur) || within && !halved) && return schur
     end
     return schur
 end
 
-# The most rounds of `_wallRefined`, which took at most 13 beside up to 40
+# The most rounds of `_wallRefined`, which took at most 12 beside up to 40
 # stiff columns (developer notes §6, "The span's columns corrected").
 const _WALL_ROUNDS = 20
 

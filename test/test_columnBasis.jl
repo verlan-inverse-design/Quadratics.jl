@@ -1063,6 +1063,24 @@ end
     end
 end
 
+# Exactly: the projector P onto the complement of a span's columns, and
+# A = D + w·uuᴴ and its inverse there. For solves with known errors.
+function onComplement(span, d, u, w)
+    Z = big.(Array(span.Z))
+    P = I - Z * ((Z' * Z) \ Z')
+    A = Diagonal(big.(d)) + big(w) .* (big.(u) * big.(u)')
+    held = P * A * P
+    values, vectors = Quadratics.hermitianEigen(
+        Quadratics.JuliaBackend(), Matrix((held + held') / 2))
+    others = (size(Z, 2) + 1):size(Z, 1)     # all but the span's zeros
+    kept = vectors[:, others]
+    return (; P, A, inverse = kept * (kept' ./ values[others]))
+end
+
+# When the solves have the span's columns settled (`_wallInverse`).
+settles(T) = parts -> parts.ρ² * sum(abs2, parts.V) <=
+                      (ε(T) * minimum(abs, parts.λ))^2
+
 @testset "the wall's span where the solves miss a stiff direction \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # A bordered system that has lost a column, as one that two cores of
@@ -1076,23 +1094,45 @@ end
     q = B.to(Quadratic{T}(n; D = Diagonal(d),
                           lowRank = LowRank(u, zero(T), one(real(T)))))
     span = Quadratics._wallSpan(q, B.to(W), blockPlan(q))
-    inverse = exactly(T) do
-        Z = big.(Array(span.Z))
-        P = I - Z * ((Z' * Z) \ Z')
-        A = P * (Diagonal(big.(d)) + big.(u) * big.(u)') * P
-        values, vectors = Quadratics.hermitianEigen(
-            Quadratics.JuliaBackend(), Matrix((A + A') / 2))
-        kept = vectors[:, 3:n]         # all but Z's zeros
-        kept * (kept' ./ values[3:n])
-    end
+    inverse = exactly(() -> onComplement(span, d, u, 1).inverse, T)
     inverse[1, :] .= 0
     lossy(r, again = false) = B.to(T.(inverse * big.(Array(r))))
-    settled(parts) = parts.ρ² * sum(abs2, parts.V) <=
-                     (ε(T) * minimum(abs, parts.λ))^2
     Y = lossy(span.ΠW)
     start = Quadratics._wallSchur(span, Y, 0)
-    @test !settled(start)
-    @test settled(Quadratics._wallRefined(span, lossy, Y, start, 0, settled))
+    @test !settles(T)(start)
+    @test settles(T)(Quadratics._wallRefined(span, lossy, Y, start, 0,
+                                             settles(T)))
+end
+
+@testset "the wall's span where a stiff column's rounding hides the rest \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # Beside a column of 2⁸⁴ the extended precision rounds A along it at
+    # 10⁻⁸ of the diagonal, and the residual stays there however many rounds
+    # there are. Each solve takes what lies off the column down by ε all the
+    # same, which is what fields meet: the last round is kept, though its
+    # residual may be the larger by chance. (The one before it had left up to
+    # 2⁻²⁶ of the residual off the column, and fields were up to 10⁵ε off.)
+    n = 12
+    for seed in 1:8
+        rng = Xoshiro(seed)
+        d, u = real(T).(1 .+ rand(rng, n)), whole(rng, T, n)
+        W = B.to(rnd(rng, T, n, 1))
+        w = real(T)(2)^(84 - round(Int, log2(sum(abs2, u))))
+        q = B.to(Quadratic{T}(n; D = Diagonal(d),
+                              lowRank = LowRank(u, zero(T), w)))
+        span = Quadratics._wallSpan(q, W, blockPlan(q))
+        (; P, A, inverse) = exactly(() -> onComplement(span, d, u, w), T)
+        rounded(r, again = false) = B.to(T.(inverse * big.(Array(r))))
+        Y = rounded(span.ΠW)
+        (; V) = Quadratics._wallRefined(span, rounded, Y,
+                                        Quadratics._wallSchur(span, Y, 0), 0,
+                                        settles(T))
+        @test exactly(T) do
+            r, along = P * (A * big.(V)), P * big.(u)
+            rest = r - along * (along' * r) / sum(abs2, along)
+            norm(rest) <= 2.0^-40 * norm(r)
+        end
+    end
 end
 
 @testset "the wall's span beside stiff columns of one group \
