@@ -279,6 +279,9 @@ end
 # the chunk's rows, in tasks, through the border's system where there is one.
 _setupNormA(setup::_ChunkedSetup)::Real = setup.scales.normA
 _setupReformations(setup::_ChunkedSetup)::Int = setup.reformations
+_setupSystems(setup::_ChunkedSetup)::Vector{_BorderedSystem} =
+    [[chunk.system for chunk in setup.setups];
+     setup.shift === nothing ? [] : [setup.shift.system]]
 _setupFactorizationError(setup::_ChunkedSetup)::Float64 =
     maximum(_setupFactorizationError, setup.setups; init = 0.0)
 _setupCoreRank(setup::_ChunkedSetup)::Int =
@@ -769,9 +772,10 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
                                     rounding = nothing, ok = true)
         X = _scratch(ws, :borderSolution, rows,
                      _shiftedEltype(factor, compressed, rows), size(rows)...)
+        small = Ref{Any}()
         ok = try
             _shiftedSolve!(X, factor, compressed, system, quadratics[c], rows,
-                           false, ws)
+                           false, ws; small)
             norms, scale = _columnNorms(X), _columnNorms(rows)
             all(isfinite, norms) && all(norms .* limit .<= scale)
         catch err
@@ -779,8 +783,8 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
             false
         end
         (; structure = (factor, compressed, system), σᵦ, ws, count, X,
-         rounding = ok ? _solveRounding(factor, compressed, system, σᵦ, rows,
-                                        X, ws) : nothing, ok)
+         rounding = ok ? _solveRounding(factor, compressed, system, σᵦ, count,
+                                        rows, X, small[], ws) : nothing, ok)
     end
     all(part -> part.ok, parts) || return nothing
     # The border's system from the parts, its count, and whether that is
@@ -832,32 +836,33 @@ function _solvedAgain(parts, border::_Border, quadratics,
     return _inRuns(plan) do c
         part = parts[c]
         part.X === nothing && return part
-        rows = border.rows[c]
+        rows, small = border.rows[c], Ref{Any}()
         _shiftedSolve!(part.X, part.structure..., quadratics[c], rows, false,
-                       part.ws; again = true)
+                       part.ws; again = true, small)
         merge(part, (; rounding = _solveRounding(
-            part.structure..., part.σᵦ, rows, part.X, part.ws; again = true)))
+            part.structure..., part.σᵦ, part.count, rows, part.X, small[],
+            part.ws)))
     end
 end
 
 # What a chunk's solve for X_c, the border's columns Ũ = `rows` through its
-# structure at the shift, may round off in the border's term ŨᴴX_c: (L, R),
-# on the chunk's coordinates (in its factor basis, `σᵦ` the shift of its
-# diagonal there), whose product LᴴR estimates it entry by entry. On an
-# eliminated coordinate x = (w − Uη)/(d − σ), so that the terms are w and
-# |Uη| ≤ |w| + |d − σ||x|, whatever cancels in x, and a rounding there meets
-# |ũ| + |ũ − (d − σ)x| in the term. In a first solve w is ũ itself: where Ũ
-# lies along stiff columns of the chunk, X_c is small beside Ũ/(d − σ) and
-# has that many fewer digits, while the border's cores are held against
-# ŨᴴX_c, and where they have the opposite sign what is left of the two
-# decides the count. Solved `again`, w is what the forces of the first
-# solution leave of ũ (`_borderedSolve!`), of X_c's own size. An estimate
-# and not a bound: `_SOLVE_ROUNDINGS` roundings of the terms, for a bordered
-# solve on columns that are apart from each other (developer notes §6, "The
-# border").
-function _solveRounding(factor, compressed::_Compressed, system, σᵦ::Real,
+# structure at the shift, may round off in the border's term ŨᴴX_c: pairs
+# (L, R) of magnitudes whose products LᴴR add up to its estimate, entry by
+# entry. The solve is M[Y; ω] = [Z; 0] in the chunk's factor basis (`σᵦ` the
+# shift of its diagonal there), M its bordered matrix and ω its rows of the
+# small system, x_S and the columns' forces η (`small`). M is Hermitian, so
+# a solution that leaves the residual r changes the term by [Y; ω]ᴴr, the
+# exact solution's product with it, and by nothing else. On a coordinate r
+# is the rounding of x = (z − Uη)/(d − σ), a few ε of |z| and |d − σ||x|, on
+# which |Uη| is at most their sum; on the small system's rows, which depend
+# on how that system is conditioned, it is measured (`_smallRounding`). An
+# estimate and not a bound: the solution computed stands for the exact one,
+# and `_SOLVE_ROUNDINGS` and `_SUM_ROUNDINGS` for the roundings of a
+# quotient's terms and of a sum (developer notes §6, "The border").
+function _solveRounding(factor, compressed::_Compressed,
+                        system::_BorderedSystem, σᵦ::Real, count::_Count,
                         rows::AbstractMatrix, X::AbstractMatrix,
-                        workspace::Workspace; again::Bool = false)::Tuple
+                        small::Matrix, workspace::Workspace)::Vector{Tuple}
     # (With couplings, the arrays that `_shiftedSolve!` has just written.)
     Z, Y = rows, X
     if factor !== nothing
@@ -866,13 +871,58 @@ function _solveRounding(factor, compressed::_Compressed, system, σᵦ::Real,
         Y = _scratch(workspace, :factorBasisSolution, Z,
                      _solveEltype(compressed, Z), size(Z)...)
     end
-    W = again ? _scratch(workspace, :lessForces, Y, eltype(Y), size(Y)...) : Z
-    z, y = abs.(Z), abs.(Y)
-    units = _SOLVE_ROUNDINGS * eps(eltype(z))
-    return units .* (2 .* abs.(W) .+ abs.(compressed.d .- σᵦ) .* y),
-           2 .* abs.(system.inverseDiagonal) .* z .+ y
+    y = abs.(Y)
+    units = _SOLVE_ROUNDINGS * eps(eltype(y))
+    coordinates = (units .* (abs.(Z) .+ abs.(compressed.d .- σᵦ) .* y), y)
+    isempty(small) && return [coordinates]
+    return [coordinates,
+            _smallRounding(compressed, system, Z, Y, small,
+                           count.reformed == 0 && _isCertain(count) ||
+                           _isResolved(system))]
 end
-const _SOLVE_ROUNDINGS = 32
+const _SOLVE_ROUNDINGS = 16
+
+# `_solveRounding`'s pair on the small system's rows, on the host: the
+# residual that ω = [x_S; η] and Y leave,
+#
+#     z_S − (d_S − σ)x_S − U_Sη  on S,    Λ⁻¹η − U₊ᴴY  on the columns,
+#
+# with the rounding of its own sums (which are also those of Uη on the
+# coordinates), twice; and |ω| with the correction the residual asks for.
+# The forces of columns that nearly agree, and of cores of opposite signs
+# along one, are large and cancel, and what the small system's solution
+# leaves is of ε of them. Where the working precision does not resolve that
+# system, its solution has no digits, and the terms themselves are taken
+# for what it may round off.
+function _smallRounding(compressed::_Compressed, system::_BorderedSystem,
+                        Z::AbstractMatrix, Y::AbstractMatrix, ω::Matrix,
+                        resolved::Bool)::Tuple{Matrix, Matrix}
+    (; layout, groups, Λhost) = compressed
+    (; S, B, equilibration) = system
+    m = length(S)
+    residual, terms = similar(ω), similar(ω, real(eltype(ω)))
+    if m > 0                        # B's rows on S are exact
+        rows, scale = B[1:m, :], equilibration[1:m]
+        scaled = ω ./ equilibration
+        residual[1:m, :] .= Array(Z[S, :]) .- (rows * scaled) ./ scale
+        terms[1:m, :] .= (abs.(rows) * abs.(scaled)) ./ scale
+    end
+    y = transpose(_columnNorms(Y))
+    # (Two transfers for all the groups: `_allOnHost`.)
+    products = AbstractMatrix[_measure(layout, group, Y) for group in groups]
+    lengths = AbstractMatrix[sqrt.(sum(abs2, group.U; dims = 1))
+                             for group in groups]
+    for (group, UY, u) in zip(groups, _allOnHost(products),
+                              _allOnHost(lengths))
+        rows = m .+ group.columns
+        held = ω[rows, :] ./ Λhost[group.columns]
+        residual[rows, :] .= held .- UY
+        terms[rows, :] .= abs.(held) .+ 2 .* vec(u) .* y
+    end
+    units = resolved ? _SUM_ROUNDINGS * eps(eltype(terms)) : one(eltype(terms))
+    return 2 .* (abs.(residual) .+ units .* terms),
+           abs.(ω) .+ abs.(_smallSolve(system, residual))
+end
 
 # Whether what the chunks' solves round off in a border's system moves no
 # eigenvalue of A by more than δ = 4ε·d_max a rounding, the resolution of a
@@ -986,10 +1036,11 @@ function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
                                   for (columns, factor) in
                                       zip(border.columns, factors)
                                   if factor !== nothing],
-                   solves = Any[(rounding..., m .+ columns)
+                   solves = Any[(factors..., m .+ columns)
                                 for (columns, rounding) in
                                     zip(border.columns, roundings)
-                                if rounding !== nothing])
+                                if rounding !== nothing
+                                for factors in rounding])
     return _BorderedSystem(inverseDiagonal, S, B, equilibration, negativeRest,
                            formation, _noFactorization())
 end

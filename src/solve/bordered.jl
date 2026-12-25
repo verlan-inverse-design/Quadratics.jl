@@ -820,18 +820,25 @@ _formationUnits(::Type{T}) where {T} =
 # the second's is that of W's rounding, which is not along them, with a
 # residual of a few ε of rhs. W stays in the workspace (`:lessForces`). A
 # coupled system's halves (`_smallSolution!`, `_fromSmallSolution!`) are in
-# src/rules/coupled.jl.
+# src/rules/coupled.jl. A reference `small` is given the solution's rows in
+# the small system, [x_S; η] with the forces of both passes, on the host.
 function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
                          system::Union{_BorderedSystem, _CoupledSystem},
                          rhs::AbstractMatrix, offsets::Bool,
-                         workspace::Workspace;
-                         again::Bool = false)::AbstractMatrix
+                         workspace::Workspace; again::Bool = false,
+                         small = nothing)::AbstractMatrix
     rhs = _lessRemainder(rhs, compressed, offsets, workspace)
     solution = _smallSolution!(X, compressed, system, rhs, offsets, workspace)
-    again && (solution = _smallSolution!(
-        X, compressed, system,
-        _lessForces!(X, compressed, rhs, first(solution), workspace)...,
-        workspace))
+    ω = first(solution)
+    if again
+        η = ω[end-length(compressed.Λhost)+1:end, :]
+        solution = _smallSolution!(
+            X, compressed, system,
+            _lessForces!(X, compressed, rhs, η, workspace)..., workspace)
+        ω = copy(first(solution))
+        ω[end-size(η, 1)+1:end, :] .+= η
+    end
+    small === nothing || (small[] = ω)
     return _fromSmallSolution!(X, compressed, system, solution..., workspace)
 end
 
@@ -924,6 +931,19 @@ function _smallSolve(system::Union{_BorderedSystem, _CoupledSystem},
     F === nothing && (F = factorization[] = factorLU(B))
     return equilibration .* solveLU(F, scaled)
 end
+
+# Whether the working precision resolves a bordered system, so that its
+# solutions have digits in every direction: whether the roundings of its
+# entries, equilibrated, are small against its inverse's reciprocal. For
+# systems whose count's certificate did not say so already: it takes the
+# rounding of a sum at its bound, `_SUM_ROUNDINGS` at what it is.
+function _isResolved(system::_BorderedSystem)::Bool
+    isempty(system.B) && return true
+    T, e = eltype(system.B), system.equilibration
+    inverse = _smallSolve(system, Matrix{T}(Diagonal(inv.(e)))) ./ e
+    return 4 * _SUM_ROUNDINGS * eps(real(T)) * opnorm(inverse, Inf) <= 1
+end
+const _SUM_ROUNDINGS = 4
 
 # The place of a system's factorization before its first solve.
 _noFactorization()::Base.RefValue{Union{Nothing, LUFactorization}} =

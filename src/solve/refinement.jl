@@ -250,7 +250,7 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
     for k in (atOnce ? Int[] : columns)
         refined = _refinedColumn(exact, Array(view(X, :, k:k)),
                                  W === nothing ? nothing : W[:, k:k], d, loss,
-                                 accuracy, solved)
+                                 accuracy, _seesAll(setup), solved)
         rounds = max(rounds, refined.rounds)
         products += refined.products
         refined.settled || push!(unsettled, k)
@@ -330,6 +330,13 @@ function _solveBrokenDown!(X::AbstractMatrix, setup, method::DirectSolve,
             details = (; refinement))
 end
 
+# Whether a setup's solves see every direction of A: where the working
+# precision resolves its bordered systems, as the counts say that were
+# certified in them, and else their inverses.
+_seesAll(setup)::Bool =
+    setup.negativeCount !== nothing && _setupReformations(setup) == 0 ||
+    all(_isResolved, _setupSystems(setup))
+
 # Whether the counts of a setup leave open whether A is singular.
 _isOpen(setup)::Bool =
     setup.negativeCount === nothing || setup.status === :singular
@@ -359,12 +366,13 @@ _isOpen(setup)::Bool =
 # it came. Returns it in the extended type, the rounds and products, and
 # whether it settled.
 function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
-                        loss::Real, accuracy::Real, solved
+                        loss::Real, accuracy::Real, seesAll::Bool, solved
                         )::NamedTuple where {T}
     (; onto, TE) = exact
     ε = real(TE)(accuracy)
     wide = w === nothing ? nothing : _extended(() -> TE.(w), T)
-    small(z, e)::Bool = _extended(() -> 4 * norm(e) <= d * ε * norm(z), T)
+    small(z, e)::Bool =
+        seesAll || _extended(() -> 4 * norm(e) <= d * ε * norm(z), T)
     z = best = _extended(() -> onto(TE.(x)), T)
     last = least = lastLeft = typeof(ε)(Inf)
     rounds = products = 0
@@ -373,9 +381,16 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
     while !settled && rounds < _EXTENDED_ROUNDS
         e::Matrix = exact.errors(z, wide)
         products += 1
-        if polishes && !(arrived && small(z, e))
+        # (Until what is left along the stiff directions leaves a solve its
+        # digits, or a polish gains nothing.)
+        while polishes && !(arrived && small(z, e))
+            before = e
             z, e, taken = _polished(T, exact, wide, z, e)
             products += taken
+            _extended(T) do
+                2 * norm(e) <= norm(before) &&
+                    norm(e) > _POLISHED_LOSS * d * norm(z)
+            end || break
         end
         settled = arrived && small(z, e)
         settled && break
@@ -391,7 +406,8 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
         shrunk |= shrinks
         shrunk && step < least && ((best, least) = (z, step))
         moves = shrinks || 2 * left <= lastLeft
-        arrived = 4 * step * max(step / last, min(loss, 1)) <= level
+        share = rounds > 1 ? max(step / last, min(loss, 1)) : one(step)
+        arrived = 4 * step * share <= level
         settled = arrived && small(z, e)
         if !settled && (arrived || !moves)
             polishes && !moves && break

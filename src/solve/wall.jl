@@ -285,6 +285,7 @@ _setupNormA(setup::_WallSetup)::Real = setup.span.normA
 _setupFactorizationError(setup::_WallSetup)::Float64 =
     _setupFactorizationError(setup.inner)
 _setupCoreRank(setup::_WallSetup)::Int = _setupCoreRank(setup.inner)
+_setupSystems(setup::_WallSetup)::Vector = _setupSystems(setup.inner)
 _setupReformations(setup::_WallSetup)::Int =
     _setupReformations(setup.inner) +
     (setup.shifts === nothing ? 0 : setup.shifts.reformations[])

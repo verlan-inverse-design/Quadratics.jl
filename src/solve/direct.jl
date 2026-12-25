@@ -296,6 +296,7 @@ _setupFactorizationError(setup::_DirectSetup)::Float64 =
     setup.systems.factorizationError[]
 _setupCoreRank(setup::_DirectSetup)::Int = length(setup.compressed.Λhost)
 _setupReformations(setup::_DirectSetup)::Int = setup.systems.reformations[]
+_setupSystems(setup::_DirectSetup)::Vector = [setup.system]
 _setupInexact(setup::_DirectSetup)::Bool =
     setup.system isa _CoupledSystem && !setup.system.counted
 _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =
