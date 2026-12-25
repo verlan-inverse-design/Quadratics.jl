@@ -53,7 +53,9 @@ const _EXTENDED_WORK = 2^23
 # its own diagonal entry, with its couplings: by the largest, d, a heavy row
 # would hide what cancels in the others. D⁻¹ is `lift`/d, with lift = 1 in
 # the rows that are zero to d's rounding, which the groups alone hold, and d
-# the lightest group's weight where every row is.
+# the weight of the lightest group where every row is, of those that hold
+# anything: a group whose columns cancel each other keeps none, and to ask
+# for errors below its weight would be to ask for no error at all.
 #
 # With the ratios: d; `light`, how much lighter than d the rows are where a
 # column lies, for the column that lies on the lightest; the groups that are
@@ -79,13 +81,16 @@ function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
         onRows = _supportRows(lift, q.layout, group.support)
         lengths² = _columnSums(_liftedLength, onRows, group.U)
         (lengths², _columnSums(_liftedSquare, onRows, group.U),
-         multiply(group.C, ζ), real.(view(group.C, diagind(group.C))),
+         multiply(group.C, ζ),
          sum(reshape(lengths², :, 1) .* abs2.(group.C) .* lengths²;
              dims = (1, 2)))
     end)
-    iszero(d) && (d = minimum(maximum(abs, vec(lengths²) .* weights;
-                                      init = zero(d))
-                              for (lengths², _, _, weights) in parts))
+    weights = [sqrt(only(part[4])) for part in parts]
+    if iszero(d)
+        heaviest = maximum(weights)
+        d = minimum(filter(>(eps(typeof(d)) * heaviest), weights);
+                    init = heaviest)
+    end
     terms² = sum(vec(reach² * abs2.(c)) for (_, reach², c) in parts)
     held = d .* _columnNorms(X)
     size(rhs, 1) == 0 || (held .+= _columnNorms(lift .* rhs))
@@ -96,8 +101,7 @@ function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
                 for (l², r²) in zip(lengths², reach²); init = one(d))
     end
     return (; ratios, d, light, soft,
-            lengths = [sqrt.(vec(part[1])) for part in parts],
-            weights = [sqrt(only(part[5])) for part in parts])
+            lengths = [sqrt.(vec(part[1])) for part in parts], weights)
 end
 
 # Whether terms of two groups of q, on their columns' bases, may cancel: where
@@ -153,7 +157,9 @@ end
 # solutions that the rounds do not settle are the whole quadratic's in the
 # extended type (`_solvedInExtended`), if that costs little; so are, at
 # once, those of single precision whose solves leave that much, since the
-# solve in double costs about two of its own.
+# solve in double costs about two of its own. An extended solve hands on what
+# it does not settle in its turn, and one in BigFloat keeps it: the types end
+# there, and a quadratic that is singular in every one would settle in none.
 #
 # Beside a stiff core of negative sign (`_stiffNegative`) every solution is
 # refined, whatever its terms: others must outweigh that core where A is
@@ -194,22 +200,25 @@ function _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve,
     spare && ((columns, TE) = (collect(axes(X, 2)),
                                isempty(columns) ? eltype(X) : TE))
     isempty(columns) && return nothing
+    goesOn = !(spare && RealT <: BigFloat)
     # Compiled when a solve first comes to it and never inferred for a
     # caller's, as `_countBelow` (src/solve/direct.jl): behind it is the
     # whole solve in the extended type, which few solves need.
     refine = Base.inferencebarrier(_refineColumns!)
     return refine(X, setup, method, q, given, Wmatrix, workspace, accuracy,
-                  found, negative, loss, columns, TE)::NamedTuple
+                  found, negative, loss, columns, TE, goesOn)::NamedTuple
 end
 
 # The `columns` of X that `_refineCancelled!` refines, with their errors in
 # the type TE, for what `_cancellation` `found`, the weight `negative` of
-# `_stiffNegative` and the share `loss` = ε‖A‖/d that the solves leave.
+# `_stiffNegative` and the share `loss` = ε‖A‖/d that the solves leave; those
+# that the rounds do not settle solved in the extended type where the solve
+# `goesOn` to it.
 function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
                          q::Quadratic, given::Quadratic, Wmatrix,
                          workspace::Workspace, accuracy::Real,
                          found::NamedTuple, negative::Real, loss::Real,
-                         columns::Vector{Int}, ::Type{TE}
+                         columns::Vector{Int}, ::Type{TE}, goesOn::Bool
                          )::NamedTuple where {TE}
     (; ratios) = found
     d = found.d / found.light            # where the terms are
@@ -247,17 +256,16 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
         refined.settled || push!(unsettled, k)
         view(X, :, k:k) .= _onDeviceOf(X, _roundedTo(T, refined.x))
     end
-    outcome, counted = :settled, nothing
-    if !isempty(unsettled)
+    outcome, counted = isempty(unsettled) ? :settled : :unsettled, nothing
+    if !isempty(unsettled) && goesOn
         # (Compiled in its turn when a refinement first comes to it.)
         extended = Base.inferencebarrier(_solvedInExtended)
         whole = extended(method, setup, given, host,
                          W === nothing ? nothing : W[:, unsettled],
                          RealT)::Union{Nothing, NamedTuple}
-        outcome = whole === nothing ? :unsettled : whole.outcome
         if whole !== nothing
             _copyColumns!(X, unsettled, whole.X)
-            (; counted) = whole
+            (; outcome, counted) = whole
         end
     end
     refinement = (; cancellation = _largestRatio(found), rounds, outcome)
