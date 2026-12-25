@@ -159,7 +159,9 @@ end
 # refined, whatever its terms: others must outweigh that core where A is
 # definite, and where the working precision keeps nothing of what they leave
 # the solution holds their column as if it were stiff, and its terms there,
-# which are small then, do not show it.
+# which are small then, do not show it. So is every one where the solves may
+# leave all of it along the stiff directions, ε‖A‖/d above one: what they lose
+# of the rest there does not show in the terms either.
 #
 # Returns nothing where nothing cancels, and else what `SolveResult` states:
 # the rounds and products taken and `details.refinement`, the largest
@@ -177,32 +179,36 @@ function _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve,
     found === nothing && return nothing
     RealT = real(eltype(X))
     # An extended solve's: every solution, in its own type where that has
-    # the digits for the errors.
+    # the digits for all of their errors. (Cores that cancel lose the square
+    # of their weight in the bordered system, and the terms show the weight:
+    # a solution whose terms leave the type its digits may be off too.)
     spare = accuracy !== nothing && !(RealT <: Base.IEEEFloat)
     accuracy = something(accuracy, eps(RealT))
     cancelled = spare ? max(_CANCELLED, accuracy / eps(RealT)) : _CANCELLED
     negative = _stiffNegative(found)
-    columns = iszero(negative) ? findall(>(cancelled), found.ratios) :
-              collect(axes(X, 2))
+    loss = iszero(found.d) ? zero(RealT) :
+           eps(RealT) * _setupNormA(setup) * found.light / found.d
+    columns = iszero(negative) && loss <= 1 ?
+              findall(>(cancelled), found.ratios) : collect(axes(X, 2))
     TE = _extendedType(eltype(X))
-    spare && isempty(columns) && ((columns, TE) = (collect(axes(X, 2)),
-                                                   eltype(X)))
+    spare && ((columns, TE) = (collect(axes(X, 2)),
+                               isempty(columns) ? eltype(X) : TE))
     isempty(columns) && return nothing
     # Compiled when a solve first comes to it and never inferred for a
     # caller's, as `_countBelow` (src/solve/direct.jl): behind it is the
     # whole solve in the extended type, which few solves need.
     refine = Base.inferencebarrier(_refineColumns!)
     return refine(X, setup, method, q, given, Wmatrix, workspace, accuracy,
-                  found, negative, columns, TE)::NamedTuple
+                  found, negative, loss, columns, TE)::NamedTuple
 end
 
 # The `columns` of X that `_refineCancelled!` refines, with their errors in
-# the type TE, for what `_cancellation` `found` and the weight `negative` of
-# `_stiffNegative`.
+# the type TE, for what `_cancellation` `found`, the weight `negative` of
+# `_stiffNegative` and the share `loss` = ε‖A‖/d that the solves leave.
 function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
                          q::Quadratic, given::Quadratic, Wmatrix,
                          workspace::Workspace, accuracy::Real,
-                         found::NamedTuple, negative::Real,
+                         found::NamedTuple, negative::Real, loss::Real,
                          columns::Vector{Int}, ::Type{TE}
                          )::NamedTuple where {TE}
     (; ratios) = found
@@ -224,7 +230,6 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
         end
         return Array(Δ)
     end
-    loss = eps(RealT) * _setupNormA(setup) / d
     atOnce = _extendedType(RealT) === Float64 &&
              (negative > 0 || loss > _POLISHED_LOSS)
     unsettled = atOnce ? columns : Int[]

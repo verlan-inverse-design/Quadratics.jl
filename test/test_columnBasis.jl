@@ -739,12 +739,12 @@ end
 # are apart: a column on each of two blocks and their sum on both; the same
 # but for a small part; one on two blocks and its opposite on three; the same
 # with one offset and the cores' sum 2⁻¹² of each; a sum beside one part, the
-# other held as an equality.
-function acrossGroups(name, rng, T)
+# other held as an equality. The cores, of order one, times `weight`.
+function acrossGroups(name, rng, T, weight = 1)
     s₁, s₂, v = whole(rng, T, 7), whole(rng, T, 7), whole(rng, T, 7)
     both, off = [s₁; s₂], zeros(T, 7)
     column(u, shift, core, support) =
-        LowRank(u, -sum(u) / 2 + T(shift), core; support)
+        LowRank(u, -sum(u) / 2 + T(shift), core * weight; support)
     first_ = column(s₁, 1, 1, [1])
     name === :parts &&
         return LowRank[first_, column(s₂, -2, 3, [2]),
@@ -767,9 +767,9 @@ end
 # Those groups beside a diagonal on three blocks of seven, right-hand sides
 # W, the exact solution, fields and eigenvalues, and the number of columns
 # apart.
-function acrossQuadratic(name, rng, T, to)
+function acrossQuadratic(name, rng, T, to; weight = 1)
     n = 21
-    groups, rank = acrossGroups(name, rng, T)
+    groups, rank = acrossGroups(name, rng, T, weight)
     q = to(Quadratic{T}(n; b = rnd(rng, T, n),
                         D = Diagonal(real(T).(1 .+ rand(rng, n))),
                         blockSizes = [7, 7, 7], lowRank = groups))
@@ -1152,6 +1152,23 @@ end
             @test plain.status === :singular ||
                   relativeError(plain.x, x) > 1e3 * ε(S)
     end
+    # Fields whose own terms do not cancel, beside others' that do: with these
+    # draws some were off by 10⁻⁴ to 3 × 10⁻¹, `:converged`. A wall's span was
+    # the reason in all but the third ("the wall's span beside stiff columns of
+    # one group", above). There the solves may leave all of a solution along
+    # the stiff columns, and what they lose of the rest does not show in the
+    # terms.
+    for (name, seed) in ((:equality, 3), (:equality, 11), (:equality, 18),
+                         (:equality, 38), (:parts, 11), (:parts, 39))
+        rng = Xoshiro(seed)
+        (; q, W, Y) = acrossQuadratic(name, rng, S, B.to)
+        span = B.to(rnd(rng, S, 21, 1))
+        for path in (:whole, :blocks), wall in (nothing, span)
+            fields = solve(q, W; plan = blockPlan(q; path), wall)
+            @test fields.status === :converged
+            @test relativeError(fields.x, Y) <= 100 * ε(S)
+        end
+    end
     # So do conjugate gradients, where cores cancel because they cannot hold
     # the columns.
     for name in (:parts, :near, :cancel, :opposed, :equality)
@@ -1207,6 +1224,22 @@ end
     solved = solve(q)
     @test solved.details.refinement.outcome === :extended
     @test relativeError(solved.x, x) <= 100 * eps()
+    # That solve holds each of its solutions to its errors, whatever another's
+    # terms: beside cores of opposite signs 2⁹ times heavier than those above
+    # one field's terms left the wider type no digits and the other's did,
+    # and the other was off by up to 10⁻³. (What such cores lose goes with
+    # the square of their weight, and the terms with the weight.)
+    for seed in (8, 15)
+        (; q, W, Y) = acrossQuadratic(:cancel, Xoshiro(seed), T, B.to;
+                                      weight = 2^9)
+        solved, method = Quadratics._solvedForm(q), DirectSolve(T)
+        setup = Quadratics._directSetup(method, solved, Quadratics.Workspace(),
+                                        blockPlan(solved; path = :whole))
+        fields = Quadratics._solvedInExtended(
+            method, setup, q, Quadratics._movedTo(T[], q), Array(W), Float64)
+        @test fields.outcome === :extended
+        @test relativeError(fields.X, Y) <= eps()
+    end
     # A type that the hardware does not have is for small quadratics: a
     # large one that the rounds do not settle, whose cores of opposite signs
     # leave 2⁻¹³ of a stiffness of 10¹⁶, keeps the nearest solution, and
