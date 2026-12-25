@@ -3235,6 +3235,17 @@ The job without Rust failed too, on some of the runners' processors and here on 
 - *The dual solves.* The campaign's 165 end as they did, in 14 691 Newton steps (14 723). Of the 864 whose constraints depend on each other 792 converge, 68 stop short of their gap at the margin under the certificate and 4 find no feasible moment, in 96 696 steps, with the playground as #32 left it; with the changes to its polish of the pull request beside this one (its `76829f6`) 790, 74 and none, in 96 845.
 - *The harness.* Nothing moves that was not meant to. `bitIdentity`'s 3519 results are to the bit those from before the columns' basis, and of `heldIdentity`'s 1464 all are #33's to the bit but the 20 of `spectrumBounds`, which is wider now, by at most $4\times 10^{-13}$ of itself.
 
+**A status for a solution left unsettled, and a count for the program's own matrix** (2026-12-25; §6, "Terms that cancel" and "`InertiaCount`", §10, "The program's own matrix" and "A full model"; Sean's decisions of that day; the plan's W24).
+Three answers to what the errors above had left open.
+
+- *`:unsettled` is a status.* A direct solve whose refinement could not settle $\mathbf{x}$ said `:converged`, and only `details.refinement` that it had not. No caller read that.
+- *What it takes to ask about the program's own matrix*: `InertiaCount(T; above)`, one count that certifies $\lambda_{\min}\geq\mathtt{above}$, and `Quadratic{T}(q)`, the conversion that the Lagrangian made for the families it adopts (`_asEltype`), public now. The matrix itself is a second Lagrangian's, in the wider type, which the caller makes and keeps; there is no function for it.
+- *A wall model that grows says so in a warning*, where it wrote a note.
+
+**What changes for existing code.** A direct solve may return `:unsettled` where it returned `:converged`, with the same $\mathbf{x}$: a caller that takes `:converged` alone refuses it now. `InertiaCount` has a seventh positional argument, `above`; its keywords and their defaults are as they were. A test that waits for the growth's message waits for a warning.
+
+**Measured** (`9ea63fb`). `bitIdentity`'s 3519 results and `heldIdentity`'s 1464 are those of `72d76c9` to the bit, and so are the campaign's 165 dual solves. Of the 864 whose constraints depend on each other none is left with a solution unsettled, and with a count in the margin's place all converge, where 71 stop short of their gap at 16 units (subSetSum-playground's notes §5, "A count under the margin"; the plan's §5.7).
+
 ### From the ground up (2026-11-28)
 
 `roofline.jl` times each primitive and core operation against its compulsory memory traffic at the machine's streaming bandwidth (11.8 GB/s for a triad on one core; a pass that only reads streams at 15 to 22 GB/s, so it can exceed 100%), at $n = 10^{6}$ (`results/roofline-9d4acd4.txt`, the code before the review's changes):
