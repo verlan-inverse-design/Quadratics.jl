@@ -1374,8 +1374,10 @@ end
 The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
-- `status`: `:converged`; `:notConcave` (direct: A has an eigenvalue below
-  −singularTolerance·d_max, so x is a stationary point but not a maximizer);
+- `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
+  refining it did not settle it, `details` below); `:notConcave` (direct: A
+  has an eigenvalue below −singularTolerance·d_max, so x is a stationary
+  point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,
   or a breakdown, x then NaN; conjugate gradients: a right-hand side that is
   not finite, x then NaN); `:negativeCurvature` (a curvature below zero
@@ -1419,7 +1421,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   to the working precision, `:extended` where it was solved whole in the
   extended type instead, and `:unsettled` where neither was had: x is then
   as near as the rounds brought it, and may be off by far more than
-  `residual` says. Conjugate gradients report it for a solve in single
+  `residual` says, and the status is `:unsettled` where it would be
+  `:converged`. Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
   stiff columns they held (`stiffColumns`), the columns of the factored part

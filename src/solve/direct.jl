@@ -276,12 +276,14 @@ function _directSolve!(Xout::AbstractVecOrMat,
     inexact && status !== :singular &&
         (status = maximum(residuals) <= method.ruleTolerance ? :converged :
                                                               :maxIterations)
+    details = refined === nothing ? (;) : refined.details
+    status === :converged && !isempty(details) &&
+        details.refinement.outcome === :unsettled && (status = :unsettled)
     return SolveResult(Xout, status, Float64(maximum(residuals)), steps,
                        products, nothing, negativeCount,
                        _setupFactorizationError(setup), _setupCoreRank(setup),
                        _equalityError(X, projector, offsets),
-                       _setupReformations(setup),
-                       refined === nothing ? (;) : refined.details)
+                       _setupReformations(setup), details)
 end
 
 # What _directSolve! reads of a setup: ‖A‖, the largest backward error of the

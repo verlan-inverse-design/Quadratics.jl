@@ -64,7 +64,8 @@ system.
   rounds do not settle it the quadratic is solved whole in that precision,
   if that costs little (always in single precision), and its count of
   negative eigenvalues and status are taken from there where the counts
-  leave them open. `details.refinement` says what was done
+  leave them open; otherwise the status is `:unsettled` where it would be
+  `:converged`. `details.refinement` says what was done
   ([`SolveResult`](@ref); developer notes §6, "Terms that cancel"). `0`
   turns off both.
 - `pointwise = PointwiseFactorization()`: with couplings, the solve runs in
@@ -85,10 +86,10 @@ system.
   not certified), which comes from the systems it solves, and skips the
   count that classifies the status (one
   more bordered system, or one more factorization of the pointwise part where
-  it has components larger than pairs). The status is then `:converged`, or
-  `:singular` for a breakdown,
-  and, as for conjugate gradients, certifies nothing about definiteness. x is
-  bit for bit the same either way. This is the solve of a dual loop that
+  it has components larger than pairs). The status is then `:converged`,
+  `:unsettled` (above) or, for a breakdown, `:singular`, and, as for
+  conjugate gradients, certifies nothing about definiteness. x is bit for
+  bit the same either way. This is the solve of a dual loop that
   checks definiteness only when it asks for it ([`InertiaCount`](@ref) gives
   the classification on its own).
 - `ruleTolerance = √ε`, `ruleIterations = 1000`, `ruleRefinementSteps = 10`:

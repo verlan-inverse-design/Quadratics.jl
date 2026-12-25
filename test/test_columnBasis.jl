@@ -1373,6 +1373,16 @@ end
     solved = solve(large)
     @test solved.details.refinement.outcome === :unsettled
     @test all(isfinite, Array(solved.x))
+    # So does its status, with the count that classifies it or without, and
+    # a slot's certificates keep it.
+    @test solved.status === :unsettled && solved.negativeCount == 0
+    quick = solve(large; method = DirectSolve(T; statusCounts = false))
+    @test quick.status === :unsettled
+    L = Lagrangian(large, Quadratics.ConstraintFamily[];
+                   multipliers = real(T)[])
+    assemble!(L, 1)
+    solve!(L, 1)
+    @test certificates(L, 1).status === :unsettled
 end
 
 @testset "a slot's solves are refined from its point's quadratic \
