@@ -1062,7 +1062,7 @@ The program's other operations:
 A wall direction that is to become a source when the model holds `wallCapacity` of them already finds the model full, and the model makes room by the first of three means that does (in the update's second step):
 
 1. its compaction, at the anchor: `consolidateWalls!(L, k; pack = true)`, which drops what is negligible and packs the sources that no constraint couples;
-2. growth, where the option `growthLimit` allows it: the sources' capacity doubles, up to `growthLimit` (and to $n$ less the memory's reserve and the objective's equalities), and the memory grows in proportion, with a note in the log; this is `growWalls!(L, wallCapacity)`, which the program can call itself, and which keeps the sources, the fields, the memory and the packs;
+2. growth, where the option `growthLimit` allows it: the sources' capacity doubles, up to `growthLimit` (and to $n$ less the memory's reserve and the objective's equalities), and the memory grows in proportion, with a warning (twice `wallCapacity` allows one doubling); this is `growWalls!(L, wallCapacity)`, which the program can call itself, and which keeps the sources, the fields, the memory and the packs;
 3. otherwise what `onFull` says: `:replaceWeakest`, the default, removes the source whose removal moves the least at the anchor, with the alert, a warning given once until the model has room again, which says how to grow the model and how many of its sources the last face count (`faceCount`) found on the optimal face; `:error` throws. With no solved slot inside the wall, both throw.
 
 `growthLimit = 0`, the default, never grows: the model's size is the program's decision, and the alert is how the program learns that the size it chose is too small.
