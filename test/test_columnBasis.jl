@@ -1240,6 +1240,36 @@ end
     end
 end
 
+DEBUGGING && @testset "without a diagonal the terms are weighed against the \
+                       groups that hold anything ($(B.name), $T)" for
+        B in BACKENDS, T in precisionTypes(B)
+    # The diagonal of the quadratics above as a group of its own, beside one
+    # whose two equal columns cancel. That one has no weight, and against the
+    # lightest group's no errors were small: nothing settled, in the working
+    # precision or in any wider one, each handed the solve on to the next, and
+    # it never came back.
+    for name in (:parts, :near, :equality)
+        rng = Xoshiro(22)
+        (; q, W, x, Y) = acrossQuadratic(name, rng, T, identity)
+        u = rnd(rng, T, 7)
+        bare = B.to(Quadratic{T}(
+            21; b = q.b, blockSizes = [7, 7, 7],
+            lowRank = LowRank[acrossGroups(name, Xoshiro(22), T)[1];
+                              LowRank(Matrix{T}(I, 21, 21), zeros(T, 21),
+                                      Matrix{T}(q.D))
+                              LowRank([u u], ones(T, 2), T[1 0; 0 -1];
+                                      support = [3])]))
+        for path in (:whole, :blocks)
+            plan = blockPlan(bare; path)
+            solved, fields = solve(bare; plan), solve(bare, B.to(W); plan)
+            @test solved.status === fields.status === :converged
+            @test relativeError(solved.x, x) <= 100 * ε(T)
+            @test relativeError(fields.x, Y) <= 100 * ε(T)
+            @test solved.details.refinement.outcome === :settled
+        end
+    end
+end
+
 @testset "a solution beyond the refinement's reach is solved in the extended \
           type, where that costs little ($(B.name), $T)" for
         B in BACKENDS, T in filter(T -> real(T) === Float64, B.eltypes)
@@ -1383,6 +1413,22 @@ end
     assemble!(L, 1)
     solve!(L, 1)
     @test certificates(L, 1).status === :unsettled
+end
+
+DEBUGGING && @testset "an extended solve in BigFloat keeps what it does not \
+                       settle ($T)" for T in (BigFloat, Complex{BigFloat})
+    # The next type is BigFloat again, at twice the precision, and a solve
+    # that settles in none, as of a quadratic singular in every one, would be
+    # handed on without end. No error at all is asked for here, which no type
+    # settles.
+    (; q, x) = acrossQuadratic(:near, Xoshiro(22), T, identity)
+    X = zeros(T, q.n, 1)
+    solved = first(Quadratics._directSolves!(
+        X, nothing, Quadratics._solvedForm(q), nothing, DirectSolve(T),
+        Quadratics.Workspace(), Quadratics.Workspace(), nothing;
+        given = q, accuracy = zero(real(T))))
+    @test solved.details.refinement.outcome === :unsettled
+    @test relativeError(X, x) <= 100 * ε(T)
 end
 
 @testset "a slot's solves are refined from its point's quadratic \
