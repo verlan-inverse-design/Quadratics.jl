@@ -92,6 +92,8 @@ end
         counts = definiteCheck(q; method = InertiaCount(T))
         @test counts.status === (λmin > 0 ? :definite : :notConcave)
         λmin < 0 && @test counts.negativeCount == count(<(0), values)
+        λmin > 0 && @test countsAbove(method -> definiteCheck(q; method),
+                                      λmin, T)
     end
 end
 

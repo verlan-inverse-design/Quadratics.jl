@@ -442,9 +442,8 @@ end
 # The definite check by inertia counts
 # =============================================================================
 
-# One count below +window, and a second below −window when the first finds
-# eigenvalues (window = singularTolerance·d_max). `systems` as for
-# DirectEigen.
+# One count below the upper shift, and a second below the lower one when the
+# first finds eigenvalues (`_countShifts`). `systems` as for DirectEigen.
 function _definiteCheck(method::InertiaCount, q::Quadratic{T}, warmStart, rng,
                         workspace::Workspace,
                         systems::_ShiftedSystems =
@@ -457,40 +456,52 @@ function _definiteCheck(method::InertiaCount, q::Quadratic{T}, warmStart, rng,
                            max(systems.coreRank[], 0),
                            (zero(RealT), zero(RealT)))
     end
-    window = RealT(method.singularTolerance) * systems.dMax
     counts, status, bracket, negativeCount =
-        _inertiaVerdict(σ -> _countBelow(systems, σ), window)
+        _inertiaVerdict(σ -> _countBelow(systems, σ),
+                        _countShifts(method, systems.dMax))
     return EigenResult(nothing, nothing, NaN, status, counts, 0,
                        negativeCount, systems.factorizationError[],
                        systems.coreRank[], bracket, (;),
                        systems.reformations[])
 end
 
-# InertiaCount's verdict from `countAt(σ)`, the count of eigenvalues below a
-# shift: one count below +window, which certifies A ≻ 0 where it finds none
-# (:definite), and a second below −window where it does not
-# (`_windowVerdict`). Returns the number of counts taken, the status, the
-# bracket and the count of negative eigenvalues (nothing where not
-# certified).
-function _inertiaVerdict(countAt, window::RealT)::Tuple where {RealT<:Real}
-    above = countAt(window)
-    _noneBelow(above) && return 1, :definite, (window, RealT(Inf)), 0
-    return (2, _windowVerdict(above, countAt(-window), window)...)
+# The shifts below which InertiaCount counts, for the scale d_max: the upper
+# one +window, window = singularTolerance·d_max, or `above` where that is
+# more, and the lower one −window.
+function _countShifts(method::InertiaCount,
+                      dMax::RealT)::NTuple{2, RealT} where {RealT<:Real}
+    window = RealT(method.singularTolerance) * dMax
+    return max(window, RealT(method.above)), -window
 end
 
-# InertiaCount's verdict where its count below +window does not certify
-# A ≻ 0, from that count and the count below −window: :notConcave where some
-# eigenvalue certainly lies below −window; otherwise :singular, with the
-# ends its counts certify (−window where none lies below it, +window where
-# some lie below that, ±Inf where a count is not certified: developer notes
-# §6, "Certified counts"). Returns the status, the bracket and the count
-# below −window where it is certified (nothing where not).
+# InertiaCount's verdict from `countAt(σ)`, the count of eigenvalues below a
+# shift: one count below the upper shift, which certifies that λ_min reaches
+# it, and so A ≻ 0, where it finds none (:definite), and a second below the
+# lower one where it does not (`_windowVerdict`). Returns the number of
+# counts taken, the status, the bracket and the count of negative
+# eigenvalues (nothing where not certified).
+function _inertiaVerdict(countAt, (upper, lower)::NTuple{2, RealT}
+                         )::Tuple where {RealT<:Real}
+    above = countAt(upper)
+    _noneBelow(above) && return 1, :definite, (upper, RealT(Inf)), 0
+    return (2, _windowVerdict(above, countAt(lower), (upper, lower))...)
+end
+
+# InertiaCount's verdict where its count below the upper shift, `above`, does
+# not certify A ≻ 0, from that count and the count below the lower one,
+# `below`: :notConcave where some eigenvalue certainly lies below the lower
+# shift; otherwise :singular, with the ends its counts certify (the lower
+# shift where none lies below it, the upper one where some lie below that,
+# ±Inf where a count is not certified: developer notes §6, "Certified
+# counts"). Returns the status, the bracket and the count below the lower
+# shift where it is certified (nothing where not).
 function _windowVerdict(above::_Count, below::_Count,
-                        window::RealT)::Tuple where {RealT<:Real}
+                        (upper, lower)::NTuple{2, RealT}
+                        )::Tuple where {RealT<:Real}
     _someBelow(below) &&
-        return :notConcave, (RealT(-Inf), -window), _certainValue(below)
-    return :singular, (_noneBelow(below) ? -window : RealT(-Inf),
-                       _someBelow(above) ? window : RealT(Inf)),
+        return :notConcave, (RealT(-Inf), lower), _certainValue(below)
+    return :singular, (_noneBelow(below) ? lower : RealT(-Inf),
+                       _someBelow(above) ? upper : RealT(Inf)),
            _certainValue(below)
 end
 
@@ -1462,6 +1473,12 @@ function _rescaled(q::Quadratic{T}, a::Integer,
                                           Diagonal(_atScale.(q.D.diag, a)),
                         groups, couplings, offsets, nothing)
 end
+
+# A check's method for the quadratic rescaled by 2⁻ᵃ: `InertiaCount`'s
+# shift scaled with it, the only option that is not relative.
+_rescaled(method::EigenMethod, ::Integer)::EigenMethod = method
+_rescaled(method::InertiaCount, a::Integer)::InertiaCount =
+    _withFields(method; above = ldexp(method.above, -a))
 
 # An eigenvalue result of the quadratic rescaled by 2⁻ᵃ, in q's scale.
 _unscaled(r::EigenResult, a::Integer)::EigenResult =

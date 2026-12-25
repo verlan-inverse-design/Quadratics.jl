@@ -601,8 +601,8 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
         a, k = _rangeExponents(q)
         (iszero(a) && all(iszero, k)) || return _unscaled(
             _checkedDefiniteCheck(
-                _onColumnBasis(_rescaled(q, a, k)), method, warmStart, rng,
-                workspace, nothing; plan, wall,
+                _onColumnBasis(_rescaled(q, a, k)), _rescaled(method, a),
+                warmStart, rng, workspace, nothing; plan, wall,
                 given = _rescaled(given, a, _columnExponents(given))), a)
         wall === nothing ||
             return _wallCheck(method, q, wall, rng, workspace, plan; given)

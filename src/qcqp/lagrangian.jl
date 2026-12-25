@@ -1009,7 +1009,7 @@ function _carryFamilies!(E::Lagrangian, L::Lagrangian, families,
                          layout::BlockLayout)::Lagrangian
     TE, like = eltype(objective), _deviceArray(objective)
     carry(q::Quadratic)::Quadratic =
-        _asEltype(_familyEltype(TE, layout, q), _movedTo(like, q))
+        Quadratic{_familyEltype(TE, layout, q)}(_movedTo(like, q))
     for (g, f) in enumerate(families)
         for i in 2:L.instances[f]
             from, to = L.offsets[f] + i, E.offsets[g] + i
@@ -1240,7 +1240,7 @@ end
 # converted representative.
 function _familyInEltype(::Type{T},
                          family::ConstraintFamily)::ConstraintFamily where {T}
-    R = _asEltype(T, family.representative)
+    R = Quadratic{T}(family.representative)
     errors! = _isScalar(family) ? _ScalarErrors(R) :
                                   _inPrecision(T, family.errors!)
     return _familyWith(family; representative = R,
@@ -1281,20 +1281,4 @@ function _checkFamilyFields(::Type{T}, R::Quadratic, placement,
                 "$(blockField(layout, target))"))
     end
     return nothing
-end
-
-# A quadratic converted to the element type T (a copy; itself when it has
-# it), its rule terms' parameters converted with it (the rules shared).
-(_asEltype(::Type{T}, q::Quadratic{T})::Quadratic{T}) where {T} = copy(q)
-function _asEltype(::Type{T}, q::Quadratic)::Quadratic{T} where {T}
-    # A mixed quadratic keeps its fields, its parts read as they are stored
-    # (src/mixed.jl).
-    blockSizes, fields = isMixed(q) ?
-        (_coordinateSizes(q.layout), q.layout.fields) :
-        (q.layout.sizes, nothing)
-    return Quadratic{T}(q.n; c = q.c, b = q.b,
-                        D = q.offsets === nothing ? q.D : q.offsets,
-                        lowRank = q.lowRank, blockSizes, fields,
-                        couplings = q.couplings, labels = q.labels,
-                        rules = q.rules, completeSquares = false)
 end

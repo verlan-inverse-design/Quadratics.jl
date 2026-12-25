@@ -1820,15 +1820,17 @@ struct InertiaCount <: EigenMethod
     pointwise::PointwiseFactorization
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
+    above::Float64                      # what λ_min is to reach
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                          smallPivot::Real = 0.0)::InertiaCount
+                          smallPivot::Real = 0.0,
+                          above::Real = 0.0)::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
-                          ruleSchurLimit, smallPivot)
+                          ruleSchurLimit, smallPivot, above)
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot)
+                   ruleSchurLimit, smallPivot, above)
     end
 end
 
@@ -1877,7 +1879,8 @@ certificates:
   without a confirmed fixed point); above, λ, a Rayleigh quotient.
   `SplitLanczos` and `CarriedSplit`: (ℓ, λ), the split's bound and the
   bottom Ritz value. `TwoPathDavidson`: (−Inf, λ). `InertiaCount`:
-  ±singularTolerance·d_max, as its counts place λ_min.
+  ±singularTolerance·d_max, as its counts place λ_min, the upper one its
+  option `above` where that is more.
   `ShiftInvertDavidson`: above, λ; below, the count that closed it when
   every rule has a factorization (or there are none), −Inf otherwise.
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better

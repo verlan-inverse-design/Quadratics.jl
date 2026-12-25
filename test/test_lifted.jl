@@ -245,6 +245,16 @@ DEBUGGING &&
     end
     dense, _ = exactly(() -> denseHomogeneous(quadratic(L, 1)), T)
     @test all(abs.(dense .- reference) .<= tol .* terms)
+    # The same families beside the objective in twice the precision assemble
+    # the program's own combination (the manual's §6.4).
+    if RealT === Float64 && B.name == "CPU"
+        W = T <: Complex ? Complex{Double64} : Double64
+        own = Lagrangian(Quadratic{W}(objective), families; multipliers = λ)
+        foreach(f -> updateRepresentative!(own, f, r[f]), 1:F)
+        assemble!(own, 1)
+        dense, _ = denseHomogeneous(quadratic(own, 1))
+        @test all(abs.(dense .- reference) .<= 100 * eps(Double64) .* terms)
+    end
 
     x, Y = Array(moments(L, 1)[1]), scaledFields(L, 1)
     Z = rnd(rng, T, N, 1 + K)

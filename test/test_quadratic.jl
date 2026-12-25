@@ -101,6 +101,78 @@ DEBUGGING &&
     @test evaluate(q, x) ≈ imag(dot(s, x)) - sum(ρ .* abs2.(x))
 end
 
+@testset "conversion to another element type: $(B.name), $T" for
+        B in BACKENDS, T in B.eltypes
+    # Every part as it is stored: an expanded square, which the constructor
+    # would complete, a diagonal of parts with their offsets, an equality
+    # group beside a factor group, couplings; rule parts with their
+    # parameters; and a mixed quadratic's in their blocks' fields.
+    rng = Xoshiro(41)
+    RealT = real(T)
+    n = 7
+    s = rnd(rng, T, n)
+    parts = Quadratic{T}(
+        n; c = -9, b = 3 .* s, blockSizes = [4, 3], completeSquares = false,
+        D = [OffsetDiagonal(rand(rng, RealT, n), rnd(rng, T, n)),
+             OffsetDiagonal(rand(rng, RealT, n), rnd(rng, T, n);
+                            support = [2])],
+        lowRank = [LowRank(s, zero(T)),
+                   Equalities(rnd(rng, T, 4, 2), rnd(rng, T, 2);
+                              support = [1])],
+        couplings = PointwiseCoupling(1, 2, 1:3, 1:3, rnd(rng, T, 3)))
+    cases = Any[parts, ruleQuadratic(rng, T; kind = :ports)]
+    T <: Real && push!(cases, mixedQuadratic(mixedData(rng, T), T))
+    # The numbers that a quadratic was given, part by part and whatever their
+    # types (a diagonal of parts with offsets is their sum, which each type
+    # rounds itself).
+    given(q) = (q.c, q.b, q.offsets === nothing ? q.D : q.offsets,
+                q.lowRank, q.couplings,
+                q.rules === nothing ? nothing : [t.ϑ for t in q.rules])
+    function sameNumbers(a, b)
+        a isa AbstractArray{<:Number} && return Array(a) == Array(b)
+        a isa AbstractArray && return length(a) == length(b) &&
+                                      all(map(sameNumbers, a, b))
+        (a isa Number || nfields(a) == 0) && return a == b
+        return nfields(a) == nfields(b) &&
+               all(i -> sameNumbers(getfield(a, i), getfield(b, i)),
+                   1:nfields(a))
+    end
+    for q in map(B.to, cases)
+        # A wider type holds the numbers exactly, and gives them back.
+        for wide in (RealT == BigFloat ? () : RealT == Double64 ?
+                     (BigFloat,) : (Double64,))
+            W = T <: Complex ? Complex{wide} : wide
+            wide == BigFloat && B.name != "CPU" && continue
+            widened = Quadratic{W}(q)
+            @test widened isa Quadratic{W, wide}
+            @test Quadratics._deviceArray(widened) isa B.array
+            @test sameNumbers(given(widened), given(q))
+            @test sameStructure(Quadratic{T}(widened), q)
+        end
+        # The same type: a copy, which shares no array of numbers.
+        same = Quadratic{T}(q)
+        @test sameStructure(same, copy(q)) && same !== q &&
+              (q.b === nothing || same.b !== q.b)
+        # A narrower one rounds each number once.
+        N = T <: Complex ? ComplexF32 : Float32
+        narrow = Quadratic{N}(q)
+        @test narrow isa Quadratic{N, Float32}
+        @test Array(narrow.b) == N.(Array(q.b))
+        @test all(isequal(Array(a.U), eltype(a.U).(Array(b.U)))
+                  for (a, b) in zip(narrow.lowRank, q.lowRank))
+        # A real one can become complex, not the reverse; a mixed one, whose
+        # rows are real, neither.
+        if T <: Complex
+            @test_throws "cannot be converted" Quadratic{RealT}(q)
+            @test Quadratics.ComplexQuadratic{RealT}(q) isa Quadratic{T}
+        elseif !Quadratics.isMixed(q)
+            asComplex = Quadratic{Complex{T}}(q)
+            @test asComplex isa Quadratic{Complex{T}, T}
+            @test sameNumbers(given(asComplex), given(q))
+        end
+    end
+end
+
 DEBUGGING &&
 @testset "outer products: $(B.name), $T" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(11)

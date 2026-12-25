@@ -2705,6 +2705,10 @@ end
         kept = definiteCheck!(byChunks, 1; method, setup)
         @test all(isequal(getfield(kept, name), getfield(before, name))
                   for name in fieldnames(EigenResult) if name !== :w)
+        kept.λ === nothing || @test countsAbove(kept.λ, T) do method
+            definiteCheck!(byChunks, 1; method, setup)
+        end
+        definiteCheck!(byChunks, 1; method, setup)
         before.w === nothing ||
             @test isequal(Array(wallDirection(byChunks, 1)), freshWall)
         reference = definiteCheck!(whole, 1; method)
@@ -2792,6 +2796,10 @@ DEBUGGING &&
         kept = definiteCheck!(bordered, 1; method, setup)
         @test all(isequal(getfield(kept, name), getfield(before, name))
                   for name in fieldnames(EigenResult) if name !== :w)
+        kept.λ === nothing || @test countsAbove(kept.λ, T) do method
+            definiteCheck!(bordered, 1; method, setup)
+        end
+        definiteCheck!(bordered, 1; method, setup)
         before.w === nothing ||
             @test isequal(Array(wallDirection(bordered, 1)), freshWall)
         reference = definiteCheck!(whole, 1; method)
@@ -3143,7 +3151,7 @@ DEBUGGING &&
     foreach(μ -> addWallSource!(L, rnd(rng, T, n); μ), (0.3, 0.2))
     compress!(L; families = [2, 5])
     updateRepresentative!(L, 1, rand(rng, n) .+ 0.5; instance = 2)
-    lifted = B.to(Quadratics._asEltype(S, embed(L.objective, [3, n], [2])))
+    lifted = B.to(Quadratic{S}(embed(L.objective, [3, n], [2])))
     # −|x_aux|² on the new block, which the objective leaves empty.
     aux = DiagonalFamily(zeros(real(T), 3), zeros(T, 3), ones(real(T), 3);
                          label = :equality, into = [1])
@@ -3167,6 +3175,110 @@ DEBUGGING &&
     embedded, original = solved!(E, 1), solved!(L, 1)
     @test abs(embedded.rawDual - original.rawDual) <=
           1e3 * eps(Float32) * original.dualScale
+end
+
+# The matrix of a program's own data at the multipliers λ and the weights r,
+# exactly: its objective and each family's constraints one by one
+# (`underlyingConstraints`), summed in BigFloat; with the magnitudes of its
+# entries' terms. The families are on every block of the objective.
+function ownMatrix(objective, families, λ, r)
+    Q, terms = denseHomogeneous(objective)
+    for (f, family) in enumerate(families)
+        for (weight, q) in zip(r[f], underlyingConstraints(family))
+            constraint, magnitudes = denseHomogeneous(q)
+            scale = big(λ[f]) * big(weight)
+            Q = Q .+ scale .* constraint
+            terms = terms .+ abs(scale) .* magnitudes
+        end
+    end
+    return -Q[2:end, 2:end], terms[2:end, 2:end]
+end
+
+@testset "the program's own matrix, assembled in twice the precision ($T)" for
+        T in (Float64, ComplexF64)
+    # The manual's §6.4: the families of a program beside its objective in
+    # Double64, with the weights given again, assemble the combination of
+    # the program's own data, where the slot in Float64 has it to a few ε of
+    # its terms; and a count there finds its least eigenvalue, two units of
+    # that rounding from zero on either side, that the slot cannot tell.
+    rng = Xoshiro(45)
+    n, W = 4, T <: Complex ? Complex{Double64} : Double64
+    sizes = [n, n]
+    data() = rnd(rng, T, n)
+    whole = Any[
+        PointwiseFamily(n; fields = fill(T <: Complex ? :complex : :real, 2),
+                        c = randn(rng, n), b = [data(), data()],
+                        d = [rand(rng, n), rand(rng, n)],
+                        couplings = [(1, 2) => data() ./ 4],
+                        label = :inequality),
+        ProductFamily(data(), data(), rnd(rng, T, 2n), rnd(rng, T);
+                      label = :equality, blockSizes = sizes, written = [2]),
+        ScalarConstraint(Quadratic{T}(
+            2n; b = rnd(rng, T, 2n), blockSizes = sizes,
+            lowRank = LowRank(rnd(rng, T, 2n), rnd(rng, T)));
+            label = :inequality)]
+    one = Any[DiagonalFamily(randn(rng, n), data(), rand(rng, n);
+                             label = :inequality),
+              ProductFamily(data(), data(), data(), rnd(rng, T);
+                            label = :equality)]
+    for (families, blockSizes) in ((whole, sizes), (one, [n])), seed in 1:4
+        rng = Xoshiro(100 + seed)
+        N, F = sum(blockSizes), length(families)
+        λ = 0.1 .* (0.5 .+ rand(rng, F))
+        r = [f.count == 1 ? ones(1) : 0.5 .+ rand(rng, f.count)
+             for f in families]
+        program(D) = Quadratic{T}(N; blockSizes, D = Diagonal(D), lowRank =
+                                  LowRank(rnd(Xoshiro(seed), T, N), T(1)))
+        # The objective's diagonal, moved until the program's own matrix is
+        # two units inside its wall or outside it.
+        D = 1.0 .+ rand(rng, N)
+        least(D) = hermitianEigen(JuliaBackend(), first(
+            ownMatrix(program(D), families, λ, r)))[1][1]
+        for side in (1, -1)
+            D = D .- Float64(least(D)) .+ 2 * side * eps() * N
+            objective, θ = program(D), least(D)
+            @test abs(θ) < 1e3 * eps()
+            build(q) = begin
+                L = Lagrangian(q, families; multipliers = λ)
+                for f in 1:F
+                    length(r[f]) == 1 || updateRepresentative!(L, f, r[f])
+                end
+                assemble!(L, 1)
+                L
+            end
+            stored(L) = -denseHomogeneous(quadratic(L, 1))[1][2:end, 2:end]
+            A, terms = ownMatrix(objective, families, λ, r)
+            wide = build(Quadratic{W}(objective))
+            @test all(abs.(stored(wide) .- A) .<= 100 * eps(Double64) .* terms)
+            working = stored(build(objective))
+            @test all(abs.(working .- A) .<= 100 * eps() .* terms) &&
+                  working != A
+            θ > 0 ?
+                (@test countsAbove(method -> definiteCheck!(wide, 1; method),
+                                   θ, Double64)) :
+                (@test definiteCheck!(wide, 1; method = InertiaCount(Double64)
+                                      ).status === :notConcave)
+        end
+    end
+    # The manual's example: λ·r·d₀ − o rounds to above zero where it is below.
+    T <: Real || return
+    o, d₀, weight, λ = 1.581, 0.3, 1.7, 3.1
+    objective = Quadratic(1; D = [-o])
+    family = DiagonalFamily([1.0], [0.0], [d₀]; weights = [weight],
+                            label = :inequality)
+    L = Lagrangian(objective, [family]; multipliers = [λ])
+    assemble!(L, 1)
+    check = definiteCheck!(L, 1)
+    @test definiteness(L, 1) === :verified && check.bracket[1] > 0
+    @test big(λ) * big(weight) * big(d₀) < big(o)
+    own = Lagrangian(Quadratic{Double64}(objective), [family];
+                     multipliers = [λ])
+    updateRepresentative!(own, 1, [weight])
+    assemble!(own, 1)
+    count = definiteCheck!(own, 1; method = InertiaCount(
+        Double64; above = check.bracket[1] / 2))
+    @test count.status === :notConcave &&
+          definiteness(own, 1) === :violated
 end
 
 # =============================================================================

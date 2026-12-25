@@ -379,13 +379,14 @@ _hasProperChunk(setup::_ChunkedSetup)::Bool =
 # =============================================================================
 
 # InertiaCount by chunks: each count is the sum of the chunks' counts at the
-# same shift, with the whole quadratic's window. A chunk with no eigenvalue
-# below +window has none below −window either (counts grow with the shift),
-# so each chunk counts below −window only where it counts some below
-# +window, in one pass: a chunk's systems are built and used in its run,
-# whose workspace the run's chunks share. `kept`, a chunked setup of q's
-# (a Lagrangian's evaluation slot's, `_keptSystems`), gives the chunks'
-# quadratics, the scales and the systems to start from (`_chunkSystems`).
+# same shift, one of the whole quadratic's (`_countShifts`). A chunk with no
+# eigenvalue below the upper shift has none below the lower one either
+# (counts grow with the shift), so each chunk counts below the lower only
+# where it counts some below the upper, in one pass: a chunk's systems are
+# built and used in its run, whose workspace the run's chunks share. `kept`,
+# a chunked setup of q's (a Lagrangian's evaluation slot's, `_keptSystems`),
+# gives the chunks' quadratics, the scales and the systems to start from
+# (`_chunkSystems`).
 function _chunkedCheck(method::InertiaCount, q::Quadratic{T}, plan::BlockPlan,
                        rng::AbstractRNG, workspace::Workspace,
                        kept::Union{Nothing, _ChunkedSetup} = nothing
@@ -394,7 +395,7 @@ function _chunkedCheck(method::InertiaCount, q::Quadratic{T}, plan::BlockPlan,
         return _borderedCheck(method, q, plan, rng, workspace, kept)
     RealT = real(T)
     quadratics, scales = _chunkParts(q, plan, kept)
-    window = RealT(method.singularTolerance) * scales.dMax
+    shifts = upper, lower = _countShifts(method, scales.dMax)
     runWorkspace = _runWorkspaces(plan, workspace)
     chunks = _inRuns(plan) do c
         systems = _chunkSystems(method, quadratics, scales, runWorkspace[c], c,
@@ -404,9 +405,9 @@ function _chunkedCheck(method::InertiaCount, q::Quadratic{T}, plan::BlockPlan,
         # A = 0 counts nothing (below); a window of zero, asked with
         # singularTolerance = 0, still counts.
         above = iszero(scales.dMax) ? _Count(0) :
-                dimension * _countBelow(systems, window)
+                dimension * _countBelow(systems, upper)
         below = _noneBelow(above) ? _Count(0) :
-                dimension * _countBelow(systems, -window)
+                dimension * _countBelow(systems, lower)
         (; above, below, error = systems.factorizationError[],
          rank = dimension * max(systems.coreRank[], 0))
     end
@@ -426,11 +427,11 @@ function _chunkedCheck(method::InertiaCount, q::Quadratic{T}, plan::BlockPlan,
     end
     if _noneBelow(totalAbove)
         counts, negativeCount = 1, 0
-        status, bracket = :definite, (window, RealT(Inf))
+        status, bracket = :definite, (upper, RealT(Inf))
     else
         counts = 2
         status, bracket, negativeCount =
-            _windowVerdict(totalAbove, totalBelow, window)
+            _windowVerdict(totalAbove, totalBelow, shifts)
     end
     return EigenResult(nothing, nothing, NaN, status, counts, 0,
                        negativeCount, factorizationError, coreRank, bracket,
@@ -1162,7 +1163,7 @@ end
 # InertiaCount and DirectEigen with a border: the counts composed at each
 # shift (`_borderedShift`), and where a shift cannot be composed, the whole
 # quadratic's at that shift (its systems made at the first such shift, with
-# the same scales). InertiaCount counts at ±window as for the whole
+# the same scales). InertiaCount counts at its two shifts as for the whole
 # quadratic. DirectEigen bisects on the composed counts from a bracket of
 # the whole quadratic (`_borderBracket`), as the whole path does, and finds
 # the eigenvector by inverse iteration through the composition
@@ -1217,9 +1218,8 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                                factorizationError(), coreRank(),
                                (zero(RealT), zero(RealT)))
         end
-        window = RealT(method.singularTolerance) * scales.dMax
         counts, status, bracket, negativeCount =
-            _inertiaVerdict(below, window)
+            _inertiaVerdict(below, _countShifts(method, scales.dMax))
         return EigenResult(nothing, nothing, NaN, status, counts, 0,
                            negativeCount, factorizationError(), coreRank(),
                            bracket, (;), reformations[])

@@ -51,7 +51,7 @@ Quad.solve(q1).x                             # the maximizer A⁻¹b = [1.5]
 **Names.** Nothing is exported: the module declares its interface `public`, and callers qualify names (`Quad.solve(q)`) or import what they use (`using Quadratics: Quadratic, solve`); generic verbs such as `solve` and `scale!` would clash with other packages otherwise.
 Names that start with an underscore are internal.
 
-**Element types.** A quadratic has one element type `T`: `Float32`, `Float64`, their complex types, `Double64` (double-double, about 32 digits; DoubleFloats.jl's type, reachable as `Quad.Double64`) or `BigFloat`.
+**Element types.** A quadratic has one element type `T`: `Float32`, `Float64`, their complex types, `Double64` (double-double, about 32 digits; DoubleFloats.jl's type, reachable as `Quad.Double64`) or `BigFloat`. `Quadratic{T}(q)` is a quadratic's copy in another one (§3.5).
 Without `T` it is promoted from the parts, and integer data become `Float64`.
 Tolerances default to multiples of `eps(real(T))` and are explicit options of every method.
 
@@ -432,7 +432,7 @@ It returns an `EigenResult`: `λ`, `w` (a unit eigenvector), `residual` ($\lVert
 - `SplitLanczos(T; lanczos, clusterRatio, augmentations, tightness, roundingUnits, lanczosFirst)`: products only, with a lower end tight relative to $\lambda_{\min}$, where Lanczos's is resolved only relative to $\lVert\mathbf{A}\rVert$: a cluster of directions at the bottom (Lanczos's eigenvector and the soft directions of `warmStart`, such as a dual loop's fields, and the directions they miss) is lifted out of the way, a Lanczos run on the lifted operator bounds the rest of the spectrum below by $\gamma$, and $`\lambda_{\min}\geq\ell\approx\theta_{1} - \lVert\mathbf{b}_{1}\rVert^{2}/(\gamma - \theta_{1})`$ (developer notes §7). At about twice Lanczos's products it certifies $\lambda_{\min}$ to a few hundred $\varepsilon\lVert\mathbf{A}\rVert$; its `details.split` carries the split, which `certificates` uses for the dual's correction (§6.3). With `lanczosFirst = true` (a switch, off by default) the cluster of Lanczos's eigenvector alone is tried for one round before the warm start's: inside a wall, where the warm start's soft directions are far from eigenvectors, that round is tight at a fraction of the products, while its certificate carries less far where several eigenvalues near the bottom close in (developer notes §7, "Lanczos's vector first"). `details.split.seeded` says how the warm start's cluster ended, `:tight`, `:loose`, or `:none` where it formed no bound (no warm start, a first round tight before it, or a Ritz value within the allowance), by which a loop can choose the order of its next checks.
 - `CarriedSplit(fresh, from, moved; share, foldLoss)`: the split's certificate carried from a nearby operator, for a loop that checks one point after another (developer notes §7, "The carried split"). `from` is the result of a check whose split certified an operator $\mathbf{A}'$ (a `SplitLanczos` check's, or a carried one's), and `moved` bounds the largest decrease since, $\mathbf{A} - \mathbf{A}'\succeq -\mathtt{moved}\cdot\mathbf{I}$, rounding included: for a change with a structure, `-spectrumBounds(change)[1]`, a bound where `hasNormBound(change)` (§2.5). The certified cluster's products (one per vector), and where they do not decide the warm start's directions and a few residuals, bracket $\lambda_{\min}$ on either side of zero with no Lanczos run: a check stands where the bracket is within $1 - \mathtt{share}$ (a half) of $\lvert\lambda\rvert$, beyond the wall as inside it. Where the carried bound is spent, one lifted run refreshes it; where that decides nothing either, the check is `fresh`'s, a `SplitLanczos`. `details.split.start` says which (`:carried`, `:refreshed`, or the fresh split's label), and the result's split is the certificate for the next check.
 - `WallComplement(T; inner, solver, roundingUnits)`: products only, for a check given the wall's span (`wall`, as the direct methods take it; developer notes §7, "The check on the wall's complement"). $\mathbf{A}$ held to the span's complement, $\mathbf{B}$, is checked by `inner` (a `PreconditionedLanczos` without its sign counts, by default, or a `SplitLanczos`): its bottom lies above the wall's eigenvalues, where a check's resolution relative to $\lVert\mathbf{A}\rVert$ costs little, and it certifies $`\ell_{B}\leq\lambda_{\min}(\mathbf{B})`$. `solver`'s solves on the complement (conjugate gradients, by default; `nothing` for none) correct the span's basis $\mathbf{Z}$ to $`\tilde{\mathbf{V}} = \mathbf{Z} - \mathbf{B}^{-1}\Pi\mathbf{A}\mathbf{Z}`$, and $\lambda_{\min}\geq\mu$ for the largest $\mu$ below $\ell_{B}$ found with $`\tilde{\mathbf{V}}^{\dagger}\mathbf{A}\tilde{\mathbf{V}} - \mu\tilde{\mathbf{V}}^{\dagger}\tilde{\mathbf{V}} - \mathbf{H}^{\dagger}\mathbf{H}/(\ell_{B} - \mu)\succeq 0`$, $`\mathbf{H} = \Pi(\mathbf{A} - \mu)\tilde{\mathbf{V}}`$, with allowances for the products' rounding. The bound holds for any span and any accuracy of the solves, which set only its tightness. The solves make $\tilde{\mathbf{V}}$'s span $\mathbf{A}^{-1}$ applied to the span's, a step of inverse iteration: a span that holds the soft directions even weakly makes the bound tight, and only one nearly orthogonal to them leaves $\lambda_{\min}$ to the complement's check, whose upper end and vector are then the result's. Without `wall` it is `inner`'s check, bit for bit. `details.wallComplement` holds the complement's bracket (`ℓB`, `θB`), the span's Ritz value `θV`, the solves' work, the complement's vector, and `fallback`, `:none` where the bound was formed and otherwise why the result is `inner`'s check of $\mathbf{A}$ itself (`:complement` where the complement's check decides neither sign of $\mathbf{B}$; `:span` for a span of every direction; `:basis`; `:norm`). A quadratic held to equalities of its own (§2.8) takes the span on $\mathcal{S}$, as the direct methods do: the bound is one on $\lambda_{\min}$ of $\mathbf{A}$ on $\mathcal{S}$'s directions.
-- `InertiaCount(T; singularTolerance, smallDiagonal, smallPivot, coreTolerance, pointwise)`: one or two counts around zero, the status `:definite`, `:singular` or `:notConcave` (`:singular` too where a count that would decide is not certified, below), and no eigenpair (`λ` and `w` are `nothing`); much cheaper when no wall direction is needed.
+- `InertiaCount(T; above, singularTolerance, smallDiagonal, smallPivot, coreTolerance, pointwise)`: one or two counts around zero, the status `:definite`, `:singular` or `:notConcave` (`:singular` too where a count that would decide is not certified, below), and no eigenpair (`λ` and `w` are `nothing`); much cheaper when no wall direction is needed. With `above`, a number, `:definite` says that $\lambda_{\min}$ reaches it: the first count is taken there where it lies above the window, which certifies a bound on $\lambda_{\min}$ known from another check (§6.4).
 - `TwoPathDavidson(T; …)`: for quadratics with rule parts, from the rules' products and preconditioners (§7.3).
 - `ShiftInvertDavidson(T; …)`, experimental: Davidson on full vectors whose directions solve with $\mathbf{A} - \sigma$ through the direct methods' elimination, inexactly (MINRES on a rule block) or exactly (with a rule's factorization, or without rule parts, when its counts close a certified bracket); for quadratics with rule parts above all (§7.3).
 
@@ -507,10 +507,10 @@ Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
 Quad.innerProduct([1.0im, 2.0], [1.0, 1.0])   # conj(a)ᵀb = 2.0 - 1.0im
 ```
 
-A quadratic in `Double64` or `BigFloat` takes the reference pipeline throughout, which is how the tests check the machine-float results:
+A quadratic in `Double64` or `BigFloat` takes the reference pipeline throughout, which is how the tests check the machine-float results. `Quadratic{T}(q)` converts one to the element type `T`: a copy of every part as it is stored, exact in a wider type, each number rounded once in a narrower one, a rule term's rule shared and its parameter converted; a complex quadratic has no real copy.
 
 ```julia
-q64 = Quad.Quadratic{Quad.Double64}(3; c = 1, b = [1, 0, -1], D = [2, 1, 1])
+q64 = Quad.Quadratic{Quad.Double64}(q)        # §2.1's, in twice the precision
 Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Double64
 ```
 
@@ -720,13 +720,16 @@ Quad.evaluate(merged, [0.0, 1.0, 0.0])        # −3·25 = -75.0
 ### 5.4 Cheap checks: `statusCounts`, `InertiaCount`, `coreRank`, `bracket`
 
 - `DirectSolve(T; statusCounts = false)` skips the count behind the status and reports the count at zero only (`negativeCount`, `nothing` where that count is not certified, §3.3), with $\mathbf{x}$ bit for bit; a dual step that checks definiteness separately takes it. The status is then `:converged` even where $\mathbf{A}$ is indefinite: read `negativeCount`.
-- `InertiaCount(T)` is the definite check by counts alone (§3.3): much cheaper than `DirectEigen` when no wall direction is needed.
+- `InertiaCount(T)` is the definite check by counts alone (§3.3): much cheaper than `DirectEigen` when no wall direction is needed. `InertiaCount(T; above = ℓ)` certifies that $\lambda_{\min}\geq\ell$ by one count.
 - `coreRank` (in both results) is the rank of the compressed factored part the direct methods kept: each group is first written on a basis of its columns, those that others span leaving, and each component of a core keeps the values that `coreTolerance` resolves in its own terms (developer notes §6); `bracket` (in an `EigenResult`) the certified bounds on $\lambda_{\min}$.
 
 ```julia
 quick = Quad.solve(L0; method = Quad.DirectSolve(Float64; statusCounts = false))
 quick.x == Quad.solve(L0).x, quick.negativeCount     # (true, 0)
 Quad.definiteCheck(L0; method = Quad.InertiaCount()).status   # :definite
+ℓ = Quad.definiteCheck(L0).bracket[1]
+Quad.definiteCheck(L0; method = Quad.InertiaCount(; above = ℓ / 2)).status
+                                              # :definite: λ_min ≥ ℓ/2
 Quad.solve(L0).coreRank                       # 1
 ```
 
@@ -932,6 +935,27 @@ Before you report a dual value, take three steps:
 c = Quad.certificates(L, 1; refine = true)
 c.refined, c.dual >= c.rawDual, c.certified    # (true, true, true)
 ```
+
+**The program's own matrix.** All of this is about $`\mathbf{A}_{\boldsymbol{\lambda}}`$ as the slot assembled it, in the working precision. The matrix that the multipliers mean, $`\sum_{j}\lambda_{j}\mathbf{A}_{j}`$ of the constraints as the program gave them, differs from it by the assembly's rounding, a few times $`\varepsilon\lVert\sum_{j}\lvert\lambda_{j}\rvert\mathbf{A}_{j}\rVert`$. Where $\lambda_{\min}$ is no larger than that, the program's own matrix can be indefinite, and its dual infinite, although the slot is `:verified`; how much of that room the assembly in fact used, only a wider type tells. For that question keep a second Lagrangian of the same program in it: from the objective converted (`Quadratic{T}(q)`, §3.5), whose type the families that a Lagrangian adopts take, with one slot, and with the weights of every family given once more, so that the wider type forms their representatives. At the slot's multipliers one count then says whether $\lambda_{\min}$ of the program's own matrix reaches, say, half the bound that the slot's check gave:
+
+```julia
+o, d₀, r, λ = 1.581, 0.3, 1.7, 3.1             # A = λ·(r·d₀) − o
+objective₁ = Quad.Quadratic(1; D = [-o])
+family₁ = Quad.DiagonalFamily([1.0], [0.0], [d₀]; weights = [r],
+                              label = :inequality)
+L₁ = Quad.Lagrangian(objective₁, [family₁]; multipliers = [λ])
+Quad.assemble!(L₁, 1)
+ℓ = Quad.definiteCheck!(L₁, 1).bracket[1]
+ℓ > 0, Quad.definiteness(L₁, 1)                # (true, :verified)
+own = Quad.Lagrangian(Quad.Quadratic{Quad.Double64}(objective₁), [family₁];
+                      multipliers = [λ])
+Quad.updateRepresentative!(own, 1, [r])       # r·d₀ in Double64
+Quad.assemble!(own, 1)
+half = Quad.InertiaCount(Quad.Double64; above = ℓ / 2)
+Quad.definiteCheck!(own, 1; method = half).status    # :notConcave
+```
+
+(there $\lambda r d_{0} - o$ is $2.2\times 10^{-16}$ in Float64 and $-1.5\times 10^{-17}$ for the four numbers as they are stored). A scalar constraint has no weights to give again. The second Lagrangian serves every later question about the program: give it the weights and the multipliers of the point (`updateRepresentative!`, `setMultipliers!`), assemble it, count. It stays on the host where the first is on a device.
 
 - **!** The refinement is off by default: it costs a solve per call, and a dual program needs it only for the values it reports, not at every trial point.
 - **!** It needs products in the extended precision, so it refuses quadratics with rule parts (an `ArgumentError`): their correction stays the plain one. Where $`\varepsilon\kappa(\mathbf{A}_{\boldsymbol{\lambda}})\gtrsim 1`$ it cannot help a direct solve either, since the direct method's second solve is in working precision (conjugate gradients' extended-precision rounds, step 2, can); there no double-precision evaluation certifies the dual beyond what the structure gives (developer notes §1).

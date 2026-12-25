@@ -454,7 +454,7 @@ ScalarConstraint
 function (::Type{ScalarConstraint{T}})(q::Quadratic; label::Symbol,
                                        into = nothing
                                        )::ConstraintFamily where {T}
-    R = _asEltype(T, q)                                  # a copy
+    R = Quadratic{T}(q)                                  # a copy
     return _newFamily(R, _ScalarUpdate(), nothing, _ScalarErrors(R), 1, label,
                       into, :all)
 end

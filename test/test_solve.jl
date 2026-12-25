@@ -736,6 +736,9 @@ end
                 count = definiteCheck(q; method = InertiaCount(T), wall = Z,
                                       plan)
                 @test count.status === :definite
+                @test countsAbove(λmin, T) do method
+                    definiteCheck(q; method, wall = Z, plan)
+                end
                 r = solve(q, sources; wall = Z, plan)
                 @test r.status === :converged && r.negativeCount == 0
                 @test energyError(r.x) <= 1e-12
@@ -1286,6 +1289,11 @@ DEBUGGING &&
               check.bracket[1] <= check.λ <= check.bracket[2]
         @test check.negativeCount == check₀.negativeCount
         @test definiteCheck(q; method = InertiaCount(T)).status === :notConcave
+        # A shift that a count is asked for is in q's scale too.
+        raised = weightedSum([1, 1], [q, B.to(Quadratic{T}(
+            n; D = Diagonal(fill(RealT(ldexp(-2 * check₀.λ, s)), n))))])
+        @test countsAbove(method -> definiteCheck(raised; method),
+                          ldexp(-check₀.λ, s), T)
     end
     # A Lagrangian's slots keep their setup unscaled: beyond the range they
     # refuse to solve.

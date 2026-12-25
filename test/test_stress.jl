@@ -1115,6 +1115,13 @@ function wallProbe(seed, T; options...)
         report("InertiaCount :notConcave above its window", ratio)
     r.status === :singular && abs(λmin) > window + τ &&
         report("InertiaCount :singular outside its window", ratio)
+    for shift in (abs(λmin) / 2, 2 * abs(λmin))
+        r = definiteCheck(q; method = InertiaCount(T; above = shift))
+        r.status === :definite && λmin < shift - τ &&
+            report("InertiaCount :definite below its shift", ratio)
+        r.status === :singular && λmin > shift + τ &&
+            report("InertiaCount :singular above its shift", ratio)
+    end
     r = solve(q; method = DirectSolve(T))
     counted(r.negativeCount) || report("DirectSolve's negativeCount", ratio)
     expected = λmin > window + τ ? :converged :
@@ -1235,6 +1242,13 @@ function heldWallProbe(seed, T; target = 1e-10)
         report("InertiaCount :notConcave above its window on S", ratio)
     r.status === :singular && abs(λmin) > window + τ &&
         report("InertiaCount :singular outside its window on S", ratio)
+    for shift in (abs(λmin) / 2, 2 * abs(λmin))
+        r = definiteCheck(q; method = InertiaCount(T; above = shift))
+        r.status === :definite && λmin < shift - τ &&
+            report("InertiaCount :definite below its shift on S", ratio)
+        r.status === :singular && λmin > shift + τ &&
+            report("InertiaCount :singular above its shift on S", ratio)
+    end
     r = solve(q; method = DirectSolve(T))
     counted(r.negativeCount) ||
         report("DirectSolve's negativeCount on S", ratio)

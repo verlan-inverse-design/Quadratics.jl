@@ -971,8 +971,7 @@ DEBUGGING &&
         Ŵ = Array(wallSources(L)[1])
         sources = [k for k in axes(Ŵ, 2)
                    if any(!iszero, Ŵ[blockRows(L, blocks), k])]
-        objective = B.to(Quadratics._asEltype(S, retract(L.objective,
-                                                          blocks)))
+        objective = B.to(Quadratic{S}(retract(L.objective, blocks)))
         X = retract(L, blocks; objective, wallSources = sources)
         @test eltype(X.objective) == S && X isa Lagrangian{S, real(S)}
         for R in X.representatives

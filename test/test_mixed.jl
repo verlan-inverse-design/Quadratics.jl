@@ -392,6 +392,9 @@ DEBUGGING &&
         inertia = definiteCheck(q; method = InertiaCount(T))
         abs(minimum(λ)) > 1e-6 * maximum(abs, λ) &&
             @test inertia.status === (minimum(λ) > 0 ? :definite : :notConcave)
+        minimum(λ) > 1e-3 * maximum(abs, λ) &&
+            @test countsAbove(method -> definiteCheck(q; method), minimum(λ),
+                              T)
         counted = solve(q; method = DirectSolve(T; statusCounts = true))
         @test counted.negativeCount == count(<(0), λ)
         # (A block plan with several chunks: the testset below.)
