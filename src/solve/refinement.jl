@@ -249,9 +249,11 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
     end
     outcome, counted = :settled, nothing
     if !isempty(unsettled)
-        whole = _solvedInExtended(method, setup, given, host,
-                                  W === nothing ? nothing : W[:, unsettled],
-                                  RealT)
+        # (Compiled in its turn when a refinement first comes to it.)
+        extended = Base.inferencebarrier(_solvedInExtended)
+        whole = extended(method, setup, given, host,
+                         W === nothing ? nothing : W[:, unsettled],
+                         RealT)::Union{Nothing, NamedTuple}
         outcome = whole === nothing ? :unsettled : whole.outcome
         if whole !== nothing
             _copyColumns!(X, unsettled, whole.X)
