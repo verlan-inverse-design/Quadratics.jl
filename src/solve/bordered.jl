@@ -592,9 +592,9 @@ end
 #     and its subtraction: γ_{k+1}(|L|ᴴ|R| + |R|ᴴ|L|)/2 at its columns, γ in
 #     the product's own arithmetic (complex for a chunk in complex
 #     coordinates, whose real part a real border takes);
-#   - each chunk's solve for its R above: (L′ᴴR′ + R′ᴴL′)/2 for its
-#     (L′, R′) (`_solveRounding`), whatever T: B formed again reads the
-#     same R;
+#   - each chunk's solve for its R above: (L′ᴴR′ + R′ᴴL′)/2 for each of its
+#     pairs (L′, R′) (`_solveRounding`), whatever T: B formed again reads
+#     the same R;
 # U_S is copied exactly.
 function _formationTimes(formation::_Formation, ::Type{T},
                          z::AbstractVector)::Vector where {T}

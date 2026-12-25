@@ -840,6 +840,8 @@ function _leastResidual!(steps::Vector{NamedTuple}, schur::NamedTuple,
     end
 end
 
+# The eigenvector of λ (on q's device, of unit norm), its residual
+# ‖Aw − λw‖/‖A‖ and the products with A that the residuals took: Ṽu, u
 # S̃(λ)'s eigenvector of its eigenvalue nearest zero (`_wallSchur`), from Z
 # alone where the held quadratic's system does not solve at λ; or, where
 # the search stepped the complement's iterate and it leaves the smaller

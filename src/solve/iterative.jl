@@ -707,7 +707,7 @@ function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
     residuals = _residuals(errors, X, normA, rhsNorms)
     products += size(X, 2)
     status === :converged && any(!isfinite, residuals) && (status = :singular)
-    return SolveResult(Xout, status, Float64(maximum(residuals)), iterations,
+    return SolveResult(Xout, status, Float64(_largest(residuals)), iterations,
                        products, direction, nothing,
                        factor === nothing ? 0.0 : factor.backwardError,
                        nothing, 0.0, 0, details)
@@ -758,7 +758,7 @@ function _negativeCurvatureSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
     rhsNorms = _columnNorms(errors)          # the errors of 0: rhs itself
     residuals = _residuals(errors, X, setup.normA, rhsNorms)
     return SolveResult(Xout, :negativeCurvature,
-                       Float64(maximum(residuals; init = 0.0)), 0,
+                       Float64(_largest(residuals)), 0,
                        products + size(X, 2), setup.deflation.negative,
                        nothing,
                        setup.factor === nothing ? 0.0 :
@@ -1395,7 +1395,7 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
         residuals = _residuals(errors, X, held.normA, _columnNorms(errors))
         k = size(held.stiff.Z, 2)
         return SolveResult(Xout, :negativeCurvature,
-                           Float64(maximum(residuals; init = 0.0)), 0,
+                           Float64(_largest(residuals)), 0,
                            (countSetup ? k : 0) + size(X, 2), held.negative,
                            nothing, 0.0, nothing,
                            _equalityError(X, held.projector, offsets), 0,
@@ -1442,7 +1442,7 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
     status = inner.status === :converged && !finite ? :singular :
              inner.status
     return SolveResult(Xout, status,
-                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
+                       finite ? Float64(_largest(residuals)) : Inf,
                        inner.iterations, products + size(X, 2), direction,
                        nothing, 0.0, nothing,
                        finite ? _equalityError(X, projector, offsets) : Inf,

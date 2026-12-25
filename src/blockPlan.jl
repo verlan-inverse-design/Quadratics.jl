@@ -741,8 +741,9 @@ end
 # border's system in `workspace`. Where what the chunks' solves for X_c round
 # off (`_solveRounding`) leaves the border's count open, and is more than a
 # rounding of A's own (`_withinRounding`), they solve again with their first
-# solutions' forces taken off the border's columns (`_borderedSolve!`), after
-# which nothing cancels in X_c. Nothing where a chunk is singular at σ, or
+# solutions' forces taken off the border's columns (`_borderedSolve!`), so
+# that their systems leave a rounding of what is left of these alone.
+# Nothing where a chunk is singular at σ, or
 # nearly so in a direction the border reaches (above), or where the count
 # stays open by the solves and the whole quadratic's bordered matrix is small
 # enough to be formed again (`_REFORMED_ORDER`): the caller takes the whole
@@ -983,8 +984,9 @@ end
 # nothing, makes the terms product terms of the system's pieces
 # (`_Formation`): a count is then certified for the products of Ũ_b,c and
 # X_c as the chunks' solves formed X_c (developer notes §6, "The bordered
-# matrix's formation"), and with `roundings[c]` (`_solveRounding`) against
-# what those solves round off. Without factors the count is for B as stored.
+# matrix's formation"), and with the pairs `roundings[c]` (`_solveRounding`)
+# against what those solves round off. Without factors the count is for B as
+# stored.
 function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
                        workspace::Workspace; pivot::Real = 0,
                        factors = nothing, roundings = ())::_BorderedSystem

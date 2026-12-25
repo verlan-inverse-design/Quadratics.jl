@@ -1410,15 +1410,16 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   methods.
 - `details`: what a method reports of its own work beside these fields, a
   NamedTuple, empty for most. The direct method reports `refinement` where
-  the terms of a solution cancelled, or a stiff core of negative sign may
-  keep them from showing it, so that it was refined in twice the working
-  precision (`refinementSteps`, [`DirectSolve`](@ref)): the
-  `cancellation`, the largest over the columns of the terms' size over that
-  of what holds x, about what the solution would have lost to them in units
-  of ε; the `rounds` taken; and the `outcome`, `:settled` where x is right
-  to the working precision, `:extended` where it was solved whole in the
-  extended type instead, and `:unsettled` where neither was had: x is then
-  as near as the rounds brought it, and may be off by far more than
+  the terms of a solution cancelled, or a stiff core, of negative sign or
+  of a weight of 1/ε against the rest, may keep them from showing it, so
+  that it was refined in twice the working precision (`refinementSteps`,
+  [`DirectSolve`](@ref)): the `cancellation`, the largest over the columns
+  of the terms' size over that of what holds x, about what the solution
+  would have lost to them in units of ε; the `rounds` taken; and the
+  `outcome` of the columns that were refined, `:settled` where they are
+  right to the working precision, `:extended` where they were solved whole
+  in the extended type instead, and `:unsettled` where neither was had: x
+  is then as near as the rounds brought it, and may be off by far more than
   `residual` says. Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
@@ -2027,9 +2028,10 @@ end
 # `columns`: a coupled system's rule blocks (W, Z) and a border's chunks
 # (Ũ_b,c, X_c; for a chunk in complex coordinates, the product's real part),
 # L and R as the working precision formed them. `solves` are what a border's
-# chunks round off in their solves for X_c, each (L, R, columns), LᴴR its
-# estimate (`_solveRounding`, src/blockPlan.jl). `workspace` holds the
-# bound's scratch arrays.
+# chunks round off in their solves for X_c, each (L, R, columns), the
+# products LᴴR at a chunk's columns adding up to its estimate
+# (`_solveRounding`, src/blockPlan.jl). `workspace` holds the bound's
+# scratch arrays.
 struct _Formation{TC, TM, TL, RealT}
     compressed::TC
     σ::RealT
