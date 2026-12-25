@@ -174,20 +174,19 @@ end
 # The span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ, from the held quadratic's setup
 # `inner`: V (n × K, on the device) and Θ's diagonal θ, in the working
 # precision. X_W = B⁺ΠW is solved by the held quadratic's structure and
-# corrected from its residual
-# r = P⊥A(Z − P⊥X_W), taken in the extended precision (`_wallSchur`,
-# `_wallRefined`): one step of refinement, which leaves the coupling of the
-# span to its complement, r, at the square of the solve's error, and where
-# that step contracts r poorly, the residual's parts along A's stiff
-# directions as well (`_wallPolish`). The corrected X_W stays in the
-# extended precision, the sum of the solve and its corrections, and
-# Ṽ = Z − P⊥X_W is formed from it there:
-# rounded into the working precision first, X_W would leave Ṽ with that
-# rounding wherever the two cancel, as on the blocks of a quadratic that
-# the wall does not reach, and VᴴG would read a column there as a part
-# along the wall, divided by Θ (developer notes §10, "With the wall's
-# span"). S = ṼᴴAṼ and its eigendecomposition S = QΘQᴴ are formed in the
-# extended precision too, and V = ṼQ. Each column of V then meets A's part
+# corrected from its residual r = P⊥A(Z − P⊥X_W), taken in the extended
+# precision (`_wallSchur`, `_wallRefined`): one step of refinement, which
+# leaves the coupling of the span to its complement, r, at the square of the
+# solve's error, and where that is not enough, as beside stiff directions,
+# which the structure does not resolve, further steps, combined so that they
+# leave the least of it. The corrected X_W stays in the extended precision,
+# the sum of the solve and its corrections, and Ṽ = Z − P⊥X_W is formed
+# from it there: rounded into the working precision first, X_W would leave Ṽ
+# with that rounding wherever the two cancel, as on the blocks of a
+# quadratic that the wall does not reach, and VᴴG would read a column there
+# as a part along the wall, divided by Θ (developer notes §10, "With the
+# wall's span"). S = ṼᴴAṼ and its eigendecomposition S = QΘQᴴ are formed in
+# the extended precision too, and V = ṼQ. Each column of V then meets A's part
 # on the span alone, VᴴAV = Θ, so that the wall's eigenvalues keep their
 # own precision whatever basis of the span the caller named, and nothing is
 # solved with S in the working precision. Where the held quadratic's
@@ -213,13 +212,15 @@ function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
         return all(isfinite, _columnNorms(X)) ? X : nothing
     end
     solve(ΠW) === nothing && return singular()
-    # Corrected until ‖r‖ is ε of S̃'s least eigenvalue in magnitude, or
-    # within the extended precision's own rounding of it (the allowance of
-    # S̃'s, over ‖Ṽ‖): Ṽ is off by B⁺r, which S(0) = S̃ − rᴴB⁺r sees at
-    # second order and V's measures of right-hand sides at first, over Θ.
+    # Corrected until ‖r‖‖Ṽ‖ is ε of S̃'s least eigenvalue in magnitude, or
+    # as far as the extended precision goes. Ṽ is off by B⁺r: V's measures of
+    # right-hand sides are off by rᴴX_R, which VΘ⁻¹ takes into the solution,
+    # and S̃ by rᴴB⁺r. (A Ṽ that is far off, along a stiff direction, has a
+    # large S̃, and ‖r‖ passes against its eigenvalues alone: with Ṽ's norm
+    # beside it, which bounds B⁺r there, what passes has S̃ right too.)
     settled(schur::NamedTuple)::Bool =
-        schur.ρ² <= max((eps(RealT) * minimum(abs, schur.λ))^2,
-                        schur.allowance^2 / sum(abs2, schur.V))
+        schur.ρ² * sum(abs2, schur.V) <=
+        (eps(RealT) * minimum(abs, schur.λ))^2
     schur = _wallRefined(span, solve, XW, _wallSchur(span, XW, zero(RealT)),
                          zero(RealT), settled)
     schur === nothing && return singular()
@@ -720,97 +721,117 @@ _boundedCount(value::Integer, low::Integer, high::Integer)::_Count =
 # directions, and (A − μ)V in range([F Z]). Beside stiff columns that are
 # held (`span.stiff`; by products, at μ = 0) Ṽ is lifted off them, to be
 # A-orthogonal to them as well: S̃ is then the Schur complement of A itself
-# (`_stiffInSpan`). Returns S̃'s eigenvalues, ‖r‖²_F, an allowance for the
-# extended precision's rounding, S̃ and Ṽ.
-function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real)::NamedTuple
-    (; Z, basis, host, normA, byTerms, complement, stiff) = span
-    T = eltype(Z)
+# (`_stiffInSpan`). From another `basis`, a Ṽ that rounds before have
+# corrected, Ṽ is that less P⊥Y. Returns S̃'s eigenvalues, ‖r‖²_F, an
+# allowance for the extended precision's rounding, S̃, Ṽ and r.
+function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real,
+                    basis::Matrix = span.basis)::NamedTuple
+    (; Z, complement, stiff) = span
     TE = eltype(basis)
-    return _extended(real(T)) do
-        RE = real(TE)
+    return _extended(real(eltype(Z))) do
         V = basis .- _ontoEqualities!(TE.(Array(Y)), complement, false)
         stiff === nothing || (V .-= stiff.Ztilde * (stiff.lift * V))
-        AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
-        St = V' * AV
-        St = (St .+ St') ./ 2
-        r = _ontoEqualities!(copy(AV), complement, false)
-        n, held = size(V, 1), size(complement.gram, 1)
-        unit = 8 * (n + held + 10) * eps(RE)
-        ν² = sum(abs2, V)
-        allowance = unit * abs(RE(μ)) * ν² +
-                    (byTerms ? _termsRounding(host, V, unit) :
-                               unit * RE(normA) * ν²)
-        return (; λ = hermitianEigenvalues(JuliaBackend(), St),
-                ρ² = sum(abs2, r), allowance, S = St, V, r)
+        return _wallParts(span, V, μ)
     end
+end
+
+# The parts of `_wallSchur` at Ṽ, in the extended precision.
+function _wallParts(span::_WallSpan, V::Matrix{TE},
+                    μ::Real)::NamedTuple where {TE}
+    (; host, normA, byTerms, complement) = span
+    RE = real(TE)
+    AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
+    St = V' * AV
+    St = (St .+ St') ./ 2
+    r = _ontoEqualities!(copy(AV), complement, false)
+    n, held = size(V, 1), size(complement.gram, 1)
+    unit = 8 * (n + held + 10) * eps(RE)
+    ν² = sum(abs2, V)
+    allowance = unit * abs(RE(μ)) * ν² +
+                (byTerms ? _termsRounding(host, V, unit) :
+                           unit * RE(normA) * ν²)
+    return (; λ = hermitianEigenvalues(JuliaBackend(), St),
+            ρ² = sum(abs2, r), allowance, S = St, V, r)
 end
 
 # The parts of `_wallSchur` for Y corrected from its residual
 # r = P⊥(A − μ)Ṽ, Y₀ = B_ν⁺ΠW being `solve`'s first solution (in the
-# working precision, on the device) and `schur` its parts. A round is one
-# step of refinement through the structure, Y + B_ν⁺r kept in the extended
-# precision, which squares the solve's error where the structure resolves
-# r, and then, unless that settles it, the polish of what the step leaves
-# along A's stiff directions, which the structure does not resolve and
-# every solve through it puts back (`_wallPolish`); the round is kept where
-# it brings ‖r‖ down. Ends once `settled(parts)` holds, a round brings
-# ‖r‖ down no further, or after `_WALL_ROUNDS` rounds. Returns the parts of
-# the last Y kept, or nothing where the first refinement's solve fails (the
-# held quadratic's system singular at ν).
+# working precision, on the device) and `schur` its parts. A round solves for
+# the residual through the structure and takes that step, in the extended
+# precision, which squares the solve's error where the structure resolves r.
+# It does not along A's stiff directions, where every solve leaves ε‖A‖ of
+# its solution, and unless the step settles it the rounds are generalized
+# conjugate residuals: of the steps so far the combination that leaves the
+# least residual, column by column (`_leastResidual!`), so that each stiff
+# direction takes a round at most. Where the structure's step does not bring
+# ‖r‖ to half of what it was, the residual itself is one more (the solve of
+# a residual along a stiff direction may be zero). Each round ends with the
+# residual taken afresh, so that nothing stays of what a larger Ṽ before it
+# rounded. Ends once `settled(parts)` holds, or where a round does not halve
+# ‖r‖ within the extended precision's rounding (the allowance of S̃'s, over
+# ‖Ṽ‖; above it ‖r‖ may stay while the rounds find the stiff directions).
+# Returns the last parts, or nothing where the first solve fails (the held
+# quadratic's system singular at ν).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
-    Y = Y₀
+    RealT = real(eltype(span.Z))
+    steps = NamedTuple[]
     for round in 1:_WALL_ROUNDS
         ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)))
         ΔY === nothing && return round == 1 ? nothing : schur
-        candidate = _spanSum(span, Y, ΔY)
-        refined = _wallSchur(span, candidate, μ)
-        if !settled(refined)
-            polished = _wallPolish(span, candidate, refined.r, μ)
-            polished === nothing ||
-                ((candidate, refined) =
-                     (polished, _wallSchur(span, polished, μ)))
-        end
-        refined.ρ² < schur.ρ² || break
-        Y, schur = candidate, refined
-        settled(schur) && break
+        plain = round == 1 ? _wallSchur(span, _spanSum(span, Y₀, ΔY), μ) :
+                             _wallSchur(span, ΔY, μ, schur.V)
+        settled(plain) && return plain
+        least = _leastResidual!(steps, schur, plain, RealT)
+        4 * sum(abs2, least.r) > schur.ρ² &&
+            (least = _leastResidual!(steps, least,
+                                     _wallSchur(span, least.r, μ, least.V),
+                                     RealT))
+        next = _extended(() -> _wallParts(span, least.V, μ), RealT)
+        next.ρ² < schur.ρ² || return schur
+        halved = 4 * next.ρ² <= schur.ρ²
+        schur = next
+        settled(schur) && return schur
+        halved || schur.ρ² * sum(abs2, schur.V) > schur.allowance^2 ||
+            return schur
     end
     return schur
 end
 
-# The most rounds of `_wallRefined`: the first leaves the square of the
-# working precision's solve, the second what the extended precision
-# resolves, and the third is for a solve that contracts slowly.
-const _WALL_ROUNDS = 3
+# The most rounds of `_wallRefined`: one for each of A's stiff directions, of
+# which a quadratic has few, and what the extended precision resolves.
+const _WALL_ROUNDS = 20
 
-# Y with the parts of its residual r = P⊥(A − μ)Ṽ (`_wallSchur`) along A's
-# stiff directions removed: Y + y, y from conjugate residuals on
-# (B − μ)y = r, column by column, in the extended precision on the host
-# (`_conjugateResiduals`, at most `_STIFF_POLISH_STEPS` steps); nothing
-# where they do not bring ‖r‖_F to half of what it was. A solve in the
-# working precision leaves ε‖A‖‖Y‖ of residual along a direction that is
-# stiff against the rest of A, where the refinement through the same
-# structure gains nothing.
-function _wallPolish(span::_WallSpan, Y::AbstractMatrix, r::Matrix,
-                     μ::Real)::Union{Nothing, Matrix}
-    (; Z, basis, host, complement) = span
-    T = eltype(Z)
-    TE = eltype(basis)
-    return _extended(real(T)) do
-        RE = real(TE)
-        # (B − μ)X for columns in the complement of range(Z).
-        function times(X::Matrix)::Matrix
-            BX = applyA!(zeros(TE, size(X)...), host, X) .- RE(μ) .* X
-            return _ontoEqualities!(BX, complement, false)
+# Ṽ and its residual r at the combination of the `steps` so far and the one
+# from `schur` to `plain` that leaves the least residual in each column: the
+# new step made orthogonal to the others in the residuals that they take
+# away, scaled to unit norm there and joined to them, and every one's share
+# of r taken out (of the older ones' what a residual taken afresh has of
+# them again). A column whose step the others hold already, to the rounding
+# of the working type T, gets none.
+function _leastResidual!(steps::Vector{NamedTuple}, schur::NamedTuple,
+                         plain::NamedTuple, ::Type{T})::NamedTuple where {T}
+    function without(V::Matrix, r::Matrix)::NamedTuple
+        for step in steps
+            share = sum(conj.(step.r) .* r; dims = 1)
+            V, r = V .- step.V .* share, r .- step.r .* share
         end
-        y = _conjugateResiduals(times, r, _STIFF_POLISH_STEPS)
-        y === nothing ? nothing : TE.(Array(Y)) .+ y
+        return (; V, r)
+    end
+    lengths(r::Matrix)::Matrix = sqrt.(sum(abs2, r; dims = 1))
+    held = eps(T)
+    return _extended(T) do
+        taken = schur.r .- plain.r
+        step = without(schur.V .- plain.V, taken)
+        scale = map(lengths(step.r), lengths(taken)) do rest, whole
+            rest > held * whole ? inv(rest) : zero(rest)
+        end
+        push!(steps, map(part -> part .* scale, step))
+        return without(schur.V, schur.r)
     end
 end
 
-# The eigenvector of λ (on q's device, of unit norm), its residual
-# ‖Aw − λw‖/‖A‖ and the products with A that the residuals took: Ṽu, u
 # S̃(λ)'s eigenvector of its eigenvalue nearest zero (`_wallSchur`), from Z
 # alone where the held quadratic's system does not solve at λ; or, where
 # the search stepped the complement's iterate and it leaves the smaller

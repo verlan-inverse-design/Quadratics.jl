@@ -1022,6 +1022,50 @@ end
     end
 end
 
+@testset "the wall's span beside stiff columns of one group \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # Columns apart from each other, whose terms do not cancel, at ‖A‖ from
+    # 2⁻⁶/ε to 2⁶/ε of the diagonal and λ_min a hundredth of it. The span: the
+    # lowest eigenvector, it off by a thousandth, and a random column. The
+    # structure's solves leave ε‖A‖ of a solution along the stiff columns, and
+    # the span's own columns, corrected through the same structure, kept a
+    # part of that: x and the fields were off by up to all of themselves,
+    # `:converged`, and the counts open or wrong.
+    n = 21
+    for r in (DEBUGGING ? (1, 3) : (3,)), beyond in (-6, 0, 6),
+        seed in 1:(DEBUGGING ? 4 : 1)
+
+        rng, R = Xoshiro(seed), real(T)
+        U = reshape(whole(rng, T, n * r), n, r)
+        weight = R(2)^(beyond - round(Int, log2(ε(T) * sum(abs2, U))))
+        β = T.(-vec(sum(U; dims = 1)) ./ 2 .+ (1:r))
+        d, b, W = R.(1 .+ rand(rng, n)), rnd(rng, T, n), rnd(rng, T, n, 2)
+        at(shift) = Quadratic{T}(
+            n; b, D = Diagonal(d .+ R(shift)), blockSizes = [7, 7, 7],
+            lowRank = LowRank(U, β, Matrix{T}(Diagonal(weight .* (1:r)))))
+        q, x, Y, w = exactly(T) do
+            q = at(1 / 100 - minimum(heldReference(at(0)).values))
+            ref = heldReference(q)
+            q, onS(ref), fieldsOnS(ref, W), ref.vectors[:, argmin(ref.values)]
+        end
+        lowest, v = T.(w), rnd(rng, T, n)
+        v .-= lowest .* dot(lowest, v)
+        for span in (lowest, lowest .+ v ./ (1000 * norm(v)), rnd(rng, T, n)),
+            path in (:whole, :blocks)
+
+            plan, wall = blockPlan(q; path), B.to(span)
+            solved = solve(B.to(q); plan, wall)
+            fields = solve(B.to(q), B.to(W); plan, wall)
+            for (result, reference) in ((solved, x), (fields, Y))
+                @test result.status === :converged && result.negativeCount == 0
+                @test relativeError(result.x, reference) <= 1e4 * ε(T)
+            end
+        end
+    end
+end
+
 @testset "a solution whose terms do not cancel is left as it is \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # Stiff columns of three groups, apart from each other.
