@@ -427,7 +427,7 @@ function _columnScales(gram::AbstractMatrix)::Vector
     scale(ν²)::RealT = (ν = sqrt(max(real(ν²), zero(RealT)));
                         ν > 0 && isfinite(ν) ? ldexp(one(RealT), exponent(ν)) :
                                                one(RealT))
-    return [scale(gram[i, i]) for i in axes(gram, 1)]
+    return RealT[scale(gram[i, i]) for i in axes(gram, 1)]
 end
 
 # The connected components of the pattern of a Hermitian core (on the host),
