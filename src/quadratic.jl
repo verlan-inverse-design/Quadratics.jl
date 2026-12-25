@@ -1009,9 +1009,9 @@ its rows, minᵢ (dᵢ − Σ |ξ|) and maxᵢ (dᵢ + Σ |ξ|) over the couplin
 the factored part by its extreme eigenvalues with zero between them, from
 the eigendecompositions on the host of the stacked U's Gram matrix balanced
 by the cores and of the cores' signs in its basis, widened by their
-rounding, 8rε‖U|C|Uᴴ‖ for r columns; and the rule parts by their bounds, as
-in [`normBound`](@ref), on both sides (for a rule that gives no norm bound
-they are an estimate's, as there, and bound nothing).
+rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns; and the rule parts
+by their bounds, as in [`normBound`](@ref), on both sides (for a rule that
+gives no norm bound they are an estimate's, as there, and bound nothing).
 
 They are sharper than ∓`normBound(q)`, which adds each group's |C_g| on its
 directions, where the cores' signs cancel or the spectrum is far from
@@ -1075,8 +1075,9 @@ end
 # on the host), which has the part's nonzero eigenvalues, widened by the
 # rounding of the two decompositions, of order rε‖U|C|Uᴴ‖ (‖J‖ ≤ 1; the
 # unbalanced Gram matrix's took rε‖C‖₂‖U‖₂² until 2026-12-12, developer
-# notes §2, "The norm bound"); zeros when the part is absent, and the whole
-# line for a core that is not finite.
+# notes §2, "The norm bound"), and for a few columns more than that: up to
+# 86ε with LAPACK and 40ε with faer at any r from 3 to 8, 23ε at two. Zeros
+# when the part is absent, and the whole line for a core that is not finite.
 function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
     RealT = real(T)
     (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
@@ -1093,7 +1094,8 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
         K .+= X[columns, :]' * J * X[columns, :]
     end
     δ = hermitianEigen((K + K') / 2)[1]
-    rounding = 8 * length(Λ) * eps(RealT) * RealT(last(Λ))
+    r = length(Λ)
+    rounding = 8 * max(r, min(r^2, 16)) * eps(RealT) * RealT(last(Λ))
     return min(RealT(first(δ)), zero(RealT)) - rounding,
            max(RealT(last(δ)), zero(RealT)) + rounding
 end

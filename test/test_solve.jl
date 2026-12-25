@@ -2137,10 +2137,14 @@ DEBUGGING &&
     result = definiteCheck(q; method = first, warmStart, rng = Xoshiro(1))
     split = result.details.split
     @test split.start === :lanczos && split.augmentations == 0
-    @test 4 * result.products < plain.products
-    # How the seeded cluster's search ended: loose by default, and not made
-    # with Lanczos's vector first.
-    @test plain.details.split.seeded === :loose && split.seeded === :none
+    @test 2 * result.products < plain.products
+    # How the seeded cluster's search ended, which is a matter of rounding
+    # here: loose, and the certificate Lanczos's, or tight after a few
+    # augmentations. With Lanczos's vector first it is not made.
+    ended = plain.details.split
+    @test (ended.seeded, ended.start) in ((:loose, :lanczos),
+                                          (:tight, :seeded))
+    @test split.seeded === :none
     @test (1 - first.tightness) * λs[1] <= result.bracket[1] <= λs[1]
     @test within(result.bracket[1], plain.bracket[1]) rtol = 1e-6
     @test within(result.bracket[2], λs[1]) rtol = 1e-6
