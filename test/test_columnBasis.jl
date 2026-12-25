@@ -942,12 +942,15 @@ end
                 # (The fields have no offsets, whose terms may be the ones
                 # that cancel.)
                 result === fields && isempty(result.details) && continue
-                # (With the span, the rounds may gain too little beside nearly
-                # equal columns, and the whole is then solved.)
+                # (The whole's small system may have lost the sum of the
+                # opposite cores, and be singular with it, as LAPACK's
+                # factorization finds it: the extended type then solves the
+                # whole.)
                 (; rounds, outcome) = result.details.refinement
-                @test outcome === :settled || name === :near &&
-                      wall !== nothing && outcome === :extended
-                @test 2 <= rounds <= result.iterations
+                lost = path === :whole && name in (:cancel, :opposed)
+                @test outcome === :settled || lost && outcome === :extended
+                @test outcome === :extended ||
+                      1 <= rounds <= result.iterations
             end
             name === :opposed ||
                 @test solved.details.refinement.cancellation > 1e4
@@ -957,7 +960,27 @@ end
             # (By blocks the chunks' second solves keep the sum of the
             # opposite cores.)
             (name !== :opposed || real(T) === Float64 && path === :whole) &&
-                @test relativeError(plain.x, x) > 1e4 * ε(T)
+                @test plain.status === :singular ||
+                      relativeError(plain.x, x) > 1e4 * ε(T)
+        end
+    end
+end
+
+@testset "a solution has settled only where errors measured there are small \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Nearly equal columns by blocks, a wall's span named, whose solves miss a
+    # part of the errors now and then: steps below the rounding beside errors
+    # that had halved passed for settled, and with these draws left x or the
+    # fields off by 10⁻¹³ to 10⁻⁶ in Float64, `:converged` and `:settled`.
+    for seed in (DEBUGGING ? (14, 17, 89, 92, 119, 171, 229, 253, 294) :
+                             (14, 92, 229))
+        rng = Xoshiro(seed)
+        (; q, W, x, Y) = acrossQuadratic(:near, rng, T, B.to)
+        plan, wall = blockPlan(q; path = :blocks), B.to(rnd(rng, T, 21, 1))
+        solved, fields = solve(q; plan, wall), solve(q, W; plan, wall)
+        for (result, reference) in ((solved, x), (fields, Y))
+            @test relativeError(result.x, reference) <= 100 * ε(T)
+            @test result.details.refinement.outcome in (:settled, :extended)
         end
     end
 end
@@ -1087,6 +1110,22 @@ end
     solved = solve(q)
     @test solved.details.refinement.outcome === :extended
     @test relativeError(solved.x, x) <= 100 * eps(Float32)
+    # One in double with a coupling between its blocks, whose stiffness no
+    # refinement reaches.
+    z, r, stiff = whole(rng, Float64, 10), whole(rng, Float64, 4), 2.0^40
+    q = B.to(Quadratic{Float64}(
+        14; b = rnd(rng, Float64, 14), D = fill(2.0, 14),
+        blockSizes = [4, 5], fields = [:real, :complex],
+        couplings = [PointwiseCoupling(1, 2, [1, 3], [2, 5], [0.25, -0.5im])],
+        lowRank = LowRank[
+            LowRank(r, -sum(r) / 2 + 1, stiff; support = [1]),
+            LowRank(z, -sum(z) / 2 + 2, stiff; support = [2]),
+            LowRank([r; z], -sum(r) / 2 - sum(z) / 2 + 5, stiff;
+                    support = [1, 2])]))
+    x = onS(heldReference(Quadratics._realification(q)))
+    solved = solve(q)
+    @test solved.details.refinement.outcome === :extended
+    @test relativeError(solved.x, x) <= 100 * eps()
     # A type that the hardware does not have is for small quadratics: a
     # large one that the rounds do not settle, whose cores of opposite signs
     # leave 2⁻¹³ of a stiffness of 10¹⁶, keeps the nearest solution, and
