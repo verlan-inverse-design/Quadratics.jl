@@ -288,8 +288,9 @@ end
 # pointwise factorizations, the rank of the compressed core, whether a rule
 # block is solved inexactly (by MINRES), the element type of a solve with
 # the right-hand side E, and the solve (A − 0)X = rhs itself (with the
-# offsets β for solve(q)). A block plan's chunked setup has its own
-# (src/blockPlan.jl).
+# offsets β for solve(q); `again`, without them, a second time with the
+# columns' forces taken off rhs, `_borderedSolve!`). A block plan's chunked
+# setup has its own (src/blockPlan.jl).
 _setupNormA(setup::_DirectSetup)::Real = setup.compressed.normA
 _setupFactorizationError(setup::_DirectSetup)::Float64 =
     setup.systems.factorizationError[]
@@ -301,9 +302,9 @@ _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =
     _shiftedEltype(setup.factor, setup.compressed, E)
 _setupSolve!(X::AbstractMatrix, setup::_DirectSetup, q::Quadratic,
              rhs::AbstractMatrix, offsets::Bool,
-             workspace::Workspace)::AbstractMatrix =
+             workspace::Workspace; again::Bool = false)::AbstractMatrix =
     _shiftedSolve!(X, setup.factor, setup.compressed, setup.system, q, rhs,
-                   offsets, workspace)
+                   offsets, workspace; again)
 # A setup without a system (with rule parts, a rule block singular at 0:
 # `_ruleDirectSetup`) solves nothing: the breakdown that a solve reports as
 # `:singular`.
@@ -311,7 +312,7 @@ _setupSolve!(::AbstractMatrix,
              ::_DirectSetup{<:_ShiftedSystems, <:Any, <:_Compressed,
                             <:_Partition, Nothing},
              ::Quadratic, ::AbstractMatrix, ::Bool,
-             ::Workspace)::AbstractMatrix =
+             ::Workspace; again::Bool = false)::AbstractMatrix =
     throw(SingularException(0))
 # A refinement's correction, the solve AΔ = E for the errors E of the
 # solutions: the setup's solve of E; a setup with the wall's span has its
@@ -704,8 +705,8 @@ end
 # (A − σ)X = rhs into X (which must not alias rhs) through the bordered
 # system of `compressed` at the shift, with the groups' offsets β when
 # `offsets` (solve(q)): right-hand sides go into the factor basis by T⁻¹ and
-# solutions come back by T⁻ᴴ, both in workspace storage. (`again`, for a
-# bordered system: see `_borderedSolve!`.)
+# solutions come back by T⁻ᴴ, both in workspace storage. (`again`: see
+# `_borderedSolve!`.)
 function _shiftedSolve!(X, factor, compressed, system, q, rhs, offsets::Bool,
                         workspace::Workspace; again...)::AbstractMatrix
     factor === nothing &&

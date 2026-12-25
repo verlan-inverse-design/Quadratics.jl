@@ -815,22 +815,36 @@ _formationUnits(::Type{T}) where {T} =
 #
 # the same X, with the small η′ left to find. On an eliminated coordinate X
 # is (rhs − U₊η)/(d − σ), and where rhs lies along stiff columns the two
-# terms cancel; W/(d − σ) is what is left of them. W stays in the workspace
-# (`:lessForces`).
+# terms cancel; W/(d − σ) is what is left of them. The first solution's error
+# is η's rounding along the columns, with a residual of ε‖A‖/|d − σ| of rhs;
+# the second's is that of W's rounding, which is not along them, with a
+# residual of a few ε of rhs. W stays in the workspace (`:lessForces`). A
+# coupled system's halves (`_smallSolution!`, `_fromSmallSolution!`) are in
+# src/rules/coupled.jl.
 function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
-                         system::_BorderedSystem, rhs::AbstractMatrix,
-                         offsets::Bool, workspace::Workspace;
+                         system::Union{_BorderedSystem, _CoupledSystem},
+                         rhs::AbstractMatrix, offsets::Bool,
+                         workspace::Workspace;
                          again::Bool = false)::AbstractMatrix
     rhs = _lessRemainder(rhs, compressed, offsets, workspace)
-    solution = _smallSolution!(X, compressed, system, rhs, offsets)
-    if again
-        forces = solution[length(system.S)+1:end, :]
-        W = _scratch(workspace, :lessForces, X, eltype(X), size(X)...)
-        W .= rhs .- _factorTimes!(W, compressed, forces)
-        solution = _smallSolution!(X, compressed, system, W,
-                                   .-forces ./ compressed.Λhost)
-    end
-    return _fromSmallSolution!(X, compressed, system, solution, workspace)
+    solution = _smallSolution!(X, compressed, system, rhs, offsets, workspace)
+    again && (solution = _smallSolution!(
+        X, compressed, system,
+        _lessForces!(X, compressed, rhs, first(solution), workspace)...,
+        workspace))
+    return _fromSmallSolution!(X, compressed, system, solution..., workspace)
+end
+
+# What a second pass solves for, from the small system's solution of the
+# first, whose last rows are the columns' forces η: W = rhs − U₊η, in the
+# workspace, and Λ⁻¹η for the core's rows as `_smallSolution!` takes offsets.
+function _lessForces!(X::AbstractMatrix, compressed::_Compressed,
+                      rhs::AbstractMatrix, solution::Matrix,
+                      workspace::Workspace)::Tuple
+    forces = solution[end-length(compressed.Λhost)+1:end, :]
+    W = _scratch(workspace, :lessForces, X, eltype(X), size(X)...)
+    W .= rhs .- _factorTimes!(W, compressed, forces)
+    return W, .-forces ./ compressed.Λhost
 end
 
 # The two halves of a bordered solve: X = (D − σ)⁻¹rhs on S̄, zero on S, and
@@ -839,12 +853,25 @@ end
 # columns' forces η substituted, and x_S on S.
 function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
                          system::_BorderedSystem, rhs::AbstractMatrix,
-                         offsets::Union{Bool, AbstractMatrix})::Matrix
+                         offsets::Union{Bool, AbstractMatrix},
+                         ::Workspace)::Tuple{Matrix}
+    X .= system.inverseDiagonal .* rhs       # (D_S̄ − σ)⁻¹ rhs_S̄, zero on S
+    smallRhs = _smallRightHandSide(X, compressed, system.S, eltype(system.B),
+                                   rhs, offsets)
+    return (isempty(smallRhs) ? smallRhs : _smallSolve(system, smallRhs),)
+end
+
+# The right-hand side of the small system on [x_S; η], on the host, from
+# X = (D − σ)⁻¹rhs off S: rhs on S, and on the core's rows −U₊ᴴX less the
+# groups' offsets (`offsets` true) or given ones; TB the system's own element
+# type.
+function _smallRightHandSide(X::AbstractMatrix, compressed::_Compressed, S,
+                             ::Type{TB}, rhs::AbstractMatrix,
+                             offsets::Union{Bool, AbstractMatrix}
+                             )::Matrix where {TB}
     (; layout, groups, Λhost) = compressed
-    (; inverseDiagonal, S, B) = system
     m, p = length(S), length(Λhost)
-    X .= inverseDiagonal .* rhs              # (D_S̄ − σ)⁻¹ rhs_S̄, zero on S
-    smallRhs = zeros(promote_type(eltype(rhs), eltype(B)), m + p, size(rhs, 2))
+    smallRhs = zeros(promote_type(eltype(rhs), TB), m + p, size(rhs, 2))
     m + p == 0 && return smallRhs
     m > 0 && (smallRhs[1:m, :] .= Array(rhs[S, :]))
     # The groups' measurements stay on the device until all are taken, and
@@ -861,7 +888,7 @@ function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
     core = view(smallRhs, m+1:m+p, :)
     offsets isa Bool || (core .+= offsets)
     core .= .-core
-    return _smallSolve(system, smallRhs)
+    return smallRhs
 end
 function _fromSmallSolution!(X::AbstractMatrix, compressed::_Compressed,
                              system::_BorderedSystem, solution::Matrix,

@@ -1022,6 +1022,47 @@ end
     end
 end
 
+@testset "a right-hand side along stiff columns, solved a second time \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # Columns 1/√ε of the diagonal and a right-hand side r = Aδ, which lies
+    # along them: the terms D⁻¹r and D⁻¹U₊η of its solution cancel to √ε of
+    # themselves, and the rounding of η leaves the solution an error along
+    # the columns, whose residual is √ε of r. Solved a second time with the
+    # forces η taken off r (`_borderedSolve!`) it leaves a residual of a few
+    # roundings of r: through the whole quadratic, chunks with columns of
+    # their own, a border over every block, and the block of a rule.
+    rng, R = Xoshiro(77), real(T)
+    function stiff(rows, support = nothing)
+        U = reshape(whole(rng, T, 2rows), rows, 2)
+        weight = R(2)^round(Int, -log2(sqrt(ε(T)) * sum(abs2, U)))
+        return LowRank(U, zeros(T, 2), Matrix{T}(Diagonal(weight .* [1, 2]));
+                       support)
+    end
+    blocks(groups) = Quadratic{T}(18; D = Diagonal(R.(1 .+ rand(rng, 18))),
+                                  blockSizes = fill(3, 6), lowRank = groups)
+    apart = [stiff(6, [1, 2]), stiff(6, [3, 4]), stiff(6, [5, 6])]
+    chunked, bordered = blocks(apart), blocks([apart; stiff(18)])
+    plan(q, path = :blocks) = blockPlan(q; path)
+    @test length(plan(chunked).chunks) == 3 && isempty(plan(chunked).border)
+    @test plan(bordered).border == [4]
+    ruled = [ruleQuadratic(rng, T; kind, extra = sizes -> [stiff(sum(sizes))])
+             for kind in (DEBUGGING ? (:operator, :ports) : ())]
+    for (q, path) in Any[(chunked, :blocks), (bordered, :blocks),
+                         (bordered, :whole), ((q, :whole) for q in ruled)...]
+        A = exactSystem(q)[1]
+        r = T.(A * big.(rnd(rng, T, q.n, 2)))
+        moved = B.to(q)
+        setup = Quadratics._directSetup(DirectSolve(T), moved,
+                                        Quadratics.Workspace(),
+                                        plan(moved, path))
+        left(again) = relativeError(A * big.(Array(Quadratics._setupSolve!(
+            similar(B.to(r)), setup, moved, B.to(r), false,
+            Quadratics.Workspace(); again))), big.(r))
+        @test left(false) > 1e5 * ε(T)
+        @test left(true) <= 1e2 * ε(T)
+    end
+end
+
 @testset "the wall's span beside stiff columns of one group \
           ($(B.name), $T)" for
         B in BACKENDS,
@@ -1032,10 +1073,11 @@ end
     # structure's solves leave ε‖A‖ of a solution along the stiff columns, and
     # the span's own columns, corrected through the same structure, kept a
     # part of that: x and the fields were off by up to all of themselves,
-    # `:converged`, and the counts open or wrong.
+    # `:converged`, and the counts open or wrong. (Beside ten columns or
+    # more, `:singular` or wrong from 2⁻¹²/ε on.)
     n = 21
-    for r in (DEBUGGING ? (1, 3) : (3,)), beyond in (-6, 0, 6),
-        seed in 1:(DEBUGGING ? 4 : 1)
+    for (r, seeds) in (DEBUGGING ? ((1, 4), (3, 4), (12, 1)) : ((3, 1),)),
+        beyond in (-6, 0, 6), seed in 1:seeds
 
         rng, R = Xoshiro(seed), real(T)
         U = reshape(whole(rng, T, n * r), n, r)

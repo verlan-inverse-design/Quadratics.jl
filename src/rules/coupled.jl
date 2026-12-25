@@ -460,30 +460,21 @@ function _coupledFormation(system::_CoupledSystem)::_Formation
                       products, f.solves, f.workspace)
 end
 
-# Solve (A − σ)X = rhs (the stationarity system with the groups' offsets when
-# `offsets`) through a coupled system, in the factor basis of the package's
-# pointwise part (as `_borderedSolve!` for a _BorderedSystem): eliminate S̄,
-# reduce each rule block's right-hand side and solve with its factorization,
-# solve the small system B for (z_S, η), and back-substitute x, then z_S̄
+# The two halves of a solve (A − σ)X = rhs (`_borderedSolve!`) through a
+# coupled system, in the factor basis of the package's pointwise part:
+# eliminate S̄, reduce each rule block's right-hand side and solve with its
+# factorization, and solve the small system B for (z_S, η), which the first
+# returns with the rule blocks' solves; then back-substitute x, and z_S̄
 # pointwise.
-function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
+function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
                          system::_CoupledSystem, rhs::AbstractMatrix,
-                         offsets::Bool, workspace::Workspace)::AbstractMatrix
-    (; layout, groups, Λhost) = compressed
+                         offsets::Union{Bool, AbstractMatrix},
+                         workspace::Workspace)::Tuple{Matrix, Any}
     (; package, vectors, B) = system
     (; inverseDiagonal, S) = package
-    s, p = length(S), length(Λhost)
-    k = size(rhs, 2)
-    rhs = _lessRemainder(rhs, compressed, offsets, workspace)
     X .= inverseDiagonal .* rhs                 # D_S̄⁻¹ rhs_S̄, zero elsewhere
     Xpad = _padded(workspace, :ruleSolvePadded, X)
-    smallRhs = zeros(promote_type(eltype(rhs), eltype(B)), s + p, k)
-    s > 0 && (smallRhs[1:s, :] .= Array(rhs[S, :]))
-    for group in groups
-        top = _measure(layout, group, X)
-        offsets && (top .+= group.β)
-        smallRhs[s .+ group.columns, :] .= .-Array(top)
-    end
+    smallRhs = _smallRightHandSide(X, compressed, S, eltype(B), rhs, offsets)
     # Each rule block's reduced right-hand side, rhs_x − Φᴴ Ξ̃_S̄ D_S̄⁻¹ rhs_S̄,
     # and its solve.
     solves = map(system.rules) do block
@@ -494,10 +485,17 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
         end
         Y = similar(g, promote_type(eltype(g), eltype(block.Z)))
         ldiv!(Y, block.factorization, g)
-        s + p > 0 && (smallRhs .-= Array(multiply(block.W', Y)))
+        isempty(smallRhs) || (smallRhs .-= Array(multiply(block.W', Y)))
         Y
     end
-    ω = s + p == 0 ? smallRhs : _smallSolve(system, smallRhs)
+    return isempty(smallRhs) ? smallRhs : _smallSolve(system, smallRhs), solves
+end
+function _fromSmallSolution!(X::AbstractMatrix, compressed::_Compressed,
+                             system::_CoupledSystem, ω::Matrix, solves,
+                             workspace::Workspace)::AbstractMatrix
+    (; package, vectors) = system
+    (; inverseDiagonal, S) = package
+    s, p = length(S), length(compressed.Λhost)
     ωDevice = _onDeviceOf(X, ω)
     for (block, Y) in zip(system.rules, solves)
         s + p > 0 && multiply!(Y, block.Z, ωDevice, -1, true)  # x = Y − Zω
@@ -516,7 +514,7 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
         X .-= inverseDiagonal .*
               _factorTimes!(correction, compressed, ω[s+1:s+p, :])
     end
-    s > 0 && (view(X, S, :) .+= _onDeviceOf(rhs, ω[1:s, :]))
+    s > 0 && (view(X, S, :) .+= _onDeviceOf(X, ω[1:s, :]))
     return X
 end
 

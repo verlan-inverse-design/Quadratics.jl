@@ -311,16 +311,18 @@ _setupCheckStart(setup::_ChunkedSetup, method,
 
 function _setupSolve!(X::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
                       rhs::AbstractMatrix, offsets::Bool,
-                      workspace::Workspace)::AbstractMatrix
+                      workspace::Workspace;
+                      again::Bool = false)::AbstractMatrix
     (; plan, quadratics, setups, workspaces) = setup
     # A proper chunk takes real columns (`_chunkIn`): complex ones of a real
     # quadratic are solved as their real and imaginary parts (the offsets of
     # solve(q) come with q's linear part, real).
     eltype(rhs) <: Complex && eltype(q) <: Real && _hasProperChunk(setup) &&
-        return _complexColumnsSolve!(X, setup, q, rhs, offsets, workspace)
+        return _complexColumnsSolve!(X, setup, q, rhs, offsets, workspace;
+                                     again)
     setup.border === nothing ||
         return _composedSolve!(X, setup.shift, setup.border, quadratics, plan,
-                               q, rhs, offsets, workspaces, workspace)
+                               q, rhs, offsets, workspaces, workspace; again)
     _inRuns(plan) do c
         chunk, chunkSetup, chunkWorkspace = plan.chunks[c], setups[c],
                                             workspaces[c]
@@ -329,7 +331,7 @@ function _setupSolve!(X::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
         chunkX = _scratch(chunkWorkspace, :chunkSolution, chunkRhs,
                           _setupEltype(chunkSetup, chunkRhs), size(chunkRhs)...)
         _setupSolve!(chunkX, chunkSetup, quadratics[c], chunkRhs, offsets,
-                     chunkWorkspace)
+                     chunkWorkspace; again)
         _chunkOut!(X, chunk, quadratics[c], chunkX)
         nothing
     end
@@ -341,13 +343,13 @@ end
 # and their imaginary parts, each as real columns, recombined into X.
 function _complexColumnsSolve!(X::AbstractMatrix, setup::_ChunkedSetup,
                                q::Quadratic, rhs::AbstractMatrix,
-                               offsets::Bool,
-                               workspace::Workspace)::AbstractMatrix
+                               offsets::Bool, workspace::Workspace;
+                               again::Bool = false)::AbstractMatrix
     re, imaginary = real.(rhs), imag.(rhs)
     Xre = similar(re, _setupEltype(setup, re), size(re)...)
     Xim = similar(re, _setupEltype(setup, re), size(re)...)
-    _setupSolve!(Xre, setup, q, re, offsets, workspace)
-    _setupSolve!(Xim, setup, q, imaginary, false, workspace)
+    _setupSolve!(Xre, setup, q, re, offsets, workspace; again)
+    _setupSolve!(Xim, setup, q, imaginary, false, workspace; again)
     X .= complex.(Xre, Xim)
     return X
 end
@@ -997,43 +999,48 @@ end
 # (its own groups' offsets with them), the loose ones of S̄_L through the
 # diagonal, then the border's system for η_b and the loose small set, and
 # the block substitution X ← X − X_cη_b on each chunk's rows and
-# −(D − σ)⁻¹Ũ_bη_b on S̄_L. `workspaces[c]` holds chunk c's solves.
+# −(D − σ)⁻¹Ũ_bη_b on S̄_L. `workspaces[c]` holds chunk c's solves. With
+# `again` (without offsets) a second time, as `_borderedSolve!` has it: the
+# border's forces taken off the right-hand side, and each chunk's solve
+# with its own forces taken off.
 function _composedSolve!(X::AbstractMatrix, shift::_BorderedShift,
                          border::_Border, quadratics, plan::BlockPlan,
                          q::Quadratic, rhs::AbstractMatrix, offsets::Bool,
-                         workspaces, workspace::Workspace)::AbstractMatrix
+                         workspaces, workspace::Workspace;
+                         again::Bool = false)::AbstractMatrix
     compressed = border.compressed
-    (; layout, groups, Λhost) = compressed
     system = shift.system
-    rhs = _lessRemainder(rhs, compressed, offsets, workspace)
-    # The loose rows through their diagonal first, zero on S_L and on the
-    # chunks' rows, which the chunks' solves then write: no row of X is read
-    # before it is written (a new X of BigFloat holds undefined entries).
-    X .= system.inverseDiagonal .* rhs
-    _inRuns(plan) do c
-        chunk, ws = plan.chunks[c], workspaces[c]
-        factor, chunkCompressed, chunkSystem = shift.chunks[c]
-        chunkRhs = _chunkIn(ws, :chunkRhs, rhs, chunk, quadratics[c])
-        chunkX = _scratch(ws, :chunkSolution, chunkRhs,
-                          _shiftedEltype(factor, chunkCompressed, chunkRhs),
-                          size(chunkRhs)...)
-        _shiftedSolve!(chunkX, factor, chunkCompressed, chunkSystem,
-                       quadratics[c], chunkRhs, offsets, ws)
-        _chunkOut!(X, chunk, quadratics[c], chunkX)
-        nothing
-    end
     S = system.S
-    m, p = length(S), length(Λhost)
-    m + p == 0 && return X
-    smallRhs = zeros(promote_type(eltype(X), eltype(system.B)), m + p,
-                     size(rhs, 2))
-    m > 0 && (smallRhs[1:m, :] .= Array(rhs[S, :]))
-    for group in groups
-        top = _measure(layout, group, X)
-        offsets && (top .+= group.β)
-        smallRhs[m .+ group.columns, :] .= .-Array(top)
+    m, p = length(S), length(compressed.Λhost)
+    function small!(rhs::AbstractMatrix,
+                    offsets::Union{Bool, AbstractMatrix})::Matrix
+        # The loose rows through their diagonal first, zero on S_L and on the
+        # chunks' rows, which the chunks' solves then write: no row of X is
+        # read before it is written (a new X of BigFloat holds undefined
+        # entries).
+        X .= system.inverseDiagonal .* rhs
+        _inRuns(plan) do c
+            chunk, ws = plan.chunks[c], workspaces[c]
+            factor, chunkCompressed, chunkSystem = shift.chunks[c]
+            chunkRhs = _chunkIn(ws, :chunkRhs, rhs, chunk, quadratics[c])
+            chunkX = _scratch(ws, :chunkSolution, chunkRhs,
+                              _shiftedEltype(factor, chunkCompressed,
+                                             chunkRhs), size(chunkRhs)...)
+            _shiftedSolve!(chunkX, factor, chunkCompressed, chunkSystem,
+                           quadratics[c], chunkRhs, offsets === true, ws;
+                           again)
+            _chunkOut!(X, chunk, quadratics[c], chunkX)
+            nothing
+        end
+        smallRhs = _smallRightHandSide(
+            X, compressed, S, promote_type(eltype(X), eltype(system.B)), rhs,
+            offsets)
+        return isempty(smallRhs) ? smallRhs : _smallSolve(system, smallRhs)
     end
-    solution = _smallSolve(system, smallRhs)
+    rhs = _lessRemainder(rhs, compressed, offsets, workspace)
+    solution = small!(rhs, offsets)
+    again && p > 0 && (solution = small!(
+        _lessForces!(X, compressed, rhs, solution, workspace)...))
     if p > 0
         η = solution[m+1:m+p, :]
         correction = _scratch(workspace, :borderTimes, X,

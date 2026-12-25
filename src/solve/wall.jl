@@ -178,22 +178,21 @@ end
 # precision (`_wallSchur`, `_wallRefined`): one step of refinement, which
 # leaves the coupling of the span to its complement, r, at the square of the
 # solve's error, and where that is not enough, as beside stiff directions,
-# which the structure does not resolve, further steps, combined so that they
-# leave the least of it. The corrected X_W stays in the extended precision,
-# the sum of the solve and its corrections, and Ṽ = Z − P⊥X_W is formed
-# from it there: rounded into the working precision first, X_W would leave Ṽ
-# with that rounding wherever the two cancel, as on the blocks of a
-# quadratic that the wall does not reach, and VᴴG would read a column there
-# as a part along the wall, divided by Θ (developer notes §10, "With the
-# wall's span"). S = ṼᴴAṼ and its eigendecomposition S = QΘQᴴ are formed in
-# the extended precision too, and V = ṼQ. Each column of V then meets A's part
-# on the span alone, VᴴAV = Θ, so that the wall's eigenvalues keep their
-# own precision whatever basis of the span the caller named, and nothing is
-# solved with S in the working precision. Where the held quadratic's
-# bordered system is singular, or its solves are not finite: θ not a number,
-# which the solves read as a singular A (`_spanValues`). Returns V, θ and
-# the span's coefficients at solve(q) (`_stationaryMeasure`), taken from V
-# before it is rounded.
+# further ones, combined so that they leave the least of it. The corrected X_W
+# stays in the extended precision, the sum of the solve and its corrections,
+# and Ṽ = Z − P⊥X_W is formed from it there: rounded into the working
+# precision first, X_W would leave Ṽ with that rounding wherever the two
+# cancel, as on the blocks of a quadratic that the wall does not reach, and
+# VᴴG would read a column there as a part along the wall, divided by Θ
+# (developer notes §10, "With the wall's span"). S = ṼᴴAṼ and its
+# eigendecomposition S = QΘQᴴ are formed in the extended precision too, and
+# V = ṼQ. Each column of V then meets A's part on the span alone, VᴴAV = Θ,
+# so that the wall's eigenvalues keep their own precision whatever basis of
+# the span the caller named, and nothing is solved with S in the working
+# precision. Where the held quadratic's bordered system is singular, or its
+# solves are not finite: θ not a number, which the solves read as a singular A
+# (`_spanValues`). Returns V, θ and the span's coefficients at solve(q)
+# (`_stationaryMeasure`), taken from V before it is rounded.
 function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
                       workspace::Workspace)::Tuple where {T}
     RealT = real(T)
@@ -201,10 +200,11 @@ function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
     K = size(Z, 2)
     singular()::Tuple = (Z, fill(RealT(NaN), K), zeros(T, K))
     XW = similar(ΠW, _setupEltype(inner, ΠW), size(ΠW))
-    function solve(rhs::AbstractMatrix)::Union{Nothing, AbstractMatrix}
+    function solve(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, AbstractMatrix}
         X = rhs === ΠW ? XW : similar(XW)
         try
-            _setupSolve!(X, inner, quadratic, rhs, false, workspace)
+            _setupSolve!(X, inner, quadratic, rhs, false, workspace; again)
         catch err
             err isa SingularException || rethrow()
             return nothing
@@ -759,37 +759,35 @@ end
 # working precision, on the device) and `schur` its parts. A round solves for
 # the residual through the structure and takes that step, in the extended
 # precision, which squares the solve's error where the structure resolves r.
-# It does not along A's stiff directions, where every solve leaves ε‖A‖ of
-# its solution, and unless the step settles it the rounds are generalized
+# It does not where r lies along A's stiff directions: a solve leaves ε‖A‖
+# of its solution there, more than r asks for, and r's parts off them are
+# lost where r is rounded into the working precision. So the rounds after
+# the first solve with the columns' forces taken off (`again`,
+# `_borderedSolve!`), and unless a step settles it they are generalized
 # conjugate residuals: of the steps so far the combination that leaves the
-# least residual, column by column (`_leastResidual!`), so that each stiff
-# direction takes a round at most. Where the structure's step does not bring
-# ‖r‖ to half of what it was, the residual itself is one more (the solve of
-# a residual along a stiff direction may be zero). Each round ends with the
-# residual taken afresh, so that nothing stays of what a larger Ṽ before it
-# rounded. Ends once `settled(parts)` holds, or where a round does not halve
-# ‖r‖ within the extended precision's rounding (the allowance of S̃'s, over
-# ‖Ṽ‖; above it ‖r‖ may stay while the rounds find the stiff directions).
-# Returns the last parts, or nothing where the first solve fails (the held
-# quadratic's system singular at ν).
+# least residual, column by column (`_leastResidual!`), which takes a stiff
+# direction out of r once a step has reached it, so that the next solve sees
+# the rest. Each round ends with the residual taken afresh, so that nothing
+# stays of what a larger Ṽ before it rounded. Ends once `settled(parts)`
+# holds, where a round after the first, whose solve may miss, gains nothing,
+# or where one does not halve ‖r‖ within the extended precision's rounding
+# (the allowance of S̃'s, over ‖Ṽ‖; above it ‖r‖ may stay while the rounds
+# find the stiff directions). Returns the last parts, or nothing where the
+# first solve fails (the held quadratic's system singular at ν).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
     RealT = real(eltype(span.Z))
     steps = NamedTuple[]
     for round in 1:_WALL_ROUNDS
-        ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)))
+        ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)), round > 1)
         ΔY === nothing && return round == 1 ? nothing : schur
         plain = round == 1 ? _wallSchur(span, _spanSum(span, Y₀, ΔY), μ) :
                              _wallSchur(span, ΔY, μ, schur.V)
         settled(plain) && return plain
         least = _leastResidual!(steps, schur, plain, RealT)
-        4 * sum(abs2, least.r) > schur.ρ² &&
-            (least = _leastResidual!(steps, least,
-                                     _wallSchur(span, least.r, μ, least.V),
-                                     RealT))
         next = _extended(() -> _wallParts(span, least.V, μ), RealT)
-        next.ρ² < schur.ρ² || return schur
+        round == 1 || next.ρ² < schur.ρ² || return schur
         halved = 4 * next.ρ² <= schur.ρ²
         schur = next
         settled(schur) && return schur
@@ -799,8 +797,8 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
     return schur
 end
 
-# The most rounds of `_wallRefined`: one for each of A's stiff directions, of
-# which a quadratic has few, and what the extended precision resolves.
+# The most rounds of `_wallRefined`, which took at most 13 beside up to 40
+# stiff columns (developer notes §6, "The wall's span eliminated").
 const _WALL_ROUNDS = 20
 
 # Ṽ and its residual r at the combination of the `steps` so far and the one
@@ -968,9 +966,10 @@ end
 # The held quadratic's structure at ν: B's count below ν and, with
 # `solves`, the solve X = (B − ν)⁺Πrhs of its saddle-point system as a
 # function of rhs (X, or nothing where the system is singular), which a
-# caller may call again, a refinement's residual after the first solution;
-# without `solves`, nothing in its place. From the whole
-# quadratic's bordered system, or the block plan's composition at ν
+# caller may call for more than one, a refinement's residual after the first
+# solution, and with `again` for a solve with the columns' forces taken off
+# rhs (`_borderedSolve!`); without `solves`, nothing in its place. From the
+# whole quadratic's bordered system, or the block plan's composition at ν
 # (`_borderedShift`), and where a shift cannot be composed, the whole
 # quadratic's (its systems made at the first such shift).
 function _wallShifted(shifts::_WallShifts, ν::Real,
@@ -987,7 +986,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
         if shift !== nothing
             tallied(shift.count)
             solves || return shift.count, nothing
-            function composed(rhs::AbstractMatrix
+            function composed(rhs::AbstractMatrix, again::Bool = false
                               )::Union{Nothing, AbstractMatrix}
                 X = similar(rhs, promote_type(eltype(quadratic), eltype(rhs)),
                             size(rhs))
@@ -995,7 +994,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
                     _composedSolve!(X, shift, border, quadratics, plan,
                                     quadratic, rhs, false,
                                     [s.workspace for s in systems],
-                                    borderWorkspace)
+                                    borderWorkspace; again)
                 catch err
                     err isa SingularException || rethrow()
                     return nothing
@@ -1012,11 +1011,12 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
     solves || return tallied(_countBelow(systems, ν)), nothing
     factor, compressed, σᵦ = _shifted(systems, ν)
     system = _solvingSystem(systems, factor, compressed, σᵦ, ν)
-    function whole(rhs::AbstractMatrix)::Union{Nothing, AbstractMatrix}
+    function whole(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, AbstractMatrix}
         X = similar(rhs, _shiftedEltype(factor, compressed, rhs), size(rhs))
         try
             _shiftedSolve!(X, factor, compressed, system, quadratic, rhs,
-                           false, systems.workspace)
+                           false, systems.workspace; again)
         catch err
             err isa SingularException || rethrow()
             return nothing
