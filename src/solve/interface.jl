@@ -221,7 +221,7 @@ function definiteCheck(q::Quadratic;
                        )::EigenResult
     solved = _solvedForm(q)
     return _checkedDefiniteCheck(solved, method, warmStart, rng, workspace,
-                                 nothing;
+                                 nothing; given = q,
                                  plan = _solvedPlan(q, solved, plan, method),
                                  _wallKeyword(solved, method, wall,
                                               "definiteCheck")...)
@@ -246,7 +246,7 @@ function definiteCheck!(w::AbstractVector, q::Quadratic;
                         )::EigenResult
     solved = _solvedForm(q)
     return _definiteCheckInto!(w, solved, method, warmStart, rng, workspace,
-                               nothing;
+                               nothing; given = q,
                                plan = _solvedPlan(q, solved, plan, method),
                                _wallKeyword(solved, method, wall,
                                             "definiteCheck!")...)
@@ -568,13 +568,15 @@ end
 # block plan, whose chunks' systems the chunks' checks start from, or with
 # the wall's span the span and the held quadratic's structure of a setup
 # that eliminated it, `_WallStart`); built here when nothing, with what a
-# caller keeps, `norms` and `keptGram`, when given.
+# caller keeps, `norms` and `keptGram`, when given. `given`: the quadratic
+# whose solved form q is, which the wall's span is read from (`_wallSpan`).
 function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                                rng::AbstractRNG, workspace::Workspace,
                                systems;
                                plan::Union{Nothing, BlockPlan} = nothing,
                                norms = nothing, keptGram = nothing,
-                               wall = nothing)::EigenResult
+                               wall = nothing,
+                               given::Quadratic = q)::EigenResult
     _checkRules(q, "definiteCheck")
     _checkEqualities(q, method, "definiteCheck")
     q.n >= 1 || throw(ArgumentError("A is 0 × 0 and has no eigenvalues"))
@@ -598,11 +600,12 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
     if systems === nothing && method isa Union{DirectEigen, InertiaCount}
         a, k = _rangeExponents(q)
         (iszero(a) && all(iszero, k)) || return _unscaled(
-            _checkedDefiniteCheck(_onColumnBasis(_rescaled(q, a, k)), method,
-                                  warmStart, rng, workspace, nothing; plan,
-                                  wall), a)
+            _checkedDefiniteCheck(
+                _onColumnBasis(_rescaled(q, a, k)), method, warmStart, rng,
+                workspace, nothing; plan, wall,
+                given = _rescaled(given, a, _columnExponents(given))), a)
         wall === nothing ||
-            return _wallCheck(method, q, wall, rng, workspace, plan)
+            return _wallCheck(method, q, wall, rng, workspace, plan; given)
         plan = _planOf(q, plan)
         _isChunked(plan) &&
             return _chunkedCheck(method, q, plan, rng, workspace)
@@ -619,14 +622,16 @@ function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
                              workspace::Workspace, systems;
                              plan::Union{Nothing, BlockPlan} = nothing,
                              norms = nothing, keptGram = nothing,
-                             wall = nothing)::EigenResult
+                             wall = nothing,
+                             given::Quadratic = q)::EigenResult
     length(w) == q.n || throw(DimensionMismatch(
         "w has length $(length(w)); expected n = $(q.n)"))
     eltype(w) == eltype(q) || throw(ArgumentError(
         "w has element type $(eltype(w)); the eigenvector has the " *
         "quadratic's, $(eltype(q))"))
     result = _checkedDefiniteCheck(q, method, warmStart, rng, workspace,
-                                   systems; plan, norms, keptGram, wall)
+                                   systems; plan, norms, keptGram, wall,
+                                   given)
     result.w === nothing && return result
     like = _deviceArray(q)
     like === nothing || _sameDevice(like, w) || _warnDeviceCopy(

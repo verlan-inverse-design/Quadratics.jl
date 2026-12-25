@@ -1561,10 +1561,12 @@ function _explicitLinear(q::Quadratic{T}
     return _explicitLinear!(similar(first(q.offsets).o, T, q.n), q)
 end
 
-# b + Σ_t D_t o_t into `b` (zero without either), which may be a view.
-function _explicitLinear!(b::AbstractVector, q::Quadratic)::AbstractVector
+# b + Σ_t D_t o_t into `b` (zero without either), which may be a view, the
+# products in its type.
+function _explicitLinear!(b::AbstractVector{S}, q::Quadratic
+                          )::AbstractVector where {S}
     q.b === nothing ? fill!(b, 0) : (b .= q.b)
-    foreach(part -> (b .+= part.d .* part.o), something(q.offsets, ()))
+    foreach(part -> (b .+= part.d .* S.(part.o)), something(q.offsets, ()))
     return b
 end
 

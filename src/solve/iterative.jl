@@ -26,7 +26,7 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  given::Quadratic = q)::SolveResult
     wall === nothing ||
         return _wallSolve!(X, _wallSetup(method, q, wall, workspace, plan;
-                                         deflation),
+                                         deflation, given),
                            q, W, workspace; countSetup = true, given)
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation, kept, given)
@@ -54,7 +54,8 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      )::Tuple{SolveResult, SolveResult}
     if wall !== nothing
         # One setup with the span for both (src/solve/wall.jl).
-        setup = _wallSetup(method, q, wall, workspace, plan; deflation)
+        setup = _wallSetup(method, q, wall, workspace, plan; deflation,
+                           given)
         return _wallSolve!(x, setup, q, nothing, workspace;
                            countSetup = true, given),
                _wallSolve!(Y, setup, q, W, workspace; given)
@@ -1352,7 +1353,7 @@ end
 # The span's coefficients are then read here, of q's own right-hand sides,
 # since the setup's V is A-orthogonal to the stiff columns (`_stiffInSpan`):
 # the caller's as they are given, and the stationary point's from the
-# extended precision (the setup's `offsets`).
+# extended precision (the setup's `stationary`).
 # A direction of negative curvature p of the held operator, the inner
 # solve's taken onto the held system's directions, is one of A's as
 # p − Z̃E⁻¹Cᴴp. The certificates are those of every conjugate-gradient
@@ -1483,10 +1484,7 @@ function _heldInPlace!(X::AbstractMatrix, held::NamedTuple,
                                                           ratio) :
             _restRightHandSide!(R, bare, X, stiff, workspace)
         products += 1
-        # (The setup's own coefficients are those of the error at x_p
-        # without the stiff terms.)
-        cancelled || wall === nothing ||
-            (measured = _asMatrix(wall.offsets))
+        wall === nothing || (measured = _asMatrix(wall.stationary))
     end
     inner = _addHeldSolution!(X, held, method, R, workspace; deflation,
                               countSetup, kept, wall, correction, measured)

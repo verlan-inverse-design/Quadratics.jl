@@ -985,6 +985,43 @@ end
     end
 end
 
+@testset "the wall's span beside columns that depend on each other \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # λ_min at ε^(3/4) of the diagonal (above the singular window), on S with
+    # an equality, in a group whose third column is the sum of two others and
+    # whose last two are one column with opposite cores and offsets of their
+    # own, which leaves a linear part. The solution lies along the wall, and
+    # is what the span's part makes it: formed from the group on its basis,
+    # right to ε, that was off by up to 10⁻⁴ in Float64, `:converged`.
+    n, above = 9, max(ε(T)^(3 / 4), 1000 * ε(T))
+    for held in (false, true), seed in 1:(DEBUGGING ? 3 : 1)
+        rng = Xoshiro(seed)
+        s, s₂, s₃, f = (whole(rng, T, n) ./ 2^20 for _ in 1:4)
+        groups = LowRank[LowRank(hcat(s, s₂, s .+ s₂, s₃, s₃),
+                                 rnd(rng, T, 5),
+                                 Matrix{T}(Diagonal(T[4, 3, -5, 2, -2])))]
+        held && push!(groups, Equalities(f, rnd(rng, T, 1)[1]))
+        b = rnd(rng, T, n)
+        at(d) = Quadratic{T}(n; b, D = fill(real(T)(d), n), lowRank = groups)
+        q, x, w = exactly(T) do
+            least = minimum(heldReference(at(1)).values) - 1
+            q = at(-least * (1 + above))
+            ref = heldReference(q)
+            q, onS(ref), ref.vectors[:, argmin(ref.values)]
+        end
+        lowest, v = T.(w), rnd(rng, T, n)
+        v .-= lowest .* dot(lowest, v)
+        wall = B.to(reshape(lowest .+ v ./ (1000 * norm(v)), n, 1))
+        for method in (DirectSolve(T), iterating(T))
+            solved = solve(B.to(q); method, wall)
+            @test solved.status === :converged
+            @test relativeError(solved.x, x) <= 1e4 * ε(T)
+        end
+    end
+end
+
 @testset "a solution whose terms do not cancel is left as it is \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # Stiff columns of three groups, apart from each other.

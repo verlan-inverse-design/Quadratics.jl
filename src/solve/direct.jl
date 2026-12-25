@@ -76,9 +76,9 @@ end
 # projector of its equalities, which both solves share, formed here unless
 # the caller keeps it (`projector`, an `EqualityProjector` or nothing).
 # `given`: the quadratic as it was given, whose solved form q is, from which
-# a solution whose terms cancel is refined (`_refineCancelled!`,
-# src/solve/refinement.jl), to the working precision or to the `accuracy` that
-# is asked for.
+# the span's part is formed (`_wallSpan`) and a solution whose terms cancel
+# is refined (`_refineCancelled!`, src/solve/refinement.jl), to the working
+# precision or to the `accuracy` that is asked for.
 function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                         workspace::Workspace, setupWorkspace::Workspace,
                         plan::Union{Nothing, BlockPlan};
@@ -107,7 +107,7 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
     setup = wall === nothing ?
             _directSetup(method, q, setupWorkspace, plan; norms, keptGram) :
             _wallSetup(method, q, wall, setupWorkspace, _planOf(q, plan);
-                       projector)
+                       projector, given)
     stationary = x === nothing ? nothing :
                  _directSolve!(x, setup, method, q, nothing, workspace;
                                projector, given, accuracy)

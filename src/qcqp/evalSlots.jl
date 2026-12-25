@@ -168,7 +168,7 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
         made = _wallSetup(method, q, span, storage,
                           isMixed(q) ? nothing : s.blockPlan;
                           projector = _slotProjector(L, s), deflation,
-                          gram = _keptGram!(setup, s))
+                          gram = _keptGram!(setup, s), given = s.quadratic)
         stationary = _wallSolve!(s.x, made, q, nothing, ws;
                                  countSetup = true, given = s.quadratic)
         fields = K == 0 ? nothing :
@@ -411,7 +411,7 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     result = _definiteCheckInto!(s.wall, q, method, warmStart, rng, ws,
                                  systems; plan = s.blockPlan,
                                  norms = _keptNorms(L, q), keptGram,
-                                 wall = span)
+                                 wall = span, given = s.quadratic)
     s.hasWall = result.w !== nothing
     s.check = result
     s.definiteness = _definitenessLabel(result, method)
@@ -1792,7 +1792,8 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
     q = _structural(L, s, setup)
     wall === nothing ||
         return _wallSetup(_withoutStatusCounts(method), q, wall, workspace,
-                          s.blockPlan; projector = _slotProjector(L, s))
+                          s.blockPlan; projector = _slotProjector(L, s),
+                          given = s.quadratic)
     return _directSetup(_withoutStatusCounts(method), q, workspace,
                         s.blockPlan; keptGram = _keptGram!(setup, s))
 end
@@ -1813,7 +1814,7 @@ function _slotSetup(L::Lagrangian, s::_EvalSlot, method::ConjugateGradient,
     return _wallSetup(method, q, wall, workspace,
                       isMixed(q) ? nothing : s.blockPlan;
                       projector = _slotProjector(L, s),
-                      gram = _keptGram!(setup, s))
+                      gram = _keptGram!(setup, s), given = s.quadratic)
 end
 
 # The setup with the wall's span that the caller holds of the slot's solve

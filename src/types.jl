@@ -2287,15 +2287,19 @@ end
 # the projector onto the complement of the held quadratic's equality
 # columns, q's own and the stored Z (`complement`), and Ax₀ for x₀ the
 # point of least norm on S (`origin`; nothing without equalities' offsets).
-# Besides: the bound ‖A‖ ≤ normA, the quadratic on the host, the projector
-# of q's own equalities in the working precision (`equalities`; nothing
-# without any), and a copy of the caller's columns, which a later call's
-# are compared with where a setup is kept (`_sameSpan`). By products,
-# beside stiff columns that are held (`_stiffHeld`), the span is that of
-# the quadratic which holds them, `complement` the projector off their
-# columns too, and `host` the quadratic asked for: `stiff` holds what the
-# extended precision reads of the columns (`_stiffInSpan`), and nothing
-# without any.
+# Besides: the bound ‖A‖ ≤ normA; `host`, the quadratic whose parts the
+# products are formed from, on the host: the one asked for as it is given,
+# which the one that the span is eliminated on may be the solved form of
+# (its groups on their columns' bases), and the rounding of S̃ is then
+# allowed for by the terms of `host`, not by normA (`byTerms`;
+# `_termsRounding`); the projector of q's own equalities in the working
+# precision (`equalities`; nothing without any); and a copy of the caller's
+# columns, which a later call's are compared with where a setup is kept
+# (`_sameSpan`). By products, beside stiff columns that are held
+# (`_stiffHeld`), the span is that of the quadratic which holds them,
+# `complement` the projector off their columns too, and `stiff` what the
+# extended precision reads of the columns (`_stiffInSpan`), nothing without
+# any.
 struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
                  RealT<:Real, TQ, TP<:EqualityProjector, TE, TO,
                  TC<:AbstractMatrix, TS}
@@ -2305,6 +2309,7 @@ struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
     ZAZ::TG
     normA::RealT
     host::TQ
+    byTerms::Bool
     complement::TP
     equalities::TE
     origin::TO
@@ -2370,9 +2375,9 @@ end
 # `_ComplementProducts`), the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K
 # on the device, with VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on
 # the span, diagonalized; not a number where the complement's system is
-# singular), what V reads of the offsets' part of solve(q)'s right-hand
-# side, −VᴴΣ_g U_gC_gβ_g (K, on the host; `_offsetsMeasure`), and for a
-# direct method the shifts for the counts, and the count of negative
+# singular), the span's coefficients at solve(q), what V reads of its
+# right-hand side (`stationary`: K, on the host; `_stationaryMeasure`), and
+# for a direct method the shifts for the counts, and the count of negative
 # eigenvalues and the status from them (by products: nothing, nothing and
 # the status of the span's solve).
 struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
@@ -2382,7 +2387,7 @@ struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
     span::TS
     V::TX
     θ::Vector{RealT}
-    offsets::TO
+    stationary::TO
     shifts::TW
     negativeCount::Union{Nothing, Int}
     status::Symbol
