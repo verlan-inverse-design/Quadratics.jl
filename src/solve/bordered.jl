@@ -788,33 +788,6 @@ function _addTimes!(Y::AbstractMatrix{Complex{Double64}},
     return Y
 end
 
-# Y += MX for real M in the working precision and Y and X in twice it: the
-# double-word product and sum of `Double64` written out on the numbers' two
-# parts, the innermost loop over the sums, which are independent, so that it
-# is compiled to vector instructions (developer notes §6, "The revision: B
-# formed again").
-function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
-                         X::Matrix{Double64})::AbstractMatrix{Double64}
-    size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
-        throw(DimensionMismatch("the sizes of a product differ"))
-    high, low = [y.hi for y in Y], [y.lo for y in Y]
-    @inbounds for c in axes(X, 2), l in axes(X, 1)
-        t, tₗ = X[l, c].hi, X[l, c].lo
-        @simd ivdep for k in axes(M, 1)
-            u, h = M[k, l], high[k, c]
-            q = u * t
-            qₗ = muladd(u, tₗ, fma(u, t, -q))
-            s = h + q
-            e = s - h
-            w = low[k, c] + (qₗ + ((h - (s - e)) + (q - e)))
-            high[k, c] = s + w
-            low[k, c] = w - ((s + w) - s)
-        end
-    end
-    Y .= Double64.(high) .+ low
-    return Y
-end
-
 # |U_rest|ᴴ diag(w)|U_rest| z for the stacked groups' U of `formation`'s
 # pieces, w = 1/|dᵢ − σ| on the eliminated coordinates and 0 elsewhere (as
 # their rows of the weighted Gram's scratch, `_borderedSystem`): the
