@@ -1139,9 +1139,12 @@ end
         return aside[] ? copysign(inv(2 * resolution(σ)), λ - σ) : inv(ε(T)^2)
     end)
     @test settling <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
-    # No structure at the quotients (their systems singular): two counts
-    # around each in its place.
-    around = closed(search(σ -> -T(1e5), _ -> (aside[] = !aside[])))
+    # No structure at the quotients (their systems singular), each a step
+    # towards λ beside the shift, inside the bracket to the end: two counts
+    # around it in its place, which are to count against the bound as well.
+    aside[] = true
+    around = closed(search(σ -> copysign(inv(4 * resolution(σ)), λ - σ),
+                           _ -> (aside[] = !aside[])))
     @test around <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
 end
 
