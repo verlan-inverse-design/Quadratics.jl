@@ -1328,27 +1328,43 @@ end
         B in BACKENDS,
         T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
     # Two blocks with a stiff column each, a third column made of both whose
-    # offset disagrees with theirs, and a coordinate that no column touches.
+    # offset disagrees with theirs, and a coordinate that none of them touches.
     # The terms are weighed by the rows' own diagonal: by its largest entry
     # they were below the threshold, and x was off by 10⁻⁵ in Float64,
     # `:converged`. (The heaviest entry leaves the other rows to the direct
-    # methods' small set.) A light one, held by a column of its own, hid them
-    # by its share of D⁻¹b, which counts on its row alone.
-    stiff = real(T)(ε(T)^(-2 / 3))
-    group(u, β, support, core = stiff) = LowRank(T.(u), T(β), core; support)
-    groups = LowRank[group([1, 2], 0.25, [1]), group([1, -1], 0.5, [2]),
-                     group([1, 2, 1, -1], 1.75, [1, 2])]
-    for entry in (1, ε(T)^(-1 / 4), ε(T)^(-5 / 8), ε(T)^(3 / 4))
-        light = entry < 1 ? [group([1], 0, [3], 1)] : LowRank[]
-        q = B.to(Quadratic{T}(
+    # methods' small set.)
+    group(u, β, core, support) =
+        LowRank(T.(u), T(β), real(T)(core); support)
+    function solved(q)
+        x = exactly(() -> onS(heldReference(q)), T)
+        solution = solve(B.to(q))
+        @test solution.status === :converged
+        @test relativeError(solution.x, x) <= 100 * ε(T)
+        @test solution.details.refinement.outcome in (:settled, :extended)
+    end
+    stiff = ε(T)^(-2 / 3)
+    for entry in (1, ε(T)^(-1 / 4), ε(T)^(-5 / 8))
+        solved(Quadratic{T}(
             5; b = T[1, -1, 2, 1, 1], blockSizes = [2, 2, 1],
             D = Diagonal(real(T)[1, 1, 1, 2, entry]),
-            lowRank = LowRank[groups; light]))
-        x = exactly(() -> onS(heldReference(q)), T)
-        solved = solve(q)
-        @test solved.status === :converged
-        @test relativeError(solved.x, x) <= 100 * ε(T)
-        @test solved.details.refinement.outcome in (:settled, :extended)
+            lowRank = [group([1, 2], 0.25, stiff, [1]),
+                       group([1, -1], 0.5, stiff, [2]),
+                       group([1, 2, 1, -1], 1.75, stiff, [1, 2])]))
+    end
+    # A light entry, its coordinate held by a column of its own, hid them by
+    # its share of D⁻¹b, which counts on its row alone: x was off by up to
+    # 10⁵ε, `:converged` and not refined.
+    for seed in 1:8
+        rng = Xoshiro(seed)
+        s, s₂ = whole(rng, T, 7), whole(rng, T, 7)
+        stiff, entry = ε(T)^(-2 / 5), ε(T)^(2 / 5)
+        solved(Quadratic{T}(
+            15; b = whole(rng, T, 15) ./ 2^20, blockSizes = [7, 7, 1],
+            D = Diagonal(real(T)[ones(14); entry]),
+            lowRank = [group(s ./ 2^20, 1, stiff, [1]),
+                       group(s₂ ./ 2^20, -2, 3stiff, [2]),
+                       group([s; s₂] ./ 2^20, 5, 2stiff, [1, 2]),
+                       group([1], 0, 1, [3])]))
     end
 end
 
