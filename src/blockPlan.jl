@@ -741,9 +741,11 @@ end
 # by `at(c)` (a solve's setup at 0); the chunk's count and X_c, in tasks; the
 # border's system in `workspace`. Where what the chunks' solves for X_c round
 # off (`_solveRounding`) leaves the border's count open, and is more than a
-# rounding of A's own (`_withinRounding`), they solve again with their first
-# solutions' forces taken off the border's columns (`_borderedSolve!`), so
-# that their systems leave a rounding of what is left of these alone.
+# rounding of A's own, by a bisection's resolution (`_withinRounding`), they
+# solve again with their first solutions' forces taken off the border's
+# columns (`_borderedSolve!`), so that their systems leave a rounding of what
+# is left of these alone, and that is held against as many of A's roundings
+# as a solve makes.
 # Nothing where a chunk is singular at σ, or
 # nearly so in a direction the border reaches (above), or where the count
 # stays open by the solves and the whole quadratic's bordered matrix is small
@@ -790,8 +792,10 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
     end
     all(part -> part.ok, parts) || return nothing
     # The border's system from the parts, its count, and whether that is
-    # open by what the chunks' solves lose (and not at an eigenvalue of A).
-    function composed(parts)::Tuple{_BorderedSystem, _Count, Bool}
+    # open by what the chunks' solves lose: neither certain, nor open at an
+    # eigenvalue of A, nor A's at a shift that is off by no more than
+    # `roundings` times a bisection's resolution, 4ε·d_max.
+    function composed(parts, roundings)::Tuple{_BorderedSystem, _Count, Bool}
         # (A proper chunk's Ũ_b,cᴴX_c in complex coordinates, whose real
         # part is the realified one.)
         terms = [part.X === nothing ? nothing :
@@ -811,13 +815,14 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
         _isCertain(count) && return system, count, false
         without = _inertiaCount(border.compressed, _withoutSolves(system))
         _isCertain(without) || return system, count, false
-        within = _withinRounding(system, scales.dMax)
+        within = _withinRounding(system, 4 * roundings * eps(RealT) *
+                                         scales.dMax)
         return system, within ? without : count, !within
     end
-    borderSystem, total, unsure = composed(parts)
+    borderSystem, total, unsure = composed(parts, 1)
     if unsure
         parts = _solvedAgain(parts, border, quadratics, plan)
-        borderSystem, total, unsure = composed(parts)
+        borderSystem, total, unsure = composed(parts, _SOLVE_ROUNDINGS)
         columns = sum(part -> length(part.structure[2].Λhost), parts) +
                   length(border.compressed.Λhost)
         unsure && columns <= _REFORMED_ORDER && return nothing
@@ -849,12 +854,13 @@ end
 
 # What a chunk's solve for X_c, the border's columns Ũ = `rows` through its
 # structure at the shift, may round off in the border's term ŨᴴX_c: pairs
-# (L, R) of magnitudes whose products LᴴR add up to its estimate, entry by
-# entry. The solve is M[Y; ω] = [Z; 0] in the chunk's factor basis (`σᵦ` the
-# shift of its diagonal there), M its bordered matrix and ω its rows of the
-# small system, x_S and the columns' forces η (`small`). M is Hermitian, so
-# a solution that leaves the residual r changes the term by [Y; ω]ᴴr, the
-# exact solution's product with it, and by nothing else. On a coordinate r
+# (L, R), residuals' magnitudes and solutions, whose products |L|ᴴ|R| add up
+# to its estimate, entry by entry. The solve is M[Y; ω] = [Z; 0] in the
+# chunk's factor basis (`σᵦ` the shift of its diagonal there), M its bordered
+# matrix and ω its rows of the small system, x_S and the columns' forces η
+# (`small`). M is Hermitian, so a solution that leaves the residual r changes
+# the term by [Y; ω]ᴴr, the exact solution's product with it, and by nothing
+# else. On a coordinate r
 # is the rounding of x = (z − Uη)/(d − σ), a few ε of |z| and |d − σ||x|, on
 # which |Uη| is at most their sum; on the small system's rows, which depend
 # on how that system is conditioned, it is measured (`_smallRounding`). An
@@ -873,9 +879,9 @@ function _solveRounding(factor, compressed::_Compressed,
         Y = _scratch(workspace, :factorBasisSolution, Z,
                      _solveEltype(compressed, Z), size(Z)...)
     end
-    y = abs.(Y)
-    units = _SOLVE_ROUNDINGS * eps(eltype(y))
-    coordinates = (units .* (abs.(Z) .+ abs.(compressed.d .- σᵦ) .* y), y)
+    units = _SOLVE_ROUNDINGS * eps(real(eltype(Y)))
+    coordinates = (units .* (abs.(Z) .+ abs.(compressed.d .- σᵦ) .* abs.(Y)),
+                   Y)
     isempty(small) && return [coordinates]
     return [coordinates,
             _smallRounding(compressed, system, Z, Y, small,
@@ -890,12 +896,14 @@ const _SOLVE_ROUNDINGS = 16
 #     z_S − (d_S − σ)x_S − U_Sη  on S,    Λ⁻¹η − U₊ᴴY  on the columns,
 #
 # with the rounding of its own sums (which are also those of Uη on the
-# coordinates), twice; and |ω| with the correction the residual asks for.
-# The forces of columns that nearly agree, and of cores of opposite signs
-# along one, are large and cancel, and what the small system's solution
-# leaves is of ε of them. Where the working precision does not resolve that
-# system, its solution has no digits, and the terms themselves are taken
-# for what it may round off.
+# coordinates), twice; and ω with the correction that the residual asks for,
+# which is nearer to the exact one. The forces of columns that nearly agree,
+# and of cores of opposite signs along one, are large and cancel, and what
+# the small system's solution leaves is of ε of them. A sum uᴴy rounds at the
+# root of its terms' squares, ‖u‖_∞‖y‖ at most: at ‖u‖‖y‖ columns that lie on
+# many rows would leave the counts of ordinary borders open. Where the
+# working precision does not resolve the small system, its solution has no
+# digits, and the terms themselves are taken for what it may round off.
 function _smallRounding(compressed::_Compressed, system::_BorderedSystem,
                         Z::AbstractMatrix, Y::AbstractMatrix, ω::Matrix,
                         resolved::Bool)::Tuple{Matrix, Matrix}
@@ -912,10 +920,10 @@ function _smallRounding(compressed::_Compressed, system::_BorderedSystem,
     y = transpose(_columnNorms(Y))
     # (Two transfers for all the groups: `_allOnHost`.)
     products = AbstractMatrix[_measure(layout, group, Y) for group in groups]
-    lengths = AbstractMatrix[sqrt.(sum(abs2, group.U; dims = 1))
+    largest = AbstractMatrix[maximum(abs, group.U; dims = 1)
                              for group in groups]
     for (group, UY, u) in zip(groups, _allOnHost(products),
-                              _allOnHost(lengths))
+                              _allOnHost(largest))
         rows = m .+ group.columns
         held = ω[rows, :] ./ Λhost[group.columns]
         residual[rows, :] .= held .- UY
@@ -923,38 +931,43 @@ function _smallRounding(compressed::_Compressed, system::_BorderedSystem,
     end
     units = resolved ? _SUM_ROUNDINGS * eps(eltype(terms)) : one(eltype(terms))
     return 2 .* (abs.(residual) .+ units .* terms),
-           abs.(ω) .+ abs.(_smallSolve(system, residual))
+           ω .+ _smallSolve(system, residual)
 end
 
 # Whether what the chunks' solves round off in a border's system moves no
-# eigenvalue of A by more than δ = 4ε·d_max a rounding, the resolution of a
-# bisection by default: its count without them is then A's at a shift within
-# that of σ. B, equilibrated, changes with σ by −M, the Gram matrix of what
-# its vectors v are on A's coordinates, v itself on S and −X_cv on the
-# chunks. So with E for the solves' estimate, the vectors of B's eigenvalues
-# below zero are a subspace on which B + E − δM is negative definite, and
-# those of the others one on which B + E + δM is positive definite, where
-# with K = |κ| + δM on each, |K⁻¹|E has a norm below one. A sum of cores
-# that cancels in B is a direction of small M, and fails here.
-function _withinRounding(system::_BorderedSystem, dMax::Real)::Bool
+# eigenvalue of A by more than δ: its count without them is then A's at a
+# shift within that of σ. B, equilibrated, changes with σ by −M, the Gram
+# matrix of what its vectors v are on A's coordinates, v itself on S and
+# −X_cv on the chunks. So with E for the solves' estimate, the vectors of B's
+# eigenvalues below zero are a subspace on which B + E − δM is negative
+# definite, and those of the others one on which B + E + δM is positive
+# definite, where with K = |κ| + δM on each, |K⁻¹|E has a norm below one. A
+# sum of cores that cancels in B is a direction of small M, and fails here.
+# E is taken along the eigenvectors, each pair's by the lengths of what they
+# make of its two factors: beside a chunk's own eigenvalue its solutions for
+# all of the border's columns lie along one vector, and in the direction that
+# counts there they cancel, as the products of their magnitudes do not.
+function _withinRounding(system::_BorderedSystem, δ::Real)::Bool
     (; B, S, equilibration, formation) = system
     T, N = eltype(B), length(equilibration)
     κ, Z = hermitianEigen(B)
     V = equilibration .* Z
+    gram(X)::Matrix = (XX = Array(multiply(X', X)); T <: Real ? real.(XX) : XX)
+    lengths(XX, W)::Vector = [sqrt(max(real(dot(w, XX, w)), 0))
+                              for w in eachcol(W)]
     E, M = zeros(real(T), N, N), zeros(T, N, N)
     for i in eachindex(S)
         M[i, i] = 1
     end
-    for (L, R, columns) in formation.solves
-        E[columns, columns] .+= Array(multiply(L', R))
-    end
     for (_, X, columns) in formation.products
-        XX = Array(multiply(X', X))
-        M[columns, columns] .+= T <: Real ? real.(XX) : XX
+        M[columns, columns] .+= gram(X)
     end
-    E = abs.(V)' * ((E .+ E') ./ 2) * abs.(V)
     M = V' * M * V
-    δ = 4 * _SOLVE_ROUNDINGS * eps(real(T)) * dMax
+    for (L, R, columns) in formation.solves
+        W = V[columns, :]
+        E .+= lengths(gram(L), abs.(W)) .* transpose(lengths(gram(R), W))
+    end
+    E .= (E .+ E') ./ 2
     return all((findall(<(0), κ), findall(>=(0), κ))) do side
         isempty(side) && return true
         K = cholesky(Hermitian(Diagonal(abs.(κ[side])) + δ .* M[side, side]);
