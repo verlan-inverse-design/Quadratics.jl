@@ -1014,15 +1014,9 @@ function _foldedGroup(group::LowRank{S}, basis::_ColumnBasis,
     form = all(iszero, c) && !decompose ?
            (U = U′, β = β′, C = C′, linear = nothing, constant = κ) :
            _completedSquare(U′, β′, C′, c, κ, tolerance)
-    return _formedGroup(group, form)
-end
-
-# A form of `group` (`_completedSquare`) as `_foldedGroup` returns it.
-function _formedGroup(group::LowRank{S}, form::NamedTuple
-                      )::NamedTuple where {S}
     # (Nothing left of the core, or of the columns: one of zeros.)
     isempty(form.C) &&
-        (form = merge(form, (U = fill!(similar(form.U, size(form.U, 1), 1), 0),
+        (form = merge(form, (U = fill!(similar(U′, size(U′, 1), 1), 0),
                              β = zeros(S, 1), C = zeros(S, 1, 1))))
     grouped(U, β, C)::LowRank{S} =
         LowRank{S}(_GivenParts(), U, _onDeviceOf(U, copy(β)),
@@ -1081,6 +1075,8 @@ function _coreOnBasis(basis::_ColumnBasis{T}, C::AbstractMatrix,
         terms * N[a] * N[b] > _CANCELLING * min(held[a], held[b]) ||
             0 < abs(C′[a, b]) <= tolerance * terms || continue
         value = _entryOnBasis(basis, C, a, b)
+        # (A diagonal entry is real; of its sum in ℂ rounding is left.)
+        a == b && (value = T(real(value)))
         C′[a, b], C′[b, a] = value, conj(value)
     end
     units = _unitScales(basis)

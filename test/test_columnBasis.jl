@@ -484,6 +484,15 @@ end
         [1, 2] .* two(e + f + core), 0,
         group(R[1.3 0.2 1; 0.1 1.7 0] .* [two(e) two(f) two(heavy)],
               T[0 1 0; 1 0 0; 0 0 0] .* two(core)))
+    # Two columns near each other with a stiff product, and a third with an
+    # offset: decomposed at once, for the force of that offset or for none,
+    # the two lost what tells them apart (λ_min is about 1/2 by it).
+    w = two(-(p + 10) ÷ 2)
+    product(e) = two(-e) / w^2
+    beside(e, third, core, offset) = program(
+        [1, 2, 3], 1,
+        group(R[1 1 0; 1/3 1/3 1; 0 w 1] .* [two(e) 1 two(third)],
+              T[0 product(e) 0; product(e) 0 0; 0 0 core], [0, 0, offset]))
     # Three columns near each other whose squares have a few bits: the
     # passes over them went on without end, or left a column of zeros.
     short(U) = program(ones(size(U, 1)), 1,
@@ -503,6 +512,8 @@ end
         "groups at the digits" => apart(-p - 1, [1, 2, 3]),
         "a heavy column without a core" =>
             pair(-top ÷ 10, -top ÷ 8, top ÷ 2 - 10, 20),
+        "an offset without a core" => beside(p + 9, 0, 0, 1),
+        "a force beside near columns" => beside(0, -down, 1, two(down - 3)),
         "short columns" => short([1.4081 0.19665 -0.11424;
                                   1.771 0.56098 0.5075;
                                   -1.6918 -0.47383 -0.326]),
@@ -533,6 +544,33 @@ end
         3; b = ones(T, 3), D = Diagonal(ones(R, 3)),
         lowRank = Equalities(T[1 0; 1 two(e); 0 two(e)], T[1, 0])))
     @test isequal(solve(held(-down - 3)).x, solve(held(0)).x)
+end
+
+@testset "a complex core formed again on its basis is Hermitian \
+          ($(B.name), $T)" for
+        B in BACKENDS, T in filter(T -> T <: Complex, B.eltypes)
+    # Two multiples of each column with cores that nearly cancel: the entries
+    # are formed again in twice the precision, the diagonal's among them,
+    # where rounding left an imaginary part, and a plan by blocks refused it.
+    R = real(T)
+    rng = Xoshiro(4)
+    for _ in 1:8
+        groups = map(([1], [2], [3], [1, 2, 3])) do support
+            u = randn(rng, T, 2length(support), 2)
+            phase = cis(R(rand(rng)))
+            LowRank(hcat(u, u .* phase), zeros(T, 4),
+                    Diagonal(T[4, 8, -4 + 1//64, -8 + 1//64]); support)
+        end
+        q = B.to(Quadratic{T}(6; b = randn(rng, T, 6), blockSizes = [2, 2, 2],
+                              D = Diagonal(fill(R(40), 6)),
+                              lowRank = collect(groups)))
+        p = Quadratics._onColumnBasis(q)
+        @test all(group -> size(group.U, 2) == 2, p.lowRank[1:3])
+        @test all(group -> ishermitian(Array(group.C)), p.lowRank)
+        @test relativeError(solve(q).x, setprecision(BigFloat, 256) do
+                                onS(heldReference(q))
+                            end) <= 100 * ε(T)
+    end
 end
 
 @testset "cores that cancel on equal columns leave their linear part \

@@ -1485,10 +1485,10 @@ end
 # couplings' ξ·2⁻ᵃ and the linear part b·2⁻ᵃ, and with 2^kⱼ the scale of a
 # group's column j (`_columnExponents`), uⱼ·2^(−kⱼ) with its core and offset
 # (`_scaledCore`), whose force on x is in the other columns' offsets where
-# they cannot hold it, and in the linear part where the core does not reach
-# (`_completedSquare`). x⊛ and the eigenvectors are as they were and the
-# eigenvalues divided by 2ᵃ: exact, for entries that stay normal, with q's
-# structures; the constant is not kept up with such a force. (Each entry
+# they cannot hold it, and in the linear part where the core does not reach.
+# x⊛ and the eigenvectors are as they were and the eigenvalues divided by 2ᵃ:
+# exact, for entries that stay normal, with q's structures, but for such a
+# force, which the constant is not kept up with either. (Each entry
 # x·2⁻ᵉ by `_atScale`, as a product with 2⁻ᵉ would overflow where the scales
 # of U and C lie far apart; each column by its own, since those of one group
 # may lie as far apart, and the lighter one's squares would underflow at the
@@ -1508,15 +1508,12 @@ function _rescaled(q::Quadratic{T}, a::Integer,
                        _onDeviceOf(group.U, β), _onDeviceOf(group.U, C),
                        group.support)
         end
-        for (g, (; C, β, force)) in enumerate(cores)
+        for (group, (; force)) in zip(groups, cores)
             force === nothing && continue
-            (; group, linear) = _formedGroup(groups[g], _completedSquare(
-                groups[g].U, β, C, force, 0, 100 * eps(real(T))))
-            groups[g] = group
-            linear === nothing && continue
             b = b === nothing ? fill!(similar(_prototype(q), T, q.n), 0) :
                                 copy(b)
-            _addFactorProduct!(b, q.layout, linear, linear.β, -1)
+            _addFactorProduct!(b, q.layout, group,
+                               _onDeviceOf(group.U, force), -1)
         end
     end
     couplings = q.couplings === nothing ? nothing :
@@ -1533,11 +1530,13 @@ end
 
 # A group's core and offsets, on the host, for its columns uⱼ·2^(−kⱼ) in
 # A·2⁻ᵃ: Cᵢⱼ·2^(kᵢ + kⱼ − a) and βⱼ·2^(−kⱼ), k nothing for a zero column, whose
-# core is left out. An offset's force on x, ΣᵢuᵢCᵢⱼβⱼ, is lost there where the
-# type cannot hold one of the two, the core below its normal numbers or the
-# offset above its largest, and with a zero column; that offset is zero then,
-# and `force` has its coefficients on the scaled columns (nothing for none;
-# an equality's offset, `hard`, has no force).
+# core is left out. An offset's force on x, ΣᵢuᵢCᵢⱼβⱼ, would be lost there
+# where the type cannot hold one of the two, the core below its normal numbers
+# or the offset above its largest, and with a zero column: it goes into the
+# other columns' offsets (`_offsetsFor`), and `force` has what the core does
+# not reach of it, by its coefficients on the scaled columns (nothing for
+# none, as for the offset of a column without a core, or an equality's,
+# `hard`).
 function _scaledCore(C::AbstractMatrix{T}, β::AbstractVector{T}, k::Vector,
                      a::Integer, hard::Bool)::NamedTuple where {T}
     columns = eachindex(β)
@@ -1553,7 +1552,26 @@ function _scaledCore(C::AbstractMatrix{T}, β::AbstractVector{T}, k::Vector,
     force = T[k[i] === nothing ? zero(T) :
               sum(j -> _scaledProduct(C[i, j], β[j], a - k[i]), lost)
               for i in columns]
-    return (; C = core, β = offsets, force)
+    others, force = _offsetsFor(core, force)
+    return (; C = core, β = offsets .+ others, force)
+end
+
+# The offsets Δβ of a group's columns that have the force c with its core C,
+# and what C does not reach of it, ρ, or nothing for none: c = CΔβ + ρ. Of
+# each component of C that c reaches, QΛQᴴ with c = Qz + ρ
+# (`_pivotedFactor`), the least with QᴴΔβ = z/Λ, or none beyond the range.
+function _offsetsFor(C::Matrix{T}, c::Vector{T}
+                     )::Tuple{Vector{T}, Union{Nothing, Vector{T}}} where {T}
+    Δβ, ρ = zeros(T, length(c)), copy(c)
+    for K in _coreComponents(C)
+        all(iszero, view(c, K)) && continue
+        Λ, Q, z, left = _pivotedFactor(C[K, K], c[K], 100 * eps(real(T)))
+        isempty(Λ) && continue
+        found = multiply(Q, choleskySolve(multiply(Q', Q), z ./ Λ))
+        all(isfinite, found) || continue
+        Δβ[K], ρ[K] = found, left
+    end
+    return Δβ, any(!iszero, ρ) ? ρ : nothing
 end
 
 # xy·2⁻ᵉ, where neither xy nor the scaled factors need be in the range.
