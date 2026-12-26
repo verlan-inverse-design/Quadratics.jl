@@ -1489,12 +1489,12 @@ DEBUGGING &&
 
     # With a growth limit the model grows instead: the capacity doubles, up
     # to the limit, the memory in proportion (at most n columns), with a
-    # note in the log, and nothing is replaced: the sources, the anchor's
-    # fields and its certificates are those before.
+    # warning, and nothing is replaced: the sources, the anchor's fields
+    # and its certificates are those before.
     L, bm = coupled(growthLimit = 5)
     before = certificates(L, 1)
     Ŵ₀, Y₀ = Array(wallSources(L)[1]), Array(moments(L, 1)[2])
-    out = @test_logs (:info, r"grown to wallCapacity = 5") crash!(L)
+    out = @test_logs (:warn, r"grown to wallCapacity = 5") crash!(L)
     @test out.grown == 5 && out.replaced == 0 && !bm.warned
     @test out.consolidated.truncation.tail == 0
     r = barrierReport(L)
@@ -1518,7 +1518,7 @@ DEBUGGING &&
     setMultipliers!(L, 2, trial)
     assemble!(L, 2)
     solve!(L, 2)
-    update = @test_logs (:info, r"grown to wallCapacity = 6") (
+    update = @test_logs (:warn, r"grown to wallCapacity = 6") (
         updateBarrier!(L, 2))
     @test update.wall && !update.covered && update.grown == 6 &&
           update.replaced == 0 && update.anchor == 1
@@ -1527,13 +1527,13 @@ DEBUGGING &&
     # and a reserve of 2, and then the alert says that the model cannot
     # grow.
     L, bm = coupled(growthLimit = 100)
-    @test (@test_logs (:info, r"wallCapacity = 6") crash!(L)).grown == 6
+    @test (@test_logs (:warn, r"wallCapacity = 6") crash!(L)).grown == 6
     for _ in 1:2
         again!(L)
         @test (@test_logs crash!(L)).grown == 0
     end
     again!(L)
-    @test (@test_logs (:info, r"wallCapacity = 7") crash!(L)).grown == 7
+    @test (@test_logs (:warn, r"wallCapacity = 7") crash!(L)).grown == 7
     again!(L)
     out = @test_logs (:warn, r"It cannot grow") crash!(L)
     @test out.replaced in 1:7 && barrierReport(L).growths == 2
@@ -1543,7 +1543,7 @@ DEBUGGING &&
     setMultipliers!(L, 1, trial)
     solved!(L, 1)
     @test definiteness(L, 1) === :violated
-    out = @test_logs (:info, r"grown") crash!(L)
+    out = @test_logs (:warn, r"grown") crash!(L)
     @test out.grown == 4 && out.consolidated === nothing
     @test_throws ArgumentError crash!(L)
 end

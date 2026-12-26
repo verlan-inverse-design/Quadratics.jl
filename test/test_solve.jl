@@ -354,6 +354,22 @@ DEBUGGING &&
           :converged
 end
 
+@testset "solve(q, W) without a column has none to state \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(45)
+    q = B.to(Quadratic{T}(8; b = rnd(rng, T, 8), D = 1 .+ rand(rng, 8),
+                          blockSizes = [4, 4],
+                          lowRank = LowRank(rnd(rng, T, 8, 2), ones(T, 2),
+                                            T[2 0; 0 3])))
+    for method in (DirectSolve(T), ConjugateGradient(T)),
+        wall in (nothing, B.to(rnd(rng, T, 8, 1)))
+
+        result = solve(q, B.to(zeros(T, 8, 0)); method, wall)
+        @test result.status === :converged && iszero(result.residual)
+        @test size(result.x) == (8, 0) && eltype(result.x) === T
+    end
+end
+
 # =============================================================================
 # Direct eigenvalue method
 # =============================================================================
@@ -736,6 +752,9 @@ end
                 count = definiteCheck(q; method = InertiaCount(T), wall = Z,
                                       plan)
                 @test count.status === :definite
+                @test countsAbove(λmin, T) do method
+                    definiteCheck(q; method, wall = Z, plan)
+                end
                 r = solve(q, sources; wall = Z, plan)
                 @test r.status === :converged && r.negativeCount == 0
                 @test energyError(r.x) <= 1e-12
@@ -828,10 +847,9 @@ end
         B[m+1:end, m+1:end] .= .-G
         return B
     end
-    # E as a matrix, column by column.
+    # E as a matrix.
     bound(formation, T, N) =
-        reduce(hcat, [Q._formationTimes(formation, T, real(T).(1:N .== j))
-                      for j in 1:N])
+        Q._formationTimes(formation, T, Matrix{real(T)}(I, N, N))
     rng = Xoshiro(53)
     setprecision(BigFloat, 256) do
         for T in (Float64, ComplexF64), shared in (false, true)
@@ -862,6 +880,26 @@ end
                 @test all(abs.(stored .- exact) .<=
                           big.(bound(formation, T, N)))
                 forSolving && continue
+                # And again in twice the precision, by that one's bound.
+                TE = Q._extendedType(T)
+                again = Q._formedAgain(formation, equilibration,
+                                       collect(1:N), TE)
+                again = big.(again) ./ (equilibration .* equilibration')
+                @test all(abs.(again .- exact) .<=
+                          big.(bound(formation, TE, N)))
+                # And its product with a V without it, by the bound of sums
+                # over its columns too.
+                V = rnd(rng, T, N, 2)
+                KV = Q._formedTimes(formation, equilibration, V, TE)
+                scaled = exact .* equilibration .* equilibration'
+                a, b = Q._formationUnits(TE)
+                terms = formation.terms + N
+                within = Q._formationBound(formation, equilibration,
+                                           collect(1:N), TE, terms)
+                @test all(abs.(big.(KV) .- scaled * big.(V)) .<=
+                          big.(within(abs.(V))) .+
+                          (a * terms + b) * eps(real(TE)) .*
+                          (abs.(scaled) * abs.(big.(V))))
                 p = length(compressed.Λhost)
                 columns = N - p .+ (1:p)
                 for TP in (T <: Real ? (Float64, ComplexF64) : (T,))
@@ -870,7 +908,7 @@ end
                     f = formation
                     products = Q._Formation(f.compressed, f.σ, f.small,
                                             f.loose, f.S, f.dS, f.terms,
-                                            Any[(L, R, columns)], Any[],
+                                            Any[(L, R, columns)],
                                             f.workspace)
                     term = Array(Q.multiply(L', R))
                     termExact = big.(L)' * big.(R)
@@ -888,6 +926,36 @@ end
             end
         end
     end
+end
+
+@testset "products in twice the precision, their sums as pairs of numbers, \
+          are within their bound" begin
+    # `_addTimes!`, of graded rows onto sums that are there already, into a
+    # part of an array and from an adjoint, as the counts' products and
+    # weighted Gram matrices take it; and rows that two arrays share, by
+    # panels of them (`_panels`).
+    Q, rng = Quadratics, Xoshiro(57)
+    for (TM, T) in ((Float64, Float64), (ComplexF64, ComplexF64),
+                    (Float64, ComplexF64), (Float32, Float32),
+                    (ComplexF32, ComplexF32), (Double64, Double64)),
+        (rows, terms) in ((1, 3), (3, 100), (9, 1)), adjoint in (false, true)
+        TE = Q._extendedType(T)
+        M = rnd(rng, TM, rows, terms) .*
+            real(TM).(10.0 .^ (4 .* rand(rng, rows) .- 2))
+        X = TE.(rnd(rng, T, terms, 2)) ./ 3
+        Y = TE.(rnd(rng, T, rows + 2, 2))
+        exact, magnitudes = big.(Y), abs.(big.(Y))
+        exact[2:rows+1, :] .+= big.(M) * big.(X)
+        magnitudes[2:rows+1, :] .+= abs.(big.(M)) * abs.(big.(X))
+        Q._addTimes!(view(Y, 2:rows+1, :), adjoint ? Matrix(M')' : M, X)
+        a, b = Q._formationUnits(TE)
+        @test all(abs.(big.(Y) .- exact) .<=
+                  (a * terms + b) * eps(real(TE)) .* magnitudes)
+    end
+    k = Q._PANEL
+    @test Q._panels([(1:2k+7, 11:2k+17), (2k+8:2k+8, 1:1)]) ==
+          [(1:k, 11:k+10), (k+1:2k, k+11:2k+10), (2k+1:2k+7, 2k+11:2k+17),
+           (2k+8:2k+8, 1:1)]
 end
 
 DEBUGGING &&
@@ -1035,6 +1103,52 @@ DEBUGGING &&
         @test definiteCheck(q; method = InertiaCount(T)).status ===
               (exact > 0 ? :definite : :notConcave)
     end
+end
+
+@testset "direct definiteCheck: a search whose solves are off stays near \
+          twice bisection's counts: $T" for T in (Float64, Float32, Double64)
+    # An operator with its one eigenvalue at λ. What the solve at a shift
+    # gives of the vector w is `solve(σ)·w`, so that w's Rayleigh quotient
+    # reads as σ + 1/solve(σ).
+    λ, start = T(0.3), fill(one(T), 1, 1)
+    resolution(x...) = 64 * ε(T) * max(maximum(abs, x), 1)
+    function search(solve, missing = _ -> false)
+        count(σ) = Quadratics._Count(σ > λ ? 1 : 0)
+        return Quadratics._acceleratedSearch(
+            T, σ -> missing(σ) ? nothing :
+                    (count(σ), solve === nothing ? nothing :
+                               w -> solve(σ) .* w),
+            count, resolution, T(0), T(1), start, 1000)
+    end
+    function closed((lo, hi, counts, w, settled))
+        @test settled && lo <= λ < hi && hi - lo <= resolution(lo, hi)
+        return counts
+    end
+    bisections = closed(search(nothing))
+    # Exact solves (to rounding, at λ itself): the quotient is λ at once, and
+    # two counts close on it.
+    @test closed(search(σ -> σ == λ ? inv(ε(T)) : inv(λ - σ))) <= 5
+    # Solves whose quotients creep along the bracket, always a step of 1e-5
+    # below the shift.
+    creeping = closed(search(σ -> -T(1e5)))
+    @test bisections < creeping <=
+          2 * bisections + Quadratics._QUOTIENT_LEAD
+    # Solves whose quotients settle where there is no eigenvalue: one a step
+    # beside the shift, and there one that stays, with two counts around it.
+    # They took three counts for each of bisection's.
+    aside = Ref(false)
+    settling = closed(search() do σ
+        aside[] = !aside[]
+        return aside[] ? copysign(inv(2 * resolution(σ)), λ - σ) : inv(ε(T)^2)
+    end)
+    @test settling <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
+    # No structure at the quotients (their systems singular), each a step
+    # towards λ beside the shift, inside the bracket to the end: two counts
+    # around it in its place, which are to count against the bound as well.
+    aside[] = true
+    around = closed(search(σ -> copysign(inv(4 * resolution(σ)), λ - σ),
+                           _ -> (aside[] = !aside[])))
+    @test around <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
 end
 
 DEBUGGING &&
@@ -1278,7 +1392,7 @@ DEBUGGING &&
     for (s, k) in ((a, 0), (-a, 0), (0, (emax - 3) ÷ 2))
         q = build(s, k)
         # The rescaling centres A's scales: 2⁻ᵃ takes A·2ˢ back to about one.
-        iszero(k) && @test abs(first(Quadratics._rangeExponents(q)) - s) <= 2
+        iszero(k) && @test abs(Quadratics._rangeExponent(q) - s) <= 2
         x, fields, check = solve(q), solve(q, B.to(W)), definiteCheck(q)
         @test x.status === x₀.status && close(Array(x.x), Array(x₀.x))
         @test close(Array(fields.x) .* exp2(RealT(s)), Array(fields₀.x))
@@ -1286,6 +1400,11 @@ DEBUGGING &&
               check.bracket[1] <= check.λ <= check.bracket[2]
         @test check.negativeCount == check₀.negativeCount
         @test definiteCheck(q; method = InertiaCount(T)).status === :notConcave
+        # A shift that a count is asked for is in q's scale too.
+        raised = weightedSum([1, 1], [q, B.to(Quadratic{T}(
+            n; D = Diagonal(fill(RealT(ldexp(-2 * check₀.λ, s)), n))))])
+        @test countsAbove(method -> definiteCheck(raised; method),
+                          ldexp(-check₀.λ, s), T)
     end
     # A Lagrangian's slots keep their setup unscaled: beyond the range they
     # refuse to solve.
@@ -1296,6 +1415,59 @@ DEBUGGING &&
                               multipliers = [1.0])
     Quadratics.assemble!(L, 1)
     @test_throws ArgumentError Quadratics.solve!(L, 1)
+end
+
+@testset "a quadratic without factor groups beyond the direct methods' range \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # A diagonal, alone and with pairs, at scales whose squares leave the
+    # type: the results are those at the scale of one, bit for bit.
+    rng, R, n = Xoshiro(34), real(T), 4
+    D, ξ = R.(1 .+ rand(rng, 2n)), rnd(rng, T, n) ./ 4
+    b, W = rnd(rng, T, 2n), rnd(rng, T, 2n, 2)
+    far = 2 * ((3 * Quadratics._rangeLimit(R)) ÷ 8)
+    for pairs in (false, true)
+        at(s) = B.to(Quadratic{T}(
+            2n; b = b .* exp2(R(s)), D = Diagonal(D .* exp2(R(s))),
+            blockSizes = [n, n], couplings = pairs ?
+                [PointwiseCoupling(1, 2, 1:n, 1:n, ξ .* exp2(R(s)))] : []))
+        here(s) = (solve(at(s)), solve(at(s), B.to(W .* exp2(R(s)))),
+                   definiteCheck(at(s)))
+        x, fields, check = here(0)
+        @test check.negativeCount == 0 && x.status === :converged
+        for s in (far, -far)
+            xₛ, fieldsₛ, checkₛ = here(s)
+            @test Array(xₛ.x) == Array(x.x) && xₛ.status === x.status
+            @test Array(fieldsₛ.x) == Array(fields.x)
+            @test checkₛ.bracket == ldexp.(check.bracket, s) &&
+                  checkₛ.negativeCount == 0
+        end
+    end
+end
+
+@testset "a check where one group's core on another's columns leaves the \
+          range ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Every group is within the range and its term of order one, but the
+    # second one's core times the square of the first one's columns is not:
+    # the first bracket reached down to −∞, and the check threw.
+    RealT = real(T)
+    p = exponent(floatmax(RealT)) ÷ 4 + 2
+    scale(e) = ldexp(one(RealT), e)
+    group(u, e, core, support) =
+        LowRank(reshape(T.(u) .* scale(e), :, 1), zeros(T, 1),
+                fill(T(core), 1, 1); support)
+    q = B.to(Quadratic{T}(
+        3; b = ones(T, 3), D = Diagonal(ones(RealT, 3)), blockSizes = [2, 1],
+        lowRank = LowRank[group([1, 1 / 2], p, scale(-2p), [1]),
+                          group([1], -p - 7, -scale(2p + 13), [2]),
+                          group([1, 1 / 4, 1 / 2], 0, 1 / 2, [1, 2])]))
+    λ = exactEigen(q)[1][1]
+    checked = definiteCheck(q; plan = blockPlan(q; path = :whole))
+    @test checked.status === :converged && checked.negativeCount == 0
+    @test checked.bracket[1] - 8 * ε(T) <= λ <= checked.bracket[2] + 8 * ε(T)
 end
 
 DEBUGGING &&

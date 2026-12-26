@@ -26,11 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         version: ['1.10', '1']   # the compat floor and the current release
-        # The extended tier in five shards, each a job of its own under
-        # GitHub's six-hour limit for one (whole, it ran past it on Julia 1
-        # and 1.10 in December 2026, and so did one of four shards: runners
-        # differ by more than half in speed); the standard tier whole.
-        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E"]' || '["all"]') }}
+        # The extended tier in shards (.github/shard.sh), each a job of its
+        # own under GitHub's six-hour limit for one; the standard tier whole.
+        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E", "F", "G", "H"]' || '["all"]') }}
     env:
       QUADRATICS_BUILD_FAER: 'true'  # faer is tested here: fail without cargo
     steps:
@@ -54,45 +52,29 @@ jobs:
         id: shard
         shell: bash
         run: |
-          # Five shards of about equal time, two to three hours on a runner
-          # (December 2026), together every test file of runtests.jl, once:
-          # a new file goes in one, or every job fails here.
-          A="test_lagrangian.jl test_equalities.jl test_certificate.jl"
-          A="$A test_manual.jl test_ruleFields.jl"
-          B="test_solve.jl test_mixed.jl test_quadratic.jl test_rules.jl"
-          B="$B test_underlying.jl test_ruleFamily.jl test_mixedRules.jl"
-          C="test_blocks.jl test_blockedSolve.jl test_blockPlan.jl"
-          C="$C test_columnBasis.jl test_barrierModel.jl"
-          C="$C test_heldLagrangian.jl test_lifted.jl"
-          D="test_ruleSolve.jl test_lagrangianNeeds.jl test_linalg.jl"
-          D="$D test_pointwise.jl test_retract.jl test_ruleParameter.jl"
-          E="test_stress.jl test_conformance.jl test_ruleLagrangian.jl"
-          listed=$(grep -o '"test_[A-Za-z]*\.jl"' test/runtests.jl | tr -d '"' | sort -u)
-          sharded=$(echo $A $B $C $D $E | tr ' ' '\n' | sort)
-          if [ "$listed" != "$sharded" ]; then
-            echo "The shards are not the test files of runtests.jl, once each"
-            exit 1
-          fi
-          case "${{ matrix.shard }}" in
-            A) files=$A ;; B) files=$B ;; C) files=$C ;; D) files=$D ;;
-            E) files=$E ;;
-            *) files= ;;
-          esac
+          files=$(.github/shard.sh ${{ matrix.shard }})
           echo "files=$files" >> "$GITHUB_OUTPUT"
+      # Ended before GitHub's six hours, at which a job leaves no log: Julia
+      # then prints where it was, as in a solve that does not end.
       - uses: julia-actions/julia-runtest@v1
+        timeout-minutes: 330
         with:
           test_args: ${{ steps.shard.outputs.files }}
 
   # The install without Rust and the LAPACK route (developer notes §8),
   # nightly and on demand: on a runner without Rust the build compiles
   # nothing, the package selects LAPACK when it loads, and the debugging tier
-  # runs on it, so that neither the install without Rust nor the parallel
-  # backend rots while faer is the default. (The tests that compare the two
-  # run in the jobs above, which build faer.)
+  # runs on it, in the same shards, so that neither the install without Rust
+  # nor the parallel backend rots while faer is the default. (The tests that
+  # compare the two run in the jobs above, which build faer.)
   julia-only:
-    name: Julia 1, without Rust (LAPACK)
+    name: Julia 1, without Rust (LAPACK), shard ${{ matrix.shard }}
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["A", "B", "C", "D", "E", "F", "G", "H"]
     env:
       QUADRATICS_EXTENDED: 'false'
       QUADRATICS_DEBUGGING: 'true'
@@ -115,4 +97,13 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1  # deps/build.jl: no cargo, nothing built
       - name: Check that faer was not built
         run: test ! -e rust/target
+      - name: The shard's test files
+        id: shard
+        shell: bash
+        run: |
+          files=$(.github/shard.sh ${{ matrix.shard }})
+          echo "files=$files" >> "$GITHUB_OUTPUT"
       - uses: julia-actions/julia-runtest@v1
+        timeout-minutes: 330
+        with:
+          test_args: ${{ steps.shard.outputs.files }}

@@ -179,7 +179,7 @@ before changing any solver, and keep both documents in step with the code.
 - The extended tier, `QUADRATICS_EXTENDED=true`, runs the debugging tier's
   batteries in every element type on the CPU, and in Float64 and ComplexF64 on
   JLArrays, with the full precision grids and the conformance kit's checks of
-  itself. CI runs it nightly, in five shards of `.github/workflows/ci.yml` (a
+  itself. CI runs it nightly, in the eight shards of `.github/shard.sh` (a
   job's limit is six hours; a new test file goes in a shard, or every job
   fails at the check of the shards); before merging a change to how the code
   dispatches on element types or devices, run the files it touches in this

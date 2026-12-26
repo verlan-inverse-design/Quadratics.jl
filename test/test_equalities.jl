@@ -552,6 +552,8 @@ end
         counted = definiteCheck(held; method = InertiaCount(T))
         @test counted.status === (pinned ? :definite : :notConcave) &&
               counted.negativeCount == negative
+        pinned && @test countsAbove(method -> definiteCheck(held; method),
+                                    values[1], T)
         result = solve(held)
         @test result.negativeCount == negative &&
               result.status === (pinned ? :converged : :notConcave)
@@ -1056,6 +1058,9 @@ end
             counted = definiteCheck(held; method = InertiaCount(T), wall)
             @test counted.status === (sign > 0 ? :definite : :notConcave) &&
                   counted.negativeCount == negative
+            sign > 0 && @test countsAbove(λ, T) do method
+                definiteCheck(held; method, wall)
+            end
         end
         # A column that the equalities' columns span names no direction of
         # S; columns that agree on S's directions are one direction there;

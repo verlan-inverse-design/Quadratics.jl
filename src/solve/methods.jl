@@ -28,7 +28,9 @@ system.
 - `smallDiagonal = √ε`: coordinates with |dᵢ| ≤ smallDiagonal·d_max form the
   small set S and join the bordered system instead of being divided by.
   Eliminating through a small dᵢ amplifies rounding by up to d_max/|dᵢ|, which
-  the threshold caps at 1/smallDiagonal and one refinement step removes. The
+  the threshold caps at 1/smallDiagonal and one refinement step removes where
+  the residual shows it. (Beside stiff columns it need not, since the residual
+  is measured against ‖A‖: up to ε·d_max/|dᵢ| of the solution may be left.) The
   cost is O(n r²) and a dense solve of order |S| + r; `smallDiagonal = Inf`
   keeps every coordinate in the system, the dense bordered solve, as a
   reference.
@@ -58,13 +60,16 @@ system.
   groups depend on each other, as those of a constraint across blocks on
   single blocks' do, x is formed from terms that cancel, and is off by their
   rounding, which no residual in the working precision shows. Such a
-  solution, and every one beside a stiff core of negative sign, whose terms
-  need not show what they lost, is refined further with its errors in twice
-  that precision until it is right to the working precision. Where these
+  solution, every one beside a stiff core of negative sign or of a weight of
+  1/ε against the rest, whose terms need not show what they lost, and one
+  whose residual these steps leave above 16ε, as where it lies along the
+  stiff columns alone, is refined further with its errors in twice that
+  precision until it is right to the working precision. Where these
   rounds do not settle it the quadratic is solved whole in that precision,
   if that costs little (always in single precision), and its count of
   negative eigenvalues and status are taken from there where the counts
-  leave them open. `details.refinement` says what was done
+  leave them open; otherwise the status is `:unsettled` where it would be
+  `:converged`. `details.refinement` says what was done
   ([`SolveResult`](@ref); developer notes §6, "Terms that cancel"). `0`
   turns off both.
 - `pointwise = PointwiseFactorization()`: with couplings, the solve runs in
@@ -85,10 +90,10 @@ system.
   not certified), which comes from the systems it solves, and skips the
   count that classifies the status (one
   more bordered system, or one more factorization of the pointwise part where
-  it has components larger than pairs). The status is then `:converged`, or
-  `:singular` for a breakdown,
-  and, as for conjugate gradients, certifies nothing about definiteness. x is
-  bit for bit the same either way. This is the solve of a dual loop that
+  it has components larger than pairs). The status is then `:converged`,
+  `:unsettled` (above) or, for a breakdown, `:singular`, and, as for
+  conjugate gradients, certifies nothing about definiteness. x is bit for
+  bit the same either way. This is the solve of a dual loop that
   checks definiteness only when it asks for it ([`InertiaCount`](@ref) gives
   the classification on its own).
 - `ruleTolerance = √ε`, `ruleIterations = 1000`, `ruleRefinementSteps = 10`:
@@ -433,8 +438,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                           singularTolerance, smallPivot)
 
 """
-    InertiaCount(T = Float64; singularTolerance, smallDiagonal, smallPivot,
-                 coreTolerance, pointwise, ruleSchurLimit)
+    InertiaCount(T = Float64; above, singularTolerance, smallDiagonal,
+                 smallPivot, coreTolerance, pointwise, ruleSchurLimit)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -457,12 +462,19 @@ is
   certified (developer notes §6, "Certified counts"), and the bracket's end
   it would have set is ±Inf, `negativeCount` `nothing`;
 
-and its bracket says the same in numbers. Defaults, with ε = `eps(real(T))`:
-`singularTolerance = 100ε`, `smallDiagonal = √ε`, `smallPivot = 0`,
-`coreTolerance = 100ε` and `ruleSchurLimit = 2048`, as in `DirectSolve` and
-[`DirectEigen`](@ref), and `pointwise = PointwiseFactorization()`.
+and its bracket says the same in numbers. With `above`, a number (0 by
+default), `:definite` says more, that λ_min ≥ `above`: the first count is
+below `above` where that exceeds +singularTolerance·d_max, and an eigenvalue
+between the two makes the status `:singular`. One count then certifies a
+bound on λ_min that another check gave, in another precision for instance
+(the manual's "The program's own matrix", §6.4).
+
+Defaults, with ε = `eps(real(T))`: `singularTolerance = 100ε`,
+`smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε` and
+`ruleSchurLimit = 2048`, as in `DirectSolve` and [`DirectEigen`](@ref), and
+`pointwise = PointwiseFactorization()`.
 """
-InertiaCount(T::Type{<:Number} = Float64;
+InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              singularTolerance = 100 * eps(real(T)),
              smallDiagonal = sqrt(eps(real(T))),
              coreTolerance = 100 * eps(real(T)),
@@ -470,7 +482,7 @@ InertiaCount(T::Type{<:Number} = Float64;
              ruleSchurLimit = _RULE_SCHUR_LIMIT,
              smallPivot = 0.0)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit, smallPivot)
+                 ruleSchurLimit, smallPivot, above)
 
 # The result of a method without counts of its own beyond its fields: the
 # details empty.

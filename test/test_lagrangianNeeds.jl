@@ -949,6 +949,33 @@ end
     @test_throws ArgumentError InertiaCount(; singularTolerance = -1)
     @test InertiaCount(Double64).singularTolerance <
           InertiaCount().singularTolerance
+    # A shift asked for (`above`): λ_min of q reaches it or not, and a slot
+    # is labelled by that; under the window it asks nothing more, a negative
+    # eigenvalue is found as without it, and A = 0 reaches none.
+    λ = exactEigen(q)[1][1]
+    @test countsAbove(method -> definiteCheck(q; method), λ, Float64)
+    L = Lagrangian(q, ConstraintFamily[]; multipliers = Float64[])
+    assemble!(L, 1)
+    for (share, label) in ((0.5, :verified), (1.5, :singular))
+        definiteCheck!(L, 1; method = InertiaCount(; above = share *
+                                                   Float64(λ)))
+        @test definiteness(L, 1) === label
+    end
+    plain = definiteCheck(q; method = InertiaCount())
+    @test definiteCheck(q; method = InertiaCount(; above = 1e-300)).bracket ==
+          plain.bracket
+    @test definiteCheck(-q; method = InertiaCount(; above = 1.0)).status ===
+          :notConcave
+    @test definiteCheck(Quadratic(3; b = ones(3));
+                        method = InertiaCount(; above = 1.0)).status ===
+          :singular
+    # In single precision the number is rounded up, not below what was asked.
+    single = Quadratic{Float32}(3; D = [2, 1, 1])
+    for above in (0.7, 0.3)
+        reached = definiteCheck(single; method = InertiaCount(Float32; above))
+        @test reached.status === :definite && reached.bracket[1] >= above
+    end
+    @test_throws ArgumentError InertiaCount(; above = -1.0)
 end
 
 @testset "the certified bracket of λ_min" begin

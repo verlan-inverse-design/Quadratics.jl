@@ -1374,8 +1374,10 @@ end
 The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
-- `status`: `:converged`; `:notConcave` (direct: A has an eigenvalue below
-  −singularTolerance·d_max, so x is a stationary point but not a maximizer);
+- `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
+  refining it did not settle it, `details` below); `:notConcave` (direct: A
+  has an eigenvalue below −singularTolerance·d_max, so x is a stationary
+  point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,
   or a breakdown, x then NaN; conjugate gradients: a right-hand side that is
   not finite, x then NaN); `:negativeCurvature` (a curvature below zero
@@ -1400,26 +1402,33 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   columns among those kept); `nothing` for the iterative methods.
 - `equalityError`: for a quadratic held to equalities
   ([`Equalities`](@ref)), the largest of |Fᴴx + φ| over the equalities (of
-  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error; 0 without
-  equalities.
-- `reformations`: how many of the direct method's counts formed their
-  bordered system again in the extended precision, where the working
-  precision's certificate of its inertia failed at an order of at most 200
-  (developer notes §6, "B formed again"): at such an order a failed
-  certificate flags that something may be going wrong. 0 for the iterative
-  methods.
+  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error, on
+  columns brought to one by powers of two where the factor groups' lengths
+  lie far apart (developer notes §6, "The range by powers of two"); 0
+  without equalities.
+- `reformations`: how many of the direct method's counts were taken again in
+  the extended precision, where the working precision's certificate of the
+  inertia failed: of a bordered system of order at most 200, which is formed
+  again (developer notes §6, "B formed again"; at such an order a failed
+  certificate flags that something may be going wrong), or beside a block
+  plan's border. 0 for the iterative methods.
 - `details`: what a method reports of its own work beside these fields, a
   NamedTuple, empty for most. The direct method reports `refinement` where
-  the terms of a solution cancelled, or a stiff core of negative sign may
-  keep them from showing it, so that it was refined in twice the working
+  the terms of a solution cancelled, or a stiff core, of negative sign or
+  of a weight of 1/ε against the rest, may keep them from showing it, or its
+  residual stayed above 16ε, so that it was refined in twice the working
   precision (`refinementSteps`, [`DirectSolve`](@ref)): the
-  `cancellation`, the largest over the columns of the terms' size over that
-  of what holds x, about what the solution would have lost to them in units
-  of ε; the `rounds` taken; and the `outcome`, `:settled` where x is right
-  to the working precision, `:extended` where it was solved whole in the
-  extended type instead, and `:unsettled` where neither was had: x is then
-  as near as the rounds brought it, and may be off by far more than
-  `residual` says. Conjugate gradients report it for a solve in single
+  `cancellation`, the largest over the columns
+  of the terms' size over that of what holds x, about what the solution
+  would have lost to them in units of ε; the `rounds` taken; and the
+  `outcome` of the columns that were refined, `:settled` where they are
+  as right as the working precision is where nothing cancels (to about ε, or
+  εd/λ along a direction that A holds by λ, less than its diagonal part's d),
+  `:extended` where they were solved whole in the extended type instead, to
+  the same, and `:unsettled` where neither was had: x is then as near as the
+  rounds brought it, and may be off by far more than `residual` says, and
+  the status is `:unsettled` where it would be `:converged`.
+  Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
   stiff columns they held (`stiffColumns`), the columns of the factored part
@@ -1817,15 +1826,17 @@ struct InertiaCount <: EigenMethod
     pointwise::PointwiseFactorization
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
+    above::Float64                      # what λ_min is to reach
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                          smallPivot::Real = 0.0)::InertiaCount
+                          smallPivot::Real = 0.0,
+                          above::Real = 0.0)::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
-                          ruleSchurLimit, smallPivot)
+                          ruleSchurLimit, smallPivot, above)
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot)
+                   ruleSchurLimit, smallPivot, above)
     end
 end
 
@@ -1874,7 +1885,8 @@ certificates:
   without a confirmed fixed point); above, λ, a Rayleigh quotient.
   `SplitLanczos` and `CarriedSplit`: (ℓ, λ), the split's bound and the
   bottom Ritz value. `TwoPathDavidson`: (−Inf, λ). `InertiaCount`:
-  ±singularTolerance·d_max, as its counts place λ_min.
+  ±singularTolerance·d_max, as its counts place λ_min, the upper one its
+  option `above` where that is more.
   `ShiftInvertDavidson`: above, λ; below, the count that closed it when
   every rule has a factorization (or there are none), −Inf otherwise.
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better
@@ -2023,13 +2035,9 @@ end
 # G = Λ⁻¹ + U_restᴴ(D_rest − σ)⁻¹U_rest, from the compressed structure's d,
 # groups and Λ, with S the coordinates that `small` marks and `rest` those
 # eliminated through the diagonal, the others (of those that `loose` marks,
-# for a border), and each product term (L, R, columns) taken off B at
-# `columns`: a coupled system's rule blocks (W, Z) and a border's chunks
-# (Ũ_b,c, X_c; for a chunk in complex coordinates, the product's real part),
-# L and R as the working precision formed them. `solves` are what a border's
-# chunks round off in their solves for X_c, each (L, R, columns), LᴴR its
-# estimate (`_solveRounding`, src/blockPlan.jl). `workspace` holds the
-# bound's scratch arrays.
+# for a border), and each product term (L, R, columns) of a coupled system's
+# rule blocks (W, Z) taken off B at `columns`, L and R as the working
+# precision formed them. `workspace` holds the bound's scratch arrays.
 struct _Formation{TC, TM, TL, RealT}
     compressed::TC
     σ::RealT
@@ -2041,7 +2049,6 @@ struct _Formation{TC, TM, TL, RealT}
     # weighted Gram (`_weightedGram`).
     terms::Int
     products::Vector{Any}
-    solves::Vector{Any}
     workspace::Workspace
 end
 

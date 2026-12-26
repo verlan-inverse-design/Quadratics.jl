@@ -352,6 +352,21 @@ end
 
 exactEigen(q) = hermitianEigen(JuliaBackend(), exactSystem(q)[1])
 
+# Whether InertiaCount's `above` tells where λ > 0 lies, the least eigenvalue
+# of a quadratic of element type T that `check(method)` counts: that it
+# reaches half of λ is certified, by one count, and that it reaches half as
+# much again is not.
+function countsAbove(check, λ, T)::Bool
+    RealT = real(T)
+    lower, upper = RealT(λ / 2), RealT(3 * λ / 2)
+    reached = check(InertiaCount(T; above = lower))
+    missed = check(InertiaCount(T; above = upper))
+    return reached.status === :definite && reached.iterations == 1 &&
+           reached.bracket == (RealT(Float64(lower)), RealT(Inf)) &&
+           missed.status === :singular && missed.negativeCount == 0 &&
+           missed.bracket[1] <= 0 && missed.bracket[2] == Float64(upper)
+end
+
 # The relative error, or the absolute one when the reference is zero.
 function relativeError(x, reference)
     difference = norm(big.(Array(x)) - reference)

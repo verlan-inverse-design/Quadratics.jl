@@ -393,6 +393,41 @@ end
           Quadratics._Count(1)
 end
 
+@testset "a certified factorization's inverse, and the bound on that of each \
+          matrix it is certified for" begin
+    # Indefinite matrices, with pivots of order two and graded ones, and the
+    # matrices within E of them. (A seed whose certificates stay far below
+    # their limit by every backend's factorization, 0.02 at the most: the
+    # graded ones of others are refused in single precision by LAPACK's.)
+    Q, rng, N = Quadratics, Xoshiro(41), 12
+    for T in MACHINE_TYPES, kind in (:dense, :hollow, :graded)
+        H = rnd(rng, T, N, N)
+        H = H .+ H'
+        kind === :hollow && (H[diagind(H)] .= 0)
+        scales = kind === :graded ? 10 .^ (4 .* rand(rng, real(T), N) .- 2) :
+                                    ones(real(T), N)
+        H = scales .* H .* scales'
+        E = 100 * ε(T) .* abs.(H)
+        F = Q._factorLBLt(H)
+        inverse = Q._certifiedInverse(H, F, z -> E * z)
+        @test inverse !== nothing
+        z, Y = rand(rng, real(T), N), rnd(rng, T, N, 3)
+        for _ in 1:5
+            Δ = rnd(rng, T, N, N)
+            Δ = E .* (Δ .+ Δ') ./ (abs.(Δ) .+ abs.(Δ'))
+            @test all(abs.(inv(big.(H) .+ big.(Δ))) * big.(z) .<=
+                      inverse.bound(z))
+        end
+        X = inv(big.(H)) * big.(Y)
+        for j in axes(Y, 2)
+            @test all(abs.(inverse.times(Y)[:, j] .- X[:, j]) .<=
+                      100 * N * ε(T) .* inverse.bound(abs.(H) * abs.(X[:, j])))
+        end
+        # Nothing where a matrix within E is singular.
+        @test Q._certifiedInverse(H, F, z -> abs.(H) * z) === nothing
+    end
+end
+
 @testset "the pivoted factorization with a vector along ($T)" for
         T in (EXTENDED ? BACKENDS[1].eltypes : (Float64, ComplexF64))
     # c = Qz + ρ beside H = QΛQᴴ: nothing is left of c where H is invertible,

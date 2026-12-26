@@ -393,29 +393,24 @@ end
 # nonnegative, in O(N²) beside the factorization's N³/3. M(L)⁻¹ can exceed
 # |L⁻¹| by orders where L is dense (its products compound along every path
 # of the elimination: 10²⁰ at N = 100 for a random Hermitian matrix), so
-# with `inverse` the bound takes |L⁻¹| itself, L⁻¹ formed (N³/3 more), its
-# rounding of order Nε|L⁻¹||L||L⁻¹| relative, which the half covers too.
+# with `inverse` the bound takes |L⁻¹| itself, L⁻¹ formed (N³/3 more) or
+# given, its rounding of order Nε|L⁻¹||L||L⁻¹| relative, which the half
+# covers too.
 # Returns κ (Inf where B has a zero eigenvalue or κ is not finite): κ ≤ 1/2
 # certifies the inertia, the half covering the rounding of κ itself.
 function _inertiaCertificate(A::AbstractMatrix, F::_LBLtFactors;
-                             inverse::Bool = false, formation = nothing)::Real
-    (; L, d, s, p) = F
+                             inverse::Union{Bool, AbstractMatrix} = false,
+                             formation = nothing)::Real
+    (; L, d, p) = F
     N = length(d)
     RealT = eltype(d)
     N == 0 && return zero(RealT)
     blocks = _lbltBlocks(F)
-    scale = zeros(RealT, N)
-    for (k, order) in blocks
-        if order == 1
-            scale[k] = sqrt(abs(d[k]))
-        else
-            μ₁, μ₂ = _eigen2(d[k], d[k+1], conj(s[k]))
-            scale[k] = scale[k+1] = sqrt(min(abs(μ₁), abs(μ₂)))
-        end
-    end
+    scale = _blockScale(F, blocks)
     all(>(0), scale) || return RealT(Inf)
     # |L⁻¹| or M(L)⁻¹, and its adjoint, on a nonnegative vector.
-    X = inverse ? abs.(_unitLowerInverse(L)) : nothing
+    X = inverse === false ? nothing :
+        abs.(inverse === true ? _unitLowerInverse(L) : inverse)
     inverseTimes(x)::Vector =
         X === nothing ? _comparisonSolve!(x, L) : X * x
     inverseAdjointTimes(x)::Vector =
@@ -430,6 +425,57 @@ function _inertiaCertificate(A::AbstractMatrix, F::_LBLtFactors;
     y = _absBlockTimes(F, blocks, scale .* inverseTimes(x), true)
     κ = maximum(y)
     return isfinite(κ) ? κ : RealT(Inf)
+end
+
+# The scaling S of the certificate: for each row of an LBLᴴ factorization's
+# B the square root of its block's smallest eigenvalue in magnitude.
+function _blockScale(F::_LBLtFactors, blocks::Vector{Tuple{Int, Int}})::Vector
+    (; d, s) = F
+    scale = similar(d)
+    for (k, order) in blocks
+        if order == 1
+            scale[k] = sqrt(abs(d[k]))
+        else
+            μ₁, μ₂ = _eigen2(d[k], d[k+1], conj(s[k]))
+            scale[k] = scale[k+1] = sqrt(min(abs(μ₁), abs(μ₂)))
+        end
+    end
+    return scale
+end
+
+# The inverse of a Hermitian A by its LBLᴴ factorization, and a bound on that
+# of the A* its certificate holds for (`_inertiaCertificate` with |L⁻¹| and
+# the `formation`): `times`, Y ↦ PᵀL⁻ᴴB⁻¹L⁻¹PY, and `bound`, for z ≥ 0 no
+# less than |A*⁻¹|z. With Δ what lies between them, PA*Pᵀ =
+# L(B − L⁻¹ΔL⁻ᴴ)Lᴴ, and the certificate says that in S's scaling
+# B⁻¹L⁻¹ΔL⁻ᴴ is at most κ in the maximum norm, so that
+#
+#     |A*⁻¹|z ≤ Pᵀ|L⁻ᴴ|S⁻¹1 · ‖S|B⁻¹||L⁻¹|Pz‖_∞/(1 − κ),
+#
+# where 2 is taken for 1/(1 − κ) at κ ≤ 1/4: what is left of it covers the
+# rounding of κ and of L⁻¹. Nothing where κ is above that.
+function _certifiedInverse(A::AbstractMatrix, F::_LBLtFactors,
+                           formation)::Union{Nothing, NamedTuple}
+    X = _unitLowerInverse(F.L)
+    _inertiaCertificate(A, F; inverse = X, formation) <= 1 / 4 ||
+        return nothing
+    (; p) = F
+    blocks = _lbltBlocks(F)
+    scale, absX = _blockScale(F, blocks), abs.(X)
+    reach = transpose(absX) * inv.(scale)
+    function times(Y::AbstractMatrix)::Matrix
+        Z = similar(Y)
+        Z[p, :] .= X' * _blockDivide(F, blocks, X * Y[p, :])
+        return Z
+    end
+    function bound(z::AbstractVector)::Vector
+        largest = maximum(scale .* _absBlockTimes(F, blocks, absX * z[p],
+                                                  true))
+        y = similar(z)
+        y[p] .= 2 * largest .* reach
+        return y
+    end
+    return (; times, bound)
 end
 
 # Bounds on i₋(A) from an LBLᴴ factorization whose inertia is not certified
@@ -529,6 +575,26 @@ function _absBlockTimes(F::_LBLtFactors, blocks::Vector{Tuple{Int, Int}},
         end
     end
     return y
+end
+
+# B⁻¹Y, block by block, for an LBLᴴ factorization's B.
+function _blockDivide(F::_LBLtFactors, blocks::Vector{Tuple{Int, Int}},
+                      Y::AbstractMatrix)::Matrix
+    (; d, s) = F
+    X = similar(Y)
+    for (k, order) in blocks
+        if order == 1
+            X[k, :] .= view(Y, k, :) ./ d[k]
+            continue
+        end
+        μ₁, μ₂ = _eigen2(d[k], d[k+1], conj(s[k]))
+        for j in axes(Y, 2)
+            X[k, j], X[k+1, j] =
+                (d[k+1] * Y[k, j] - conj(s[k]) * Y[k+1, j]) / (μ₁ * μ₂),
+                (d[k] * Y[k+1, j] - s[k] * Y[k, j]) / (μ₁ * μ₂)
+        end
+    end
+    return X
 end
 
 # |L|x and |Lᴴ|x for a unit lower triangular L, into new vectors.

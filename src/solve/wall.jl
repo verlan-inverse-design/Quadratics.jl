@@ -285,6 +285,7 @@ _setupNormA(setup::_WallSetup)::Real = setup.span.normA
 _setupFactorizationError(setup::_WallSetup)::Float64 =
     _setupFactorizationError(setup.inner)
 _setupCoreRank(setup::_WallSetup)::Int = _setupCoreRank(setup.inner)
+_isResolved(setup::_WallSetup)::Bool = _isResolved(setup.inner)
 _setupReformations(setup::_WallSetup)::Int =
     _setupReformations(setup.inner) +
     (setup.shifts === nothing ? 0 : setup.shifts.reformations[])
@@ -293,12 +294,13 @@ _setupEltype(setup::_WallSetup, E::AbstractArray)::Type =
     promote_type(_setupEltype(setup.inner, E), eltype(setup.span.Z))
 function _setupSolve!(X::AbstractMatrix, setup::_WallSetup, q::Quadratic,
                       rhs::AbstractMatrix, offsets::Bool,
-                      workspace::Workspace)::AbstractMatrix
+                      workspace::Workspace;
+                      again::Bool = false)::AbstractMatrix
     (; inner, quadratic, span, V) = setup
     θ = _spanValues(setup)
     XR = _setupSolve!(_scratch(workspace, :wallRhsSolve, X, eltype(X),
                                size(X)...), inner, quadratic, rhs, offsets,
-                      workspace)
+                      workspace; again)
     _offSpan!(XR, span.Z)
     c = offsets ? _asMatrix(setup.stationary) : _spanMeasure(setup, rhs)
     X .= XR .+ multiply(V, _onDeviceOf(X, c ./ θ))
@@ -367,9 +369,9 @@ end
 # vector is Ṽu, u S̃(λ)'s eigenvector of its eigenvalue nearest zero, the
 # eigenvector of A where S(λ)u = 0 (`_wallSchur`), or the complement's
 # iterate where λ's vector lies outside the span (`_wallVector`);
-# InertiaCount counts at ±window. `plan` is q's: the held quadratic takes a
-# plan of its own by its path (`_wallPlan`). `rng` draws the start of the
-# complement's iterate (DirectEigen). `given`: the quadratic whose solved
+# InertiaCount counts at its two shifts. `plan` is q's: the held quadratic
+# takes a plan of its own by its path (`_wallPlan`). `rng` draws the start of
+# the complement's iterate (DirectEigen). `given`: the quadratic whose solved
 # form q is (`_wallSpan`).
 function _wallCheck(method::Union{DirectEigen, InertiaCount},
                     q::Quadratic, wall::AbstractMatrix, rng::AbstractRNG,
@@ -410,9 +412,9 @@ function _wallCheck(method::Union{DirectEigen, InertiaCount},
     RealT = real(T)
     (; span, shifts) = start
     if method isa InertiaCount
-        window = RealT(method.singularTolerance) * shifts.dMax
         taken, status, ends, negativeCount =
-            _inertiaVerdict(σ -> _wallCount(shifts, span, σ), window)
+            _inertiaVerdict(σ -> _wallCount(shifts, span, σ),
+                            _countShifts(method, shifts.dMax))
         return EigenResult(nothing, nothing, NaN, status, taken, 0,
                            negativeCount, _wallError(shifts),
                            _wallRank(shifts), ends, (;),
@@ -839,6 +841,8 @@ function _leastResidual!(steps::Vector{NamedTuple}, schur::NamedTuple,
     end
 end
 
+# The eigenvector of λ (on q's device, of unit norm), its residual
+# ‖Aw − λw‖/‖A‖ and the products with A that the residuals took: Ṽu, u
 # S̃(λ)'s eigenvector of its eigenvalue nearest zero (`_wallSchur`), from Z
 # alone where the held quadratic's system does not solve at λ; or, where
 # the search stepped the complement's iterate and it leaves the smaller
