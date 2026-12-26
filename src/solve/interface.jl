@@ -133,9 +133,11 @@ result is the caller's array, and the results are bit for bit those of
 The combined call builds once what both solves need: for the direct solve,
 the compression, the factorization of the pointwise part, the partition, the
 bordered system and the counts (so the two results share `negativeCount`,
-the status and `factorizationError`), each right-hand side keeping its own
-refinement; for conjugate gradients, the preconditioner and its
-factorization, the two solves running one after the other.
+the status and `factorizationError`, but where the counts leave the first
+two open and a solution's refinement in the extended type takes them from
+there), each right-hand side keeping its own refinement; for conjugate
+gradients, the preconditioner and its factorization, the two solves running
+one after the other.
 
 The arrays must have the solution's element type, `eltype(q)` for x⊛ and
 `promote_type(eltype(q), eltype(W))` for the fields, and share no memory

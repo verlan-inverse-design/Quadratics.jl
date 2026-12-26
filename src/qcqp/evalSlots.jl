@@ -244,8 +244,11 @@ or factored again but the bordered matrix) and through a setup of its own
 otherwise, by the bordered system of the energy split with one
 step of refinement of the split: the products gᴴz with columns along the
 factored directions keep their accuracy, which the Hessian formed from them
-reads (developer notes §10). With `wall` the split is that of the quadratic with
-the span eliminated, and the span's part comes from its Schur complement.
+reads (developer notes §10). Columns whose terms cancel between factor
+groups are refined further, as in every direct solve ([`DirectSolve`](@ref),
+`refinementSteps`; `details.refinement`). With `wall` the split is that of the
+quadratic with the span eliminated, and the span's part comes from its Schur
+complement.
 The status is `:converged`, or `:singular` where the solution is not finite,
 and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
 product per column. Conjugate gradients solve through `setup` where it
@@ -371,9 +374,9 @@ methods start from the direct solve's setup (the compression, the pairs'
 eigendecompositions, and where they hold at every shift the factorization
 of the pointwise part, each chunk's on the block path; with `wall`, the
 span and those of the quadratic with the span eliminated), when they
-compress with the same `coreTolerance`, and `WallComplement` from that of
-conjugate gradients with the span; their results are those of a fresh
-start, bit for bit.
+compress with the same `coreTolerance`, their results those of a fresh
+start bit for bit, and `WallComplement` from that of conjugate gradients
+with the span, its results a fresh start's to rounding.
 """
 function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                         workspace::Integer = 1,
@@ -1699,9 +1702,12 @@ end
 # solve (`kept`, a `SolveSetup`) where it serves (`_slotSetup`; with the
 # wall's span `wall`, checked, `_slotWall`), held to equalities by products
 # on its restricted quadratic (`_slotRestricted`), with solve!'s checks,
-# and else `solve!(Z, q, G)`. For a refinement's `correction`, G the errors
-# of solutions, a setup with the span solves the complement's part alone
-# (`_setupCorrection!`, src/solve/wall.jl).
+# and else `solve!(Z, q, G)`. Through a direct method's setup, those of its
+# columns whose terms cancel are refined as `_directSolve!` refines its own
+# (`_refineCancelled!`, `_solveBrokenDown!`; src/solve/refinement.jl). For a
+# refinement's `correction`, G the errors of solutions, a setup with the span
+# solves the complement's part alone (`_setupCorrection!`, src/solve/wall.jl)
+# and nothing is refined.
 function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      G::AbstractMatrix, method::SolveMethod, ws::Workspace,
                      deflation, wall = nothing,
@@ -1749,28 +1755,46 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                             s.blockPlan, wall; solved = q,
                             given = s.quadratic)
     setup = _slotSetup(L, s, method, ws, wall, kept)
+    # What the refinement in twice the working precision did (below).
+    refined, brokenDown = nothing, false
     try
         setup isa _WallSetup ?
             _splitSolve!(Z, setup, q, G, ws; correction) :
             _splitSolve!(Z, setup, q, G, ws)
     catch err
         err isa SingularException || rethrow()
-        fill!(Z, NaN)                # A_λ is singular: so is the solve's Z
+        # A_λ is singular, and so is the solve's Z, but where the certified
+        # counts find A_λ itself not to be (as in `_directSolve!`).
+        brokenDown = true
+        correction || (refined = _solveBrokenDown!(Z, setup, method, q,
+                                                   s.quadratic, G, G))
+        refined === nothing && fill!(Z, NaN)
     end
     # (With equalities, on S's directions: the error projected.)
     projector = _slotProjector(L, s)
-    E = _ontoEqualities!(
-        _solveErrors!(workspaceArray(ws, (:lagrangian, :solveErrors), s.x,
-                                     promote_type(T, eltype(Z)), size(Z)...),
-                      q, Z, G), projector, false)
-    residuals = _residuals(E, Z, _setupNormA(setup), _columnNorms(G))
+    normA, norms = _setupNormA(setup), _columnNorms(G)
+    E = workspaceArray(ws, (:lagrangian, :solveErrors), s.x,
+                       promote_type(T, eltype(Z)), size(Z)...)
+    certified()::Vector{<:Real} = _residuals(
+        _ontoEqualities!(_solveErrors!(E, q, Z, G), projector, false), Z,
+        normA, norms)
+    residuals, products = certified(), size(G, 2)
     finite = all(isfinite, residuals)
+    if finite && !brokenDown && !correction && method.refinementSteps > 0
+        refined = _refineCancelled!(Z, setup, method, q, s.quadratic, G, G,
+                                    ws, nothing)
+        if refined !== nothing
+            residuals = certified()
+            products += refined.products + size(G, 2)
+        end
+    end
     return SolveResult(Z, finite ? :converged : :singular,
-                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
-                       0, size(G, 2), nothing, nothing,
-                       _setupZeroShiftError(setup), nothing,
+                       finite ? Float64(_largest(residuals)) : Inf,
+                       refined === nothing ? 0 : refined.rounds, products,
+                       nothing, nothing, _setupZeroShiftError(setup), nothing,
                        finite ? _equalityError(Z, projector, false) :
-                       projector === nothing ? 0.0 : Inf)
+                       projector === nothing ? 0.0 : Inf, 0,
+                       refined === nothing ? (;) : refined.details)
 end
 
 # The setup of a direct solve with `method` of the evaluation slot's

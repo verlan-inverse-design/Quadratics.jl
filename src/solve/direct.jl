@@ -232,7 +232,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     steps = 0
     for step in 1:(brokenDown ? 0 : inexact ? method.ruleRefinementSteps :
                                               method.refinementSteps)
-        maximum(residuals) <= eps(RealT) && break   # at the rounding level
+        _largest(residuals) <= eps(RealT) && break  # at the rounding level
         correction = _scratch(workspace, :correction, E,
                               _setupEltype(setup, E), size(E)...)
         try                                         # A·correction = E
@@ -274,12 +274,12 @@ function _directSolve!(Xout::AbstractVecOrMat,
     end
     any(!isfinite, residuals) && (status = :singular)
     inexact && status !== :singular &&
-        (status = maximum(residuals) <= method.ruleTolerance ? :converged :
-                                                              :maxIterations)
+        (status = _largest(residuals) <= method.ruleTolerance ? :converged :
+                                                                :maxIterations)
     details = refined === nothing ? (;) : refined.details
     status === :converged && !isempty(details) &&
         details.refinement.outcome === :unsettled && (status = :unsettled)
-    return SolveResult(Xout, status, Float64(maximum(residuals)), steps,
+    return SolveResult(Xout, status, Float64(_largest(residuals)), steps,
                        products, nothing, negativeCount,
                        _setupFactorizationError(setup), _setupCoreRank(setup),
                        _equalityError(X, projector, offsets),
@@ -298,6 +298,7 @@ _setupFactorizationError(setup::_DirectSetup)::Float64 =
     setup.systems.factorizationError[]
 _setupCoreRank(setup::_DirectSetup)::Int = length(setup.compressed.Λhost)
 _setupReformations(setup::_DirectSetup)::Int = setup.systems.reformations[]
+_isResolved(setup::_DirectSetup)::Bool = _isResolved(setup.system)
 _setupInexact(setup::_DirectSetup)::Bool =
     setup.system isa _CoupledSystem && !setup.system.counted
 _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =

@@ -28,7 +28,9 @@ system.
 - `smallDiagonal = √ε`: coordinates with |dᵢ| ≤ smallDiagonal·d_max form the
   small set S and join the bordered system instead of being divided by.
   Eliminating through a small dᵢ amplifies rounding by up to d_max/|dᵢ|, which
-  the threshold caps at 1/smallDiagonal and one refinement step removes. The
+  the threshold caps at 1/smallDiagonal and one refinement step removes where
+  the residual shows it. (Beside stiff columns it need not, since the residual
+  is measured against ‖A‖: up to ε·d_max/|dᵢ| of the solution may be left.) The
   cost is O(n r²) and a dense solve of order |S| + r; `smallDiagonal = Inf`
   keeps every coordinate in the system, the dense bordered solve, as a
   reference.
@@ -58,9 +60,10 @@ system.
   groups depend on each other, as those of a constraint across blocks on
   single blocks' do, x is formed from terms that cancel, and is off by their
   rounding, which no residual in the working precision shows. Such a
-  solution, and every one beside a stiff core of negative sign, whose terms
-  need not show what they lost, is refined further with its errors in twice
-  that precision until it is right to the working precision. Where these
+  solution, and every one beside a stiff core of negative sign or of a
+  weight of 1/ε against the rest, whose terms need not show what they lost,
+  is refined further with its errors in twice that precision until it is
+  right to the working precision. Where these
   rounds do not settle it the quadratic is solved whole in that precision,
   if that costs little (always in single precision), and its count of
   negative eigenvalues and status are taken from there where the counts

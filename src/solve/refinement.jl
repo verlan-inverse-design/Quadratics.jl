@@ -35,8 +35,10 @@ const _CANCELLED = 16
 # The most rounds of refinement of one solution.
 const _EXTENDED_ROUNDS = 20
 
-# The share of its solution that a solve may leave along the stiff
-# directions, ε‖A‖/d, before a round takes the error's part along them out.
+# The share of its solution that a solve in single precision may leave along
+# the stiff directions, ε‖A‖/d, before the solve in double takes its place
+# at once; and what a polish leaves of the errors, relative, before another
+# gains nothing.
 const _POLISHED_LOSS = 1 / 64
 
 # How much arithmetic a solve of the whole quadratic in an extended type
@@ -45,11 +47,14 @@ const _POLISHED_LOSS = 1 / 64
 const _EXTENDED_WORK = 2^23
 
 # How far the terms of the solutions X cancel, by what the diagonal leaves
-# of them in x: for each column the norm of D⁻¹Σ_g U_gc_g, with
+# of them in x: for each group the norm of D⁻¹U_gc_g, with
 # c_g = C_g(U_gᴴx + β_g) (without β for the fields of `solve(q, W)`:
-# `offsets` false), as if every column were orthogonal to the others, over
-# what holds x against them, ‖x‖ + ‖D⁻¹rhs‖. Where nothing cancels the terms
-# are of the size of b − Dx, and the ratio of order one. Each row counts by
+# `offsets` false), as if its columns were orthogonal, over what holds x
+# against it, ‖x‖ + ‖D⁻¹rhs‖ on the rows of the blocks that the group
+# reaches (on the others a light one would hide what cancels here); and the
+# groups' ratios for each column of X in one, as if they were orthogonal
+# too. Where nothing cancels the terms are of the size of b − Dx, and the
+# ratio of order one. Each row counts by
 # its own diagonal entry, with its couplings: by the largest, d, a heavy row
 # would hide what cancels in the others. D⁻¹ is `lift`/d, with lift = 1 in
 # the rows that are zero to d's rounding, which the groups alone hold, and d
@@ -83,7 +88,9 @@ function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
         (lengths², _columnSums(_liftedSquare, onRows, group.U),
          multiply(group.C, ζ),
          sum(reshape(lengths², :, 1) .* abs2.(group.C) .* lengths²;
-             dims = (1, 2)))
+             dims = (1, 2)),
+         _columnSums(_liftedSquare, onRows,
+                     _supportRows(rhs, q.layout, group.support)))
     end)
     weights = [sqrt(only(part[4])) for part in parts]
     if iszero(d)
@@ -91,11 +98,11 @@ function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
         d = minimum(filter(>(eps(typeof(d)) * heaviest), weights);
                     init = heaviest)
     end
-    terms² = sum(vec(reach² * abs2.(c)) for (_, reach², c) in parts)
     held = d .* _columnNorms(X)
-    size(rhs, 1) == 0 || (held .+= _columnNorms(lift .* rhs))
-    ratios = [iszero(t²) ? zero(t²) : sqrt(t²) / h
-              for (t², h) in zip(terms², held)]
+    ratios = map(sqrt, sum(parts) do (_, reach², c, _, rhs²)
+        [iszero(t²) ? zero(t²) : t² / (h + sqrt(r²))^2
+         for (t², h, r²) in zip(reach² * abs2.(c), held, rhs²)]
+    end)
     light = maximum(parts) do (lengths², reach²)
         maximum(iszero(l²) ? one(d) : r² / l²
                 for (l², r²) in zip(lengths², reach²); init = one(d))
@@ -136,10 +143,10 @@ _largestRatio(found::NamedTuple)::Float64 =
     Float64(maximum(found.ratios; init = 0))
 
 # The right-hand side of solve(q) as `_cancellation` weighs it, b with the
-# diagonal's offsets, as a matrix: of no rows where there is none.
+# diagonal's offsets, as a matrix: zeros where there is none.
 function _linearColumn(q::Quadratic)::AbstractMatrix
     b = _explicitLinear(q)
-    return b === nothing ? _zerosLike(_prototype(q), eltype(q), 0, 1) :
+    return b === nothing ? _zerosLike(_prototype(q), eltype(q), q.n, 1) :
            _asMatrix(b)
 end
 
@@ -152,9 +159,11 @@ end
 # terms would take those as well. Each round takes the error in twice the
 # working precision to a correction by the setup (with the wall's span its
 # part too, which an error in the working precision could not give,
-# `_setupCorrection!`), after a polish of the error's part along the stiff
-# directions where that would cost the setup's solve its digits. The
-# solutions that the rounds do not settle are the whole quadratic's in the
+# `_setupCorrection!`), in two passes, the second with the columns' forces
+# taken off (`_borderedSolve!`), since one would leave up to ε‖A‖/d of it
+# along the stiff directions; after a polish of the error's part along those
+# where the setup's systems lose it all the same. The solutions that the
+# rounds do not settle are the whole quadratic's in the
 # extended type (`_solvedInExtended`), if that costs little; so are, at
 # once, those of single precision whose solves leave that much, since the
 # solve in double costs about two of its own. An extended solve hands on what
@@ -226,13 +235,14 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
     RealT = real(T)
     host = _movedTo(T[], given)
     W = Wmatrix === nothing ? nothing : Array(Wmatrix)
-    # A⁻¹R by the setup, on the host; nothing where it breaks down.
+    # A⁻¹R by the setup in two passes, on the host; nothing where it breaks
+    # down.
     function solved(R::Matrix)::Union{Nothing, Matrix}
         E = _onDeviceOf(X, R)
         Δ = _scratch(workspace, :extendedCorrection, E, _setupEltype(setup, E),
                      size(E)...)
         try
-            _setupSolve!(Δ, setup, q, E, false, workspace)
+            _setupSolve!(Δ, setup, q, E, false, workspace; again = true)
         catch err
             err isa SingularException || rethrow()
             return nothing
@@ -246,11 +256,12 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
             _extendedErrors(host, T, TE, W === nothing,
                             max(maximum(view(ratios, columns)), negative),
                             accuracy)
+    seesAll = !atOnce && _seesAll(setup)
     rounds = products = 0
     for k in (atOnce ? Int[] : columns)
         refined = _refinedColumn(exact, Array(view(X, :, k:k)),
-                                 W === nothing ? nothing : W[:, k:k], d, loss,
-                                 accuracy, solved)
+                                 W === nothing ? nothing : W[:, k:k], d,
+                                 accuracy, seesAll, solved)
         rounds = max(rounds, refined.rounds)
         products += refined.products
         refined.settled || push!(unsettled, k)
@@ -330,6 +341,13 @@ function _solveBrokenDown!(X::AbstractMatrix, setup, method::DirectSolve,
             details = (; refinement))
 end
 
+# Whether a setup's solves see every direction of A: where the working
+# precision resolves its bordered systems, as its count says that was
+# certified in them, and else their inverses.
+_seesAll(setup)::Bool =
+    setup.negativeCount !== nothing && _setupReformations(setup) == 0 ||
+    _isResolved(setup)
+
 # Whether the counts of a setup leave open whether A is singular.
 _isOpen(setup)::Bool =
     setup.negativeCount === nothing || setup.status === :singular
@@ -337,45 +355,57 @@ _isOpen(setup)::Bool =
 # One solution x (n × 1, on the host) of a quadratic, or of it and the field
 # w, refined to the relative `accuracy` with its errors in twice the working
 # precision (`exact`, `_extendedErrors`), and carried there: x + A⁻¹e by
-# `solved`, a solve in the working precision, for the error e at x. Such a
-# solve leaves up to the share `loss` = ε‖A‖/d of its solution along the stiff
-# directions, and where that is much of it, or once a round has gained
-# nothing, a polish takes the error's part along them out first (`_polished`).
+# `solved`, a solve in the working precision, for the error e at x.
 #
 # A round's step is the error of the iterate that it starts from, as far as
 # its solve is right, and what it leaves of that shows in the next alone: the
-# share that the steps' ratio gives, or `loss` where that is more (the whole
-# step at most). The steps have arrived where that is below what is asked of
-# the solution. It has settled where they have and errors measured there, at
-# the iterate before the last step or after it, are below that times d: a
-# solve that does not see a direction, as cores that cancel make one, takes
-# small steps whatever it leaves along it, and the errors alone show it. The
-# rounds go on while the steps shrink to half or less, or the errors do, and
-# polished once neither does or the steps have arrived before the errors:
-# where `loss` is above one, the first round may add more to the solution
-# than it corrects, along directions that the next one's solve gets right.
-# Where neither shrinks, under the polish too, the solution is the iterate
-# before the least step, once the steps have shrunk at all, and otherwise as
-# it came. Returns it in the extended type, the rounds and products, and
-# whether it settled.
+# share that the steps' ratio gives, the larger of the last two, and all of
+# it in the first round, which has no step before it. The steps have arrived
+# where sixteen times that share of the last one is below what is asked of
+# the solution (the next share may be several times these), and it has
+# settled where they have, if the setup's solves see every direction of A
+# (`seesAll`, `_seesAll`). A solve that does not see one, as cores that
+# cancel make it, takes small steps whatever it leaves along it, and the
+# errors alone show that: measured there, at the iterate before the last step
+# or after it, they must then be below a quarter of what is asked times d.
+# (Asked of every solution, that would hold their part along the stiff
+# directions to it as well, which moves the solution by nothing and may be
+# below what twice the precision resolves.)
+#
+# The rounds go on while the steps shrink to half or less, or the errors do.
+# A solve that does not see every direction loses its digits to the errors'
+# part along the stiff ones, whose small system has few left where columns
+# depend on each other or none where cores cancel: there, and once neither
+# steps nor errors shrink, polishes take that part out first (`_polished`),
+# one after another while they halve the errors. Where neither shrinks under
+# the polish too, the solution is the iterate before the least step, once the
+# steps have shrunk at all, and otherwise as it came. Returns it in the
+# extended type, the rounds and products, and whether it settled.
 function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
-                        loss::Real, accuracy::Real, solved
+                        accuracy::Real, seesAll::Bool, solved
                         )::NamedTuple where {T}
     (; onto, TE) = exact
     ε = real(TE)(accuracy)
     wide = w === nothing ? nothing : _extended(() -> TE.(w), T)
-    small(z, e)::Bool = _extended(() -> 4 * norm(e) <= d * ε * norm(z), T)
+    small(z, e)::Bool =
+        seesAll || _extended(() -> 4 * norm(e) <= d * ε * norm(z), T)
     z = best = _extended(() -> onto(TE.(x)), T)
     last = least = lastLeft = typeof(ε)(Inf)
+    ratio = one(ε)
     rounds = products = 0
     settled = arrived = shrinks = shrunk = false
-    polishes = loss > _POLISHED_LOSS
+    polishes = !seesAll
     while !settled && rounds < _EXTENDED_ROUNDS
         e::Matrix = exact.errors(z, wide)
         products += 1
-        if polishes && !(arrived && small(z, e))
+        while polishes && !(arrived && small(z, e))
+            before = e
             z, e, taken = _polished(T, exact, wide, z, e)
             products += taken
+            _extended(T) do
+                2 * norm(e) <= norm(before) &&
+                    norm(e) > _POLISHED_LOSS * d * norm(z)
+            end || break
         end
         settled = arrived && small(z, e)
         settled && break
@@ -391,13 +421,13 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
         shrunk |= shrinks
         shrunk && step < least && ((best, least) = (z, step))
         moves = shrinks || 2 * left <= lastLeft
-        arrived = 4 * step * max(step / last, min(loss, 1)) <= level
+        arrived = 16 * step * max(step / last, ratio) <= level
         settled = arrived && small(z, e)
-        if !settled && (arrived || !moves)
-            polishes && !moves && break
+        if !settled && !moves
+            polishes && break
             polishes = true
         end
-        z, last, lastLeft = next, step, left
+        z, last, ratio, lastLeft = next, step, step / last, left
     end
     return (; x = settled || shrinks && rounds == _EXTENDED_ROUNDS ? z : best,
             rounds, products, settled)

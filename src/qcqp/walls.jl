@@ -373,7 +373,7 @@ function _recombinedFields(L::Lagrangian{T}, s::_EvalSlot,
     end
     status = old === nothing || old.status === :converged ? :recombined :
                                                              old.status
-    return SolveResult(Ŷ, status, Float64(maximum(residuals)), iterations,
+    return SolveResult(Ŷ, status, Float64(_largest(residuals)), iterations,
                        products, nothing,
                        old === nothing ? nothing : old.negativeCount,
                        old === nothing ? 0.0 : old.factorizationError,

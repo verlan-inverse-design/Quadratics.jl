@@ -262,6 +262,10 @@ function _residuals(E, X, normA, rhsNorms)::Vector{<:Real}
             for (e, scale) in zip(errorNorms, scales)]
 end
 
+# The largest of the columns' residuals, zero where there is no column.
+_largest(residuals::Vector{<:Real})::Real =
+    maximum(residuals; init = zero(eltype(residuals)))
+
 # The norms of a solve's right-hand sides, the scale of its residuals: the
 # columns' for fields (`Wmatrix`), and for solve(q) (`Wmatrix === nothing`)
 # ‖b − UCβ‖, formed explicitly for this alone (`explicit`: b + Σₜ Dₜoₜ where
@@ -303,7 +307,7 @@ function _solutionCertificates(q::Quadratic, X::AbstractMatrix, Wmatrix,
     residuals = _residuals(E, X, normA, rhsNorms)
     all(isfinite, residuals) ||
         return residuals, Inf, projector === nothing ? 0.0 : Inf
-    return residuals, Float64(maximum(residuals; init = 0.0)),
+    return residuals, Float64(_largest(residuals)),
            _equalityError(X, projector, Wmatrix === nothing)
 end
 

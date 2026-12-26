@@ -905,6 +905,65 @@ end
     end
 end
 
+# Pairs of blocks of four, a stiff column on each first one and another
+# across the pair, nearly the same (`:near`) or the same with a core that all
+# but cancels the first one's (`:opposed`), and a column of a negative core on
+# all of them, with a diagonal that puts λ_min at `least`. The stiff cores are
+# of ε to `power`. The quadratic and its λ_min.
+function pairedQuadratic(name, rng, T, least, power = -1 / 2)
+    RealT, pairs, s = real(T), 4, 4
+    n = 2 * pairs * s
+    stiff, near = (RealT(2)^round(Int, p * log2(ε(T)))
+                   for p in (power, 1 / 4))
+    groups = LowRank[]
+    for j in 1:pairs
+        u, v = whole(rng, T, s) ./ 2^20, whole(rng, T, s) ./ 2^20
+        column, core = name === :near ? (u .+ near .* v, 2 * stiff) :
+                                        (u, 1 - stiff)
+        push!(groups, LowRank(u, zero(T), stiff; support = [2j - 1]),
+              LowRank([column; zero(u)], zero(T), core;
+                      support = [2j - 1, 2j]))
+    end
+    push!(groups, LowRank(rnd(rng, T, n) ./ 2, zero(T), -1))
+    d, b = RealT.(1 .+ rand(rng, n)), rnd(rng, T, n)
+    at(d) = Quadratic{T}(n; b, D = Diagonal(RealT.(d)),
+                         blockSizes = fill(s, 2 * pairs), lowRank = groups)
+    lowest(q) = minimum(heldReference(q).values)
+    return exactly(T) do
+        q = at(d .+ (least - lowest(at(d))))
+        q, lowest(q)
+    end
+end
+
+@testset "a border across chunks whose own columns nearly agree, or whose \
+          cores cancel: its counts hold what the chunks' solves leave \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # λ_min a little above zero or below it. The forces that a chunk's solve
+    # puts on such columns are large and cancel, and its small system leaves
+    # a rounding of them, which moves the border's count with the sum of their
+    # squares. Estimated by the chunk's coordinates alone it was left out:
+    # the counts were certified on the wrong side of λ_min, and the bracket
+    # missed it.
+    for name in (:near, :opposed), side in (1, -1),
+        seed in 1:(DEBUGGING ? 4 : 2)
+
+        q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * ε(T)^(5 / 8))
+        q = B.to(q)
+        plan = blockPlan(q; path = :blocks)
+        @test length(plan.border) == 1 && length(plan.chunks) > 1
+        check = definiteCheck(q; plan)
+        lo, hi = check.bracket
+        @test check.status === :converged
+        @test lo - 100 * ε(T) <= λ <= hi + 100 * ε(T)
+        counts = definiteCheck(q; plan, method = InertiaCount(
+            T; singularTolerance = 0))
+        @test counts.status === (side > 0 ? :definite : :notConcave)
+        @test solve(q; plan).negativeCount == (side < 0)
+    end
+end
+
 # -----------------------------------------------------------------------------
 # Solutions refined in twice the working precision
 # -----------------------------------------------------------------------------
@@ -982,6 +1041,57 @@ end
             @test relativeError(result.x, reference) <= 100 * ε(T)
             @test result.details.refinement.outcome in (:settled, :extended)
         end
+    end
+    # Cores that cancel beside a small λ_min: a round's solve leaves √ε of
+    # the error it corrects or more, along the least direction, and the first
+    # one's step alone passed for all of it, off by up to 3 × 10⁻⁸.
+    for seed in 1:(DEBUGGING ? 8 : 2)
+        rng = Xoshiro(seed)
+        q, _ = pairedQuadratic(:opposed, rng, T, sqrt(ε(T)), -1 / 4)
+        W = rnd(rng, T, q.n, 2)
+        x, Y = exactly(T) do
+            reference = heldReference(q)
+            onS(reference), fieldsOnS(reference, W)
+        end
+        q, W = B.to(q), B.to(W)
+        for path in (:whole, :blocks)
+            plan = blockPlan(q; path)
+            for (result, reference) in ((solve(q; plan), x),
+                                        (solve(q, W; plan), Y))
+                @test relativeError(result.x, reference) <= 4 * ε(T)
+                @test result.details.refinement.outcome in
+                      (:settled, :extended)
+            end
+        end
+    end
+end
+
+@testset "a large quadratic's solution settles beside many stiff columns \
+          ($(B.name), $T)" for
+        B in BACKENDS, T in filter(T -> real(T) === Float64, B.eltypes)
+    # Columns that are apart, of two groups, too many of them for a solve in
+    # the extended type, at a stiffness where a solve in one pass leaves more
+    # along them than the error it corrects, and more directions than a
+    # polish takes: such solutions stayed as they came, `:unsettled`. (x is
+    # exact: whole, with every column's argument zero.)
+    rng = Xoshiro(29)
+    m, p = 90, 90
+    n = 3m
+    x = round.(whole(rng, T, n) ./ 2^12)
+    group(rows, support, core) = begin
+        U = reshape(whole(rng, T, length(rows) * p), :, p) ./ 2^20
+        LowRank(U, -(U' * x[rows]), Matrix{T}(core * I, p, p); support)
+    end
+    D = 1 .+ rand(rng, 0:63, n) ./ 64
+    for core in (2.0^42, 2.0^46)
+        q = B.to(Quadratic{T}(
+            n; b = D .* x, D = Diagonal(D), blockSizes = [m, m, m],
+            lowRank = LowRank[group(1:2m, [1, 2], core),
+                              group(1:n, [1, 2, 3], core)]))
+        solved = solve(q)
+        @test solved.status === :converged
+        @test solved.details.refinement.outcome === :settled
+        @test relativeError(solved.x, x) <= ε(T)
     end
 end
 
@@ -1213,30 +1323,48 @@ end
     @test Quadratics._mayCancel(among(column(14, [1, 2]), held([2, 3])))
 end
 
-@testset "terms that cancel beside a heavy diagonal entry are refined as \
-          without it ($(B.name), $T)" for
+@testset "terms that cancel beside a heavy diagonal entry, or a light one, \
+          are refined as without it ($(B.name), $T)" for
         B in BACKENDS,
         T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
     # Two blocks with a stiff column each, a third column made of both whose
-    # offset disagrees with theirs, and a coordinate that no column touches.
+    # offset disagrees with theirs, and a coordinate that none of them touches.
     # The terms are weighed by the rows' own diagonal: by its largest entry
     # they were below the threshold, and x was off by 10⁻⁵ in Float64,
     # `:converged`. (The heaviest entry leaves the other rows to the direct
     # methods' small set.)
-    stiff = real(T)(ε(T)^(-2 / 3))
-    group(u, β, support) = LowRank(T.(u), T(β), stiff; support)
-    for heavy in (1, ε(T)^(-1 / 4), ε(T)^(-5 / 8))
-        q = B.to(Quadratic{T}(
-            5; b = T[1, -1, 2, 1, 1], blockSizes = [2, 2, 1],
-            D = Diagonal(real(T)[1, 1, 1, 2, heavy]),
-            lowRank = LowRank[group([1, 2], 0.25, [1]),
-                              group([1, -1], 0.5, [2]),
-                              group([1, 2, 1, -1], 1.75, [1, 2])]))
+    group(u, β, core, support) =
+        LowRank(T.(u), T(β), real(T)(core); support)
+    function solved(q)
         x = exactly(() -> onS(heldReference(q)), T)
-        solved = solve(q)
-        @test solved.status === :converged
-        @test relativeError(solved.x, x) <= 100 * ε(T)
-        @test solved.details.refinement.outcome in (:settled, :extended)
+        solution = solve(B.to(q))
+        @test solution.status === :converged
+        @test relativeError(solution.x, x) <= 100 * ε(T)
+        @test solution.details.refinement.outcome in (:settled, :extended)
+    end
+    stiff = ε(T)^(-2 / 3)
+    for entry in (1, ε(T)^(-1 / 4), ε(T)^(-5 / 8))
+        solved(Quadratic{T}(
+            5; b = T[1, -1, 2, 1, 1], blockSizes = [2, 2, 1],
+            D = Diagonal(real(T)[1, 1, 1, 2, entry]),
+            lowRank = [group([1, 2], 0.25, stiff, [1]),
+                       group([1, -1], 0.5, stiff, [2]),
+                       group([1, 2, 1, -1], 1.75, stiff, [1, 2])]))
+    end
+    # A light entry, its coordinate held by a column of its own, hid them by
+    # its share of D⁻¹b, which counts on its row alone: x was off by up to
+    # 10⁵ε, `:converged` and not refined.
+    for seed in 1:8
+        rng = Xoshiro(seed)
+        s, s₂ = whole(rng, T, 7), whole(rng, T, 7)
+        stiff, entry = ε(T)^(-2 / 5), ε(T)^(2 / 5)
+        solved(Quadratic{T}(
+            15; b = whole(rng, T, 15) ./ 2^20, blockSizes = [7, 7, 1],
+            D = Diagonal(real(T)[ones(14); entry]),
+            lowRank = [group(s ./ 2^20, 1, stiff, [1]),
+                       group(s₂ ./ 2^20, -2, 3stiff, [2]),
+                       group([s; s₂] ./ 2^20, 5, 2stiff, [1, 2]),
+                       group([1], 0, 1, [3])]))
     end
 end
 
@@ -1433,27 +1561,42 @@ end
 
 @testset "a slot's solves are refined from its point's quadratic \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
-    # The groups of `acrossGroups`, one the objective's and two of
+    # The groups of `acrossGroups`, one the objective's and the others of
     # constraints whose multipliers move.
-    rng = Xoshiro(27)
     n = 21
-    groups, _ = acrossGroups(:parts, rng, T)
     part(group; options...) = Quadratic{T}(n; blockSizes = [7, 7, 7],
                                            lowRank = group, options...)
-    L = Lagrangian(B.to(part(groups[1]; b = rnd(rng, T, n),
-                             D = Diagonal(real(T).(1 .+ rand(rng, n))))),
-                   [ScalarConstraint(part(group); label = :inequality)
-                    for group in groups[2:3]]; multipliers = ones(2))
-    setup = SolveSetup()
-    W = B.to(rnd(rng, T, n, 2))
-    for λ in ([1.0, 1.0], [0.3, 7.0])
-        placeAt!(L, 1, λ)
-        q = quadratic(L, 1)
-        x = exactly(() -> onS(heldReference(q)), T)
-        solved, _ = solve!(L, 1; setup)
-        @test solved.details.refinement.outcome === :settled
-        @test relativeError(moments(L, 1)[1], x) <= 100 * ε(T)
-        @test Array(moments(L, 1)[1]) == Array(solve(q).x)
+    for (name, points) in (:parts => ([1.0, 1.0], [0.3, 7.0]),
+                           :opposed => ([1.0], [0.3]))
+        rng = Xoshiro(27)
+        groups, _ = acrossGroups(name, rng, T)
+        L = Lagrangian(B.to(part(groups[1]; b = rnd(rng, T, n),
+                                 D = Diagonal(real(T).(1 .+ rand(rng, n))))),
+                       [ScalarConstraint(part(group); label = :inequality)
+                        for group in groups[2:end]];
+                       multipliers = ones(length(groups) - 1))
+        setup = SolveSetup()
+        W = B.to(rnd(rng, T, n, 2))
+        for λ in points
+            placeAt!(L, 1, λ)
+            q = quadratic(L, 1)
+            x, Y = exactly(T) do
+                reference = heldReference(q)
+                onS(reference), fieldsOnS(reference, Array(W))
+            end
+            solved, _ = solve!(L, 1; setup)
+            # (Cores of opposite signs that do not cancel need none.)
+            refinement = get(solved.details, :refinement, nothing)
+            @test refinement === nothing ? λ == [0.3] :
+                  refinement.outcome in (:settled, :extended)
+            @test relativeError(moments(L, 1)[1], x) <= 100 * ε(T)
+            @test Array(moments(L, 1)[1]) == Array(solve(q).x)
+            # Its solves of further columns, as the Hessian's, too: beside
+            # cores that cancel they came back without a digit, `:converged`.
+            fields = solve!(similar(W), L, 1, W; setup)
+            @test fields.status === :converged
+            @test relativeError(fields.x, Y) <= 100 * ε(T)
+        end
     end
 end
 
