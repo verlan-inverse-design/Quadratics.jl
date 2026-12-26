@@ -1642,6 +1642,92 @@ end
     @test settled > (DEBUGGING ? 90 : 20)
 end
 
+@testset "a right-hand side that the equalities take has the solution zero \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # As the gradient of a constraint on a coordinate that an equality holds.
+    # Against zero no digit is right: what a solve leaves in its place, small
+    # but with a residual as large as the columns are stiff, went from type
+    # to type up to BigFloat, minutes in a session's first, and came back as
+    # unsettled.
+    n, stiff = 8, real(T)(real(T) === Float32 ? 1e9 : 1e15)
+    for along in (:coordinates, :any)
+        rng = Xoshiro(51)
+        F = zeros(T, n, 2)
+        F[1, 1], F[6, 2] = 1, 1
+        along === :any && (F .+= T.(rand(rng, -2:2, n, 2)))
+        U = rnd(rng, T, n, 2)
+        V = U[1:4, :] .+ T(1 // 1000) .* rnd(rng, T, 4, 2)
+        core = Matrix{T}(Diagonal(T[stiff, stiff / 3]))
+        W = [F * T[1, 2] rnd(rng, T, n)]
+        q = Quadratic{T}(n; b = W[:, 1], D = Diagonal(ones(T, n)),
+                         blockSizes = [4, 4], lowRank = [
+            LowRank(U, zeros(T, 2), core; support = [1, 2]),
+            LowRank(V, zeros(T, 2), copy(core); support = [1]),
+            Equalities(F, zeros(T, 2); support = [1, 2])])
+        y = exactly(() -> fieldsOnS(heldReference(q), W[:, 2:2]), T)
+        L = Lagrangian(B.to(q), [DiagonalFamily(
+            ones(T, 4), zeros(T, 4), ones(real(T), 4); label = :equality)];
+                       multipliers = [0.0])
+        assemble!(L, 1)
+        setup = SolveSetup()
+        point, _ = solve!(L, 1; setup)
+        further = solve!(similar(B.to(W)), L, 1, B.to(W); setup)
+        fields = solve(B.to(q), B.to(W))
+        for r in (solve(B.to(q)), point, fields, further)
+            @test r.status === :converged && r.residual <= 16 * ε(T)
+            @test r.details.refinement.outcome in (:settled, :extended)
+            @test all(iszero, Array(r.x)[:, 1])
+        end
+        @test relativeError(fields.x[:, 2:2], y) <= 100 * ε(T)
+        @test relativeError(further.x[:, 2:2], y) <= 100 * ε(T)
+    end
+end
+
+@testset "a solution that is zero takes no round, however small its \
+          right-hand side ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Beside a stiff core of negative sign every solution is refined, and so
+    # was this one: it came back unsettled, or, in BigFloat at more bits than
+    # its default, not at all. (The squares of the second right-hand side are
+    # under the type's range.)
+    single = real(T) === Float32
+    U = T[1 2; 3 -1; 2 2; 1 0; -1 3; 2 1; 0 1; 1 1]
+    core = Matrix{T}(Diagonal(T[3, 1] .* real(T)(2)^(single ? 30 : 52)))
+    F = zeros(T, 8, 2)
+    F[1, 1], F[6, 2] = 1, 1
+    q = Quadratic{T}(8; D = Diagonal(ones(T, 8)), blockSizes = [4, 4],
+                     lowRank = [
+        LowRank(U, zeros(T, 2), core; support = [1, 2]),
+        LowRank(U[1:4, :], zeros(T, 2), -core ./ 2; support = [1]),
+        Equalities(F, zeros(T, 2); support = [1, 2])])
+    W = [F * T[1, 2] real(T)(2)^(single ? -100 : -660) .* (F * T[1, 2])]
+    solved = solve(B.to(q), B.to(W))
+    @test solved.status === :notConcave && all(iszero, Array(solved.x))
+    @test solved.details.refinement.outcome !== :unsettled
+    @test solved.details.refinement.rounds == 0
+end
+
+@testset "a linear part that the offsets cancel has the solution zero \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # As above, without equalities: b = UCβ in whole numbers, exactly.
+    U = T[1 2; 3 -1; 2 2; 1 0; -1 3; 2 1; 0 1; 1 1]
+    core = Matrix{T}(real(T)(2)^(real(T) === Float32 ? 30 : 50) * I, 2, 2)
+    q = Quadratic{T}(8; b = U * (core * T[1, 2]), D = Diagonal(ones(T, 8)),
+                     blockSizes = [4, 4], lowRank = [
+        LowRank(U, T[1, 2], core; support = [1, 2]),
+        LowRank(U[1:4, :] .+ T[1 0], zeros(T, 2), copy(core);
+                support = [1])])
+    solved = solve(B.to(q))
+    @test solved.status === :converged && all(iszero, Array(solved.x))
+    @test !haskey(solved.details, :refinement) ||
+          solved.details.refinement.outcome !== :unsettled
+end
+
 @testset "a slot's solves with a group far lighter than the rest \
           ($(B.name), $T)" for
         B in BACKENDS,

@@ -41,7 +41,9 @@ const _CANCELLED = 16
 # lost.
 const _LOST = 16
 
-# The most rounds of refinement of one solution.
+# The most rounds of refinement of one solution, and in each the most
+# polishes: beside a solution that is zero these would halve the errors
+# without end, in a type whose numbers do not run out.
 const _EXTENDED_ROUNDS = 20
 
 # The share of its solution that a solve in single precision may leave along
@@ -434,7 +436,10 @@ _isOpen(setup)::Bool =
 # all else being a chance: the rounding of what they are the sum of
 # (`exact.share`) must be below it. A solution along stiff columns alone is
 # as much smaller than its right-hand side as they are stiff, and beside
-# columns stiffer than 1/ε its other parts are lost there.
+# columns stiffer than 1/ε its other parts are lost there. A solution that
+# is zero, the equalities taking all of its right-hand side, is returned as
+# that: of what a solve leaves in its place no digit is right against
+# itself, in any type (`exact.vanishes`).
 #
 # The rounds go on while the steps shrink to half or less, or the errors do.
 # A solve that does not see every direction loses its digits to the errors'
@@ -456,6 +461,8 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
         _extended(() -> eps(real(TE)) * exact.share(z, w) <= ε, T)
     shown = seesAll ? _extended(() -> ε / eps(real(T)), T) : ε
     z = best = _extended(() -> onto(TE.(x)), T)
+    exact.vanishes(z, w, wide) &&
+        return (; x = zero(z), rounds = 0, products = 1, settled = true)
     last = least = lastLeft = typeof(ε)(Inf)
     rounds = products = 0
     settled = arrived = shrinks = shrunk = false
@@ -465,7 +472,7 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
         products += 1
         settled = arrived && small(z, e)
         settled && break
-        while polishes
+        for _ in 1:(polishes ? _EXTENDED_ROUNDS : 0)
             before = e
             z, e, taken = _polished(T, exact, wide, z, e)
             products += taken
@@ -528,11 +535,14 @@ end
 # them: their errors, for the field `wide` in that type or nothing, on the
 # directions of the equalities; the map `onto` the equalities; the products
 # of A with vectors on those directions, in the working precision
-# (`inWorking`) and in TE (`times`); and, for the field w in the working type
-# or nothing, the `share` of what the errors are the sum of
-# (`_cancellation`). The terms of a core far heavier than the rest are taken
-# apart in the errors where, cancelling by `ratio`, their rounding would
-# reach the `accuracy` asked for even so (`_heavyBlocks`).
+# (`inWorking`) and in TE (`times`); for the field w in the working type or
+# nothing, the `share` of what the errors are the sum of (`_cancellation`);
+# and whether the solution `vanishes`, asked of one that is small against its
+# right-hand side: where nothing is left of the errors at zero on the
+# directions of the equalities, these without offsets (`_vanishesOnto`). The
+# terms of a core far heavier than the rest are taken apart in the errors
+# where, cancelling by `ratio`, their rounding would reach the `accuracy`
+# asked for even so (`_heavyBlocks`).
 function _extendedErrors(host::Quadratic, ::Type{T}, ::Type{TE},
                          offsets::Bool, ratio::Real, accuracy::Real
                          )::NamedTuple where {T, TE}
@@ -560,7 +570,16 @@ function _extendedErrors(host::Quadratic, ::Type{T}, ::Type{TE},
                               offsets, true)
         return found === nothing ? zero(real(T)) : only(found.shares)
     end
-    return (; TE, errors, onto, inWorking, times, share)
+    through = along === nothing || !offsets ||
+              all(iszero, _equalityOffsets(along))
+    function vanishes(z, w, wide)::Bool
+        parts = share(z, w) * sqrt(eps(real(T)))      # (zero under the range)
+        return through && !(0 < parts < 1) && _extended(T) do
+            _vanishesOnto(first(_refinedErrors(plain, heavy, zero(z), wide)),
+                          along)
+        end
+    end
+    return (; TE, errors, onto, inWorking, times, share, vanishes)
 end
 
 # The errors of solve(q) at X (n × 1), where the arguments of q's stiff
@@ -584,7 +603,8 @@ function _errorsWhereCancelled!(R::AbstractMatrix, X::AbstractMatrix,
         r = errors(z, nothing)
         t = Ztilde' * r
         stiffPart = norm(Z * t)
-        while 2 * stiffPart^2 > norm(r)^2
+        for _ in 1:_EXTENDED_ROUNDS
+            2 * stiffPart^2 > norm(r)^2 || break
             zNext = onto(z .+ Ztilde * TE.(held.E \ T.(t)))
             rNext = errors(zNext, nothing)
             t = Ztilde' * rNext
