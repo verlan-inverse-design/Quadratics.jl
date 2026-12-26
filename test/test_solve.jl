@@ -844,10 +844,9 @@ end
         B[m+1:end, m+1:end] .= .-G
         return B
     end
-    # E as a matrix, column by column.
+    # E as a matrix.
     bound(formation, T, N) =
-        reduce(hcat, [Q._formationTimes(formation, T, real(T).(1:N .== j))
-                      for j in 1:N])
+        Q._formationTimes(formation, T, Matrix{real(T)}(I, N, N))
     rng = Xoshiro(53)
     setprecision(BigFloat, 256) do
         for T in (Float64, ComplexF64), shared in (false, true)
@@ -878,6 +877,26 @@ end
                 @test all(abs.(stored .- exact) .<=
                           big.(bound(formation, T, N)))
                 forSolving && continue
+                # And again in twice the precision, by that one's bound.
+                TE = Q._extendedType(T)
+                again = Q._formedAgain(formation, equilibration,
+                                       collect(1:N), TE)
+                again = big.(again) ./ (equilibration .* equilibration')
+                @test all(abs.(again .- exact) .<=
+                          big.(bound(formation, TE, N)))
+                # And its product with a V without it, by the bound of sums
+                # over its columns too.
+                V = rnd(rng, T, N, 2)
+                KV = Q._formedTimes(formation, equilibration, V, TE)
+                scaled = exact .* equilibration .* equilibration'
+                a, b = Q._formationUnits(TE)
+                terms = formation.terms + N
+                within = Q._formationBound(formation, equilibration,
+                                           collect(1:N), TE, terms)
+                @test all(abs.(big.(KV) .- scaled * big.(V)) .<=
+                          big.(within(abs.(V))) .+
+                          (a * terms + b) * eps(real(TE)) .*
+                          (abs.(scaled) * abs.(big.(V))))
                 p = length(compressed.Λhost)
                 columns = N - p .+ (1:p)
                 for TP in (T <: Real ? (Float64, ComplexF64) : (T,))
@@ -886,7 +905,7 @@ end
                     f = formation
                     products = Q._Formation(f.compressed, f.σ, f.small,
                                             f.loose, f.S, f.dS, f.terms,
-                                            Any[(L, R, columns)], Any[],
+                                            Any[(L, R, columns)],
                                             f.workspace)
                     term = Array(Q.multiply(L', R))
                     termExact = big.(L)' * big.(R)
@@ -904,6 +923,36 @@ end
             end
         end
     end
+end
+
+@testset "products in twice the precision, their sums as pairs of numbers, \
+          are within their bound" begin
+    # `_addTimes!`, of graded rows onto sums that are there already, into a
+    # part of an array and from an adjoint, as the counts' products and
+    # weighted Gram matrices take it; and rows that two arrays share, by
+    # panels of them (`_panels`).
+    Q, rng = Quadratics, Xoshiro(57)
+    for (TM, T) in ((Float64, Float64), (ComplexF64, ComplexF64),
+                    (Float64, ComplexF64), (Float32, Float32),
+                    (ComplexF32, ComplexF32), (Double64, Double64)),
+        (rows, terms) in ((1, 3), (3, 100), (9, 1)), adjoint in (false, true)
+        TE = Q._extendedType(T)
+        M = rnd(rng, TM, rows, terms) .*
+            real(TM).(10.0 .^ (4 .* rand(rng, rows) .- 2))
+        X = TE.(rnd(rng, T, terms, 2)) ./ 3
+        Y = TE.(rnd(rng, T, rows + 2, 2))
+        exact, magnitudes = big.(Y), abs.(big.(Y))
+        exact[2:rows+1, :] .+= big.(M) * big.(X)
+        magnitudes[2:rows+1, :] .+= abs.(big.(M)) * abs.(big.(X))
+        Q._addTimes!(view(Y, 2:rows+1, :), adjoint ? Matrix(M')' : M, X)
+        a, b = Q._formationUnits(TE)
+        @test all(abs.(big.(Y) .- exact) .<=
+                  (a * terms + b) * eps(real(TE)) .* magnitudes)
+    end
+    k = Q._PANEL
+    @test Q._panels([(1:2k+7, 11:2k+17), (2k+8:2k+8, 1:1)]) ==
+          [(1:k, 11:k+10), (k+1:2k, k+11:2k+10), (2k+1:2k+7, 2k+11:2k+17),
+           (2k+8:2k+8, 1:1)]
 end
 
 DEBUGGING &&

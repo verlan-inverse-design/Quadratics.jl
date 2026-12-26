@@ -827,44 +827,54 @@ end
     end
 end
 
-@testset "an ordinary border's counts are certain near λ_min, where what its \
-          chunks' solves round off moves no eigenvalue ($(B.name), $T)" for
-        B in BACKENDS, T in precisionTypes(B)
-    # Eight chunks with columns of their own and a group across them. The
-    # estimate of that rounding leaves the counts nearest to λ_min open, and
-    # beside an open one a search bisects both sides to full resolution: 41
-    # counts a check where 12 close the bracket, some of them the whole's.
-    seeds, steps = 1:(DEBUGGING ? 6 : 3), 0
-    for seed in seeds
-        rng = Xoshiro(seed)
-        across(m, k; options...) = LowRank(
-            rnd(rng, T, m, k) ./ T(sqrt(m)), zeros(T, k),
-            (A = rnd(rng, T, k, k); Matrix(Hermitian(A * A' + I))); options...)
-        q = B.to(Quadratic{T}(
-            320; D = Diagonal(real(T).(1 .+ rand(rng, 320))),
-            blockSizes = fill(40, 8),
-            lowRank = LowRank[[across(40, 4; support = [k]) for k in 1:8];
-                              across(320, 2)]))
-        plan = blockPlan(q; path = :blocks)
-        @test length(plan.border) == 1
-        check = definiteCheck(q; plan)
-        whole = definiteCheck(q; plan = blockPlan(q; path = :whole))
-        @test check.status === whole.status === :converged
-        @test abs(check.λ - whole.λ) <= 16 * ε(T)
-        steps += check.iterations
+@testset "an ordinary border's counts are certain near λ_min \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Chunks with columns of their own and a group across them: eight of a
+    # few, or three of more than a bordered matrix is formed again for. In the
+    # working precision the counts nearest to λ_min are open, and beside an
+    # open one a search bisects both sides to full resolution: 41 counts a
+    # check where 12 close the bracket. Taken again in the extended type they
+    # are certain.
+    sizes = [(8, 40, 4, 1:(DEBUGGING ? 6 : 3))]
+    T <: LinearAlgebra.BlasFloat &&
+        push!(sizes, (3, 215, Quadratics._REFORMED_ORDER + 5, 1:1))
+    for (blocks, m, columns, seeds) in sizes
+        steps, n = 0, blocks * m
+        for seed in seeds
+            rng = Xoshiro(seed)
+            across(m, k; options...) = LowRank(
+                rnd(rng, T, m, k) ./ T(sqrt(m)), zeros(T, k),
+                (A = rnd(rng, T, k, k) ./ T(sqrt(k / 4));
+                 Matrix(Hermitian(A * A' + I))); options...)
+            q = B.to(Quadratic{T}(
+                n; D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                blockSizes = fill(m, blocks),
+                lowRank = LowRank[[across(m, columns; support = [k])
+                                   for k in 1:blocks]; across(n, 2)]))
+            plan = blockPlan(q; path = :blocks)
+            @test length(plan.border) == 1
+            check = definiteCheck(q; plan)
+            whole = definiteCheck(q; plan = blockPlan(q; path = :whole))
+            @test check.status === whole.status === :converged
+            # (The whole's bracket is wide beside the many columns.)
+            width(result) = result.bracket[2] - result.bracket[1]
+            @test abs(check.λ - whole.λ) <= 16 * ε(T) + width(whole)
+            @test width(check) <= 100 * ε(T)
+            steps += check.iterations
+        end
+        @test steps <= 20 * length(seeds)
     end
-    @test steps <= 20 * length(seeds)
 end
 
 @testset "a border along the stiff columns of many chunks: its counts are \
-          certified by the chunks' second solves ($(B.name), $T)" for
+          certified without the whole's ($(B.name), $T)" for
         B in BACKENDS,
         T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
     # A stiff column on each of more blocks than the whole's bordered matrix
     # is formed again for, and one group across them whose column is made of
-    # theirs, its core of their sign or of the opposite one. The chunks' first
-    # solves for it leave the counts near λ_min open: with nothing after them
-    # but the whole's, the bracket was 6e-3 wide.
+    # theirs, its core of their sign or of the opposite one. In the working
+    # precision the counts near λ_min are open: with nothing after them but
+    # the whole's, the bracket was 6e-3 wide.
     rng, R = Xoshiro(23), real(T)
     G, m = Quadratics._REFORMED_ORDER + 5, 3
     stiff = R(2)^round(Int, -3 / 4 * log2(ε(T)))
@@ -905,27 +915,52 @@ end
     end
 end
 
-# Pairs of blocks of four, a stiff column on each first one and another
-# across the pair, nearly the same (`:near`) or the same with a core that all
-# but cancels the first one's (`:opposed`), and a column of a negative core on
-# all of them, with a diagonal that puts λ_min at `least`. The stiff cores are
-# of ε to `power`. The quadratic and its λ_min.
+# Pairs of blocks of four, their stiff cores of ε to `power`, by `name`:
+#   - `:near`, `:opposed`: a stiff column on each first block and another
+#     across the pair, nearly the same, or the same with a core that all but
+#     cancels the first one's, and a column of a negative core on all blocks;
+#   - `:aside`: as `:opposed`, with two columns of negative cores on the
+#     blocks, u + r and u − r on each stiff column u for an r orthogonal to
+#     it, whose entries no product with u holds exactly;
+#   - `:across`: a column of core one on each block, and across all of them
+#     and all but the last two stiff columns nearly the same whose cores all
+#     but cancel.
+# The diagonal puts λ_min at `least`. The quadratic and its λ_min.
 function pairedQuadratic(name, rng, T, least, power = -1 / 2)
     RealT, pairs, s = real(T), 4, 4
     n = 2 * pairs * s
     stiff, near = (RealT(2)^round(Int, p * log2(ε(T)))
                    for p in (power, 1 / 4))
-    groups = LowRank[]
-    for j in 1:pairs
+    d = RealT.(1 .+ rand(rng, n))
+    groups, negative = LowRank[], [LowRank(rnd(rng, T, n) ./ 2, zero(T), -1)]
+    if name === :across
+        u, v = whole(rng, T, n - s) ./ 2^20, whole(rng, T, n) ./ 2^20
+        append!(groups, LowRank(rnd(rng, T, s), zero(T), 1; support = [k])
+                for k in 1:2*pairs)
+        negative = [LowRank([u; zeros(T, s)] .+ v ./ stiff, zero(T), stiff),
+                    LowRank(u, zero(T), 1 - stiff;
+                            support = collect(1:2*pairs-1))]
+    elseif name === :aside
+        d .= 1
+        negative = [zeros(T, n), zeros(T, n - s)]
+    end
+    for j in 1:(name === :across ? 0 : pairs)
         u, v = whole(rng, T, s) ./ 2^20, whole(rng, T, s) ./ 2^20
         column, core = name === :near ? (u .+ near .* v, 2 * stiff) :
                                         (u, 1 - stiff)
         push!(groups, LowRank(u, zero(T), stiff; support = [2j - 1]),
               LowRank([column; zero(u)], zero(T), core;
                       support = [2j - 1, 2j]))
+        name === :aside || continue
+        r = conj.([u[2], -u[1], u[4], -u[3]])
+        rows = 2 * (j - 1) * s .+ (1:s)
+        negative[1][rows], negative[2][rows] = u .+ r, u .- r
     end
-    push!(groups, LowRank(rnd(rng, T, n) ./ 2, zero(T), -1))
-    d, b = RealT.(1 .+ rand(rng, n)), rnd(rng, T, n)
+    name === :aside && (negative = [
+        LowRank(negative[1], zero(T), -1),
+        LowRank(negative[2], zero(T), -1; support = collect(1:2*pairs-1))])
+    append!(groups, negative)
+    b = rnd(rng, T, n)
     at(d) = Quadratic{T}(n; b, D = Diagonal(RealT.(d)),
                          blockSizes = fill(s, 2 * pairs), lowRank = groups)
     lowest(q) = minimum(heldReference(q).values)
@@ -936,7 +971,7 @@ function pairedQuadratic(name, rng, T, least, power = -1 / 2)
 end
 
 @testset "a border across chunks whose own columns nearly agree, or whose \
-          cores cancel: its counts hold what the chunks' solves leave \
+          cores cancel, or its own: its counts hold what is lost there \
           ($(B.name), $T)" for
         B in BACKENDS,
         T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
@@ -945,14 +980,20 @@ end
     # a rounding of them, which moves the border's count with the sum of their
     # squares. Estimated by the chunk's coordinates alone it was left out:
     # the counts were certified on the wrong side of λ_min, and the bracket
-    # missed it.
-    for name in (:near, :opposed), side in (1, -1),
-        seed in 1:(DEBUGGING ? 4 : 2)
+    # missed it. Where the border's own cores cancel (`:across`), its matrix
+    # in the working precision has nothing left of their sum, and an estimate
+    # weighed against that did the same; and where a border column is the
+    # stiff one and more (`:aside`), what the products on the coordinates
+    # round off does not cancel as the forces do.
+    for (name, power) in ((:near, -1 / 2), (:opposed, -1 / 2),
+                          (:across, -1 / 2), (:aside, -2 / 5)),
+        side in (1, -1), seed in 1:(DEBUGGING ? 4 : 2)
 
-        q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * ε(T)^(5 / 8))
+        q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * ε(T)^(5 / 8),
+                               power)
         q = B.to(q)
         plan = blockPlan(q; path = :blocks)
-        @test length(plan.border) == 1 && length(plan.chunks) > 1
+        @test 1 <= length(plan.border) <= 2 && length(plan.chunks) > 1
         check = definiteCheck(q; plan)
         lo, hi = check.bracket
         @test check.status === :converged
@@ -961,6 +1002,46 @@ end
             T; singularTolerance = 0))
         @test counts.status === (side > 0 ? :definite : :notConcave)
         @test solve(q; plan).negativeCount == (side < 0)
+    end
+end
+
+@testset "a chunk with a soft direction that the working precision loses: \
+          the whole's counts ($(B.name), $T)" for
+        B in BACKENDS,
+        T in (precisionTypes(B)..., (DEBUGGING ? singleTypes(B) : ())...)
+    # A heavy group that leaves three rows one soft direction, and two cores
+    # whose sum is one on a column with a part along it. The chunk's solve
+    # for the border's column loses that sum, and the direction with it: its
+    # solution, its residual and a second solve are as small as if there were
+    # nothing there. By an estimate from them the counts certified λ_min =
+    # 0.9997 for −17.3.
+    stiff = real(T)(2)^round(Int, -3 / 4 * log2(ε(T)))
+    for (H, u, z) in (([2 0; -2 1; 0 1], [2, 1], [-2, -2, 0, 0]),
+                      ([2 0; -1 -2; -2 -1], [1, 2], [1, 0, 1, 0]))
+        q = Quadratic{T}(
+            4; b = ones(T, 4), D = Diagonal(ones(real(T), 4)),
+            blockSizes = [2, 1, 1],
+            lowRank = [LowRank(T.(H), zeros(T, 2), Diagonal(fill(stiff, 2));
+                               support = [1, 2]),
+                       LowRank(T.(u), zero(T), stiff; support = [1]),
+                       LowRank(T.([u; 0]), zero(T), 1 - stiff;
+                               support = [1, 2]),
+                       LowRank(T.(z), zero(T), -4)])
+        λ, x = exactly(T) do
+            reference = heldReference(q)
+            minimum(reference.values), onS(reference)
+        end
+        q = B.to(q)
+        for path in (:blocks, :whole)
+            plan = blockPlan(q; path)
+            check, solved = definiteCheck(q; plan), solve(q; plan)
+            counts = definiteCheck(q; plan, method = InertiaCount(T))
+            @test check.status === :converged && check.negativeCount == 1
+            @test abs(check.λ - λ) <= 4 * ε(T) * stiff
+            @test counts.status === solved.status === :notConcave
+            @test solved.negativeCount == 1
+            @test relativeError(solved.x, x) <= 10 * ε(T)
+        end
     end
 end
 
@@ -1016,11 +1097,8 @@ end
             plain = solve(q; plan, wall,
                           method = DirectSolve(T; refinementSteps = 0))
             @test isempty(plain.details) && plain.iterations == 0
-            # (By blocks the chunks' second solves keep the sum of the
-            # opposite cores.)
-            (name !== :opposed || real(T) === Float64 && path === :whole) &&
-                @test plain.status === :singular ||
-                      relativeError(plain.x, x) > 1e4 * ε(T)
+            @test plain.status === :singular ||
+                  relativeError(plain.x, x) > 1e4 * ε(T)
         end
     end
 end
