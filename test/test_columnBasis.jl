@@ -313,12 +313,13 @@ end
     end
 end
 
-@testset "a folded group's columns and core stay in a type's range \
+@testset "a group's columns and core of far scales stay in a type's range \
           ($(B.name), $T)" for B in BACKENDS,
         T in filter(T -> real(T) in (Float32, Float64), B.eltypes)
     # A long pair with a small core and a short column with a large one, each
     # no stiffer than 2²⁰: by the largest entries alone the group lies beyond
-    # what the direct methods hold unscaled, on its basis it does not.
+    # what the direct methods hold unscaled, as a slot's solves do, but not by
+    # what is of A.
     rng = Xoshiro(25)
     n, k = 10, Quadratics._rangeLimit(real(T)) ÷ 8
     s, v = whole(rng, T, n), whole(rng, T, n)
@@ -327,9 +328,7 @@ end
     C = Matrix{T}(Diagonal(T[scale(-2k + 20), scale(-2k + 20),
                              scale(2k + 20)]))
     q = groupQuadratic(rng, T, U, C)
-    p = Quadratics._onColumnBasis(B.to(q))
-    beyond(q) = Quadratics._rangeExponent(q) !== nothing
-    @test beyond(B.to(q)) && !beyond(p)
+    @test Quadratics._rangeExponent(B.to(q)) === nothing
     L = Lagrangian(B.to(q), [DiagonalFamily(ones(T, n), zeros(T, n),
                                             ones(T, n); label = :equality)];
                    multipliers = [1.0])
@@ -360,7 +359,7 @@ end
         q = B.to(Quadratic{T}(n; b, D = Diagonal(fill(RealT(3), n)),
                               lowRank = LowRank([v u], zeros(T, 2),
                                                 T[0 1//2; 1//2 0])))
-        @test Quadratics._rangeExponent(q) === nothing
+        @test Quadratics._rangeExponent(q; light = false) === nothing
         @test relativeError(solve(q).x, big.(b) ./ 3) <= 10 * ε(T)
     end
     # 2ᵈ(I + 3xxᴴ − 2yyᴴ + zzᴴ), x at 2ᵃ and y and z at 2ᵇ with cores that
@@ -379,7 +378,6 @@ end
                               Matrix{T}(Diagonal([3 * scale(d - 2a),
                                                   -2 * scale(d - 2b),
                                                   scale(d - 2b)])))))
-        @test Quadratics._rangeExponent(q) !== nothing
         x̂, λ = exactly(T) do
             A, rhs = exactSystem(q)
             A \ rhs, exactEigen(q)[1]
@@ -391,6 +389,150 @@ end
         @test checked.bracket[1] - allowed <= λ[1] <=
               checked.bracket[2] + allowed
     end
+end
+
+@testset "a program is the same in any units of its columns, bit for bit \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Columns brought by powers of two to lengths that lie apart by most of
+    # the type's range, with their offsets, the inverse powers on their
+    # cores; an equality's too, whose scale is its caller's.
+    rng, R = Xoshiro(29), real(T)
+    top = exponent(floatmax(R)) ÷ 2 - 20
+    one_(U) = U ./ R(2) .^ exponent.(maximum(Quadratics._largerPart, U;
+                                             dims = 1))
+    s, v = whole(rng, T, 7), whole(rng, T, 7)
+    stiff = one_(hcat(s, s .+ v ./ 2^10, v))
+    soft, held = one_(rnd(rng, T, 12, 2)), one_(rnd(rng, T, 5, 1))
+    M = rnd(rng, T, 3, 3)
+    b, D = rnd(rng, T, 12), Diagonal(R.(1 .+ rand(rng, 12)))
+    function inUnits(k, l, m)
+        group(U, β, C, k, support) = LowRank(
+            U .* R(2) .^ k', β .* R(2) .^ k,
+            C .* R(2) .^ (-k) .* R(2) .^ (-k'); support)
+        return B.to(Quadratic{T}(12; b, D, blockSizes = [3, 4, 5],
+            lowRank = LowRank[
+                group(stiff, T[1, -2, 3], 1000 .* (M * M' + I), k, [1, 2]),
+                group(soft, T[0, 1], T[1 1//4; 1//4 -1//8], l, [1, 2, 3]),
+                Equalities(held .* R(2) .^ m', T[1 // 2] .* R(2) .^ m;
+                           support = [3])]))
+    end
+    q = inUnits([0, 0, 0], [0, 0], [0])
+    others = [inUnits([top, -top, 0], [-top, 5], [top]),
+              inUnits([0, 0, 0], [top, top], [-top]),
+              inUnits([-top, -top, -top], [0, 0], [0])]
+    @test Quadratics._evenColumns(q) === q
+    W = B.to(rnd(rng, T, 12, 2))
+    for f in (q -> solve(q), q -> solve(q, W),
+              q -> solve(q; method = ConjugateGradient(T)),
+              q -> definiteCheck(q),
+              q -> definiteCheck(q; method = InertiaCount(T)))
+        of(r) = r isa EigenResult ?
+                (r.λ, r.w === nothing ? r.w : Array(r.w), r.bracket,
+                 r.negativeCount, r.status) :
+                (Array(r.x), r.residual, r.negativeCount, r.status)
+        @test all(isequal(of(f(q)), of(f(other))) for other in others)
+    end
+end
+
+@testset "columns whose lengths lie far apart, or far from one \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Each of these was wrong, threw or did not end while the columns were
+    # brought to their basis at their own lengths, or each group's scales
+    # were those of its heaviest column or its largest core's entry.
+    R = real(T)
+    p, top = precision(R), exponent(floatmax(R))
+    two(e) = ldexp(one(R), e)
+    diagonal(values...) = Matrix{T}(Diagonal(collect(T, values)))
+    group(U, C, β = zeros(T, size(U, 2)); support = nothing) =
+        LowRank(Matrix{T}(U), T.(β), C; support)
+    program(b, d, groups; options...) = Quadratic{T}(
+        length(b); b = T.(b), D = Diagonal(fill(R(d), length(b))),
+        lowRank = groups, options...)
+    down = top ÷ 2 + 2
+    # A light column beside a heavy one: its core on a column of one is under
+    # the range and its offset at the end of it, or beyond, and what the
+    # offset puts on x, 1/8, was lost.
+    light(heavy, off) = program(
+        [1, 1], 1, group([1 0; 0 two(-down)], diagonal(two(heavy), 1),
+                         [0, two(off)]))
+    # Two of a group's columns that near each other, their squares under the
+    # range, and heavy cores of opposite signs.
+    near(e, t, core, d) = program(
+        [0, two(d)], two(d), group([two(e) two(e); 0 t * two(e)],
+                                   diagonal(two(core), -two(core))))
+    # A zero column with the heaviest core that the type has, alone and
+    # with an offset that its coupling puts on the other column.
+    besideZero(C, β) = program(
+        [1, 2, 3] .* two(-top ÷ 2 - 10), two(-top ÷ 2 - 10),
+        group([two(-top ÷ 2) 0; -two(-top ÷ 2) 0; two(-top ÷ 2 - 1) 0],
+              Matrix{T}(C .* two(top)), β))
+    # The groups' columns further apart than the digits of a small system.
+    apart(e, order) = program(
+        [1, 1, 1], 1,
+        LowRank[group([0.7 0.1; 0.2 0.9] .* two(e),
+                      diagonal(0.4 * two(-2e), 0.9 * two(-2e));
+                      support = [1, 2]),
+                group([0.9;;], diagonal(0.3); support = [1]),
+                group([0.6; 0.5;;], diagonal(0.9); support = [1, 3])][order];
+        blockSizes = [1, 1, 1])
+    # No diagonal, and a heavy column of a zero core beside a light pair.
+    pair(e, f, heavy, core) = program(
+        [1, 2] .* two(e + f + core), 0,
+        group(R[1.3 0.2 1; 0.1 1.7 0] .* [two(e) two(f) two(heavy)],
+              T[0 1 0; 1 0 0; 0 0 0] .* two(core)))
+    # Three columns near each other whose squares have a few bits: the
+    # passes over them went on without end, or left a column of zeros.
+    short(U) = program(ones(size(U, 1)), 1,
+                       group(U .* two(-(top + p) ÷ 2), diagonal(1, 1, 1)))
+    programs = [
+        "a light column" => light(2top ÷ 5, down - 3),
+        "a light column beyond the range" => light(3top ÷ 4, down - 3),
+        "an offset beyond the range" => light(2top ÷ 5, down + 1),
+        "near columns" => near(-top ÷ 2 - 9, 1 / 8, top - 3, 24 - 2p),
+        "near columns, a remainder" =>
+            near(-3top ÷ 7, two(-p + 4), top - 3, 24 - 2p),
+        "a zero column" => besideZero([1 0; 0 1], [0, 0]),
+        "a zero column's offset" => besideZero([1 1//2; 1//2 1],
+                                               [0, two(-top ÷ 2)]),
+        "groups apart" => apart(-2p - 14, [1, 2, 3]),
+        "groups apart, the light one last" => apart(-2p - 14, [2, 3, 1]),
+        "groups at the digits" => apart(-p - 1, [1, 2, 3]),
+        "a heavy column without a core" =>
+            pair(-top ÷ 10, -top ÷ 8, top ÷ 2 - 10, 20),
+        "short columns" => short([1.4081 0.19665 -0.11424;
+                                  1.771 0.56098 0.5075;
+                                  -1.6918 -0.47383 -0.326]),
+        "short columns in two rows" => short([0.31169 3.9267 0.26555;
+                                              -0.27891 -7.1055 -0.26871])]
+    for (name, given) in programs
+        q = B.to(given)
+        W = T[1 0; 0 1; ones(T, q.n - 2, 2)]
+        x, Y, values = setprecision(BigFloat, 8top) do
+            ref = heldReference(q)
+            onS(ref), fieldsOnS(ref, W), ref.values
+        end
+        solved, fields, checked = solve(q), solve(q, B.to(W)), definiteCheck(q)
+        negatives, λ = count(<(0), values), values[1]
+        largest = maximum(abs, values)
+        @testset "$name" begin
+            @test relativeError(solved.x, x) <= 1e3 * ε(T)
+            @test relativeError(fields.x, Y) <= 1e3 * ε(T)
+            @test solved.negativeCount == checked.negativeCount == negatives
+            @test definiteCheck(q; method = InertiaCount(T)).status ===
+                  (negatives > 0 ? :notConcave : :definite)
+            @test checked.bracket[1] - 8 * ε(T) * largest <= λ <=
+                  checked.bracket[2] + 8 * ε(T) * largest
+        end
+    end
+    # An equality's columns too.
+    held(e) = B.to(Quadratic{T}(
+        3; b = ones(T, 3), D = Diagonal(ones(R, 3)),
+        lowRank = Equalities(T[1 0; 1 two(e); 0 two(e)], T[1, 0])))
+    @test isequal(solve(held(-down - 3)).x, solve(held(0)).x)
 end
 
 @testset "cores that cancel on equal columns leave their linear part \
@@ -1364,6 +1506,133 @@ end
         @test left(false) > 1e5 * ε(T)
         @test left(true) <= 1e2 * ε(T)
     end
+end
+
+@testset "a solution that lies along the stiff columns alone \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # As many stiff columns of one group as rows: what the solve leaves along
+    # them, ε times the terms that cancel, is all of the solution, and one
+    # step of refinement leaves as much again. No other group can cancel, so
+    # that the residual alone shows it: 1.0 in Float32 at the heaviest core,
+    # under :converged.
+    R = real(T)
+    d = R(1 // 100)
+    for (n, U) in ((1, T[1.1;;]), (2, T[1.1 0.3; 0.2 0.9])),
+        weight in R.((1e2, 1e-3 / ε(T), 1 / ε(T), 1e2 / ε(T)))
+        q = B.to(Quadratic{T}(n; b = T[-1.3, 0.4][1:n],
+                              D = Diagonal(d .* (1:n)),
+                              lowRank = LowRank(U, zeros(T, n),
+                                                Matrix{T}(weight * I, n, n))))
+        W = B.to(rnd(Xoshiro(3), T, n, 2))
+        x, Y = exactly(T) do
+            A, rhs = exactSystem(q)
+            A \ rhs, A \ big.(Array(W))
+        end
+        solved, fields = solve(q), solve(q, W)
+        # (A slot's solves of further columns take a path of their own.)
+        L = Lagrangian(q, [DiagonalFamily(ones(T, n), zeros(T, n), ones(R, n);
+                                          label = :equality)];
+                       multipliers = [0.0])
+        assemble!(L, 1)
+        setup = SolveSetup()
+        solve!(L, 1; setup)
+        further = solve!(similar(W), L, 1, W; setup)
+        @test relativeError(solved.x, x) <= 100 * ε(T)
+        @test relativeError(moments(L, 1)[1], x) <= 100 * ε(T)
+        @test relativeError(fields.x, Y) <= 100 * ε(T)
+        @test relativeError(further.x, Y) <= 100 * ε(T)
+        @test all(r.status === :converged && r.residual <= 16 * ε(T)
+                  for r in (solved, fields, further))
+    end
+end
+
+@testset "a solution smaller than its right-hand side by its columns' \
+          stiffness is settled where the errors show it ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Right-hand sides along the stiff columns, or in two rows any: x is as
+    # much smaller than they are as the columns are stiff. Beyond 1/ε² the
+    # solves' rounding hid what the errors held in the other directions, and
+    # solutions without a digit settled; before that the errors in twice the
+    # precision may be all rounding, and be zero by chance; and a solve in
+    # the extended type was not held to its solution's own size.
+    p = precision(real(T))
+    settled = 0
+    for seed in 1:(DEBUGGING ? 12 : 3), (n, m) in ((2, 1), (4, 1), (6, 2)),
+        k in (p - 8, p + 10, 3p ÷ 2, 2p, (real(T) === Float32 ? 2p + 6 : 4p))
+        rng = Xoshiro(100n + seed)
+        small(dims...) = T <: Complex ?
+            T.(complex.(rand(rng, 1:9, dims...), rand(rng, -9:9, dims...))) :
+            T.(rand(rng, 1:9, dims...))
+        U = small(n, m)
+        D = Diagonal(real(T).(1 .+ rand(rng, 0:63, n) .// 64))
+        b = n == 2 ? small(n) .- 5 : U * small(m)
+        q = B.to(Quadratic{T}(n; b, D, lowRank = LowRank(
+            U, zeros(T, m), Matrix{T}(real(T)(2)^k * I, m, m))))
+        x = setprecision(BigFloat, 16p) do
+            A, rhs = exactSystem(q)
+            A \ rhs
+        end
+        solved = solve(q)
+        @test solved.status === :converged && solved.residual <= 16 * ε(T)
+        isempty(solved.details) && continue
+        solved.details.refinement.outcome === :unsettled && continue
+        @test relativeError(solved.x, x) <= 100 * ε(T)
+        settled += 1
+    end
+    @test settled > (DEBUGGING ? 90 : 20)
+end
+
+@testset "a slot's solves with a group far lighter than the rest \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # A slot's setup, which holds no rescaling, refuses what is beyond the
+    # range at its heavy end alone: a multiplier near zero leaves a group
+    # whose squares are below it, which is nothing beside the others.
+    # (On other blocks, as those of one support are one.)
+    rng, R, n = Xoshiro(41), real(T), 9
+    part(group; options...) = Quadratic{T}(n; blockSizes = [5, 4],
+                                           lowRank = group, options...)
+    q = part(LowRank(rnd(rng, T, n), one(T)); b = rnd(rng, T, n),
+             D = Diagonal(ones(R, n)))
+    side = ScalarConstraint(part(LowRank(rnd(rng, T, 5), T(2);
+                                         support = [1])); label = :inequality)
+    L = Lagrangian(B.to(q), [side]; multipliers = [1.0])
+    W = B.to(rnd(rng, T, n, 2))
+    for λ in (floatmin(R) * 8, ldexp(one(R), -exponent(floatmax(R)) ÷ 2 - 9))
+        placeAt!(L, 1, [Float64(λ)])
+        setup = SolveSetup()
+        @test Quadratics._rangeExponent(quadratic(L, 1)) !== nothing
+        solved, _ = solve!(L, 1; setup)
+        further = solve!(similar(W), L, 1, W; setup)
+        x, Y = exactly(T) do
+            A, rhs = exactSystem(quadratic(L, 1))
+            A \ rhs, A \ big.(Array(W))
+        end
+        @test solved.status === further.status === :converged
+        @test relativeError(moments(L, 1)[1], x) <= 100 * ε(T)
+        @test relativeError(further.x, Y) <= 100 * ε(T)
+    end
+end
+
+@testset "a solution that is lost beside a rule's block says so \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # Along as many stiff columns as rows, as above, where the refinement in
+    # twice the precision does not reach.
+    U(n) = Matrix{T}(I, n, n) .+ T(1 // 8) .* rnd(Xoshiro(5), T, n, n)
+    lost(weight) = ruleQuadratic(
+        Xoshiro(6), T; m = 3, n₂ = 2, n₃ = 2, groups = false, shift = 8.0,
+        extra = sizes -> [LowRank(U(sum(sizes)), zeros(T, sum(sizes)),
+                                  Matrix{T}(weight * I, sum(sizes),
+                                            sum(sizes)))])
+    fine, off = solve(B.to(lost(1))), solve(B.to(lost(1e6 / ε(T))))
+    @test isempty(fine.details) && fine.residual <= 16 * ε(T)
+    @test off.residual > 16 * ε(T)
+    @test off.details.refinement == (cancellation = 0.0, rounds = 0,
+                                     outcome = :unsettled)
 end
 
 # Exactly: the projector P onto the complement of a span's columns, and

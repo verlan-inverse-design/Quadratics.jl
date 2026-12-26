@@ -1782,7 +1782,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
     finite = all(isfinite, residuals)
     if finite && !brokenDown && !correction && method.refinementSteps > 0
         refined = _refineCancelled!(Z, setup, method, q, s.quadratic, G, G,
-                                    ws, nothing)
+                                    ws, nothing, residuals)
         if refined !== nothing
             residuals = certified()
             products += refined.products + size(G, 2)

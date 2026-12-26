@@ -1400,8 +1400,10 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   columns among those kept); `nothing` for the iterative methods.
 - `equalityError`: for a quadratic held to equalities
   ([`Equalities`](@ref)), the largest of |Fᴴx + φ| over the equalities (of
-  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error; 0 without
-  equalities.
+  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error, on
+  columns brought to one by powers of two where the factor groups' lengths
+  lie far apart (developer notes §6, "The range by powers of two"); 0
+  without equalities.
 - `reformations`: how many of the direct method's counts were taken again in
   the extended precision, where the working precision's certificate of the
   inertia failed: of a bordered system of order at most 200, which is formed
@@ -1411,9 +1413,10 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `details`: what a method reports of its own work beside these fields, a
   NamedTuple, empty for most. The direct method reports `refinement` where
   the terms of a solution cancelled, or a stiff core, of negative sign or
-  of a weight of 1/ε against the rest, may keep them from showing it, so
-  that it was refined in twice the working precision (`refinementSteps`,
-  [`DirectSolve`](@ref)): the `cancellation`, the largest over the columns
+  of a weight of 1/ε against the rest, may keep them from showing it, or its
+  residual stayed above 16ε, so that it was refined in twice the working
+  precision (`refinementSteps`, [`DirectSolve`](@ref)): the
+  `cancellation`, the largest over the columns
   of the terms' size over that of what holds x, about what the solution
   would have lost to them in units of ε; the `rounds` taken; and the
   `outcome` of the columns that were refined, `:settled` where they are

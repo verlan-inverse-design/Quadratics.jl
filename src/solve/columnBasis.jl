@@ -69,8 +69,7 @@ const _LEFT_TO = 4
 # onto, it comes back decomposed (`_completedSquare`), with what the core
 # does not reach in the linear part. An equality group, a group of one column
 # with no equality beside it and one for which `leave` holds stay as they are,
-# unread; so does a group whose numbers are not finite (the direct methods
-# rescale such a quadratic and call this again, `_rangeExponent`).
+# unread; so does a group whose numbers are not finite.
 #
 # From a caller that assembles its quadratic again and again: `holds`, the
 # groups' bases as they were at the last assembly (`_HeldBasis`, by the
@@ -536,15 +535,16 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
                      )::_ColumnBasis{T, TU} where {T, TU}
     given = _gramNorms(gram)
     lost = (columns = nothing, offsets = zero(basis.β))
-    # (Four times what a column's sum of squares may lose under the range: a
-    # coefficient on it is right to a quarter, and what is left smaller.)
-    least² = 2 * size(U, 1) * nextfloat(zero(real(T)))
+    # (Above it a column's sum of squares, and its products with others no
+    # shorter, are right to ε, however many of its squares are not normal.)
+    least² = size(U, 1) * floatmin(real(T))
     while true
         (; own, rest, rests, R, order) = basis
         norms = _gramNorms(basis.gram)
-        # (A column whose squares are lost under the type's range may not be
-        # zero and has no norm to go by: it stays, since what a pass leaves
-        # of it, or of one folded onto it, may be no smaller, without end.)
+        # (A column whose squares are lost under the type's range, a
+        # remainder's remainder, has no norm to go by: it stays, since what a
+        # pass leaves of it, or of one folded onto it, may be no smaller,
+        # without end.)
         left = [a for a in setdiff(eachindex(own), order)
                 if norms[a]^2 >= least²]
         stiffness = [own[a] > length(weights) ? real(T)(Inf) :
@@ -1014,9 +1014,15 @@ function _foldedGroup(group::LowRank{S}, basis::_ColumnBasis,
     form = all(iszero, c) && !decompose ?
            (U = U′, β = β′, C = C′, linear = nothing, constant = κ) :
            _completedSquare(U′, β′, C′, c, κ, tolerance)
+    return _formedGroup(group, form)
+end
+
+# A form of `group` (`_completedSquare`) as `_foldedGroup` returns it.
+function _formedGroup(group::LowRank{S}, form::NamedTuple
+                      )::NamedTuple where {S}
     # (Nothing left of the core, or of the columns: one of zeros.)
     isempty(form.C) &&
-        (form = merge(form, (U = fill!(similar(U′, size(U′, 1), 1), 0),
+        (form = merge(form, (U = fill!(similar(form.U, size(form.U, 1), 1), 0),
                              β = zeros(S, 1), C = zeros(S, 1, 1))))
     grouped(U, β, C)::LowRank{S} =
         LowRank{S}(_GivenParts(), U, _onDeviceOf(U, copy(β)),
@@ -1137,7 +1143,8 @@ function _completedSquare(U::AbstractMatrix{T}, β::Vector, C::Matrix,
     for K in _coreComponents(C)
         if length(K) == 1                      # a column alone keeps its value
             k = only(K)
-            alone = _invertible(real(C[k, k]))
+            alone = _invertible(real(C[k, k])) &&
+                    isfinite(c[k] / real(C[k, k]))
             λ, Q = alone ? [real(C[k, k])] : real(T)[], nothing
             z, argument = alone ? ([c[k]], [β[k]]) : (T[], T[])
             alone || (ρ[k] = c[k])

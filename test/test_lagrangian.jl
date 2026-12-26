@@ -1742,18 +1742,27 @@ DEBUGGING &&
     @test setup.keptGram !== before && setup.keptGram.U !== before.U &&
           isequal(setup.setup.systems.normA,
                   normBound(copy(quadratic(small, 1))))
-    # Beyond the range, columns U·2ᵏ over a core C·2⁻²ᵏ whose Gram matrix
-    # overflows, none is kept: the slot's solve refuses as it did, and its
-    # check rescales, as a fresh one does.
+    # Columns U·2ᵏ over a core C·2⁻²ᵏ, whose Gram matrix overflows, are those
+    # of a quadratic within the range: they are brought to one, their Gram
+    # matrix kept, and solved as any. Over a core C·2⁻ᵏ they are beyond it:
+    # the slot's solve refuses and leaves no setup, and its check rescales,
+    # as a fresh one does.
     k = (exponent(floatmax(RealT)) - 3) ÷ 2
-    far = Lagrangian(B.to(Quadratic{T}(n; lowRank = LowRank(
-                         rnd(rng, T, n, r) .* exp2(RealT(k)), zeros(T, r),
-                         Matrix{T}(Diagonal(-exp2(RealT(-2k)) .*
-                                            rand(rng, r)))))),
-                     [binaryFamily(T, n)]; multipliers = [3.0])
+    U, C = rnd(rng, T, n, r), rand(rng, r)
+    atScale(l) = Lagrangian(B.to(Quadratic{T}(n; b = ones(T, n), lowRank =
+                                LowRank(U .* exp2(RealT(k)), zeros(T, r),
+                                        Matrix{T}(Diagonal(
+                                            -exp2(RealT(-l)) .* C))))),
+                            [binaryFamily(T, n)]; multipliers = [3.0])
+    even, far = atScale(2k), atScale(k)
+    assemble!(even, 1)
+    solved, _ = solve!(even, 1; setup)
+    @test solved.status !== :singular && setup.keptGram !== nothing &&
+          isequal(Array(moments(even, 1)[1]),
+                  Array(solve(copy(quadratic(even, 1))).x))
     assemble!(far, 1)
     @test_throws "rescale the objective" solve!(far, 1; setup)
-    @test setup.keptGram === nothing && setup.setup === nothing
+    @test setup.setup === nothing
     kept = definiteCheck!(far, 1; setup)
     alone = definiteCheck(copy(quadratic(far, 1)))
     @test all(isequal(getfield(kept, name), getfield(alone, name))
