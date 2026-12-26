@@ -1417,10 +1417,12 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   of the terms' size over that of what holds x, about what the solution
   would have lost to them in units of ε; the `rounds` taken; and the
   `outcome` of the columns that were refined, `:settled` where they are
-  right to the working precision, `:extended` where they were solved whole
-  in the extended type instead, and `:unsettled` where neither was had: x
-  is then as near as the rounds brought it, and may be off by far more than
-  `residual` says. Conjugate gradients report it for a solve in single
+  as right as the working precision is where nothing cancels (to about ε, or
+  εd/λ along a direction that A holds by λ, less than its diagonal part's d),
+  `:extended` where they were solved whole in the extended type instead, to
+  the same, and `:unsettled` where neither was had: x is then as near as the
+  rounds brought it, and may be off by far more than `residual` says.
+  Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
   stiff columns they held (`stiffColumns`), the columns of the factored part

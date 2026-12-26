@@ -1103,6 +1103,25 @@ end
     end
 end
 
+# Two chunks of three blocks, on each two columns nearly the same whose cores
+# all but cancel, and across them a group whose cores are heavier by orders.
+function heavyAcross(rng, T)
+    stiff, heavy = (real(T)(2)^round(Int, p * log2(ε(T)))
+                    for p in (-1 / 2, -7 / 8))
+    groups = LowRank[]
+    for blocks in (1:3, 4:6)
+        u, v = rnd(rng, T, 6), rnd(rng, T, 9)
+        push!(groups, LowRank(u, zero(T), stiff; support = blocks[1:2]),
+              LowRank([u; zeros(T, 3)] .+ v ./ stiff, zero(T), 1 - stiff;
+                      support = blocks))
+    end
+    push!(groups, LowRank(rnd(rng, T, 18, 3), zeros(T, 3),
+                          heavy .* coreOf(:dense, rng, T, 3)))
+    return Quadratic{T}(18; b = rnd(rng, T, 18),
+                        D = Diagonal(real(T).(1 .+ rand(rng, 18))),
+                        blockSizes = fill(3, 6), lowRank = groups)
+end
+
 @testset "a solution has settled only where errors measured there are small \
           ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # Nearly equal columns by blocks, a wall's span named, whose solves miss a
@@ -1122,10 +1141,16 @@ end
     end
     # Cores that cancel beside a small λ_min: a round's solve leaves √ε of
     # the error it corrects or more, along the least direction, and the first
-    # one's step alone passed for all of it, off by up to 3 × 10⁻⁸.
-    for seed in 1:(DEBUGGING ? 8 : 2)
+    # one's step alone passed for all of it, off by up to 3 × 10⁻⁸. Beside a
+    # heavy group across the chunks the first solution is far off, so that
+    # the second step was small beside the first and passed for the last,
+    # where the rounds after it leave a twentieth of the error or more each:
+    # off by up to 3 × 10⁻⁹.
+    for name in (:small, :heavy), seed in 1:(DEBUGGING ? 8 : 2)
         rng = Xoshiro(seed)
-        q, _ = pairedQuadratic(:opposed, rng, T, sqrt(ε(T)), -1 / 4)
+        q = name === :small ?
+            pairedQuadratic(:opposed, rng, T, sqrt(ε(T)), -1 / 4)[1] :
+            heavyAcross(rng, T)
         W = rnd(rng, T, q.n, 2)
         x, Y = exactly(T) do
             reference = heldReference(q)
@@ -1142,6 +1167,45 @@ end
             end
         end
     end
+end
+
+@testset "what a settled solution promises beside a soft direction \
+          ($(B.name), $T)" for
+        B in BACKENDS, T in filter(T -> real(T) === Float64, B.eltypes)
+    # I + wuuᴴ on two rows and (1 − w)vvᴴ on three, v = (u, g/w): no solve in
+    # the working precision holds the sum of the cores, and the last diagonal
+    # entry leaves the least eigenvalue λ. The errors say that a solution is
+    # right to ε/(4λ), and the steps have to count what the polishes move:
+    # without it a fifth of these were off by more than 16ε, and a twentieth
+    # are with it.
+    off = settled = 0
+    for u in ([1, 1], [1, 2], [2, -1], [1, 3]), g in 1:(DEBUGGING ? 3 : 1),
+        w in 2.0 .^ (10:(DEBUGGING ? 3 : 9):46), λ in (1e-3, 1e-4)
+
+        λ̂, tail, s = big(λ), g / w, sum(abs2, u)
+        c = (1 - big(w)) * big(tail)
+        last_ = λ̂ - c * big(tail) + c^2 * s / (1 - λ̂ + s)
+        U, V = reshape(T.(u), 2, 1), reshape(T[u; tail], 3, 1)
+        for b in (T[1, 1, 1], T[0, 0, 1], T[1, 2, 3])
+            q = B.to(Quadratic{T}(
+                3; b, D = Diagonal([1.0, 1.0, Float64(last_)]),
+                blockSizes = [2, 1],
+                lowRank = LowRank[
+                    LowRank(U, zeros(T, 1), fill(T(w), 1, 1); support = [1]),
+                    LowRank(V, zeros(T, 1), fill(T(1 - w), 1, 1);
+                            support = [1, 2])]))
+            solved = solve(q; plan = blockPlan(q; path = :whole))
+            # (The softest cores beside λ = 10⁻³ are not refined.)
+            isempty(solved.details) && continue
+            solved.details.refinement.outcome === :settled || continue
+            A, rhs = exactSystem(q)
+            wrong = relativeError(solved.x, A \ rhs)
+            @test wrong <= (16 + 1 / (2λ)) * ε(T)
+            settled += 1
+            off += wrong > 16 * ε(T)
+        end
+    end
+    @test 10 * off <= settled > 0
 end
 
 @testset "a large quadratic's solution settles beside many stiff columns \
@@ -1443,6 +1507,20 @@ end
                        group(s₂ ./ 2^20, -2, 3stiff, [2]),
                        group([s; s₂] ./ 2^20, 5, 2stiff, [1, 2]),
                        group([1], 0, 1, [3])]))
+    end
+    # So did a coordinate of another block where x itself is large, whose
+    # size counts on the group's rows alone too: beside cores that cancel x
+    # was off by up to 10⁹ε, `:converged` and not refined. (In single
+    # precision such a program's λ_min lies in the singular window.)
+    for seed in (real(T) === Float32 ? (1:0) : (1:8))
+        rng = Xoshiro(seed)
+        w = real(T)(2)^(precision(real(T)) ÷ 2)
+        u, t = 1 + rand(rng), real(T)(0.2 + rand(rng) / 2) / w
+        solved(Quadratic{T}(
+            2; b = T[1, 1], blockSizes = [1, 1],
+            D = Diagonal(real(T)[1 + rand(rng), 1.02 * w * t^2]),
+            lowRank = [group([u], 0, w, [1]),
+                       group([u, t], 0, -w / 2, [1, 2])]))
     end
 end
 
