@@ -13,7 +13,7 @@ Items are marked **Q** and **P** as the plan's are, and numbered **RS1** to **RS
 - **Where the time goes** (§2.1, measured). At subset-sum sizes a direct dual solve spends 64 to 91 % of its time, on the sum and cut instances, in the extended-precision algebra of the walled checks, which runs in the pure-Julia "reference" backend: S̃ diagonalized by Jacobi twice a count, and products by a triple loop. The factorizations and products of the working precision are under 13 %. By products the same solves are faster, and a third of them is one bisection that asks for eigenvectors it does not read.
 - **Work done twice** (§2.4). Twelve repeats go bit for bit, the first of them worth up to a fifth of a direct solve; eight more move results within rounding and want a measurement each.
 - **The order** (§4). Moves; repeats; the interface; one concept at a time; the dual solve onto the interface; then what moves results. It starts once the round's last alterations are merged, since the moves conflict with any open branch.
-- **For Sean** (§5). Thirteen decisions: the layout before stage 1, and no other before stage 3.
+- **For Sean** (§5). Thirteen decisions: the layout before stage 1, and no other before stage 3. Six were made on 2026-12-26 and are recorded there.
 
 ## 1. What was read and measured, and how sure each statement is
 
@@ -326,7 +326,7 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 
 | item | what | ends when |
 |---|---|---|
-| **RS2** (**Q**) | The files of §2.5 split, one commit a file, `linalg/backends.jl` first and `rules/`'s seam last; the include order made the layers' order; `types.jl` as it is, or a directory (§5, 1). The notes' paragraphs "How the code is organized" (§6, §7, §8), both `CLAUDE.md` and the nightly shards' list follow in the same pull request. | no source file but the types' exceeds about 1 300 lines; no call goes up the include order between layers |
+| **RS2** (**Q**) | The files of §2.5 split, one commit a file, `linalg/backends.jl` first and `rules/`'s seam last; the include order made the layers' order; `types.jl` becomes `types/`, a file a layer (§5, 1). The notes' paragraphs "How the code is organized" (§6, §7, §8), both `CLAUDE.md` and the nightly shards' list follow in the same pull request. | no source file but the types' exceeds about 1 300 lines; no call goes up the include order between layers |
 | **RS3** (**Q**) | Names: `solve/hessian.jl` becomes `solve/splitSolve.jl`; the two `_columnNorms` told apart; the reasons that W22 cites and the notes lack (`_offSpan!`) written into the notes. | – |
 
 ### Stage 2. Nothing computed twice (*identical*, or *counts*)
@@ -355,7 +355,7 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 
 | item | what (the letters of §2.3) | bits |
 |---|---|---|
-| **RS16** (**Q**) | A: the provider of A's structure at a shift, its eight callers, one assembler of the bordered matrix (§5, 3), the counts kept by shift (row 4 of §2.4). `ShiftInvertDavidson`'s site last, or not at all (§5, 10). | identical; counts |
+| **RS16** (**Q**) | A: the provider of A's structure at a shift, its eight callers, one assembler of the bordered matrix, with the terms' magnitudes (§5, 3), the counts kept by shift (row 4 of §2.4). `ShiftInvertDavidson`'s site is left out (§5, 10). | identical; counts |
 | **RS17** (**Q**) | B: `_onChunks!`; the composed solve and count as the provider's methods; one driver of a check. | identical |
 | **RS18** (**Q**) | H: the setups' verbs declared in `solve/setups.jl`; a slot's solve as "make the setup, solve with it, keep it"; `_solutionCertificates` at the three sites; the direct refinement through the caller's setup (row 11). | identical; counts |
 | **RS19** (**Q**) | D: the eliminated operator, one way back, one certificate and one builder of a result; the twins gone (row 6 of §2.4). | identical solutions; counts |
@@ -387,31 +387,32 @@ The three share one re-measurement of the split certificate (the notes' tables o
 | item | what | bits |
 |---|---|---|
 | **RS30** | `linalg/extended.jl`: the helpers that the wall, the columns' basis, the refinement and the slots share (W22's item that waits on W19); the reference backend described for what it does, and a counter of the silent falls to it. | identical |
-| **RS31** | S̃'s eigenproblem: an inertia count by LBLᴴ where no probe reads vectors, and a faster eigen-solver where one does, the count's allowance shown to cover it (row 14; §5, 4). W19's double-word products land in the same file. | moves Double64 results; counts only within the method's resolution |
+| **RS31** | S̃'s eigenproblem by another method (row 14): not taken for the time being (§5, 4); Jacobi stays. W19's double-word products land in RS30's file. | – |
 
 ### Stage 8. Measured, and each a decision
 
 | item | what | by |
 |---|---|---|
-| **RS32** (**Q**) | E, step 3: the two bilinear kernels, complex-valued; `_imaginaryPairings` goes. Moves the families' results within rounding. | §5, 2 |
-| **RS33** (**Q**) | Rows 15 to 19 of §2.4, one at a time: the restricted operator; `spectrumBounds` by one product and then by chunks; equality groups skipped in the operations; the type parameters. | §5, 7, 11, 12 |
+| **RS32** (**Q**) | E, step 3: the two bilinear kernels, complex-valued, `pairings!` and `errorsAlong!` merged in them; `_imaginaryPairings` goes. Moves the families' results within rounding. | decided (§5, 2): after the restructuring |
+| **RS33** (**Q**) | Rows 15 to 19 of §2.4, one at a time: the restricted operator; `spectrumBounds` by one product and then by chunks; equality groups skipped in the operations (decided, on its test); the type parameters. | §5, 7, 11, 12 |
 | **RS34** (**Q**, **P**) | The removals of §2.7 that are decided. | §5, 10 |
 
 ## 5. Decisions for Sean
 
 Each changes what the code promises, or reverses something recorded. The first is needed before stage 1; no other before stage 3.
+Those marked **Decided** are Sean's of 2026-12-26, in conversation; the whole plan is read again against the repositories once the round's last alterations are merged.
 
-1. **The layout.** The splits of §2.5 and the layers' include order; and whether `types.jl` stays one file of 3 300 lines or becomes `types/` with a file a layer (the convention "every struct in one place" holds either way).
-2. **New public names.** In `linalg/`: `hermitianPart`, `hermitianProduct`, `solveTriangular`, `columnQR`, `gramRange`, `hermitianPencil`, `orthonormalBasis`. For the dual solve: `withFields` on a method, and the families' operations over every family at once. In the families: one complex-valued pairing kernel in place of real `pairings!` and `errorsAlong!` as separate protocols (RS32), which changes what a caller's own family may supply.
-3. **The border's equilibration.** With the terms' magnitudes, as `_borderedSystem` has them, or without, as `_borderSystem` does today (defect 2): one of the two when RS16 merges the assemblies.
-4. **S̃'s eigenproblem.** Extended precision stays, as decided on 2026-12-21. The question is the method in it: cyclic Jacobi (relative accuracy on graded matrices; the slowest), a tridiagonal QL, or an LBLᴴ count where only the inertia is read. It belongs with W19, which moves the same quantities' formation to the device.
+1. **The layout.** The splits of §2.5 and the layers' include order; and whether `types.jl` stays one file of 3 300 lines or becomes `types/` with a file a layer (the convention "every struct in one place" holds either way). **Decided**: the splits as listed, their names provisional, to be looked at again once the restructured code has been read through; `types/`, a directory.
+2. **New public names.** In `linalg/`: `hermitianPart`, `hermitianProduct`, `solveTriangular`, `columnQR`, `gramRange`, `hermitianPencil`, `orthonormalBasis`. For the dual solve: `withFields` on a method, and the families' operations over every family at once. In the families: one complex-valued pairing kernel in place of real `pairings!` and `errorsAlong!` as separate protocols (RS32), which changes what a caller's own family may supply. **Decided**: all three groups, `columnQR` once something moves onto it; `pairings!` and `errorsAlong!` are to be merged, after the restructuring is done.
+3. **The border's equilibration.** With the terms' magnitudes, as `_borderedSystem` has them, or without, as `_borderSystem` does today (defect 2): one of the two when RS16 merges the assemblies. **Decided**: with the magnitudes. What they are (`_coreMagnitudes`, `_equilibration`): a core row whose terms cancelled to exactly zero, an equality's column over eliminated coordinates of both signs, is scaled by the size of the terms that cancelled, which is the size of its formation's rounding, where without them it takes its scale from the row's other entries. The scales are powers of two and add no rounding of their own, and nothing changes where no row of the core is zero. For the border the magnitudes are of its own terms, the chunks' that are taken off among them.
+4. **S̃'s eigenproblem.** Extended precision stays, as decided on 2026-12-21. The question is the method in it: cyclic Jacobi (relative accuracy on graded matrices; the slowest), a tridiagonal QL, or an LBLᴴ count where only the inertia is read. It belongs with W19, which moves the same quantities' formation to the device. **Decided**: Jacobi stays for the time being, the method being sure. Extended precision is to leave wherever it can (W19) and to stay for small systems and for the checks. RS4 stands, being the same method and the same values; RS31's change of method is not taken.
 5. **One re-measurement of the split certificate.** Stage 6 moves its rounding three times over (the pencil, the grown projection, the orthonormalization declined on 2026-12-12). Taken together they cost one round of the notes' and the playground's measurements; declined, RS27's and RS28's first halves still stand, bit for bit.
 6. **The caller's deflation** in conjugate gradients (about 250 lines, a keyword through five entry points): retired once the iterative runs eliminate the span, as W22 holds it, or folded into the one loop as a hook.
 7. **The restricted quadratic as an operator** for conjugate gradients, the explicit form kept for what reads parts. It reverses "Why the restricted quadratic stays"; the measurement is one shape (§2.4, row 15) and wants the notes' held instances.
 8. **The cone's solvers in the dual solve.** Three stay behind one interface (a dense step for the inner solve, the span's for the outer, conjugate gradients for the restoration), or `coneCG` leaves the outer step's options.
 9. **The wall preconditioner's singular values** (`_faceRows`): LAPACK's in the dual solve as now, a routine of the interface, or the eigenvalues of 𝒱𝒱ᵀ where its conditioning allows.
-10. **Removals**, each by its own word: the barrier model's packs with `crossPairings!` (pinned as open on 2026-12-21); the host memory outside the sources' span; `ShiftInvertDavidson` (and with it the hardest part of RS16); `filteredCertificate`; `TwoPathDavidson`'s paths `:blockwise` and `:both`; `traceInner` out of `_hMul!`; `stores = 0`; the three fields of `DualCertificates` that no program reads.
-11. **Equality groups skipped in the operations** (their cores are zero): reverses a choice of the notes' §2, changes signed zeros and how non-finite entries spread; it matters for level two, whose identities are equalities.
+10. **Removals**, each by its own word: the barrier model's packs with `crossPairings!` (pinned as open on 2026-12-21); the host memory outside the sources' span; `ShiftInvertDavidson` (and with it the hardest part of RS16; **decided**: it stays, a candidate to prune, its value not known before the photonic programs: it takes RS8's guard, and its site is left out of RS16); `filteredCertificate`; `TwoPathDavidson`'s paths `:blockwise` and `:both`; `traceInner` out of `_hMul!`; `stores = 0`; the three fields of `DualCertificates` that no program reads.
+11. **Equality groups skipped in the operations** (their cores are zero): reverses a choice of the notes' §2, changes signed zeros and how non-finite entries spread; it matters for level two, whose identities are equalities. **Decided**: skipped, once a test confirms it (the harnesses identical but for signed zeros, and the lifted instances' time).
 12. **`Quadratic`'s type parameters**, ten to about five, after the compile time of the two rule parameters is measured.
 13. **The conformance kit**: a submodule; and the rule itself always among its routes (defect 3), which adds a solve and may raise a recorded maximum.
 
