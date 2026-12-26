@@ -55,10 +55,19 @@
 # bound in the plan's place (the iterative methods', `_cgNorm`), and then
 # no plan is read. With `held`, the structure of the stiff columns that q
 # holds for another quadratic (`_stiffHeld`), the extended precision reads
-# that one, and the columns (`_stiffInSpan`).
+# the columns too (`_stiffInSpan`).
+#
+# What the extended precision reads of A it reads from `given`, the
+# quadratic whose solved form q is (or the one that holds its stiff
+# columns): the solved form's columns, on their bases, are right to ε of
+# their terms, which is λ_min's own size at a wall, and the span's part has
+# to be right to more (developer notes §6, "The span of the given
+# quadratic"). Beside rule parts, in the working precision, it reads q,
+# whose groups have summed what cancels in them already.
 function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
                    plan::Union{Nothing, BlockPlan},
-                   projector = _equalityProjector(q); gram::Bool = true,
+                   projector = _equalityProjector(q); given::Quadratic = q,
+                   gram::Bool = true,
                    normA::Union{Nothing, Real} = nothing,
                    held::Union{Nothing, NamedTuple} = nothing
                    )::_WallSpan where {T}
@@ -66,7 +75,8 @@ function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
     Z = _wallBasis(q, wall, projector)
     ΠW = _ontoEqualities!(_offSpan!(applyA!(similar(Z), q, Z), Z), projector,
                           false)
-    host = adapt(Array, held === nothing ? q : held.source)
+    source = q.rules === nothing ? given : q
+    host = _realification(adapt(Array, source))
     normA = RealT(normA !== nothing ? normA :
                   _isChunked(plan) ? last(_chunkQuadratics(q, plan)).normA :
                                      normBound(q))
@@ -76,8 +86,8 @@ function _wallSpan(q::Quadratic{T}, wall::AbstractMatrix,
     ZAZ = gram ? _spanGram(host, basis) : basis[1:0, 1:0]
     stiff = held === nothing ? nothing : _stiffInSpan(host, held.stiff, TE)
     origin = held === nothing ? _spanOrigin(host, own, TE) : nothing
-    return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, complement, projector,
-                     origin, copy(wall), stiff)
+    return _WallSpan(Z, ΠW, basis, ZAZ, normA, host, source !== q, complement,
+                     projector, origin, copy(wall), stiff)
 end
 
 # A held to the span's complement: q with Z's columns as equalities on
@@ -135,19 +145,20 @@ end
 # (`_wallInverse`), and the count of negative eigenvalues and the status
 # from the counts at 0 and ±window as the plain setup takes them
 # (`_solveStatus`). `projector`: that of q's own equalities, from a caller
-# that holds it.
+# that holds it; `given`: the quadratic whose solved form q is (`_wallSpan`).
 function _wallSetup(method::DirectSolve, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::BlockPlan;
-                    projector = _equalityProjector(q))::_WallSetup where {T}
+                    projector = _equalityProjector(q),
+                    given::Quadratic = q)::_WallSetup where {T}
     RealT = real(T)
-    span = _wallSpan(q, wall, plan, projector)
+    span = _wallSpan(q, wall, plan, projector; given)
     quadratic = _wallQuadratic(q, span)
     inner = _directSetup(_withoutStatusCounts(method), quadratic,
                          _subWorkspace(workspace, :wallInner),
                          _wallPlan(quadratic, plan))
-    V, θ, offsets = _wallInverse(inner, quadratic, span,
-                                 _subWorkspace(workspace, :wallSolve))
+    V, θ, stationary = _wallInverse(inner, quadratic, span,
+                                    _subWorkspace(workspace, :wallSolve))
     shifts = _wallShifts(inner, quadratic, method,
                          _subWorkspace(workspace, :wallShifts))
     window = RealT(method.singularTolerance) * shifts.dMax
@@ -156,34 +167,32 @@ function _wallSetup(method::DirectSolve, q::Quadratic{T},
     negativeCount, status =
         method.statusCounts ? _solveStatus(atZero, countAt, window) :
                               (_certainValue(atZero), :converged)
-    return _WallSetup(inner, quadratic, span, V, θ, offsets, shifts,
+    return _WallSetup(inner, quadratic, span, V, θ, stationary, shifts,
                       negativeCount, status)
 end
 
 # The span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ, from the held quadratic's setup
 # `inner`: V (n × K, on the device) and Θ's diagonal θ, in the working
 # precision. X_W = B⁺ΠW is solved by the held quadratic's structure and
-# corrected from its residual
-# r = P⊥A(Z − P⊥X_W), taken in the extended precision (`_wallSchur`,
-# `_wallRefined`): one step of refinement, which leaves the coupling of the
-# span to its complement, r, at the square of the solve's error, and where
-# that step contracts r poorly, the residual's parts along A's stiff
-# directions as well (`_wallPolish`). The corrected X_W stays in the
-# extended precision, the sum of the solve and its corrections, and
-# Ṽ = Z − P⊥X_W is formed from it there:
-# rounded into the working precision first, X_W would leave Ṽ with that
-# rounding wherever the two cancel, as on the blocks of a quadratic that
-# the wall does not reach, and VᴴG would read a column there as a part
-# along the wall, divided by Θ (developer notes §10, "With the wall's
-# span"). S = ṼᴴAṼ and its eigendecomposition S = QΘQᴴ are formed in the
-# extended precision too, and V = ṼQ. Each column of V then meets A's part
-# on the span alone, VᴴAV = Θ, so that the wall's eigenvalues keep their
-# own precision whatever basis of the span the caller named, and nothing is
-# solved with S in the working precision. Where the held quadratic's
-# bordered system is singular, or its solves are not finite: θ not a number,
-# which the solves read as a singular A (`_spanValues`). Returns V, θ and
-# V's measure of the offsets' part of solve(q)'s right-hand side
-# (`_offsetsMeasure`), taken from V before it is rounded.
+# corrected from its residual r = P⊥A(Z − P⊥X_W), taken in the extended
+# precision (`_wallSchur`, `_wallRefined`): one step of refinement, which
+# leaves the coupling of the span to its complement, r, at the square of the
+# solve's error, and where that is not enough, as beside stiff directions,
+# further ones, combined so that they leave the least of it. The corrected X_W
+# stays in the extended precision, the sum of the solve and its corrections,
+# and Ṽ = Z − P⊥X_W is formed from it there: rounded into the working
+# precision first, X_W would leave Ṽ with that rounding wherever the two
+# cancel, as on the blocks of a quadratic that the wall does not reach, and
+# VᴴG would read a column there as a part along the wall, divided by Θ
+# (developer notes §10, "With the wall's span"). S = ṼᴴAṼ and its
+# eigendecomposition S = QΘQᴴ are formed in the extended precision too, and
+# V = ṼQ. Each column of V then meets A's part on the span alone, VᴴAV = Θ,
+# so that the wall's eigenvalues keep their own precision whatever basis of
+# the span the caller named, and nothing is solved with S in the working
+# precision. Where the held quadratic's bordered system is singular, or its
+# solves are not finite: θ not a number, which the solves read as a singular A
+# (`_spanValues`). Returns V, θ and the span's coefficients at solve(q)
+# (`_stationaryMeasure`), taken from V before it is rounded.
 function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
                       workspace::Workspace)::Tuple where {T}
     RealT = real(T)
@@ -191,10 +200,11 @@ function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
     K = size(Z, 2)
     singular()::Tuple = (Z, fill(RealT(NaN), K), zeros(T, K))
     XW = similar(ΠW, _setupEltype(inner, ΠW), size(ΠW))
-    function solve(rhs::AbstractMatrix)::Union{Nothing, AbstractMatrix}
+    function solve(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, AbstractMatrix}
         X = rhs === ΠW ? XW : similar(XW)
         try
-            _setupSolve!(X, inner, quadratic, rhs, false, workspace)
+            _setupSolve!(X, inner, quadratic, rhs, false, workspace; again)
         catch err
             err isa SingularException || rethrow()
             return nothing
@@ -202,13 +212,15 @@ function _wallInverse(inner, quadratic::Quadratic{T}, span::_WallSpan,
         return all(isfinite, _columnNorms(X)) ? X : nothing
     end
     solve(ΠW) === nothing && return singular()
-    # Corrected until ‖r‖ is ε of S̃'s least eigenvalue in magnitude, or
-    # within the extended precision's own rounding of it (the allowance of
-    # S̃'s, over ‖Ṽ‖): Ṽ is off by B⁺r, which S(0) = S̃ − rᴴB⁺r sees at
-    # second order and V's measures of right-hand sides at first, over Θ.
+    # Corrected until ‖r‖‖Ṽ‖ is ε of S̃'s least eigenvalue in magnitude, or
+    # as far as the extended precision goes. Ṽ is off by B⁺r: V's measures of
+    # right-hand sides are off by rᴴX_R, which VΘ⁻¹ takes into the solution,
+    # and S̃ by rᴴB⁺r. (A Ṽ that is far off, along a stiff direction, has a
+    # large S̃, and ‖r‖ passes against its eigenvalues alone: with Ṽ's norm
+    # beside it, which bounds B⁺r there, what passes has S̃ right too.)
     settled(schur::NamedTuple)::Bool =
-        schur.ρ² <= max((eps(RealT) * minimum(abs, schur.λ))^2,
-                        schur.allowance^2 / sum(abs2, schur.V))
+        schur.ρ² * sum(abs2, schur.V) <=
+        (eps(RealT) * minimum(abs, schur.λ))^2
     schur = _wallRefined(span, solve, XW, _wallSchur(span, XW, zero(RealT)),
                          zero(RealT), settled)
     schur === nothing && return singular()
@@ -217,46 +229,45 @@ end
 
 # The span's part of A⁻¹ from the parts of `_wallSchur` at μ = 0, in the
 # element type TX on the span's device: S̃ = QΘQᴴ in the extended precision,
-# V = ṼQ, Θ's diagonal and V's measure of the offsets (`_offsetsMeasure`,
-# taken from V before it is rounded).
+# V = ṼQ, Θ's diagonal and the span's coefficients at solve(q)
+# (`_stationaryMeasure`, taken from V before it is rounded).
 function _wallDiagonalized(span::_WallSpan, schur::NamedTuple,
                            ::Type{TX})::Tuple where {TX}
     RealT = real(eltype(span.Z))
     (; S, V) = schur
-    θ, VQ, offsets = _extended(RealT) do
+    θ, VQ, stationary = _extended(RealT) do
         values, vectors = hermitianEigen(JuliaBackend(), S)
         VQ = V * vectors
-        values, VQ, _offsetsMeasure(span, VQ)
+        values, VQ, _stationaryMeasure(span, VQ)
     end
-    return _onDeviceOf(span.Z, TX.(VQ)), RealT.(θ), TX.(offsets)
+    return _onDeviceOf(span.Z, TX.(VQ)), RealT.(θ), TX.(stationary)
 end
 
-# What V (n × K, in the extended precision on the host) reads of the
-# offsets' part of solve(q)'s right-hand side, b − Σ_g U_gC_gβ_g
-# (`_stationaryRightHandSide!`): −VᴴΣ_g U_gC_gβ_g, the products in V's
-# type. An objective's column with a large offset, (uᴴx + β)² with ‖u‖|β|
-# far above the rest of the right-hand side, is a term that the wall's
-# vectors are orthogonal to: formed in the working precision it rounds at
-# ε‖u‖|β| in every measure VᴴR, which Θ⁻¹ then multiplies, where the
+# The span's coefficients at solve(q), what V (n × K, in the extended
+# precision on the host) reads of its right-hand side R = b − Σ_g U_gC_gβ_g
+# (`_stationaryRightHandSide!`), all of it from the quadratic as given and
+# in V's type. An objective's column with a large offset, (uᴴx + β)² with
+# ‖u‖|β| far above the rest of the right-hand side, is a term that the
+# wall's vectors are orthogonal to: formed in the working precision it rounds
+# at ε‖u‖|β| in every measure VᴴR, which Θ⁻¹ then multiplies, where the
 # bordered systems of the plain solve never form it (developer notes §6,
 # "A stiff direction beside the span"). With equalities of q's own that
 # have offsets, S is the translate of its directions by x₀, its point of
-# least norm, and the span's coefficients are Vᴴ(R − Ax₀): the measure
-# takes −VᴴAx₀ as well (`origin`; developer notes §6, "The span on S").
-# Beside stiff columns that are held it is the whole coefficient, V's
-# measure of the stationarity error where their arguments vanish
+# least norm, and the coefficients are Vᴴ(R − Ax₀) (`origin`; developer
+# notes §6, "The span on S"). Beside stiff columns that are held they are
+# V's measure of the stationarity error where the columns' arguments vanish
 # (`_stiffInSpan`).
-function _offsetsMeasure(span::_WallSpan, VQ::Matrix)::Vector
+function _stationaryMeasure(span::_WallSpan, VQ::Matrix)::Vector
     span.stiff === nothing || return VQ' * span.stiff.errors
     host = span.host
     TE = eltype(VQ)
-    part = zeros(TE, size(VQ, 1))
+    R = _explicitLinear!(zeros(TE, size(VQ, 1)), host)
     for group in something(host.lowRank, ())
-        _addFactorProduct!(part, host.layout, group,
+        _addFactorProduct!(R, host.layout, group,
                            TE.(Array(group.C)) * TE.(Array(group.β)), -1)
     end
-    span.origin === nothing || (part .-= span.origin)
-    return VQ' * part
+    span.origin === nothing || (R .-= span.origin)
+    return VQ' * R
 end
 
 # What _directSolve! reads of a setup with the span (src/solve/direct.jl):
@@ -264,17 +275,17 @@ end
 # rank (the span's columns among them), and the solve x = X_R + VΘ⁻¹VᴴR, X_R
 # from the held quadratic, which leaves it in range(Π) to rounding, and
 # projected onto it. For solve(q) (`offsets`; `rhs` its explicit linear
-# part, b + Σₜ Dₜoₜ), VᴴR adds the measure of the groups' offsets that the
-# setup keeps, taken in the extended precision (`_offsetsMeasure`). (The
-# span's coefficients are read from R, not from the system's multipliers
-# η = Zᴴ(R − AX_R), the residual that the computed X_R leaves along the
-# span: those carry X_R's error, which Θ⁻¹ would divide, into the solution:
-# at the reproducer's slot, forward errors of 4 × 10⁻¹⁴ against 10⁻¹⁵ at
-# the same backward error; developer notes §6.)
+# part, b + Σₜ Dₜoₜ) VᴴR is what the setup keeps, taken in the extended
+# precision (`_stationaryMeasure`). (The span's coefficients are read from
+# R, not from the system's multipliers η = Zᴴ(R − AX_R), the residual that
+# the computed X_R leaves along the span: those carry X_R's error, which Θ⁻¹
+# would divide, into the solution: at the reproducer's slot, forward errors
+# of 4 × 10⁻¹⁴ against 10⁻¹⁵ at the same backward error; developer notes §6.)
 _setupNormA(setup::_WallSetup)::Real = setup.span.normA
 _setupFactorizationError(setup::_WallSetup)::Float64 =
     _setupFactorizationError(setup.inner)
 _setupCoreRank(setup::_WallSetup)::Int = _setupCoreRank(setup.inner)
+_isResolved(setup::_WallSetup)::Bool = _isResolved(setup.inner)
 _setupReformations(setup::_WallSetup)::Int =
     _setupReformations(setup.inner) +
     (setup.shifts === nothing ? 0 : setup.shifts.reformations[])
@@ -283,15 +294,15 @@ _setupEltype(setup::_WallSetup, E::AbstractArray)::Type =
     promote_type(_setupEltype(setup.inner, E), eltype(setup.span.Z))
 function _setupSolve!(X::AbstractMatrix, setup::_WallSetup, q::Quadratic,
                       rhs::AbstractMatrix, offsets::Bool,
-                      workspace::Workspace)::AbstractMatrix
+                      workspace::Workspace;
+                      again::Bool = false)::AbstractMatrix
     (; inner, quadratic, span, V) = setup
     θ = _spanValues(setup)
     XR = _setupSolve!(_scratch(workspace, :wallRhsSolve, X, eltype(X),
                                size(X)...), inner, quadratic, rhs, offsets,
-                      workspace)
+                      workspace; again)
     _offSpan!(XR, span.Z)
-    c = _spanMeasure(setup, rhs)
-    offsets && (c .+= setup.offsets)
+    c = offsets ? _asMatrix(setup.stationary) : _spanMeasure(setup, rhs)
     X .= XR .+ multiply(V, _onDeviceOf(X, c ./ θ))
     return X
 end
@@ -360,13 +371,14 @@ end
 # iterate where λ's vector lies outside the span (`_wallVector`);
 # InertiaCount counts at ±window. `plan` is q's: the held quadratic takes a
 # plan of its own by its path (`_wallPlan`). `rng` draws the start of the
-# complement's iterate (DirectEigen).
+# complement's iterate (DirectEigen). `given`: the quadratic whose solved
+# form q is (`_wallSpan`).
 function _wallCheck(method::Union{DirectEigen, InertiaCount},
                     q::Quadratic, wall::AbstractMatrix, rng::AbstractRNG,
-                    workspace::Workspace,
-                    plan::Union{Nothing, BlockPlan})::EigenResult
+                    workspace::Workspace, plan::Union{Nothing, BlockPlan};
+                    given::Quadratic = q)::EigenResult
     plan = _planOf(q, plan)
-    span = _wallSpan(q, wall, plan)
+    span = _wallSpan(q, wall, plan; given)
     quadratic = _wallQuadratic(q, span)
     shifts = _wallShifts(nothing, quadratic, method,
                          _subWorkspace(workspace, :wallShifts),
@@ -711,91 +723,121 @@ _boundedCount(value::Integer, low::Integer, high::Integer)::_Count =
 # directions, and (A − μ)V in range([F Z]). Beside stiff columns that are
 # held (`span.stiff`; by products, at μ = 0) Ṽ is lifted off them, to be
 # A-orthogonal to them as well: S̃ is then the Schur complement of A itself
-# (`_stiffInSpan`). Returns S̃'s eigenvalues, ‖r‖²_F, an allowance for the
-# extended precision's rounding, S̃ and Ṽ.
-function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real)::NamedTuple
-    (; Z, basis, host, normA, complement, stiff) = span
-    T = eltype(Z)
+# (`_stiffInSpan`). From another `basis`, a Ṽ that rounds before have
+# corrected, Ṽ is that less P⊥Y. Returns S̃'s eigenvalues, ‖r‖²_F, an
+# allowance for the extended precision's rounding, S̃, Ṽ and r.
+function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real,
+                    basis::Matrix = span.basis)::NamedTuple
+    (; Z, complement, stiff) = span
     TE = eltype(basis)
-    return _extended(real(T)) do
-        RE = real(TE)
+    return _extended(real(eltype(Z))) do
         V = basis .- _ontoEqualities!(TE.(Array(Y)), complement, false)
         stiff === nothing || (V .-= stiff.Ztilde * (stiff.lift * V))
-        AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
-        St = V' * AV
-        St = (St .+ St') ./ 2
-        r = _ontoEqualities!(copy(AV), complement, false)
-        n, held = size(V, 1), size(complement.gram, 1)
-        unit = 8 * (n + held + 10) * eps(RE)
-        allowance = stiff === nothing ?
-                    unit * (RE(normA) + abs(RE(μ))) * sum(abs2, V) :
-                    _termsRounding(host, V, unit)
-        return (; λ = hermitianEigenvalues(JuliaBackend(), St),
-                ρ² = sum(abs2, r), allowance, S = St, V, r)
+        return _wallParts(span, V, μ)
     end
+end
+
+# The parts of `_wallSchur` at Ṽ, in the extended precision.
+function _wallParts(span::_WallSpan, V::Matrix{TE},
+                    μ::Real)::NamedTuple where {TE}
+    (; host, normA, byTerms, complement) = span
+    RE = real(TE)
+    AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
+    St = V' * AV
+    St = (St .+ St') ./ 2
+    r = _ontoEqualities!(copy(AV), complement, false)
+    n, held = size(V, 1), size(complement.gram, 1)
+    unit = 8 * (n + held + 10) * eps(RE)
+    ν² = sum(abs2, V)
+    allowance = unit * abs(RE(μ)) * ν² +
+                (byTerms ? _termsRounding(host, V, unit) :
+                           unit * RE(normA) * ν²)
+    return (; λ = hermitianEigenvalues(JuliaBackend(), St),
+            ρ² = sum(abs2, r), allowance, S = St, V, r)
 end
 
 # The parts of `_wallSchur` for Y corrected from its residual
 # r = P⊥(A − μ)Ṽ, Y₀ = B_ν⁺ΠW being `solve`'s first solution (in the
-# working precision, on the device) and `schur` its parts. A round is one
-# step of refinement through the structure, Y + B_ν⁺r kept in the extended
-# precision, which squares the solve's error where the structure resolves
-# r, and then, unless that settles it, the polish of what the step leaves
-# along A's stiff directions, which the structure does not resolve and
-# every solve through it puts back (`_wallPolish`); the round is kept where
-# it brings ‖r‖ down. Ends once `settled(parts)` holds, a round brings
-# ‖r‖ down no further, or after `_WALL_ROUNDS` rounds. Returns the parts of
-# the last Y kept, or nothing where the first refinement's solve fails (the
-# held quadratic's system singular at ν).
+# working precision, on the device) and `schur` its parts. A round solves for
+# the residual through the structure and takes that step, in the extended
+# precision, which squares the solve's error where the structure resolves r.
+# It does not where r lies along A's stiff directions: a solve leaves ε‖A‖
+# of its solution there, more than r asks for, and r's parts off them are
+# lost where r is rounded into the working precision. So the rounds after
+# the first solve with the columns' forces taken off (`again`,
+# `_borderedSolve!`), and unless a step settles it they are generalized
+# conjugate residuals: of the steps so far the combination that leaves the
+# least residual, column by column (`_leastResidual!`), which takes a stiff
+# direction out of r once a step has reached it, so that the next solve sees
+# the rest. Where the solve's step does not halve ‖r‖, r itself is a second
+# one: the solve may miss a direction altogether, in the first round along
+# the stiff columns, and in any where the bordered system has lost the sum
+# of two cores of opposite signs. Each round ends with the residual taken
+# afresh, so that nothing stays of what a larger Ṽ before it rounded. Ends
+# once `settled(parts)` holds, where a round gains nothing, or where one does
+# not halve ‖r‖ within the extended precision's rounding (the allowance of
+# S̃'s, over ‖Ṽ‖; above it ‖r‖ may stay while the rounds find the stiff
+# directions). Within it a round is kept whatever it gained: ‖r‖ is then what
+# A rounds along the stiff directions, and shows nothing of the rest of r,
+# which fields meet and which the round's solve has taken down by ε. Returns
+# the last parts, or nothing where the first solve fails (the held
+# quadratic's system singular at ν).
 function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
                       schur::NamedTuple, μ::Real,
                       settled)::Union{Nothing, NamedTuple}
-    Y = Y₀
+    RealT = real(eltype(span.Z))
+    steps = NamedTuple[]
     for round in 1:_WALL_ROUNDS
-        ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)))
+        ΔY = solve(_onDeviceOf(Y₀, eltype(Y₀).(schur.r)), round > 1)
         ΔY === nothing && return round == 1 ? nothing : schur
-        candidate = _spanSum(span, Y, ΔY)
-        refined = _wallSchur(span, candidate, μ)
-        if !settled(refined)
-            polished = _wallPolish(span, candidate, refined.r, μ)
-            polished === nothing ||
-                ((candidate, refined) =
-                     (polished, _wallSchur(span, polished, μ)))
-        end
-        refined.ρ² < schur.ρ² || break
-        Y, schur = candidate, refined
-        settled(schur) && break
+        plain = round == 1 ? _wallSchur(span, _spanSum(span, Y₀, ΔY), μ) :
+                             _wallSchur(span, ΔY, μ, schur.V)
+        settled(plain) && return plain
+        least = _leastResidual!(steps, schur, plain, RealT)
+        4 * sum(abs2, least.r) > schur.ρ² &&
+            (least = _leastResidual!(steps, least,
+                                     _wallSchur(span, least.r, μ, least.V),
+                                     RealT))
+        next = _extended(() -> _wallParts(span, least.V, μ), RealT)
+        within = next.ρ² * sum(abs2, next.V) <= next.allowance^2
+        next.ρ² < schur.ρ² || within || return schur
+        halved = 4 * next.ρ² <= schur.ρ²
+        schur = next
+        (settled(schur) || within && !halved) && return schur
     end
     return schur
 end
 
-# The most rounds of `_wallRefined`: the first leaves the square of the
-# working precision's solve, the second what the extended precision
-# resolves, and the third is for a solve that contracts slowly.
-const _WALL_ROUNDS = 3
+# The most rounds of `_wallRefined`, which took at most 12 beside up to 40
+# stiff columns (developer notes §6, "The span's columns corrected").
+const _WALL_ROUNDS = 20
 
-# Y with the parts of its residual r = P⊥(A − μ)Ṽ (`_wallSchur`) along A's
-# stiff directions removed: Y + y, y from conjugate residuals on
-# (B − μ)y = r, column by column, in the extended precision on the host
-# (`_conjugateResiduals`, at most `_STIFF_POLISH_STEPS` steps); nothing
-# where they do not bring ‖r‖_F to half of what it was. A solve in the
-# working precision leaves ε‖A‖‖Y‖ of residual along a direction that is
-# stiff against the rest of A, where the refinement through the same
-# structure gains nothing.
-function _wallPolish(span::_WallSpan, Y::AbstractMatrix, r::Matrix,
-                     μ::Real)::Union{Nothing, Matrix}
-    (; Z, basis, host, complement) = span
-    T = eltype(Z)
-    TE = eltype(basis)
-    return _extended(real(T)) do
-        RE = real(TE)
-        # (B − μ)X for columns in the complement of range(Z).
-        function times(X::Matrix)::Matrix
-            BX = applyA!(zeros(TE, size(X)...), host, X) .- RE(μ) .* X
-            return _ontoEqualities!(BX, complement, false)
+# Ṽ and its residual r at the combination of the `steps` so far and the one
+# from `schur` to `plain` that leaves the least residual in each column: the
+# new step made orthogonal to the others in the residuals that they take
+# away, scaled to unit norm there and joined to them, and every one's share
+# of r taken out (of the older ones' what a residual taken afresh has of
+# them again). A column whose step the others hold already, to the rounding
+# of the working type T, gets none.
+function _leastResidual!(steps::Vector{NamedTuple}, schur::NamedTuple,
+                         plain::NamedTuple, ::Type{T})::NamedTuple where {T}
+    function without(V::Matrix, r::Matrix)::NamedTuple
+        for step in steps
+            share = sum(conj.(step.r) .* r; dims = 1)
+            V, r = V .- step.V .* share, r .- step.r .* share
         end
-        y = _conjugateResiduals(times, r, _STIFF_POLISH_STEPS)
-        y === nothing ? nothing : TE.(Array(Y)) .+ y
+        return (; V, r)
+    end
+    lengths(r::Matrix)::Matrix = sqrt.(sum(abs2, r; dims = 1))
+    held = eps(T)
+    return _extended(T) do
+        taken = schur.r .- plain.r
+        step = without(schur.V .- plain.V, taken)
+        scale = map(lengths(step.r), lengths(taken)) do rest, whole
+            rest > held * whole ? inv(rest) : zero(rest)
+        end
+        push!(steps, map(part -> part .* scale, step))
+        return without(schur.V, schur.r)
     end
 end
 
@@ -937,9 +979,10 @@ end
 # The held quadratic's structure at ν: B's count below ν and, with
 # `solves`, the solve X = (B − ν)⁺Πrhs of its saddle-point system as a
 # function of rhs (X, or nothing where the system is singular), which a
-# caller may call again, a refinement's residual after the first solution;
-# without `solves`, nothing in its place. From the whole
-# quadratic's bordered system, or the block plan's composition at ν
+# caller may call for more than one, a refinement's residual after the first
+# solution, and with `again` for a solve with the columns' forces taken off
+# rhs (`_borderedSolve!`); without `solves`, nothing in its place. From the
+# whole quadratic's bordered system, or the block plan's composition at ν
 # (`_borderedShift`), and where a shift cannot be composed, the whole
 # quadratic's (its systems made at the first such shift).
 function _wallShifted(shifts::_WallShifts, ν::Real,
@@ -956,7 +999,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
         if shift !== nothing
             tallied(shift.count)
             solves || return shift.count, nothing
-            function composed(rhs::AbstractMatrix
+            function composed(rhs::AbstractMatrix, again::Bool = false
                               )::Union{Nothing, AbstractMatrix}
                 X = similar(rhs, promote_type(eltype(quadratic), eltype(rhs)),
                             size(rhs))
@@ -964,7 +1007,7 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
                     _composedSolve!(X, shift, border, quadratics, plan,
                                     quadratic, rhs, false,
                                     [s.workspace for s in systems],
-                                    borderWorkspace)
+                                    borderWorkspace; again)
                 catch err
                     err isa SingularException || rethrow()
                     return nothing
@@ -981,11 +1024,12 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
     solves || return tallied(_countBelow(systems, ν)), nothing
     factor, compressed, σᵦ = _shifted(systems, ν)
     system = _solvingSystem(systems, factor, compressed, σᵦ, ν)
-    function whole(rhs::AbstractMatrix)::Union{Nothing, AbstractMatrix}
+    function whole(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, AbstractMatrix}
         X = similar(rhs, _shiftedEltype(factor, compressed, rhs), size(rhs))
         try
             _shiftedSolve!(X, factor, compressed, system, quadratic, rhs,
-                           false, systems.workspace)
+                           false, systems.workspace; again)
         catch err
             err isa SingularException || rethrow()
             return nothing
@@ -1085,40 +1129,42 @@ end
 # negative curvature, or on columns that single precision cannot hold, the
 # complement's solves find it again on the span's complement, and are made in
 # double for the latter. `gram`: the Gram matrix of q's factor groups,
-# from a caller that keeps it (`_keptGram!`).
+# from a caller that keeps it (`_keptGram!`); `given`: the quadratic whose
+# solved form q is (`_wallSpan`).
 function _wallSetup(method::ConjugateGradient, q::Quadratic{T},
                     wall::AbstractMatrix, workspace::Workspace,
                     plan::Union{Nothing, BlockPlan};
                     projector = _independentProjector(q),
                     deflation = nothing,
-                    gram::Union{Nothing, _KeptGram} = nothing
-                    )::_WallSetup where {T}
+                    gram::Union{Nothing, _KeptGram} = nothing,
+                    given::Quadratic = q)::_WallSetup where {T}
     stiff = _stiffHeld(method, q, plan; projector, gram)
     if stiff !== nothing && haskey(stiff, :restricted)
         within = _withFields(method; stiffness = Inf)
-        return _spanSetup(method, within, stiff.quadratic, wall, workspace,
-                          stiff.normA, stiff.restricted.projector, deflation,
-                          _cgKept(within, workspace), stiff)
+        return _spanSetup(method, within, stiff.quadratic, given, wall,
+                          workspace, stiff.normA, stiff.restricted.projector,
+                          deflation, _cgKept(within, workspace), stiff)
     end
     kept = _cgKept(method, workspace)
     stiff === nothing && (kept.asked = true)
-    return _spanSetup(method, method, q, wall, workspace,
+    return _spanSetup(method, method, q, given, wall, workspace,
                       _cgNorm(q, plan, gram), projector, deflation, kept,
                       nothing)
 end
 
 # The setup of `_wallSetup` for the quadratic q that the span is eliminated
 # on (the caller's, or the one that holds its stiff columns, `stiff` their
-# structure), by `method` (the caller's `given`, or that method without a
+# structure), by `method` (the caller's, `asked`, or that method without a
 # search for stiff columns), with `kept` for what its solves share.
-# `normA` is the bound on the norm of the caller's, which the setup's
-# readers take for ‖A‖ (`_setupNormA`).
-function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
-                    q::Quadratic{T}, wall::AbstractMatrix,
+# `given` is the quadratic that the span's part is read from, and `normA`
+# the bound on the norm of the caller's, which the setup's readers take for
+# ‖A‖ (`_setupNormA`).
+function _spanSetup(asked::ConjugateGradient, method::ConjugateGradient,
+                    q::Quadratic{T}, given::Quadratic, wall::AbstractMatrix,
                     workspace::Workspace, normA::Real, projector, deflation,
                     kept::_CGKept, stiff)::_WallSetup where {T}
     RealT = real(T)
-    span = _wallSpan(q, wall, nothing, projector; gram = false, normA,
+    span = _wallSpan(q, wall, nothing, projector; given, gram = false, normA,
                      held = stiff)
     quadratic = _wallQuadratic(q, span)
     restricted = _restricted(quadratic, _equalityProjector(quadratic))
@@ -1129,20 +1175,20 @@ function _spanSetup(given::ConjugateGradient, method::ConjugateGradient,
                          restricted, kept)
     schur = all(isfinite, _columnNorms(XW)) ?
             _wallSchur(span, XW, zero(RealT)) : nothing
-    V, θ, offsets = schur === nothing ?
-                    (Z, fill(RealT(NaN), K), zeros(T, K)) :
-                    _wallDiagonalized(span, schur, T)
+    V, θ, stationary = schur === nothing ?
+                       (Z, fill(RealT(NaN), K), zeros(T, K)) :
+                       _wallDiagonalized(span, schur, T)
     # Its products with A: AZ, the span's solve, and AṼ on the host, where
     # stiff columns take one each and their errors one.
     inner = _ComplementProducts(
-        given, restricted, deflation,
+        asked, restricted, deflation,
         (; solved.status, solved.residual, solved.iterations,
          solved.products), solved.direction,
         schur === nothing ? Inf : Float64(sqrt(schur.ρ²)),
         schur === nothing ? 0.0 : Float64(schur.allowance),
         K + solved.products + (schur === nothing ? 0 : K) +
         (stiff === nothing ? 0 : size(stiff.Ztilde, 2) + 1), kept, stiff)
-    return _WallSetup(inner, quadratic, span, V, θ, offsets, nothing,
+    return _WallSetup(inner, quadratic, span, V, θ, stationary, nothing,
                       nothing, solved.status)
 end
 
@@ -1154,21 +1200,20 @@ end
 # X_R by `method` on the held quadratic (`_heldSolve!`; the setup's own
 # method unless a caller solves to another tolerance), the span's
 # coefficients read from R as the direct solve reads them (`_spanMeasure`,
-# with the measure of the groups' offsets for solve(q)), and q's own
-# certificates of x from its true errors, on S where q is held to
-# equalities of its own. The status is the first of: `:singular` for a Θ
-# with a zero or an entry that is not a number (x is then NaN); what the
-# complement's solve says where it did not converge, and then the span's
-# own solve, with their directions; `:negativeCurvature` where Θ has an
-# entry below the rounding of its extended precision, with that column of
-# V for the direction (vᴴAv = θ < 0, whatever the solves left); and
-# `:unresolvedCurvature` for an entry within that rounding. With
-# `countSetup`, the set-up's products are counted: for the first solve
-# through a setup. For a refinement's `correction`, W the errors of
-# solutions, the complement's part alone, as the direct setup's
-# (`_setupCorrection!`): the held quadratic's own solve and result. The
-# complement's solves share what the setup keeps of their set-up
-# (`_CGKept`), where the method's options are those it was made for
+# and for solve(q) those that the setup keeps), and q's own certificates of
+# x from its true errors, on S where q is held to equalities of its own. The
+# status is the first of: `:singular` for a Θ with a zero or an entry that
+# is not a number (x is then NaN); what the complement's solve says where it
+# did not converge, and then the span's own solve, with their directions;
+# `:negativeCurvature` where Θ has an entry below the rounding of its
+# extended precision, with that column of V for the direction
+# (vᴴAv = θ < 0, whatever the solves left); and `:unresolvedCurvature` for
+# an entry within that rounding. With `countSetup`, the set-up's products
+# are counted: for the first solve through a setup. For a refinement's
+# `correction`, W the errors of solutions, the complement's part alone, as
+# the direct setup's (`_setupCorrection!`): the held quadratic's own solve
+# and result. The complement's solves share what the setup keeps of their
+# set-up (`_CGKept`), where the method's options are those it was made for
 # (`_servesCG`).
 #
 # Where the setup holds q's stiff columns (`inner.stiff`; "Stiff columns
@@ -1225,14 +1270,8 @@ function _spanSolve!(Xout::AbstractVecOrMat,
     complement = _heldSolve!(method, quadratic, Xout, W, workspace;
                              deflation, restricted, kept)
     # The span's part, its coefficients from the right-hand side.
-    c = measured
-    if c === nothing
-        rhs = offsets ? _asMatrix(_explicitLinear!(
-                  _scratch(workspace, :wallRhs, _prototype(q), T, q.n), q)) :
-              Wmatrix
-        c = _spanMeasure(setup, rhs)
-        offsets && (c .+= setup.offsets)
-    end
+    c = measured !== nothing ? measured :
+        offsets ? _asMatrix(setup.stationary) : _spanMeasure(setup, Wmatrix)
     X .+= multiply(V, _onDeviceOf(X, c ./ θ))
     projector = span.equalities
     _ontoEqualities!(X, projector, offsets)
@@ -1361,7 +1400,7 @@ end
 
 # Ax₀ for x₀ = −F(FᴴF)⁻¹φ, the point of least norm on S, in the extended
 # precision, which the span's coefficients at solve(q) take
-# (`_offsetsMeasure`); nothing where the equalities `own` have no offsets,
+# (`_stationaryMeasure`); nothing where the equalities `own` have no offsets,
 # or there are none.
 function _spanOrigin(host::Quadratic{T}, own::AbstractVector, ::Type{TE}
                      )::Union{Nothing, Vector} where {T, TE}
@@ -1448,18 +1487,22 @@ end
 # in V's type, where `unit` is that of one of its sums: the pointwise
 # part's at its norm, and a factor column's at its length times its own
 # coefficient in C(UᴴV), which is small where V is nearly orthogonal to
-# the column, however heavy it is; with the rounding of UᴴV itself, which
-# enters twice. `unit`·‖A‖‖V‖² bounds it too, and is far above it beside a
-# stiff column that V is taken off.
+# the column, however heavy it is; with the rounding of those coefficients,
+# at the terms that they are summed of, and that of UᴴV itself, which enters
+# twice. `unit`·‖A‖‖V‖² is far above it beside a stiff column that V is
+# taken off, and below it where columns along each other have cores that
+# cancel.
 function _termsRounding(q::Quadratic, V::Matrix, unit::Real)::Real
     ν = norm(V)
     bound = _pointwiseNorm(q) * ν^2
     for group in something(q.lowRank, ())
         group.hard && continue
         lengths, C = _columnNorms(group.U), Array(group.C)
-        coefficients = C * _measure(q.layout, group, V)
-        bound += 2ν * dot(lengths, norm.(eachrow(coefficients))) +
-                 unit * ν^2 * dot(lengths, abs.(C), lengths)
+        UV = _measure(q.layout, group, V)
+        measured, sizes = norm.(eachrow(UV)), abs.(C)
+        bound += 2ν * dot(lengths, norm.(eachrow(C * UV))) +
+                 dot(measured, sizes, measured) +
+                 unit * ν^2 * dot(lengths, sizes, lengths)
     end
     return unit * bound
 end

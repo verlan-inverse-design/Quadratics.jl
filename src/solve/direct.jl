@@ -68,7 +68,7 @@ end
 # x⊛ into x and the fields of W into Y, either of them nothing for no such
 # solve, x⊛ first. Returns their results (nothing for the solve not asked
 # for) and the setup. A quadratic beyond the direct methods' range is solved
-# rescaled by powers of two (`_rangeExponents`), with W, which leaves the
+# rescaled by a power of two (`_rangeExponent`), with W, which leaves the
 # solutions as they are; with `rescale = false`, for a caller that keeps the
 # setup, it is refused instead (developer notes §6, "The range by powers of
 # two"). `norms` and `keptGram` (`_ShiftedSystems`) are q's own, and are
@@ -76,9 +76,9 @@ end
 # projector of its equalities, which both solves share, formed here unless
 # the caller keeps it (`projector`, an `EqualityProjector` or nothing).
 # `given`: the quadratic as it was given, whose solved form q is, from which
-# a solution whose terms cancel is refined (`_refineCancelled!`,
-# src/solve/refinement.jl), to the working precision or to the `accuracy` that
-# is asked for.
+# the span's part is formed (`_wallSpan`) and a solution whose terms cancel
+# is refined (`_refineCancelled!`, src/solve/refinement.jl), to the working
+# precision or to the `accuracy` that is asked for.
 function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                         workspace::Workspace, setupWorkspace::Workspace,
                         plan::Union{Nothing, BlockPlan};
@@ -86,17 +86,14 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                         keptGram = nothing, projector = missing,
                         wall = nothing, given::Quadratic = q,
                         accuracy::Union{Nothing, Real} = nothing)::Tuple
-    a, k = _rangeExponents(q)
-    if !iszero(a) || any(!iszero, k)
+    a = _rangeExponent(given; light = rescale)
+    if a !== nothing
         rescale || throw(ArgumentError(
             "the quadratic's scales lie beyond what the direct methods hold " *
             "unscaled in $(real(eltype(q))): rescale the objective and the " *
             "constraints"))
-        # (Beyond the range the columns' Gram matrices need not be finite,
-        # and the quadratic may not be on its columns' basis yet.)
-        # `given`'s groups need not be q's (a mixed one's merge).
-        given = _rescaled(given, a, _columnExponents(given))
-        q = _onColumnBasis(_rescaled(q, a, k))
+        given = _rescaled(given, a)
+        q = _solvedForm(given)
         W = _rescaledRightHandSide(W, a)
         norms = keptGram = nothing
         projector = missing
@@ -107,7 +104,7 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
     setup = wall === nothing ?
             _directSetup(method, q, setupWorkspace, plan; norms, keptGram) :
             _wallSetup(method, q, wall, setupWorkspace, _planOf(q, plan);
-                       projector)
+                       projector, given)
     stationary = x === nothing ? nothing :
                  _directSolve!(x, setup, method, q, nothing, workspace;
                                projector, given, accuracy)
@@ -232,7 +229,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     steps = 0
     for step in 1:(brokenDown ? 0 : inexact ? method.ruleRefinementSteps :
                                               method.refinementSteps)
-        maximum(residuals) <= eps(RealT) && break   # at the rounding level
+        _largest(residuals) <= eps(RealT) && break  # at the rounding level
         correction = _scratch(workspace, :correction, E,
                               _setupEltype(setup, E), size(E)...)
         try                                         # A·correction = E
@@ -259,10 +256,12 @@ function _directSolve!(Xout::AbstractVecOrMat,
         E .= ifelse.(betterRow, candidateE, E)
         residuals = min.(residuals, candidateResiduals)
     end
-    # Solutions whose terms cancel, refined in twice the working precision.
-    if !brokenDown && method.refinementSteps > 0 && all(isfinite, residuals)
+    # Solutions whose terms cancel, and those that the residual still shows
+    # to be lost, refined in twice the working precision.
+    if !brokenDown && !inexact && method.refinementSteps > 0 &&
+       all(isfinite, residuals)
         refined = _refineCancelled!(X, setup, method, q, given, rhs, Wmatrix,
-                                    workspace, accuracy)
+                                    workspace, accuracy, residuals)
     end
     refined === nothing || refined.counted === nothing ||
         ((; negativeCount, status) = refined.counted)
@@ -274,9 +273,9 @@ function _directSolve!(Xout::AbstractVecOrMat,
     end
     any(!isfinite, residuals) && (status = :singular)
     inexact && status !== :singular &&
-        (status = maximum(residuals) <= method.ruleTolerance ? :converged :
-                                                              :maxIterations)
-    return SolveResult(Xout, status, Float64(maximum(residuals)), steps,
+        (status = _largest(residuals) <= method.ruleTolerance ? :converged :
+                                                                :maxIterations)
+    return SolveResult(Xout, status, Float64(_largest(residuals)), steps,
                        products, nothing, negativeCount,
                        _setupFactorizationError(setup), _setupCoreRank(setup),
                        _equalityError(X, projector, offsets),
@@ -288,22 +287,24 @@ end
 # pointwise factorizations, the rank of the compressed core, whether a rule
 # block is solved inexactly (by MINRES), the element type of a solve with
 # the right-hand side E, and the solve (A − 0)X = rhs itself (with the
-# offsets β for solve(q)). A block plan's chunked setup has its own
-# (src/blockPlan.jl).
+# offsets β for solve(q); `again`, without them, a second time with the
+# columns' forces taken off rhs, `_borderedSolve!`). A block plan's chunked
+# setup has its own (src/blockPlan.jl).
 _setupNormA(setup::_DirectSetup)::Real = setup.compressed.normA
 _setupFactorizationError(setup::_DirectSetup)::Float64 =
     setup.systems.factorizationError[]
 _setupCoreRank(setup::_DirectSetup)::Int = length(setup.compressed.Λhost)
 _setupReformations(setup::_DirectSetup)::Int = setup.systems.reformations[]
+_isResolved(setup::_DirectSetup)::Bool = _isResolved(setup.system)
 _setupInexact(setup::_DirectSetup)::Bool =
     setup.system isa _CoupledSystem && !setup.system.counted
 _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =
     _shiftedEltype(setup.factor, setup.compressed, E)
 _setupSolve!(X::AbstractMatrix, setup::_DirectSetup, q::Quadratic,
              rhs::AbstractMatrix, offsets::Bool,
-             workspace::Workspace)::AbstractMatrix =
+             workspace::Workspace; again::Bool = false)::AbstractMatrix =
     _shiftedSolve!(X, setup.factor, setup.compressed, setup.system, q, rhs,
-                   offsets, workspace)
+                   offsets, workspace; again)
 # A setup without a system (with rule parts, a rule block singular at 0:
 # `_ruleDirectSetup`) solves nothing: the breakdown that a solve reports as
 # `:singular`.
@@ -311,7 +312,7 @@ _setupSolve!(::AbstractMatrix,
              ::_DirectSetup{<:_ShiftedSystems, <:Any, <:_Compressed,
                             <:_Partition, Nothing},
              ::Quadratic, ::AbstractMatrix, ::Bool,
-             ::Workspace)::AbstractMatrix =
+             ::Workspace; again::Bool = false)::AbstractMatrix =
     throw(SingularException(0))
 # A refinement's correction, the solve AΔ = E for the errors E of the
 # solutions: the setup's solve of E; a setup with the wall's span has its
@@ -704,8 +705,8 @@ end
 # (A − σ)X = rhs into X (which must not alias rhs) through the bordered
 # system of `compressed` at the shift, with the groups' offsets β when
 # `offsets` (solve(q)): right-hand sides go into the factor basis by T⁻¹ and
-# solutions come back by T⁻ᴴ, both in workspace storage. (`again`, for a
-# bordered system: see `_borderedSolve!`.)
+# solutions come back by T⁻ᴴ, both in workspace storage. (`again`: see
+# `_borderedSolve!`.)
 function _shiftedSolve!(X, factor, compressed, system, q, rhs, offsets::Bool,
                         workspace::Workspace; again...)::AbstractMatrix
     factor === nothing &&
@@ -733,17 +734,17 @@ _shiftedEltype(factor, compressed, rhs)::Type =
     _transformEltype(factor,
                      _solveEltype(compressed, _transformEltype(factor, rhs)))
 
-# The initial bracket of λ_min. Below: Weyl, min dᵢ − max(0, −min Λ)·‖U‖²,
-# with Gershgorin for D + Ξ in place of min dᵢ where P is factored at each
-# shift. Above: the smallest Rayleigh quotient of a coordinate vector,
-# dᵢ + (UΛUᴴ)ᵢᵢ (Ξ has no diagonal), and, where the compression holds at every
-# shift, by interlacing the (1 + p₊)-th smallest dᵢ, p₊ the number of
-# positive Λᵢ. With equalities the bracket is that of A on S's directions:
-# the lower end stands (a restriction's least eigenvalue is no smaller), a
-# coordinate vector is no direction of S, and the interlacing bound holds
-# with the equalities' columns among the positive ones, as they are
-# (Λ = ∞); where the compression does not hold at every shift, ‖A‖'s bound
-# is the upper end.
+# The initial bracket of λ_min. Below: Weyl, min dᵢ − max(0, −min Λ)·‖U‖²
+# (`_reachBelow`), with Gershgorin for D + Ξ in place of min dᵢ where P is
+# factored at each shift. Above: the smallest Rayleigh quotient of a
+# coordinate vector, dᵢ + (UΛUᴴ)ᵢᵢ (Ξ has no diagonal), and, where the
+# compression holds at every shift, by interlacing the (1 + p₊)-th smallest
+# dᵢ, p₊ the number of positive Λᵢ. With equalities the bracket is that of A
+# on S's directions: the lower end stands (a restriction's least eigenvalue
+# is no smaller), a coordinate vector is no direction of S, and the
+# interlacing bound holds with the equalities' columns among the positive
+# ones, as they are (Λ = ∞); where the compression does not hold at every
+# shift, ‖A‖'s bound is the upper end.
 function _bracket(systems::_ShiftedSystems)::Tuple{Real, Real}
     q = systems.q
     RealT = real(eltype(q))
@@ -751,9 +752,7 @@ function _bracket(systems::_ShiftedSystems)::Tuple{Real, Real}
     if systems.fixed !== nothing
         compressed = last(systems.fixed)
         (; d, Λhost) = compressed
-        lo = minimum(d) -
-             max(zero(RealT), -minimum(Λhost; init = zero(RealT))) *
-             _normU²(compressed)
+        lo = minimum(d) - _reachBelow(compressed)
         hi = _hasHardColumns(compressed) ? systems.normA :
              minimum(d .+ _factorDiagonal(compressed))
         positiveCore = count(>(0), Λhost)
@@ -762,17 +761,26 @@ function _bracket(systems::_ShiftedSystems)::Tuple{Real, Real}
     end
     raw = _compress(q, systems.method.coreTolerance)
     d = q.D === nothing ? _zerosLike(_prototype(q), RealT, q.n) : q.D.diag
-    lo = minimum(d .- _couplingRadii(q)) -
-         max(zero(RealT), -minimum(raw.Λhost; init = zero(RealT))) *
-         _normU²(raw)
+    lo = minimum(d .- _couplingRadii(q)) - _reachBelow(raw)
     hi = _hasHardColumns(raw) ? systems.normA :
          minimum(d .+ _factorDiagonal(raw))
     return lo, hi
 end
 
+# How far a compression's factored part may reach below zero:
+# max(0, −min Λ)·‖U‖² (zero, whatever ‖U‖, for a part that is not negative).
+function _reachBelow(compressed::_Compressed{RealT})::RealT where {RealT}
+    least = minimum(compressed.Λhost; init = zero(RealT))
+    return iszero(least) ? least : -least * _normU²(compressed)
+end
+
 # =============================================================================
 # Helpers of the direct eigenvalue method: bisection, inverse iteration
 # =============================================================================
+
+# How many more counts at Rayleigh quotients and beside them than at
+# bisection points `_acceleratedSearch` takes before it takes no more.
+const _QUOTIENT_LEAD = 8
 
 # Bisection where every count factors P − σ (components larger than pairs),
 # accelerated by Rayleigh quotient iteration (developer notes §6). Each
@@ -784,13 +792,18 @@ end
 # ε‖A‖. ρ is the next shift when it lies inside the bracket, and the
 # bisection point otherwise. Once ρ settles, two counts at ρ ∓ δ, 2δ within
 # the resolution, close the bracket bisection would end with; if either
-# disagrees, the search carries on from the bracket they leave. The
-# certificate is bisection's: count 0 below and at least 1 above, within the
-# resolution, each count certified; where a count is not (developer notes
-# §6, "Certified counts"), the search bisects the parts of the bracket
-# below and above such shifts (`_nextShift`). Returns the bracket, the
-# number of counts, the last vector, a start for inverse iteration, and
-# whether the search settled (false where it ran out of counts).
+# disagrees, the search carries on from the bracket they leave. Solves that
+# are off can give quotients that creep along the bracket or settle where
+# there is no eigenvalue, so once the counts at the quotients and beside
+# them are `_QUOTIENT_LEAD` more than those at bisection points, the search
+# bisects: it stays within two more than that of twice bisection's counts.
+# The certificate is bisection's: count 0 below and at least 1 above,
+# within the resolution, each count certified; where a count is not
+# (developer notes §6, "Certified counts"), the search bisects the parts of
+# the bracket below and above such shifts (`_nextShift`). Returns the
+# bracket, the number of counts, the last vector, a start for inverse
+# iteration, and whether the search settled (false where it ran out of
+# counts).
 function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
                                rng)::Tuple{Real, Real, Int, AbstractMatrix,
                                            Bool}
@@ -841,12 +854,16 @@ function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
     resolved(a, b)::Bool = b - a <= resolution(a, b)
     ρ = nothing
     counts = 0
+    lead = 0         # of the counts elsewhere over those at bisection points
     bracket = _CountBracket{RealT}(lo, hi, RealT[])
     while counts < maxCounts
         point = _nextShift(bracket, resolved)
         point === nothing && break
-        σ = (ρ !== nothing && isempty(bracket.uncertain) &&
-             bracket.lo < ρ < bracket.hi) ? ρ : point
+        quotient = ρ !== nothing && lead < _QUOTIENT_LEAD &&
+                   isempty(bracket.uncertain) &&
+                   bracket.lo < ρ < bracket.hi
+        σ = quotient ? ρ : point
+        lead += quotient ? 1 : -1
         ρ = nothing
         structure = structureAt(σ)
         if structure === nothing
@@ -854,6 +871,7 @@ function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
                                    RealT(0.45) * resolution(σ))
             tried == 0 && break
             counts += tried
+            lead += tried - 1                    # (in place of σ's own)
             continue
         end
         count, solve = structure
@@ -870,8 +888,10 @@ function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
         ρ === nothing && continue
         w = y
         δ = RealT(0.45) * resolution(ρ)
-        abs(ρ - σ) <= δ || continue
-        counts += _countsAround!(bracket, countAt, ρ, δ)    # settled
+        (abs(ρ - σ) <= δ && lead <= _QUOTIENT_LEAD) || continue
+        tried = _countsAround!(bracket, countAt, ρ, δ)      # settled
+        counts += tried
+        lead += tried
     end
     return bracket.lo, bracket.hi, counts, w,
            _nextShift(bracket, resolved) === nothing
@@ -1364,67 +1384,81 @@ end
     x > 0 && isfinite(x) ? ldexp(one(RealT), exponent(x)) : one(RealT)
 
 # =============================================================================
-# The range: rescaling by powers of two
+# The range: even columns, and rescaling by powers of two
 # =============================================================================
 
-# The powers of two that bring q into the direct methods' range (developer
-# notes §6, "The range by powers of two"): (a, k), the quadratic solved being
-# A·2⁻ᵃ, with D·2⁻ᵃ, each factor group's U_g·2^(−k_g), β_g·2^(−k_g) and
-# C_g·2^(2k_g − a), the linear part b·2⁻ᵃ and the couplings' ξ·2⁻ᵃ, which
-# leaves x⊛ and the eigenvectors as they are and divides the eigenvalues by
-# 2ᵃ, exactly. The methods form squares of the parts (the Gram matrix, the
-# products of a core's pivots, the certificates' squared norms) and the
-# bordered system's |u|²/d, with d down to √ε (the default smallDiagonal)
-# times the largest; where all of these, by the exponents of the parts'
-# largest entries, stay within 2^±(the type's limit), q is within the range
-# and (0, zeros) returns, its results then those of before, bit for bit;
-# always so with rule parts. Otherwise every group's columns are
-# brought to one (k_g the exponent of U_g), and a, even, centres the scales
-# of the pointwise part and of the factored ones (C_g's plus twice U_g's):
-# then each of those quantities lies within half their spread.
-function _rangeExponents(q::Quadratic{T})::Tuple{Int, Vector{Int}} where {T}
-    groups = something(q.lowRank, ())
-    k = zeros(Int, length(groups))
-    q.rules === nothing || return 0, k
-    limit = _rangeLimit(real(T))
-    small = precision(real(T)) ÷ 2               # the exponent of 1/√ε
-    # The parts' largest magnitudes, read from a device in one transfer:
-    # the diagonal's, each coupling's, and each group's U and C.
-    couplings = something(q.couplings, ())
-    parts = AbstractArray[x.ξ for x in couplings]
-    q.D === nothing || pushfirst!(parts, q.D.diag)
-    foreach(group -> push!(parts, group.U, group.C), groups)
-    magnitudes = _maxAbsAll(parts)
-    exponentOf(m)::Union{Nothing, Int} =
-        m > 0 && isfinite(m) ? exponent(m) : nothing
-    pointwiseParts = length(parts) - 2 * length(groups)
-    pointwise = Int[e for e in exponentOf.(magnitudes[1:pointwiseParts])
-                    if e !== nothing]
-    eP = isempty(pointwise) ? nothing : maximum(pointwise)
-    scales = eP === nothing ? Int[] : [eP]
-    within = eP === nothing || 2 * abs(eP) <= limit
-    for (g, group) in enumerate(groups)
-        eU = exponentOf(magnitudes[pointwiseParts + 2g - 1])
-        eC = exponentOf(magnitudes[pointwiseParts + 2g])
-        eU === nothing && continue
-        k[g] = eU
-        within &= 2 * abs(eU) <= limit &&
-                  (eP === nothing || abs(2eU - eP) + small <= limit)
-        eC === nothing && continue
-        push!(scales, eC + 2eU)
-        within &= 2 * abs(eC + 2eU) <= limit
-    end
-    within && return 0, zero(k)
-    isempty(scales) && return 0, k
-    lo, hi = extrema(scales)
-    return 2 * fld(lo + hi, 4), k
+# q with the columns of its factor groups even, each brought to one by its own
+# power of two (`_rescaled`), where one of them lies beyond 2^±p, for the p
+# digits of the type, or two of them lie further apart; q itself, bit for bit,
+# where none does (developer notes §6, "The range by powers of two"). What
+# the methods form of columns are squares, of what a basis leaves of one too,
+# down to ε of it: of even columns they stay in the type's range. And the
+# rows of the small systems, whose scales are those of the columns, tell the
+# one group's columns from the rounding of the other's.
+function _evenColumns(q::Quadratic)::Quadratic
+    q.lowRank === nothing && return q
+    exponents = _columnExponents(q)
+    found = Int[k for ks in exponents for k in ks if k !== nothing]
+    isempty(found) && return q
+    p = precision(real(eltype(q)))
+    least, largest = extrema(found)
+    -p <= least && largest <= p && largest - least <= p && return q
+    return _rescaled(q, 0, exponents)
 end
 
-# The exponents of the largest entries of the columns of q's factor groups,
-# which bring them to one (`_rescaled`); zero for a zero group.
-_columnExponents(q::Quadratic)::Vector{Int} =
-    [m > 0 && isfinite(m) ? exponent(m) : 0
-     for m in _maxAbsAll([group.U for group in something(q.lowRank, ())])]
+# For each factor group of q the exponents of its columns' largest entries,
+# which bring them to one: nothing for a zero column.
+_columnExponents(q::Quadratic)::Vector{Vector{Union{Nothing, Int}}} =
+    last(_exponentsOf(AbstractArray[],
+                      [group.U for group in something(q.lowRank, ())]))
+
+# The power of two that brings q into the direct methods' range (developer
+# notes §6, "The range by powers of two"): a, the quadratic solved being
+# A·2⁻ᵃ (`_rescaled`), or nothing where q is within it. The methods form
+# squares of A's parts (the products of a core's pivots, the certificates'
+# squared norms) and the bordered system's |u|²/d, with d down to √ε (the
+# default smallDiagonal) times the largest. For even columns (`_evenColumns`)
+# all of these stay in the range where the squares of A's own scales do, by
+# exponents: the largest entry of the pointwise part, and of each factor
+# group the largest |C_ij| on columns brought to one. So q is within the
+# range where these lie within 2^±(half the type's limit), as it always is
+# with rule parts. Otherwise a, even, centres them, and each of those
+# quantities lies within half their spread; where it is zero, q is as near
+# the range as it can be. Without `light` only the largest of the scales is
+# asked: what is lost of the squares of a part that is light against it is
+# below the others' rounding by far.
+function _rangeExponent(q::Quadratic{T}; light::Bool = true
+                        )::Union{Nothing, Int} where {T}
+    q.rules === nothing || return nothing
+    limit = _rangeLimit(real(T)) ÷ 2
+    groups = something(q.lowRank, ())
+    parts = AbstractArray[x.ξ for x in something(q.couplings, ())]
+    q.D === nothing || pushfirst!(parts, q.D.diag)
+    pointwise, columns = _exponentsOf(parts, [group.U for group in groups])
+    scales = [maximum(k for k in pointwise if k !== nothing;
+                      init = typemin(Int));
+              map(_coreExponent, _allOnHost([group.C for group in groups]),
+                  columns)]
+    filter!(>(typemin(Int)), scales)
+    isempty(scales) && return nothing
+    least, largest = extrema(scales)
+    max(abs(largest), light ? abs(least) : 0) <= limit && return nothing
+    a = 2 * fld(least + largest, 4)
+    return iszero(a) ? nothing : a
+end
+
+# The exponent of the largest entry of a group's core on columns brought to
+# one, those of `exponents`; typemin(Int) for none.
+function _coreExponent(C::AbstractMatrix, exponents::Vector)::Int
+    largest = typemin(Int)
+    for j in axes(C, 2), i in axes(C, 1)
+        size_, kᵢ, kⱼ = _largerPart(C[i, j]), exponents[i], exponents[j]
+        (kᵢ === nothing || kⱼ === nothing || iszero(size_) ||
+         !isfinite(size_)) && continue
+        largest = max(largest, exponent(size_) + kᵢ + kⱼ)
+    end
+    return largest
+end
 
 # The exponent beyond which the quantities the direct methods form leave a
 # type's range, less room for the dimensions' sums: 960 in Float64 and
@@ -1435,29 +1469,104 @@ function _rangeLimit(::Type{RealT})::Int where {RealT<:Real}
     return e > 2^20 ? typemax(Int) ÷ 4 : e - e ÷ 16
 end
 
-# q rescaled by the powers of two of `_rangeExponents`: a copy, exact (for
-# entries that stay normal), with q's structures. (Each entry x·2⁻ᵉ by
-# `_atScale`, as a product with 2⁻ᵉ would overflow where the scales of U and
-# C lie far apart.)
+# q as A·2⁻ᵃ with the columns of its factor groups brought to one: D·2⁻ᵃ, the
+# couplings' ξ·2⁻ᵃ and the linear part b·2⁻ᵃ, and with 2^kⱼ the scale of a
+# group's column j (`_columnExponents`), uⱼ·2^(−kⱼ) with its core and offset
+# (`_scaledCore`), whose force on x is in the other columns' offsets where
+# they cannot hold it, and in the linear part where the core does not reach.
+# x⊛ and the eigenvectors are as they were and the eigenvalues divided by 2ᵃ:
+# exact, for entries that stay normal, with q's structures, but for such a
+# force, which the constant is not kept up with either. (Each entry
+# x·2⁻ᵉ by `_atScale`, as a product with 2⁻ᵉ would overflow where the scales
+# of U and C lie far apart; each column by its own, since those of one group
+# may lie as far apart, and the lighter one's squares would underflow at the
+# heavier one's.)
 function _rescaled(q::Quadratic{T}, a::Integer,
-                   k::AbstractVector{<:Integer})::Quadratic{T} where {T}
-    groups = q.lowRank === nothing ? nothing :
-             [_groupLike(eltype(group), group, _atScale.(group.U, kg),
-                         _atScale.(group.β, kg), _atScale.(group.C, a - 2kg),
-                         group.support)
-              for (group, kg) in zip(q.lowRank, k)]
+                   exponents::Vector = _columnExponents(q)
+                   )::Quadratic{T} where {T}
+    scaled(x)::AbstractArray = iszero(a) ? x : _atScale.(x, a)
+    groups, b = q.lowRank, q.b === nothing ? nothing : scaled(q.b)
+    if groups !== nothing
+        cores = map(_scaledCore, _allOnHost([group.C for group in groups]),
+                    _allOnHost([group.β for group in groups]), exponents,
+                    fill(a, length(groups)), [group.hard for group in groups])
+        groups = map(groups, exponents, cores) do group, k, (; C, β)
+            row = _deviceRow(group.U, something.(k, 0))
+            _groupLike(eltype(group), group, _atScale.(group.U, row),
+                       _onDeviceOf(group.U, β), _onDeviceOf(group.U, C),
+                       group.support)
+        end
+        for (group, (; force)) in zip(groups, cores)
+            force === nothing && continue
+            b = b === nothing ? fill!(similar(_prototype(q), T, q.n), 0) :
+                                copy(b)
+            _addFactorProduct!(b, q.layout, group,
+                               _onDeviceOf(group.U, force), -1)
+        end
+    end
     couplings = q.couplings === nothing ? nothing :
-                [_coupling(x.k, x.l, x.rows, x.cols, _atScale.(x.ξ, a),
+                [_coupling(x.k, x.l, x.rows, x.cols, scaled(x.ξ),
                            x.globalRows, x.globalCols, x.ports)
                  for x in q.couplings]
     offsets = q.offsets === nothing ? nothing :
-              [OffsetDiagonal(_atScale.(part.d, a), copy(part.o),
-                              part.support) for part in q.offsets]
-    return Quadratic{T}(q, _atScale(q.c, a),
-                        q.b === nothing ? nothing : _atScale.(q.b, a),
-                        q.D === nothing ? nothing :
-                                          Diagonal(_atScale.(q.D.diag, a)),
-                        groups, couplings, offsets, nothing)
+              [OffsetDiagonal(scaled(part.d), copy(part.o), part.support)
+               for part in q.offsets]
+    return Quadratic{T}(q, _atScale(q.c, a), b,
+                        q.D === nothing ? nothing : Diagonal(scaled(q.D.diag)),
+                        groups, couplings, offsets, q.rules)
+end
+
+# A group's core and offsets, on the host, for its columns uⱼ·2^(−kⱼ) in
+# A·2⁻ᵃ: Cᵢⱼ·2^(kᵢ + kⱼ − a) and βⱼ·2^(−kⱼ), k nothing for a zero column, whose
+# core is left out. An offset's force on x, ΣᵢuᵢCᵢⱼβⱼ, would be lost there
+# where the type cannot hold one of the two, the core below its normal numbers
+# or the offset above its largest, and with a zero column: it goes into the
+# other columns' offsets (`_offsetsFor`), and `force` has what the core does
+# not reach of it, by its coefficients on the scaled columns (nothing for
+# none, as for the offset of a column without a core, or an equality's,
+# `hard`).
+function _scaledCore(C::AbstractMatrix{T}, β::AbstractVector{T}, k::Vector,
+                     a::Integer, hard::Bool)::NamedTuple where {T}
+    columns = eachindex(β)
+    core = T[k[i] === nothing || k[j] === nothing ? zero(T) :
+             _atScale(C[i, j], a - k[i] - k[j]) for i in columns, j in columns]
+    offsets = T[_atScale(β[j], something(k[j], 0)) for j in columns]
+    least = floatmin(real(T)) / eps(real(T))
+    held(j)::Bool = k[j] !== nothing && isfinite(offsets[j]) &&
+                    maximum(_largerPart, view(core, :, j)) >= least
+    lost = [j for j in columns if !hard && !iszero(β[j]) && !held(j)]
+    isempty(lost) && return (; C = core, β = offsets, force = nothing)
+    offsets[lost] .= 0
+    force = T[k[i] === nothing ? zero(T) :
+              sum(j -> _scaledProduct(C[i, j], β[j], a - k[i]), lost)
+              for i in columns]
+    others, force = _offsetsFor(core, force)
+    return (; C = core, β = offsets .+ others, force)
+end
+
+# The offsets Δβ of a group's columns that have the force c with its core C,
+# and what C does not reach of it, ρ, or nothing for none: c = CΔβ + ρ. Of
+# each component of C that c reaches, QΛQᴴ with c = Qz + ρ
+# (`_pivotedFactor`), the least with QᴴΔβ = z/Λ, or none beyond the range.
+function _offsetsFor(C::Matrix{T}, c::Vector{T}
+                     )::Tuple{Vector{T}, Union{Nothing, Vector{T}}} where {T}
+    Δβ, ρ = zeros(T, length(c)), copy(c)
+    for K in _coreComponents(C)
+        all(iszero, view(c, K)) && continue
+        Λ, Q, z, left = _pivotedFactor(C[K, K], c[K], 100 * eps(real(T)))
+        isempty(Λ) && continue
+        found = multiply(Q, choleskySolve(multiply(Q', Q), z ./ Λ))
+        all(isfinite, found) || continue
+        Δβ[K], ρ[K] = found, left
+    end
+    return Δβ, any(!iszero, ρ) ? ρ : nothing
+end
+
+# xy·2⁻ᵉ, where neither xy nor the scaled factors need be in the range.
+function _scaledProduct(x::T, y::T, e::Integer)::T where {T<:Number}
+    (iszero(x) || iszero(y) || !isfinite(x) || !isfinite(y)) && return x * y
+    eˣ, eʸ = exponent(_largerPart(x)), exponent(_largerPart(y))
+    return _atScale(_atScale(x, eˣ) * _atScale(y, eʸ), e - eˣ - eʸ)
 end
 
 # An eigenvalue result of the quadratic rescaled by 2⁻ᵃ, in q's scale.

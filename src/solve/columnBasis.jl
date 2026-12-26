@@ -69,8 +69,7 @@ const _LEFT_TO = 4
 # onto, it comes back decomposed (`_completedSquare`), with what the core
 # does not reach in the linear part. An equality group, a group of one column
 # with no equality beside it and one for which `leave` holds stay as they are,
-# unread; so does a group whose numbers are not finite (the direct methods
-# rescale such a quadratic and call this again, `_rangeExponents`).
+# unread; so does a group whose numbers are not finite.
 #
 # From a caller that assembles its quadratic again and again: `holds`, the
 # groups' bases as they were at the last assembly (`_HeldBasis`, by the
@@ -536,11 +535,18 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
                      )::_ColumnBasis{T, TU} where {T, TU}
     given = _gramNorms(gram)
     lost = (columns = nothing, offsets = zero(basis.β))
+    # (Above it a column's sum of squares, and its products with others no
+    # shorter, are right to ε, however many of its squares are not normal.)
+    least² = size(U, 1) * floatmin(real(T))
     while true
         (; own, rest, rests, R, order) = basis
         norms = _gramNorms(basis.gram)
-        # (A column whose squares underflow is not zero, and stays.)
-        left = [a for a in setdiff(eachindex(own), order) if norms[a] > 0]
+        # (A column whose squares are lost under the type's range, a
+        # remainder's remainder, has no norm to go by: it stays, since what a
+        # pass leaves of it, or of one folded onto it, may be no smaller,
+        # without end.)
+        left = [a for a in setdiff(eachindex(own), order)
+                if norms[a]^2 >= least²]
         stiffness = [own[a] > length(weights) ? real(T)(Inf) :
                      norms[a]^2 * sum(j -> abs2(R[a, j]) * weights[j],
                                       eachindex(weights)) for a in left]
@@ -774,7 +780,7 @@ end
 # left of a column may be any part of it, and the core on it that much larger,
 # so that a group's columns and core, each by its largest entry, would look
 # beyond a type's range where what they form together is not
-# (`_rangeExponents`). Then the columns at them, U′N, on which the core is
+# (`_rangeExponent`). Then the columns at them, U′N, on which the core is
 # N⁻¹C′N⁻¹ and the offsets are Nβ′, exactly.
 _unitScales(basis::_ColumnBasis)::Vector =
     inv.(2 .* _columnScales(basis.gram))
@@ -1069,6 +1075,8 @@ function _coreOnBasis(basis::_ColumnBasis{T}, C::AbstractMatrix,
         terms * N[a] * N[b] > _CANCELLING * min(held[a], held[b]) ||
             0 < abs(C′[a, b]) <= tolerance * terms || continue
         value = _entryOnBasis(basis, C, a, b)
+        # (A diagonal entry is real; of its sum in ℂ rounding is left.)
+        a == b && (value = T(real(value)))
         C′[a, b], C′[b, a] = value, conj(value)
     end
     units = _unitScales(basis)
@@ -1131,7 +1139,8 @@ function _completedSquare(U::AbstractMatrix{T}, β::Vector, C::Matrix,
     for K in _coreComponents(C)
         if length(K) == 1                      # a column alone keeps its value
             k = only(K)
-            alone = _invertible(real(C[k, k]))
+            alone = _invertible(real(C[k, k])) &&
+                    isfinite(c[k] / real(C[k, k]))
             λ, Q = alone ? [real(C[k, k])] : real(T)[], nothing
             z, argument = alone ? ([c[k]], [β[k]]) : (T[], T[])
             alone || (ρ[k] = c[k])

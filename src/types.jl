@@ -1400,26 +1400,32 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   columns among those kept); `nothing` for the iterative methods.
 - `equalityError`: for a quadratic held to equalities
   ([`Equalities`](@ref)), the largest of |Fᴴx + φ| over the equalities (of
-  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error; 0 without
-  equalities.
-- `reformations`: how many of the direct method's counts formed their
-  bordered system again in the extended precision, where the working
-  precision's certificate of its inertia failed at an order of at most 200
-  (developer notes §6, "B formed again"): at such an order a failed
-  certificate flags that something may be going wrong. 0 for the iterative
-  methods.
+  |Fᴴy| for the fields `solve(q, W)`), the equalities' own error, on
+  columns brought to one by powers of two where the factor groups' lengths
+  lie far apart (developer notes §6, "The range by powers of two"); 0
+  without equalities.
+- `reformations`: how many of the direct method's counts were taken again in
+  the extended precision, where the working precision's certificate of the
+  inertia failed: of a bordered system of order at most 200, which is formed
+  again (developer notes §6, "B formed again"; at such an order a failed
+  certificate flags that something may be going wrong), or beside a block
+  plan's border. 0 for the iterative methods.
 - `details`: what a method reports of its own work beside these fields, a
   NamedTuple, empty for most. The direct method reports `refinement` where
-  the terms of a solution cancelled, or a stiff core of negative sign may
-  keep them from showing it, so that it was refined in twice the working
+  the terms of a solution cancelled, or a stiff core, of negative sign or
+  of a weight of 1/ε against the rest, may keep them from showing it, or its
+  residual stayed above 16ε, so that it was refined in twice the working
   precision (`refinementSteps`, [`DirectSolve`](@ref)): the
-  `cancellation`, the largest over the columns of the terms' size over that
-  of what holds x, about what the solution would have lost to them in units
-  of ε; the `rounds` taken; and the `outcome`, `:settled` where x is right
-  to the working precision, `:extended` where it was solved whole in the
-  extended type instead, and `:unsettled` where neither was had: x is then
-  as near as the rounds brought it, and may be off by far more than
-  `residual` says. Conjugate gradients report it for a solve in single
+  `cancellation`, the largest over the columns
+  of the terms' size over that of what holds x, about what the solution
+  would have lost to them in units of ε; the `rounds` taken; and the
+  `outcome` of the columns that were refined, `:settled` where they are
+  as right as the working precision is where nothing cancels (to about ε, or
+  εd/λ along a direction that A holds by λ, less than its diagonal part's d),
+  `:extended` where they were solved whole in the extended type instead, to
+  the same, and `:unsettled` where neither was had: x is then as near as the
+  rounds brought it, and may be off by far more than `residual` says.
+  Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
   stiff columns they held (`stiffColumns`), the columns of the factored part
@@ -2023,13 +2029,9 @@ end
 # G = Λ⁻¹ + U_restᴴ(D_rest − σ)⁻¹U_rest, from the compressed structure's d,
 # groups and Λ, with S the coordinates that `small` marks and `rest` those
 # eliminated through the diagonal, the others (of those that `loose` marks,
-# for a border), and each product term (L, R, columns) taken off B at
-# `columns`: a coupled system's rule blocks (W, Z) and a border's chunks
-# (Ũ_b,c, X_c; for a chunk in complex coordinates, the product's real part),
-# L and R as the working precision formed them. `solves` are what a border's
-# chunks round off in their solves for X_c, each (L, R, columns), LᴴR its
-# estimate (`_solveRounding`, src/blockPlan.jl). `workspace` holds the
-# bound's scratch arrays.
+# for a border), and each product term (L, R, columns) of a coupled system's
+# rule blocks (W, Z) taken off B at `columns`, L and R as the working
+# precision formed them. `workspace` holds the bound's scratch arrays.
 struct _Formation{TC, TM, TL, RealT}
     compressed::TC
     σ::RealT
@@ -2041,7 +2043,6 @@ struct _Formation{TC, TM, TL, RealT}
     # weighted Gram (`_weightedGram`).
     terms::Int
     products::Vector{Any}
-    solves::Vector{Any}
     workspace::Workspace
 end
 
@@ -2287,15 +2288,19 @@ end
 # the projector onto the complement of the held quadratic's equality
 # columns, q's own and the stored Z (`complement`), and Ax₀ for x₀ the
 # point of least norm on S (`origin`; nothing without equalities' offsets).
-# Besides: the bound ‖A‖ ≤ normA, the quadratic on the host, the projector
-# of q's own equalities in the working precision (`equalities`; nothing
-# without any), and a copy of the caller's columns, which a later call's
-# are compared with where a setup is kept (`_sameSpan`). By products,
-# beside stiff columns that are held (`_stiffHeld`), the span is that of
-# the quadratic which holds them, `complement` the projector off their
-# columns too, and `host` the quadratic asked for: `stiff` holds what the
-# extended precision reads of the columns (`_stiffInSpan`), and nothing
-# without any.
+# Besides: the bound ‖A‖ ≤ normA; `host`, the quadratic whose parts the
+# products are formed from, on the host: the one asked for as it is given,
+# which the one that the span is eliminated on may be the solved form of
+# (its groups on their columns' bases), and the rounding of S̃ is then
+# allowed for by the terms of `host`, not by normA (`byTerms`;
+# `_termsRounding`); the projector of q's own equalities in the working
+# precision (`equalities`; nothing without any); and a copy of the caller's
+# columns, which a later call's are compared with where a setup is kept
+# (`_sameSpan`). By products, beside stiff columns that are held
+# (`_stiffHeld`), the span is that of the quadratic which holds them,
+# `complement` the projector off their columns too, and `stiff` what the
+# extended precision reads of the columns (`_stiffInSpan`), nothing without
+# any.
 struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
                  RealT<:Real, TQ, TP<:EqualityProjector, TE, TO,
                  TC<:AbstractMatrix, TS}
@@ -2305,6 +2310,7 @@ struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
     ZAZ::TG
     normA::RealT
     host::TQ
+    byTerms::Bool
     complement::TP
     equalities::TE
     origin::TO
@@ -2370,9 +2376,9 @@ end
 # `_ComplementProducts`), the span, its part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ (V, n × K
 # on the device, with VᴴAV = Θ, and Θ's diagonal θ: the Schur complement on
 # the span, diagonalized; not a number where the complement's system is
-# singular), what V reads of the offsets' part of solve(q)'s right-hand
-# side, −VᴴΣ_g U_gC_gβ_g (K, on the host; `_offsetsMeasure`), and for a
-# direct method the shifts for the counts, and the count of negative
+# singular), the span's coefficients at solve(q), what V reads of its
+# right-hand side (`stationary`: K, on the host; `_stationaryMeasure`), and
+# for a direct method the shifts for the counts, and the count of negative
 # eigenvalues and the status from them (by products: nothing, nothing and
 # the status of the span's solve).
 struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
@@ -2382,7 +2388,7 @@ struct _WallSetup{TI, TQ, TS<:_WallSpan, TX<:AbstractMatrix, RealT<:Real,
     span::TS
     V::TX
     θ::Vector{RealT}
-    offsets::TO
+    stationary::TO
     shifts::TW
     negativeCount::Union{Nothing, Int}
     status::Symbol

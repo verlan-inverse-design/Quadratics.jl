@@ -378,6 +378,95 @@ function smallComponents(rng, T, shift; spanning = false)
                         lowRank = groups, couplings, blockSizes = ones(Int, n))
 end
 
+@testset "a chunk eliminated from the border's count: its term within its \
+          bound of that of each matrix the block stands for ($T)" for
+        T in (Float32, Float64, ComplexF32, ComplexF64)
+    # The block K = [B G; Gᴴ −P] with an eigenvalue of B down to 10⁵
+    # roundings, and the matrices within E of it: P + GᴴB⁻¹G of each, by
+    # `_eliminated`, and i₋(B). A block of the border's columns alone too.
+    Q, rng, r = Quadratics, Xoshiro(31), 3
+    for N in (0, 1, 8), least in (1, sqrt(1e5 * ε(T)), 1e5 * ε(T))
+        values = [real(T)(least); rand(rng, (-1, 1), max(N - 1, 0)) .*
+                                  (1 .+ rand(rng, real(T), max(N - 1, 0)))]
+        values = values[1:N]
+        V = Matrix(qr(rnd(rng, T, N, N)).Q)
+        G, P = rnd(rng, T, N, r), rnd(rng, T, r, r)
+        K = Matrix{T}(Hermitian([V*Diagonal(values)*V' G; G' -(P*P')]))
+        E = ε(T) .* abs.(K)
+        (; negative, term, bound) = Q._eliminated(K, z -> E * z, N)
+        @test negative == Q._Count(count(<(0), values))
+        for z in (ones(real(T), r), rand(rng, real(T), r)), _ in 1:4
+            Δ = rnd(rng, T, N + r, N + r)
+            Δ = E .* (Δ .+ Δ') ./ (abs.(Δ) .+ abs.(Δ'))
+            exact = big.(K) .+ big.(Δ)
+            schur = exact[1:N, N+1:end]' * (exact[1:N, 1:N] \
+                                            exact[1:N, N+1:end]) .-
+                    exact[N+1:end, N+1:end]
+            @test all(abs.(schur .- term) * z .<= bound(z))
+        end
+        # The bound is of the size of the error, not of the terms.
+        N == 8 && least == 1 &&
+            @test maximum(bound(ones(real(T), r))) <= 1e5 * ε(T)
+    end
+    # No term where B's inertia is open, one eigenvalue of its three below
+    # zero and one at it.
+    K = zeros(T, 5, 5)
+    K[1:3, 1:3] .= [1 1 0; 1 1 0; 0 0 -1]
+    (; negative, term) = Q._eliminated(K, z -> ε(T) .* (abs.(K) * z), 3)
+    @test term === nothing && (negative.low, negative.high) == (1, 2)
+end
+
+@testset "a chunk's term again in the extended type, by the working \
+          precision's inverse ($T)" for
+        T in (Float32, Float64, ComplexF32, ComplexF64)
+    # A bordered matrix whose last two columns are taken for the border's,
+    # at shifts ever nearer to an eigenvalue of what the others make: the
+    # solve is off by the distance's inverse in roundings, and that counts in
+    # its square. At the eigenvalue the working precision does not certify
+    # the others' block, and it is formed again.
+    Q, rng, R, n, p, r = Quadratics, Xoshiro(59), real(T), 30, 6, 2
+    TE = Q._extendedType(T)
+    TB = T <: Complex ? Complex{BigFloat} : BigFloat
+    for small in (false, true)
+        d = R.(1 .+ rand(rng, n))
+        q = Quadratic{T}(n; D = Diagonal(d),
+                         lowRank = LowRank(rnd(rng, T, n, p + r) ./ 4,
+                                           zeros(T, p + r),
+                                           Diagonal(R.(1:p+r))))
+        systems = Q._ShiftedSystems(q, DirectEigen(R), Q.Workspace())
+        _, compressed, _ = Q._shifted(systems, zero(R))
+        U = only(compressed.groups).U[:, 1:p]
+        λ = minimum(eigvals(Hermitian(Diagonal(big.(d)) .+
+            big.(U) * Diagonal(big.(compressed.Λhost[1:p])) * big.(U)')))
+        for distance in (1e-1, sqrt(ε(T)), ε(T)^(2 / 3), 0)
+            σ = R(λ + distance)
+            # With the coordinate nearest to σ in the small set, or none.
+            threshold = small ? 1.1 * minimum(abs.(d .- σ)) : zero(R)
+            system = Q._borderedSystem(compressed, σ, threshold,
+                                       systems.workspace; forSolving = false)
+            (; B, formation, equilibration) = system
+            N = size(B, 1) - r
+            block = (; K = B, N, formation, equilibration)
+            block = merge(block, Q._eliminated(Q._formedIn(block, false)...,
+                                               N))
+            @test (block.term === nothing) == iszero(distance)
+            again = Q._eliminatedAgain(block)
+            exact = Q._formedAgain(formation, equilibration,
+                                   collect(1:N+r), TB)
+            own, G = exact[1:N, 1:N], exact[1:N, N+1:end]
+            term = G' * (own \ G) .- exact[N+1:end, N+1:end]
+            @test again.negative == Q._Count(count(<(0), eigvals(Hermitian(
+                own))))
+            z = ones(R, r)
+            @test all(abs.(again.term .- term) * z .<= again.bound(z))
+            iszero(distance) && continue
+            @test all(abs.(block.term .- term) * z .<= block.bound(z))
+            @test maximum(again.bound(z)) <=
+                  sqrt(ε(T)) * maximum(block.bound(z))
+        end
+    end
+end
+
 @testset "the grouped path: small components share chunks ($(B.name), \
           $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(97)

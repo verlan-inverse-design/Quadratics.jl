@@ -26,7 +26,7 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  given::Quadratic = q)::SolveResult
     wall === nothing ||
         return _wallSolve!(X, _wallSetup(method, q, wall, workspace, plan;
-                                         deflation),
+                                         deflation, given),
                            q, W, workspace; countSetup = true, given)
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation, kept, given)
@@ -54,7 +54,8 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      )::Tuple{SolveResult, SolveResult}
     if wall !== nothing
         # One setup with the span for both (src/solve/wall.jl).
-        setup = _wallSetup(method, q, wall, workspace, plan; deflation)
+        setup = _wallSetup(method, q, wall, workspace, plan; deflation,
+                           given)
         return _wallSolve!(x, setup, q, nothing, workspace;
                            countSetup = true, given),
                _wallSolve!(Y, setup, q, W, workspace; given)
@@ -706,7 +707,7 @@ function _cgResult(Xout::AbstractVecOrMat, X::AbstractMatrix,
     residuals = _residuals(errors, X, normA, rhsNorms)
     products += size(X, 2)
     status === :converged && any(!isfinite, residuals) && (status = :singular)
-    return SolveResult(Xout, status, Float64(maximum(residuals)), iterations,
+    return SolveResult(Xout, status, Float64(_largest(residuals)), iterations,
                        products, direction, nothing,
                        factor === nothing ? 0.0 : factor.backwardError,
                        nothing, 0.0, 0, details)
@@ -757,7 +758,7 @@ function _negativeCurvatureSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
     rhsNorms = _columnNorms(errors)          # the errors of 0: rhs itself
     residuals = _residuals(errors, X, setup.normA, rhsNorms)
     return SolveResult(Xout, :negativeCurvature,
-                       Float64(maximum(residuals; init = 0.0)), 0,
+                       Float64(_largest(residuals)), 0,
                        products + size(X, 2), setup.deflation.negative,
                        nothing,
                        setup.factor === nothing ? 0.0 :
@@ -1352,7 +1353,7 @@ end
 # The span's coefficients are then read here, of q's own right-hand sides,
 # since the setup's V is A-orthogonal to the stiff columns (`_stiffInSpan`):
 # the caller's as they are given, and the stationary point's from the
-# extended precision (the setup's `offsets`).
+# extended precision (the setup's `stationary`).
 # A direction of negative curvature p of the held operator, the inner
 # solve's taken onto the held system's directions, is one of A's as
 # p − Z̃E⁻¹Cᴴp. The certificates are those of every conjugate-gradient
@@ -1394,7 +1395,7 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
         residuals = _residuals(errors, X, held.normA, _columnNorms(errors))
         k = size(held.stiff.Z, 2)
         return SolveResult(Xout, :negativeCurvature,
-                           Float64(maximum(residuals; init = 0.0)), 0,
+                           Float64(_largest(residuals)), 0,
                            (countSetup ? k : 0) + size(X, 2), held.negative,
                            nothing, 0.0, nothing,
                            _equalityError(X, held.projector, offsets), 0,
@@ -1415,9 +1416,12 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
                                     deflation, countSetup, kept, wall,
                                     correction, given)
     if inner === nothing
-        inner = _solvedInDouble(method, given, Wmatrix,
-                                wall === nothing ? nothing :
-                                _spanColumns(wall), deflation)
+        # (Compiled when a solve first comes to it, as in
+        # `_refineCancelled!`.)
+        inDouble = Base.inferencebarrier(_solvedInDouble)
+        inner = inDouble(method, given, Wmatrix,
+                         wall === nothing ? nothing : _spanColumns(wall),
+                         deflation)::SolveResult
         products += inner.products
         X .= eltype(X).(_asMatrix(inner.x))
     end
@@ -1438,7 +1442,7 @@ function _stiffHeldSolve!(Xout::AbstractVecOrMat, held::NamedTuple,
     status = inner.status === :converged && !finite ? :singular :
              inner.status
     return SolveResult(Xout, status,
-                       finite ? Float64(maximum(residuals; init = 0.0)) : Inf,
+                       finite ? Float64(_largest(residuals)) : Inf,
                        inner.iterations, products + size(X, 2), direction,
                        nothing, 0.0, nothing,
                        finite ? _equalityError(X, projector, offsets) : Inf,
@@ -1475,13 +1479,12 @@ function _heldInPlace!(X::AbstractMatrix, held::NamedTuple,
         single && cancelled && return nothing, products
         R = _scratch(workspace, :shiftedRhs, X, promote_type(T, eltype(X)),
                      size(X)...)
-        cancelled ? _errorsWhereCancelled!(R, X, held, given, ratio) :
-                    _restRightHandSide!(R, bare, X, stiff, workspace)
+        cancelled ?
+            Base.inferencebarrier(_errorsWhereCancelled!)(R, X, held, given,
+                                                          ratio) :
+            _restRightHandSide!(R, bare, X, stiff, workspace)
         products += 1
-        # (The setup's own coefficients are those of the error at x_p
-        # without the stiff terms.)
-        cancelled || wall === nothing ||
-            (measured = _asMatrix(wall.offsets))
+        wall === nothing || (measured = _asMatrix(wall.stationary))
     end
     inner = _addHeldSolution!(X, held, method, R, workspace; deflation,
                               countSetup, kept, wall, correction, measured)

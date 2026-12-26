@@ -210,15 +210,15 @@ end
 # spectrumBounds(q) holds the spectrum of the dense A (a BigFloat reference),
 # to the rounding of the pointwise part's sums, within ∓normBound(q) but for
 # the rounding of the two where the parts are semidefinite and normBound(q)
-# is the norm itself: its widening, 8rε‖U|C|Uᴴ‖ for r columns, and as much
-# again for the eigenvalue that normBound(q) takes.
+# is the norm itself: its widening, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r
+# columns, and as much again for the eigenvalue that normBound(q) takes.
 function holdsSpectrum(q, A)
     exact = hermitianEigen(JuliaBackend(), A)[1]
     lower, upper = BigFloat.(spectrumBounds(q))
     bound = BigFloat(normBound(q))
     slack = 4 * eps(real(eltype(q))) * bound
     r = q.lowRank === nothing ? 0 : sum(group -> size(group.U, 2), q.lowRank)
-    widening = 16 * r * eps(real(eltype(q))) * bound
+    widening = 16 * max(r, min(r^2, 16)) * eps(real(eltype(q))) * bound
     return lower <= first(exact) + slack && upper >= last(exact) - slack &&
            -bound - widening - slack <= lower &&
            upper <= bound + widening + slack

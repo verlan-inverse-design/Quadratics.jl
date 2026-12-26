@@ -70,32 +70,32 @@ function _allOnHost(arrays::AbstractVector)::Vector{Array}
     return hosts
 end
 
-# The largest magnitude of each array's entries, as `_maxAbs` gives it: for
-# host arrays `_maxAbs` itself, and for device arrays reductions kept on
-# their device (of a dense copy of a wrapped one, `_reducible`), gathered
-# per real element type, and brought over once (the largest magnitude is
-# exact, so it is the same number either way).
-function _maxAbsAll(arrays::AbstractVector)::Vector{Real}
-    maxima = Vector{Real}(undef, length(arrays))
-    gathered = Int[]
-    for (i, array) in enumerate(arrays)
-        (_isOnDevice(array) && !isempty(array)) ? push!(gathered, i) :
-                                                  (maxima[i] = _maxAbs(array))
-    end
-    for R in unique(real(eltype(arrays[i])) for i in gathered)
-        members = [i for i in gathered if real(eltype(arrays[i])) === R]
-        buffer = similar(_dataArray(arrays[first(members)]), R,
-                         length(members))
-        for (j, i) in enumerate(members)
-            array = _reducible(arrays[i])
-            view(buffer, j:j) .=
-                vec(maximum(abs, array; dims = ntuple(identity,
-                                                      ndims(array))))
-        end
-        maxima[members] .= Array(buffer)
-    end
-    return maxima
+# The exponents of the largest entries of each of the `arrays` and of each
+# column of each of the `matrices` (`_largerPart`): nothing for zero, and 0
+# where one is not finite. For device arrays by reductions kept on their
+# device (of a dense copy of a wrapped one, `_reducible`) and brought over
+# once.
+function _exponentsOf(arrays::AbstractVector, matrices::AbstractVector)::Tuple
+    of(x)::AbstractArray =
+        isempty(x) ? [zero(real(eltype(x)))] :
+        _isOnDevice(x) ? maximum(_largerPart, _reducible(x);
+                                 dims = ntuple(identity, ndims(x))) :
+        [maximum(_largerPart, x)]
+    maxima = _allOnHost(AbstractArray[[of(x) for x in arrays];
+                                      [_columnMaxima(_largerPart, U)
+                                       for U in matrices]])
+    exponentOf(x)::Union{Nothing, Int} =
+        iszero(x) ? nothing : isfinite(x) ? exponent(x) : 0
+    exponents = [Union{Nothing, Int}[exponentOf(x) for x in vec(found)]
+                 for found in maxima]
+    k = length(arrays)
+    return only.(exponents[1:k]), exponents[k+1:end]
 end
+
+# The larger of a number's real and imaginary parts in magnitude: |z| to a
+# factor of √2, at a third of the cost.
+_largerPart(x::Real)::Real = abs(x)
+_largerPart(z::Complex)::Real = max(abs(real(z)), abs(imag(z)))
 
 # Consecutive ranges of the given lengths, from 1.
 function _consecutiveRanges(lengths::AbstractVector{<:Integer}
