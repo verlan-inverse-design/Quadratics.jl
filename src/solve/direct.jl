@@ -789,6 +789,10 @@ end
 # Helpers of the direct eigenvalue method: bisection, inverse iteration
 # =============================================================================
 
+# How many more counts at Rayleigh quotients and beside them than at
+# bisection points `_acceleratedSearch` takes before it takes no more.
+const _QUOTIENT_LEAD = 8
+
 # Bisection where every count factors P − σ (components larger than pairs),
 # accelerated by Rayleigh quotient iteration (developer notes §6). Each
 # factorization serves twice: its count moves the bracket [lo, hi] (count 0
@@ -799,13 +803,18 @@ end
 # ε‖A‖. ρ is the next shift when it lies inside the bracket, and the
 # bisection point otherwise. Once ρ settles, two counts at ρ ∓ δ, 2δ within
 # the resolution, close the bracket bisection would end with; if either
-# disagrees, the search carries on from the bracket they leave. The
-# certificate is bisection's: count 0 below and at least 1 above, within the
-# resolution, each count certified; where a count is not (developer notes
-# §6, "Certified counts"), the search bisects the parts of the bracket
-# below and above such shifts (`_nextShift`). Returns the bracket, the
-# number of counts, the last vector, a start for inverse iteration, and
-# whether the search settled (false where it ran out of counts).
+# disagrees, the search carries on from the bracket they leave. Solves that
+# are off can give quotients that creep along the bracket or settle where
+# there is no eigenvalue, so once the counts at the quotients and beside
+# them are `_QUOTIENT_LEAD` more than those at bisection points, the search
+# bisects: it stays within two more than that of twice bisection's counts.
+# The certificate is bisection's: count 0 below and at least 1 above,
+# within the resolution, each count certified; where a count is not
+# (developer notes §6, "Certified counts"), the search bisects the parts of
+# the bracket below and above such shifts (`_nextShift`). Returns the
+# bracket, the number of counts, the last vector, a start for inverse
+# iteration, and whether the search settled (false where it ran out of
+# counts).
 function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
                                rng)::Tuple{Real, Real, Int, AbstractMatrix,
                                            Bool}
@@ -856,12 +865,16 @@ function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
     resolved(a, b)::Bool = b - a <= resolution(a, b)
     ρ = nothing
     counts = 0
+    lead = 0         # of the counts elsewhere over those at bisection points
     bracket = _CountBracket{RealT}(lo, hi, RealT[])
     while counts < maxCounts
         point = _nextShift(bracket, resolved)
         point === nothing && break
-        σ = (ρ !== nothing && isempty(bracket.uncertain) &&
-             bracket.lo < ρ < bracket.hi) ? ρ : point
+        quotient = ρ !== nothing && lead < _QUOTIENT_LEAD &&
+                   isempty(bracket.uncertain) &&
+                   bracket.lo < ρ < bracket.hi
+        σ = quotient ? ρ : point
+        lead += quotient ? 1 : -1
         ρ = nothing
         structure = structureAt(σ)
         if structure === nothing
@@ -885,8 +898,10 @@ function _acceleratedSearch(::Type{RealT}, structureAt, countAt, resolution,
         ρ === nothing && continue
         w = y
         δ = RealT(0.45) * resolution(ρ)
-        abs(ρ - σ) <= δ || continue
-        counts += _countsAround!(bracket, countAt, ρ, δ)    # settled
+        (abs(ρ - σ) <= δ && lead <= _QUOTIENT_LEAD) || continue
+        tried = _countsAround!(bracket, countAt, ρ, δ)      # settled
+        counts += tried
+        lead += tried
     end
     return bracket.lo, bracket.hi, counts, w,
            _nextShift(bracket, resolved) === nothing

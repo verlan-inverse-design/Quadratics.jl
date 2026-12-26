@@ -1102,6 +1102,44 @@ DEBUGGING &&
     end
 end
 
+@testset "direct definiteCheck: a search whose solves are off stays near \
+          twice bisection's counts: $T" for T in (Float64, Float32, Double64)
+    # An operator with its one eigenvalue at λ. What the solve at a shift
+    # gives of the vector w is `solve(σ)·w`, so that w's Rayleigh quotient
+    # reads as σ + 1/solve(σ).
+    λ, start = T(0.3), fill(one(T), 1, 1)
+    resolution(x...) = 64 * ε(T) * max(maximum(abs, x), 1)
+    function search(solve)
+        count(σ) = Quadratics._Count(σ > λ ? 1 : 0)
+        return Quadratics._acceleratedSearch(
+            T, σ -> (count(σ), solve === nothing ? nothing :
+                               w -> solve(σ) .* w),
+            count, resolution, T(0), T(1), start, 1000)
+    end
+    function closed((lo, hi, counts, w, settled))
+        @test settled && lo <= λ < hi && hi - lo <= resolution(lo, hi)
+        return counts
+    end
+    bisections = closed(search(nothing))
+    # Exact solves (to rounding, at λ itself): the quotient is λ at once, and
+    # two counts close on it.
+    @test closed(search(σ -> σ == λ ? inv(ε(T)) : inv(λ - σ))) <= 5
+    # Solves whose quotients creep along the bracket, always a step of 1e-5
+    # below the shift.
+    creeping = closed(search(σ -> -T(1e5)))
+    @test bisections < creeping <=
+          2 * bisections + Quadratics._QUOTIENT_LEAD
+    # Solves whose quotients settle where there is no eigenvalue: one a step
+    # beside the shift, and there one that stays, with two counts around it.
+    # They took three counts for each of bisection's.
+    aside = Ref(false)
+    settling = closed(search() do σ
+        aside[] = !aside[]
+        return aside[] ? copysign(inv(2 * resolution(σ)), λ - σ) : inv(ε(T)^2)
+    end)
+    @test settling <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
+end
+
 DEBUGGING &&
 @testset "direct definiteCheck: inverse iteration beyond the bracket's \
           scale ($(B.name))" for B in REAL_BACKENDS
