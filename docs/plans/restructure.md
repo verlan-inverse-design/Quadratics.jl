@@ -1,19 +1,21 @@
 # Simplifying and restructuring the code base: the audit of 2026-12-25 and its plan
 
 *The second audit under W22 of `plan.md`, of Quadratics at `90919c6` (`claude/extended-tier-fixes`) and subSetSum-playground at `76829f6` (`claude/polish-restored`).
+Read again on 2026-12-26 at the heads that the round's last pull requests left, Quadratics' `main` at `f1999c0` (#33, #34, #35) and the playground's at `5fd4e9a` (#38): §1 says what that reading changed, the profile of §2.1 is of those heads, and file and line references are theirs.
 The map it was read from is `computationalTree.md`; this file holds what the map shows (§2) and what to do about it (§3 to §6).
-Items are marked **Q** and **P** as the plan's are, and numbered **RS1** to **RS34**; once one is built, its decisions go to its repository's notes and it leaves this file.
+Items are marked **Q** and **P** as the plan's are, and numbered **RS1** to **RS37**; once one is built, its decisions go to its repository's notes and it leaves this file.
 "The notes" are Quadratics' `docs/developer-notes.md`; a path without a repository is under Quadratics' `src/`.*
 
 ## 0. In short
 
 - **What was done.** Both `src` trees were read whole, with what W22's first audit left unread; a call graph was extracted (`docs/codeGraph.jl`); the dual solve was profiled. Nothing in either `src` was changed.
-- **The structure** (§2.3, §2.5, §3). Exact copies are few. The code is long because seven concepts have no home of their own: A's structure at a shift (eight builders), directions taken out of an operator (three mechanisms, three ways back), a small subspace's basis and its projected problem (about twenty functions), a solve's setup (an interface that no file declares), a family's kernels (22 structs and 36 kernels in three files), the checks by products (ten names for five loops, three bounds for one pencil), and the dual solve's state (44 fields). A home for each removes about 2 000 lines with no decision and about as many with the decisions of §5; a dozen files that hold several subjects split by moves alone.
+- **The structure** (§2.3, §2.5, §3). Exact copies are few. The code is long because seven concepts have no home of their own: A's structure at a shift (eight builders), directions taken out of an operator (three mechanisms, three ways back), a small subspace's basis and its projected problem (about twenty functions), a solve's setup (an interface that no file declares), a family's kernels (22 structs and 36 kernels in three files), the checks by products (ten names for five loops, three bounds for one pencil), and the dual solve's state (45 fields). A home for each removes about 2 000 lines with no decision and about as many with the decisions of §5; a dozen files that hold several subjects split by moves alone.
 - **Linear algebra outside the backends** (§2.2). The dual solve calls none of the interface: its 129 dense calls are `LinearAlgebra`'s, on host copies in Float64. Quadratics has about fifty sites of its own, and writes a symmetrization out 55 times. The interface lacks what these need: a Hermitian product, a triangular solve, a tall QR, and above them a Hermitian pencil and an orthonormal basis.
-- **Where the time goes** (§2.1, measured). At subset-sum sizes a direct dual solve spends 64 to 91 % of its time, on the sum and cut instances, in the extended-precision algebra of the walled checks, which runs in the pure-Julia "reference" backend: S̃ diagonalized by Jacobi twice a count, and products by a triple loop. The factorizations and products of the working precision are under 13 %. By products the same solves are faster, and a third of them is one bisection that asks for eigenvectors it does not read.
-- **Work done twice** (§2.4). Twelve repeats go bit for bit, the first of them worth up to a fifth of a direct solve; eight more move results within rounding and want a measurement each.
-- **The order** (§4). Moves; repeats; the interface; one concept at a time; the dual solve onto the interface; then what moves results. It starts once the round's last alterations are merged, since the moves conflict with any open branch.
-- **For Sean** (§5). Thirteen decisions: the layout before stage 1, and no other before stage 3. Six were made on 2026-12-26 and are recorded there.
+- **Where the time goes** (§2.1, measured). At subset-sum sizes a direct dual solve spends 64 to 92 % of its time, on the sum and cut instances, in the extended-precision algebra of the walled checks, which runs in the pure-Julia "reference" backend: S̃ diagonalized by Jacobi twice a count, and products by a triple loop. At level two the same backend has another caller since #34: 85 % of a solve of 30 variables is the refinement of the Hessian's columns in twice the working precision, one column at a time, and the solve takes 42 s where it took 10. The factorizations and products of the working precision are under 13 %. By products the same solves are faster, and a third of them is one bisection that asks for eigenvectors it does not read.
+- **Work done twice** (§2.4). Thirteen repeats go bit for bit or in their counts alone, the first of them worth up to a fifth of a direct solve; ten more move results within rounding and want a measurement each, among them the two that the profile now puts first: the extended type's products through the kernel that the package already has (a third of a direct solve, in a what-if), and level two's columns refined together.
+- **The order** (§4). Removals; moves; repeats; the interface; one concept at a time; the dual solve onto the interface; then what moves results. The round's last alterations are merged (2026-12-26), so it can start. What the next session is to replace, the columns' basis and the refinement between groups (W25 to W27), is moved and not reworked.
+- **The extended type** (§2.9). Sean's direction of 2026-12-26: MultiFloats' `Float64x2` in `Double64`'s place. Through the package's own loops it is twice as fast, product and eigenproblem alike; 30 lines of `src` name the type; what the switch has to settle is the rounding bounds that the certified counts rest on, and infinities, which MultiFloats' arithmetic turns into NaN.
+- **For Sean** (§5). Seventeen decisions. Six were made on 2026-12-26 and are recorded there; four are new with this reading (14 to 17: the order beside W27, the columns refined together, the kernel for the extended products, the supplier's public name).
 
 ## 1. What was read and measured, and how sure each statement is
 
@@ -26,52 +28,87 @@ This covers what W22's audit of 2026-12-21 lists as not read (placement, the poi
 
 **Marks.** [V] verified by reading the code; [M] measured here; [I] inferred, to be checked. A finding without a mark in a table carries its section's.
 
+**Read again** (2026-12-26), at Quadratics' `f1999c0` and the playground's `5fd4e9a`, after #33, #34 and #35 there and #38 here: the diffs read whole (20 files of Quadratics' `src`, 1 415 lines added and 732 removed; 5 of the playground's, 211 and 75), the extraction and the profile run again, every reference below moved to the new lines. Quadratics' `src` is 44 343 lines in 2 121 methods where it was 43 660 in 2 083, the playground's 6 122 in 204 where it was 5 986 in 196. The usual solves do the work they did (the same columns and checks, to the count); level two does not (§2.1).
+
+| what the pull requests changed | what it changes here |
+|---|---|
+| A border's count takes nothing from the chunks' solves: each chunk is factored with the border's columns on it, an arrow of bordered matrices with a bound on all that was rounded (`_borderColumns!`, `_arrowBlock`, `_arrowCount`, `_eliminated`, `_takenOff`, `_eliminatedAgain`; `_solveRounding`, `_solvedAgain`, `_withoutSolves`, `_withinRounding` and `_reformedCount` are gone). | A and B of §2.3 gain a builder and a path; a count now makes solves that it does not read (§2.4, row 21); defect 2 cannot reach a count any more (§2.6); `blockPlan.jl` and `solve/bordered.jl` in §2.5 |
+| A product of a matrix with one in twice its precision, by double-word arithmetic written out (`_addTwiceTimes!`, `solve/bordered.jl`), for the counts formed again. | a routine of `linalg/` that lives outside it, and the one the walled checks' products lack: §2.2 (b), (c); §2.4, row 22; RS36 |
+| More is refined, each round in two passes, and the columns of `solve!(Z, L, k, G)` with it, one at a time; a status `:unsettled`; `_isResolved`, one more verb of the setups. | level two's profile (§2.1, 6); §2.4, row 23; RS35; H of §2.3 |
+| Columns made even by powers of two before anything is formed of them (`_evenColumns`); the search over shifts kept near twice bisection's counts. | `solve/direct.jl` in §2.5 |
+| `Quadratic{T}(q)`, public, and `InertiaCount(T; above)`; in the playground a count of the program's own matrix under the margin, on a second Lagrangian in Double64 (`_ownLagrangian`, `_ownReaches`), the default. | two conversions of a quadratic's element type (I of §2.3); `DualState` has 45 fields; the state's algebra is no longer in one precision (§2.2, a) |
+| The polish's step by conjugate gradients where the span's shows no decrease (`_polishStep`). | §5, 8: `coneCG` has a second caller |
+| Planned for a session of its own (`plan.md`, §5.8 to §5.10): a basis of the families' factored forms (W27), the groups' forces combined in the small system (W26), a light column in the span of heavy ones (W25). | what this plan leaves for it (§4, *Beside W25 to W27*; §5, 14) |
+
+Of the first reading's findings one row has gone (§2.2 (b), `_withinRounding`) and none has become a defect. What this reading measured anew, the profile and two what-ifs in whole solves (§2.4, row 22; §2.9), is of one machine and a few programs, as the first reading's measurements are.
+
 ## 2. Findings
 
 ### 2.1 Where the time goes
 
 `solveDual!` at its defaults (ε_gap = 10⁻⁷, ε_feas = 10⁻¹⁰, the feasibility phase and all) was profiled on eight cases, built as the playground's tests build them, the exact enumeration left out where 2ⁿ points are too many: subset sum at level zero (`sum21`, `sum81`: s = 1, v = n/2), a maximum cut (`cut32`), a knapsack (`knap12`), and level two of subset sum (`lifted3`, `lifted5`: 12 and 30 variables), by the direct methods, and two of them by products (`ConjugateGradient` with `SplitLanczos`, carried).
 Four Julia threads and four BLAS threads, as the tests run; Julia 1.13.5, faer built; a second, compiled solve timed, then sampled every 0.5 ms; shares are of the samples that hold a frame of either package. [M]
+The figures are of the merged heads (2026-12-26); "before" is the first reading's, of `90919c6` and `76829f6`, where it differs by more than the two runs do.
 
 | case | n | K | seconds | columns solved | checks | ledger: checks | ledger: solves | under `_extended` |
 |---|---|---|---|---|---|---|---|---|
-| `sum21` | 21 | 12 | 2.59 | 5 388 | 113 | 84 % | 11 % | 86 % |
-| `sum81` | 81 | 17 | 10.6 | 19 294 | 165 | 79 % | 15 % | 91 % |
-| `cut32` | 32 | 6 | 1.42 | 3 622 | 140 | 61 % | 30 % | 64 % |
-| `lifted5` | 30 | 6 | 10.2 | 106 568 | 140 | 45 % | 31 % | 56 % |
-| `knap12` | 12 | 2 | 0.48 | 3 057 | 126 | 25 % | 42 % | 27 % |
-| `lifted3` | 12 | 2 | 0.74 | 10 660 | 75 | 19 % | 44 % | 24 % |
-| `sum21` by products | 21 | 12 | 0.61 | 5 080 | 97 | 54 % | 15 % | – |
-| `cut32` by products | 32 | 6 | 1.19 | 3 611 | 134 | 64 % | 16 % | – |
+| `sum21` | 21 | 12 | 2.71 | 5 388 | 113 | 85 % | 11 % | 89 % |
+| `sum81` | 81 | 17 | 8.51 | 19 294 | 165 | 82 % | 12 % | 92 % |
+| `cut32` | 32 | 6 | 1.06 | 3 622 | 140 | 62 % | 30 % | 64 % |
+| `lifted5` | 30 | 9 (6) | 42.1 (before: 10.2) | 143 808 (106 568) | 186 (140) | 13 % (45 %) | 81 % (31 %) | 61 % (56 %) |
+| `knap12` | 12 | 2 | 0.46 | 3 057 | 126 | 23 % | 31 % | 29 % |
+| `lifted3` | 12 | 2 | 0.66 | 10 660 | 75 | 17 % | 53 % | 28 % |
+| `sum21` by products | 21 | 12 | 0.45 | 5 080 | 97 | 55 % | 18 % | – |
+| `cut32` by products | 32 | 6 | 0.86 | 3 611 | 134 | 69 % | 14 % | – |
 
 The ledger's shares are its seconds by kind over the solve's; "under `_extended`" is the share of samples below `_extended` (`solve/refinement.jl`), the work of twice the working precision on the host.
+Seven of the eight solve the columns and take the checks that they did before the pull requests, to the count, in 0.7 to 1.05 of the time (two runs of one machine, a day apart); `lifted5` does not (6).
 
 **1. A direct dual solve at these sizes is its definite checks, and a walled check is algebra in Double64.**
-The 5 000 to 100 000 columns solved are 11 to 44 % of the time. The rest is `definiteCheck!` → `_wallCheck` → `_wallCount`, which at each count of its search forms Ṽ, AṼ, S̃ and r in Double64 on the host and diagonalizes S̃, in the pure-Julia backend:
+The 3 000 to 20 000 columns solved are 11 to 31 % of the time on the sum, cut and knapsack instances. The rest is `definiteCheck!` → `_wallCheck` → `_wallCount`, which at each count of its search forms Ṽ, AṼ, S̃ and r in Double64 on the host and diagonalizes S̃, in the pure-Julia backend:
 
 | share of samples, exclusive | `sum21` | `sum81` | `cut32` | `lifted5` | `knap12` | `lifted3` |
 |---|---|---|---|---|---|---|
-| `_jacobi!` (`linalg/julia.jl`): S̃'s eigenproblem | 51 | 34 | 9 | 14 | under 2 | 4 |
-| `multiply!` (`linalg/julia.jl`): the triple loop | 19 | 39 | 44 | 26 | 13 | 10 |
-| `_wallParts`' own, `_substitute!`, `_termsRounding` | 12 | 14 | 3 | 9 | 6 | under 2 |
-| faer, every routine | 1.5 | 0.5 | 6.6 | 10 | 7.8 | 13 |
-| LAPACK and BLAS, called directly | 1.1 | 1.3 | 2.4 | 4.2 | 4.8 | 4.2 |
-| Julia's dispatch and type machinery (`gf.c`, `jltypes.c`, `subtype.c`, …) | 5 | 3 | 13 | 7 | 29 | 22 |
-| the collector | 2 | 1 | 3 | 6 | 9 | 11 |
+| `_jacobi!` (`linalg/julia.jl`): S̃'s eigenproblem | 52 | 34 | 9 | 2 | under 2 | 3 |
+| `multiply!` (`linalg/julia.jl`): the triple loop | 21 | 39 | 46 | 34 | 14 | 11 |
+| `_wallParts`' own, `_substitute!`, `_termsRounding` | 11 | 14 | 4 | 5 | 8 | 5 |
+| faer, every routine | 0.9 | 0.7 | 7.2 | 8.9 | 8.4 | 12 |
+| LAPACK and BLAS, called directly | 0.9 | 1.2 | 2.6 | 1.2 | 5.9 | 4.9 |
+| Julia's dispatch and type machinery (`gf.c`, `jltypes.c`, `subtype.c`, …) | 4 | 2 | 11 | 11 | 24 | 19 |
+| the collector | 2 | 1 | 4 | 14 | 9 | 13 |
 
-Inside a count (inclusive, `sum21` and `sum81`): the two projections off [F Z] in Double64 (`_ontoEqualities!`, 25 and 40 %), `hermitianEigenvalues` of S̃ (33 and 22 %), then `hermitianEigen` of the same S̃ in `_wallReadings` (18 and 12 %), and `_wallRefined`'s rounds around them (41 and 45 %). On `cut32`, whose objective is a dense factor, A·Ṽ in Double64 is 37 %.
+Inside a count (inclusive, `sum21` and `sum81`): the two projections off [F Z] in Double64 (`_ontoEqualities!`, 25 and 42 %), `hermitianEigenvalues` of S̃ (35 and 23 %), then `hermitianEigen` of the same S̃ in `_wallReadings` (18 and 11 %), and `_wallRefined`'s rounds around them (43 and 47 %). On `cut32`, whose objective is a dense factor, A·Ṽ in Double64 is 37 %.
 One count costs what it costs whatever n is in its eigenproblem (K × K), and grows with n in its products, which run on the host in a triple loop whatever the device: this is what W19 moves, and what the checks of a larger program would pay first.
 
-**2. The structured work of the working precision is small.** The LBLᴴ counts, the LU solves and every product through faer are 0.5 to 13 % of the samples. The direct methods' structure is not where the time is.
+**2. The structured work of the working precision is small.** The LBLᴴ counts, the LU solves and every product through faer are 0.7 to 12 % of the samples. The direct methods' structure is not where the time is.
 
-**3. By products the same solves take 0.61 s for 2.59 (`sum21`) and 1.19 for 1.42 (`cut32`),** with no extended precision. There `hermitianEigen` on faer is 43 and 46 % of the samples, and 37 and 29 % are `_bisectedBound` alone: the split certificate's bound, a small eigendecomposition with vectors at every bisection step, the vectors unused (§2.4, row 13).
+**3. By products the same solves take 0.45 s for 2.71 (`sum21`) and 0.86 for 1.06 (`cut32`),** with no extended precision. There `hermitianEigen` on faer is 43 and 50 % of the samples, and 37 and 33 % are `_bisectedBound` alone: the split certificate's bound, a small eigendecomposition with vectors at every bisection step, the vectors unused (§2.4, row 13).
 
-**4. The dual solve's own dense algebra is small when the machine is quiet:** `newtonUnderlying` with `coneSpan` 2 to 12 %, `_restrictedPencil` 1 to 4 %, `_svd` under 1 % (51 calls and 0.06 s in `sum81`).
-Under load it is not. With one other process busy on the four cores, `lifted3`, `knap12` and `sum81` took 1.31, 0.87 and 15.5 s on four BLAS threads and 0.59, 0.42 and 8.8 s on one, which are their times on a quiet machine: OpenBLAS's threads wait for the busy core at each of these small calls (`sum81`'s 51 singular value decompositions took 3.2 s for 0.06). The first profile of this audit, taken while its readers were running, showed `_svd` at 35 % of `sum81` and the columns' basis's triangular solves at 54 % of `lifted3` for that reason; every figure above is from a quiet machine. faer's routines are called sequentially and are not exposed to this.
+**4. The dual solve's own dense algebra is small when the machine is quiet:** `newtonUnderlying` with `coneSpan` 1 to 13 %, `_restrictedPencil` 0.4 to 5 %, `_svd` under 1 % (51 calls and 0.06 s in `sum81`).
+Under load it is not. With one other process busy on the four cores, `lifted3`, `knap12` and `sum81` took 1.31, 0.87 and 15.5 s on four BLAS threads and 0.59, 0.42 and 8.8 s on one, which are their times on a quiet machine: OpenBLAS's threads wait for the busy core at each of these small calls (`sum81`'s 51 singular value decompositions took 3.2 s for 0.06). The first profile of this audit, taken while its readers were running, showed `_svd` at 35 % of `sum81` and the columns' basis's triangular solves at 54 % of `lifted3` for that reason; every figure above is from a quiet machine. faer's routines are called sequentially and are not exposed to this. (Measured at the first reading's heads.)
 
-**5. On the small programs a fifth to a third of the time is dispatch and allocation.** `knap12` and `lifted3` spend 29 and 22 % of their samples in Julia's run-time dispatch and type machinery and 9 and 11 % in the collector (`lifted5` allocates 4.8 GB in one solve). The innermost frames of ours there are `_equalityMeasure`, `_sumVectors!` and `_fillGroup!` (a weighted sum over `Vector{Quadratic}`, an abstract element type), `adapt_structure`, `_residualBounds`, `_wallSetup` and `_compress`: the abstract fields and untyped tuples of §2.5. Which of them matter is for a second profile, by allocation. [M for the shares; I for the cause]
+**5. On the small programs a fifth to a quarter of the time is dispatch and allocation.** `knap12` and `lifted3` spend 24 and 19 % of their samples in Julia's run-time dispatch and type machinery and 9 and 13 % in the collector. The innermost frames of ours there are `_equalityMeasure`, `_sumVectors!` and `_fillGroup!` (a weighted sum over `Vector{Quadratic}`, an abstract element type), `adapt_structure`, `_residualBounds`, `_wallSetup` and `_compress`: the abstract fields and untyped tuples of §2.5. Which of them matter is for a second profile, by allocation. [M for the shares; I for the cause]
 
-**What the levers of §2.4 were seen to give.** With every routine of the interface wrapped and counted on `sum21`: 4 185 calls of `hermitianEigenvalues` in Double64 (1.11 s), 2 054 of `hermitianEigen` (0.61 s) and 28 743 of the reference `multiply!` (0.77 s), against 52 243 of faer's `multiply!` (0.24 s) and 2 513 LBLᴴ factorizations (0.05 s), in a solve of 2.7 s. One decomposition a count (row 1) removes up to half of the first figure, bit for bit. With the Jacobi routine overridden by a tridiagonal QL in Double64 the same solve took 1.6 s for 2.6, its final record the same to every printed digit (row 14; one program, the harnesses not run). [M, by the backends' reader]
+**6. At level two a solve is now the refinement of the Hessian's columns** (since #34). `lifted5` takes 42.1 s where it took 10.2, for 1.35 times the columns and 1.33 times the checks (it ends with 9 sources where it ended with 6), and allocates 33 GB where it allocated 4.8.
+Of its samples 85 % are under `_hessianColumns!` → `solve!(Z, L, k, G)` → `_slotSolve!` → `_refineCancelled!` → `_refineColumns!` → `_refinedColumn`: each of the Hessian's columns whose terms cancel between factor groups, which at level two is most of them, is refined by itself, in rounds of an error in twice the working precision and two solves.
+Under it: the reference backend's `multiply!` 34 % of all samples (the errors' products, a Float64 quadratic on a Double64 column), `_ontoEqualities!` 23 %, `_cancellation`, the measure that decides what is refined, 17 % (with `_sharedRuns` and `_columnSums` under it: dispatch and allocation, not arithmetic), the solves themselves 20 %. The walled checks are 9 %.
+`lifted3`, with 12 variables, is hardly touched (14 % under the refinement, 0.66 s for 0.73).
+The pull request says so itself (Quadratics' #34, "What it costs": 108 dual solves of constraints that depend on each other across blocks take 303 s where they took 159, a little over half of that the Hessian's columns, 1.7 million of them one at a time), and has a prototype that refines the columns together, three to four times as fast with the same digits, which was left out so that the code stays as it was tested (RS35; §5, 15).
+What the next session builds (W26 and W27) is meant to take this refinement's place.
+
+**What the levers of §2.4 were seen to give.** With every routine of the interface wrapped and counted on `sum21` (the first reading; the solve does the same work now): 4 185 calls of `hermitianEigenvalues` in Double64 (1.11 s), 2 054 of `hermitianEigen` (0.61 s) and 28 743 of the reference `multiply!` (0.77 s), against 52 243 of faer's `multiply!` (0.24 s) and 2 513 LBLᴴ factorizations (0.05 s), in a solve of 2.7 s. One decomposition a count (row 1) removes up to half of the first figure, bit for bit. With the Jacobi routine overridden by a tridiagonal QL in Double64 the same solve took 1.6 s for 2.6, its final record the same to every printed digit (row 14; one program, the harnesses not run). [M, by the backends' reader]
+
+**Two what-ifs at the merged heads** (2026-12-26; whole solves at the defaults, the best of three, the machine quiet; each an override in a script, nothing in `src` changed; four programs, the harnesses not run). [M]
+
+| | as it is | the mixed products by the kernel (§2.4, row 22) | `Float64x2` for `Double64` (§2.9) |
+|---|---|---|---|
+| `sum21` | 2.45 s | 1.65 s; the same steps, columns and checks, the bound the same to 13 digits | 1.00 s; the same 88 steps, 5 934 columns for 5 388 and 119 checks for 113 |
+| `cut32` | 0.98 s | 0.59 s; the same record | 0.78 s; the same record |
+| `sum81` | 8.34 s | 5.38 s; 125 steps for 122 and 166 checks for 165 | 9.63 s; 135 steps for 122, 24 sources for 17, 192 checks for 165 |
+| `lifted5` | 40.7 s | 42.3 s; the same record | 34.8 s; the same record |
+
+The kernel returns a third of a direct solve where the checks are the cost, and nothing at level two: there one solve makes 39 million products in the extended type, each of a single column, and the cost is their number and not their arithmetic (6, and RS35).
+The supplier's switch runs end to end with one line overridden, and does the same work faster. But a dual solve's path at the wall follows the last bits of the extended arithmetic: `sum21`'s and `sum81`'s records move under both overrides, every solve converging, and under the second `sum81` takes a longer path with more sources. In the what-if the certified counts' units and the infinities were not yet MultiFloats' own (§2.9, 1 and 3); so it says that the switch has to be measured on the campaigns, as any change that moves results is, and not what the paths will be.
 
 ### 2.2 Linear algebra outside the backends
 
@@ -93,29 +130,33 @@ Three kinds of code go round it. [V]
 | `state.jl` `_orthonormalSpan` | an orthonormal basis of the fields and the wall direction | n × (K + 1) on the device, K × K on the host | `eigen` | the same orthonormal basis; Quadratics orthonormalizes what it is given once more |
 | `wall.jl` `_onSources` | the sources' Gram, pseudo-inverted | K × K | `eigen` | `gramRange` |
 
-What this costs is not time on a quiet machine (1 to 5 % of a solve, §2.1). It is that the state's own algebra is Float64 on the host whatever the Lagrangian's type and device; that OpenBLAS's threads steer it, and stall it under load (§2.1, 4), where the package's default runs faer; and that a backend's failure (LAPACK's divide and conquer on the lock-in's matrices) is caught in the application.
+What this costs is not time on a quiet machine (1 to 5 % of a solve, §2.1). It is that the state's own algebra is Float64 on the host whatever the Lagrangian's type and device (since #38 beside a second Lagrangian in twice that precision, for the counts under the margin, which names the package's extended type itself: `Quad.Double64` in `_ownLagrangian`); that OpenBLAS's threads steer it, and stall it under load (§2.1, 4), where the package's default runs faer; and that a backend's failure (LAPACK's divide and conquer on the lock-in's matrices) is caught in the application.
 
 **(b) Quadratics' own sites.**
 
 | where | what | interface routine |
 |---|---|---|
-| `solve/columnBasis.jl` 575, 687–693 (`_takeApart`, `coefficients`) | triangular solves by `LowerTriangular \`, at every solve of a held basis | `solveTriangular` (missing) |
-| `solve/direct.jl` 1351 `_scaledCondition`; `linalg/backends.jl` 570 `_unitLowerInverse` (`LAPACK.trtri!` whatever the backend) | a triangular inverse | `solveTriangular` |
-| `linalg/backends.jl` 779 `_blockedElimination` | `_factorLBLt(LapackBackend(), …; rook = true)` whatever the backend, from order 48 | faer's rook pivoting; the notes record the choice |
-| `solve/direct.jl` 1266 `_columnQR` | two passes of Gram–Schmidt, column by column | `columnQR` (missing; the notes give the reason for a QR, not for this one) |
-| `blockPlan.jl` 903–910 `_withinRounding` | `cholesky(Hermitian(…))`, `inv`, `opnorm` | `choleskySolve`, `hermitianEigenvalues` |
-| `solve/refinement.jl` 277 `_stiffNegative` | `isposdef(Hermitian(…))` | `isPositiveDefinite`, which exists and has no caller |
-| `solve/iterative.jl` 1232, 1263, 1307, 1321, 1332; `refinement.jl` 475 | `inv(…)`, `E \ …`, the same E factored again at each sweep | `factorLU` once, `solveLU` |
-| `quadratic.jl` 1094 `_factorBounds`, 2487–2495 `_balanceByCore!`; `solve/restricted.jl` 404–418 | `X' * J * X`, `V * Diagonal * V'` by plain `*` | `multiply` |
-| `solve/wall.jl` 240, 261, 270, 744, 859, 1367 | products in Double64 by plain `*` | `multiply` (`hermitianProduct` for Ṽᴴ(AṼ)) |
+| `solve/columnBasis.jl` 581, 693–699 (`_takeApart`, `coefficients`) | triangular solves by `LowerTriangular \`, at every solve of a held basis | `solveTriangular` (missing) |
+| `solve/direct.jl` 1382 `_scaledCondition`; `linalg/backends.jl` 636 `_unitLowerInverse` (`LAPACK.trtri!` whatever the backend; since #34 behind every chunk of a composition's count too, `_certifiedInverse`, 457) | a triangular inverse | `solveTriangular` |
+| `linalg/backends.jl` 845 `_blockedElimination` | `_factorLBLt(LapackBackend(), …; rook = true)` whatever the backend, from order 48 | faer's rook pivoting; the notes record the choice |
+| `solve/direct.jl` 1297 `_columnQR` | two passes of Gram–Schmidt, column by column | `columnQR` (missing; the notes give the reason for a QR, not for this one) |
+| `blockPlan.jl` 990–1040 (`_eliminated`, `_takenOff`), 1045 (`_eliminatedAgain`); `linalg/backends.jl` 457 `_certifiedInverse` | the terms and bounds of a composition's count: products of host matrices by plain `*`, among `multiply`'s | `multiply` |
+| `solve/bordered.jl` 1035 `_isResolved` | whether the working precision resolves a bordered system: its inverse formed column by column, for `opnorm(·, Inf)` | a condition estimate from the factorization at hand |
+| `solve/bordered.jl` 760–827 (`_panels`, `_addTimes!`, `_addTwiceTimes!`) | the product of a matrix with one in twice its precision, double-word arithmetic written out so that it vectorizes: 13 to 21 times the reference backend's loop on the same product (§2.9) [M] | a routine of `linalg/`: it is the reference backend's product for these types (RS30, RS36) |
+| `solve/helpers.jl` 190 `_vanishesOnto` | `F' * g`, `F * c` | `multiply` |
+| `solve/refinement.jl` 349 `_stiffNegative` | `isposdef(Hermitian(…))` | `isPositiveDefinite`, which exists and has no caller |
+| `solve/iterative.jl` 1232, 1263, 1307, 1321, 1332; `refinement.jl` 608 | `inv(…)`, `E \ …`, the same E factored again at each sweep | `factorLU` once, `solveLU` |
+| `quadratic.jl` 1121 `_factorBounds`, 2514–2522 `_balanceByCore!`; `solve/restricted.jl` 404–418 | `X' * J * X`, `V * Diagonal * V'` by plain `*` | `multiply` |
+| `solve/wall.jl` 240, 261, 270, 746, 863, 1371 | products in Double64 by plain `*` | `multiply` (`hermitianProduct` for Ṽᴴ(AṼ)) |
 | `qcqp/walls.jl` 475–500 `_ritzPencil`; `wallComplement.jl` 259–275 `_spanBlocks` | a Hermitian pencil by G^(−1/2), written out | `hermitianPencil` (missing) |
 | `splitCertificate.jl` 779–782 `_bisectedBound` (up to about 400 times a bound); `rules/davidson.jl` 216 | `hermitianEigen(…)[1]`, the vectors thrown away | `hermitianEigenvalues` |
-| about twenty sites (`walls.jl` 467–469, 531; `splitCertificate.jl` 550, 556, 635; `columnBasis.jl` 185, 577; `iterative.jl` 991, 1064; `direct.jl` 1220, 1358; `helpers.jl` 399, 457; `bordered.jl` 90–118 `_weightedGram`, at each count; …) | XᴴX, UᴴWU, VᴴAV formed in full by a general product, then symmetrized | `hermitianProduct` (missing) |
+| about twenty sites (`walls.jl` 467–469, 531; `splitCertificate.jl` 550, 556, 635; `columnBasis.jl` 184, 583; `iterative.jl` 991, 1064; `direct.jl` 1251, 1389; `helpers.jl` 418, 476; `bordered.jl` 90–118 `_weightedGram`, at each count; …) | XᴴX, UᴴWU, VᴴAV formed in full by a general product, then symmetrized | `hermitianProduct` (missing) |
 | about 55 sites, and 7 in the dual solve | `(H + H') / 2` | one helper, `hermitianPart` |
 | `rules/reference.jl` 114, 258, 307, 339 | products of the reference rules by plain `*` | `multiply` |
 | `rules/conformance.jl` (72 uses) | the kit's dense references | none: independence is the point. Its `opnorm` in Double64 rests on a package that `Project.toml` does not list. |
 
-**(c) The reference backend in production.** `JuliaBackend` is described as "an independent reference for testing, written for clarity over speed" and is what every walled solve and count runs its Double64 work in: triple-loop products, substitution, and a cyclic Jacobi eigendecomposition of S̃ at each count. It is the first cost of a direct dual solve at small n (§2.1). `linearAlgebraBackend` also returns it, silently, for any mixture of element types and for a view with an index vector; no machine-float product of the profiled solve took that path.
+**(c) The reference backend in production.** `JuliaBackend` is described as "an independent reference for testing, written for clarity over speed" and is what every walled solve and count runs its Double64 work in: triple-loop products, substitution, and a cyclic Jacobi eigendecomposition of S̃ at each count. It is the first cost of a direct dual solve at small n, and since #34 of level two's solves through the refinement of their columns (§2.1, 1 and 6). `linearAlgebraBackend` also returns it, silently, for any mixture of element types and for a view with an index vector; no machine-float product of the profiled solve took that path.
+Most of its products are of that mixture: the quadratic in the working precision on columns in twice it (`applyA!` of `span.host` on Ṽ in `_wallParts`; the errors of `_extendedErrors`). For exactly that product the package now has a kernel, where the counts formed again needed one (`_addTwiceTimes!`), and the backend's `multiply!` does not know of it.
 
 **What the interface lacks.** Callers write these out because there is nothing to call. faer 0.24.4 has the first three; a prototype bridge was timed by the backends' reader (Float64, one thread). [M]
 
@@ -128,6 +169,7 @@ What this costs is not time on a quiet machine (1 to 5 % of a solve, §2.1). It 
 | Hermitian pencil | `hermitianPencil(G, M; tolerance)` → (θ, C, kept) with CᴴMC = I; `gramRange(G; tolerance)` → B with BᴴGB = I. Composed once in Julia from `hermitianEigen`, for every backend. | `_ritzPencil`, `_gramRange`, `_spanBlocks`, and the dual solve's four | – |
 | orthonormal basis | `orthonormalBasis(X; against, dependence, outside, finiteOnly)` → Q on X's device | §2.3, C | – |
 | singular values | none: one user, in the dual solve | – | faer is no faster than LAPACK's up to 200 × 100 |
+| a product in twice the precision | the reference backend's `multiply!` for a matrix in the working precision and one in the extended type, by the kernel (`_addTwiceTimes!`) | the walled checks' and the refinement's products | 13 to 21 times the triple loop, 21 × 12 to 2 000 × 60 (§2.9) |
 
 A routine added costs 20 to 28 lines of Rust, as many in `faer.jl`, 3 to 8 for LAPACK, 2 to 5 for the device and 10 to 25 for the reference. Passing `_FaerView` by value would shorten the bridge itself (`faer.jl`'s 95 lines of calls to about 45, `lib.rs` 303 to about 170), checked on x86-64 Linux only.
 
@@ -138,14 +180,15 @@ What repeats is a path written again with a variation, as W22 found. Read whole,
 "Bit for bit" is a reading, for the four harnesses to confirm.
 
 **A. A's structure at a shift.** [V]
-The tuple (pointwise factorization, compressed groups, partition, bordered system) at a shift σ, with its count and its solve, is assembled by hand at eight sites: `structureAt` (direct.jl:808), `solverAt` (direct.jl:1052), `_DirectSetup`'s constructor, `_borderedShift` (blockPlan.jl:757), `_composedCount` (blockPlan.jl:1148, which makes the chunk systems again at every call), `_wallShifts` with `_wallShifted` (wall.jl:932, 984), `_packageSolve` (rules/davidson.jl:576) and `_shiftSystems` (rules/shiftInvert.jl:501).
-The bordered matrix itself is assembled in `_borderedSystem` (bordered.jl:193), `_borderSystem` (blockPlan.jl:938) and `_formedAgain`, and `_coupledSystem` (rules/coupled.jl:212) divides the first one's scaling out again to correct it.
+The tuple (pointwise factorization, compressed groups, partition, bordered system) at a shift σ, with its count and its solve, is assembled by hand at eight sites: `structureAt` (direct.jl:832), `solverAt` (direct.jl:1083), `_DirectSetup`'s constructor, `_borderedShift` (blockPlan.jl:752), `_composedCount` (blockPlan.jl:1298, which makes the chunk systems again at every call), `_wallShifts` with `_wallShifted` (wall.jl:936, 988), `_packageSolve` (rules/davidson.jl:576) and `_shiftSystems` (rules/shiftInvert.jl:501).
+The bordered matrix itself is assembled in `_borderedSystem` (bordered.jl:193), `_borderSystem` (blockPlan.jl:1094), `_formedAgain` (bordered.jl:648) and, since #34, `_arrowBlock` (blockPlan.jl:882: a chunk's bordered matrix with the border's columns among its own, as columns of Λ = ∞, which is what `_borderedSystem` forms of a compression that holds them, `_withColumns`); `_coupledSystem` (rules/coupled.jl:212) divides the first one's scaling out again to correct it.
 *One design:* a provider `_Shifts` (the quadratic, the method, the chunks or the whole, a workspace, the reformations' tally) with `structureAt(shifts, σ)` returning a small struct (factor, compressed, system, error) or `nothing` at a singular shift, and `countAt` and `solveAt` as functions of that struct; `_WallShifts` generalized, as W22 foresaw. The rule sites need the system itself and not only closures (`_innerSystem` copies it with other tolerances), counts that may not exist, and the error returned and not written into a `Ref`.
 *Removes:* about 210 lines for 110 at three of the sites, the second count at one shift in several callers, and two defects (§2.6).
+*Beside W27:* the form that the solves work on is built at these sites and nowhere else. With one provider it is built in one place, which is where W27's form of the families goes in (`plan.md`, §5.10: "where it lives"); so the provider is designed once that session's prototype has reported, and before the session builds (§5, 14).
 *Bits:* identical if the caller allocates the solution, `structureAt` does not tally, and a singular shift still reaches each caller as it does now.
 
 **B. Whole, by chunks, with a border, with a span** (the table of `computationalTree.md`, §5.5). [V]
-The loop over chunks is written four times (blockPlan.jl:326, 556, 1022, 1128); `_composedSplitSolve!` (1120) is `_splitSolve!` (545) with another elimination; `_borderedCheck` (1172–1236) repeats about forty lines of `_definiteCheck`'s driver; the plain bisection (direct.jl:400–413) is `_acceleratedSearch` without its solves.
+The loop over chunks is written four times (blockPlan.jl:330, 561, 1172, 1278), and three times more in `_borderedShift` since #34; `_composedSplitSolve!` (1270) is `_splitSolve!` (550) with another elimination; `_borderedCheck` (1322–1385) repeats about forty lines of `_definiteCheck`'s driver; the plain bisection (direct.jl:401–414) is `_acceleratedSearch` without its solves; `_borderColumns!` (blockPlan.jl:824) is `_shiftedSolve!` written out so that the count can read its pieces (Z, G, P).
 *One design:* `_onChunks!` for the loop, and the composed variants as methods of the provider of A, so that a check is one driver over `countAt`.
 *In the way:* W22 lists "the composed solves beside the bordered ones" as not to be merged; the notes give no reason that the reader found. The outline can be shared and the eliminations kept.
 
@@ -156,7 +199,7 @@ About twenty functions orthonormalize a tall block with a rank decision, project
 *Bits:* each site moved changes rounding unless its threshold, scaling and symmetrization are passed as they are.
 
 **D. Directions taken out of an operator.** [V, M]
-Equalities, the wall's span and stiff columns are one mechanism (append columns to `Equalities`, form the restricted quadratic, hold the preconditioner) with three hand-written ways back to the full solution: `_heldResult` (restricted.jl:330), `_spanSolve!` (wall.jl:1239), `_addHeldSolution!` (iterative.jl:1295). Around them: the twins `_solve!` and `_solveBoth!`, `_heldSolve!` and `_heldSolveBoth!`; six builders of a solve's result; two conjugate-gradient loops with about ninety lines alike (`_cgIteration!` 573–670, `_deflatedCGSolve!` 786–924); a true-error certificate at each of up to four levels of nesting, of which the outermost is reported.
+Equalities, the wall's span and stiff columns are one mechanism (append columns to `Equalities`, form the restricted quadratic, hold the preconditioner) with three hand-written ways back to the full solution: `_heldResult` (restricted.jl:330), `_spanSolve!` (wall.jl:1243), `_addHeldSolution!` (iterative.jl:1295). Around them: the twins `_solve!` and `_solveBoth!`, `_heldSolve!` and `_heldSolveBoth!`; six builders of a solve's result; two conjugate-gradient loops with about ninety lines alike (`_cgIteration!` 573–670, `_deflatedCGSolve!` 786–924); a true-error certificate at each of up to four levels of nesting, of which the outermost is reported.
 *One design:* an `Eliminated` operator (the quadratic, the projector, the shift) with one `solveOnComplement!` and one way back, the certificate taken once, outermost.
 *Removes:* 150 to 200 lines of wrappers and about 120 of results and twins; one to three products a column of every held solve (a third to a half of all products where a warm solve takes one iteration).
 *Bits:* solutions identical with one certificate; the counts of products change.
@@ -175,11 +218,12 @@ Block Lanczos on a congruence (`_lanczosRun`) is the one loop of `Preconditioned
 *One design:* a bisection kernel `_schurBound(S, G, EE, EP, PP, γ; allowance, lo, hi)`, of which `_splitBound` is the case P = 0. About 25 lines; bit for bit with the same order of operations and each caller's starting guess. A generalized eigenvalue in place of the bisection is a second step that moves rounding.
 
 **H. A slot's solve and the setups.** [V]
-`solve!(L, k)` has four branches by method and structure (evalSlots.jl:152–209) and `_slotSolve!` five exits (1712–1773); the certificates of a slot's solve are written out at three sites that `_solutionCertificates` (helpers.jl:297) could carry; three direct setups and the kept iterative one answer the same eleven to fourteen verbs, which no file declares; `SolveSetup` is validated by five predicates and mixes what a point's solve made with what is kept across points (`keptGram`, `bases`, `projector`).
+`solve!(L, k)` has four branches by method and structure (evalSlots.jl:152–209) and `_slotSolve!` five exits (1719–1800), the last of them now a second writing of `_directSolve!`'s end (the solve, the refinement of what cancels, a broken-down solve taken again, the status `:unsettled`); the certificates of a slot's solve are written out at three sites that `_solutionCertificates` (helpers.jl:316) could carry; three direct setups and the kept iterative one answer the same twelve to fifteen verbs (`_isResolved` since #34), which no file declares; `SolveSetup` is validated by five predicates and mixes what a point's solve made with what is kept across points (`keptGram`, `bases`, `projector`).
 *One design:* the verbs declared in one place (`solve/setups.jl`: what a setup must answer, with a default for each), a `_SetupCertificates` struct for what they return, and the slot's branches reduced to "make the setup, solve with it, keep it".
 
 **I. Building a quadratic.** [V, M]
 The plain constructor is the mixed one for a layout without fields: one constructor, a shared "plan the structures, then build" (written five times) and one merge of groups by kind (four times) remove 130 to 150 lines, with no arithmetic touched. `evaluate`, `pair` and `hPair` can share one walker (`_energy(q, X, top)`), about 60 lines for 35, bit for bit only if it keeps today's array shapes: `pair` written as `hPair` of a lift changed the bits in 71 to 78 % of 200 random cases.
+A quadratic is converted to another element type by two functions since #35: `Quadratic{T}(q)` (quadratic.jl:553, public: through the keyword constructor, which plans the structures again) and `_inPrecision(TE, q)` (refinement.jl:714: the parts widened, the structures shared, no rule parts). One, sharing the structures where the type is wider, serves both and the playground's second Lagrangian.
 
 **J. Rule parts.** [V, M]
 The port rule's product exists four times (`_portRuleProduct!`, `_improperPortProduct!`, `_portProductWith!`, `_fieldsProduct!`), equal to the bit on the host in every type tried: `_portProductWith!` with a buffer replaces the first two (about 40 lines). The dispatch "variable fields, shared port values, or the rule's own product" is written three times; `_checkCoupled!` and `_checkMixedCoupled!` share sixty lines of 113 and 111; `_reducedParameters` repeats `_coupledSystem`'s opening.
@@ -188,7 +232,7 @@ The port rule's product exists four times (`_portRuleProduct!`, `_improperPortPr
 `hermitianInertia` is `_factorLBLt(…).inertia` with an implementation of its own on every backend and one Rust export in four types (about 60 lines). Two drivers for independent tasks (`_forEachChunk`, `_inRuns`). Six ways to say where an array lives: `Array(…)` at about 45 sites where `_onHost` copies once less, `_onDeviceOf` (always a copy) beside `_movedTo`, `_storage` beside `_dataArray`, and the dual solve's own `_onDevice`.
 
 **L. The dual solve.** [V]
-Three solvers of one problem, a convex quadratic on the cone of the inequality multipliers: `boundedQP` (dense active set; the inner step), `coneSpan` (subspace minimization; the outer step) and `coneCG` (conjugate gradients on faces; the outer option and the restoration's step). Six loops of one shape, "for each family: allocate, call Quadratics, bring to the host, concatenate" (`_errorsAlong`, `_factorPairings`, `_columnNorms`, `_momentErrors`, `_combineAll`, `_imaginaryPairings`). `_methodFor` and `_freshMethod` rebuild a method field by field (W22's leftover: `_withFields` made public). Three functions read an `ArgumentError`'s arrival as an answer (`_atVerified`, `_readablePoint`, `_seesNegative`).
+Three solvers of one problem, a convex quadratic on the cone of the inequality multipliers: `boundedQP` (dense active set; the inner step), `coneSpan` (subspace minimization; the outer step) and `coneCG` (conjugate gradients on faces; the outer option, the restoration's step and, since #38, the polish's step where the span's shows no decrease, `_polishStep`). Six loops of one shape, "for each family: allocate, call Quadratics, bring to the host, concatenate" (`_errorsAlong`, `_factorPairings`, `_columnNorms`, `_momentErrors`, `_combineAll`, `_imaginaryPairings`). `_methodFor` and `_freshMethod` rebuild a method field by field (W22's leftover: `_withFields` made public). Three functions read an `ArgumentError`'s arrival as an answer (`_atVerified`, `_readablePoint`, `_seesNegative`).
 
 ### 2.4 Work done twice, and work that scales badly
 
@@ -196,18 +240,19 @@ Three solvers of one problem, a convex quadratic on the cone of the inequality m
 
 | | what | where | saving |
 |---|---|---|---|
-| 1 | S̃ is decomposed twice at a walled count: its eigenvalues in `_wallParts` (wall.jl:753), then values and vectors of the same matrix in `_wallReadings` (wall.jl:648). The two routines run the same Jacobi sweeps and return the same values to the bit (`linalg/julia.jl`'s comment). In `_wallRefined` the parts taken at wall.jl:797 have their eigenvalues computed and never read. | `solve/wall.jl` | on `sum21` up to half of 4 185 calls of `hermitianEigenvalues`, 1.11 s of a solve of 2.7 s (§2.1) [M] |
-| 2 | The gradient is formed twice an evaluation: `certificates` forms it for the gap term (evalSlots.jl:518) and drops it; the dual solve's `_readSlot!` then calls `gradient!`. | `qcqp/evalSlots.jl`, playground `state.jl:554` | one pass of pairs over every representative |
-| 3 | `certificates` runs in full at a point that has not changed, at several of its ten call sites in the dual solve (`_noteVerified!` calls it, then again with `refine`). After a check only the lower end of λ_min, the split's correction and the refinement differ. | playground `state.jl` 537, 557, 772, 776; `outerLoop.jl` 122, 204, 244, 294; `polish.jl` 136; `generators.jl` 50 | one product of 1 + K columns and the families' errors each time; `certificates` is 7 and 10 % of the samples on `knap12` and `lifted3` [M] |
+| 1 | S̃ is decomposed twice at a walled count: its eigenvalues in `_wallParts` (wall.jl:755), then values and vectors of the same matrix in `_wallReadings` (wall.jl:650). The two routines run the same Jacobi sweeps and return the same values to the bit (`linalg/julia.jl`'s comment). In `_wallRefined` the parts taken at wall.jl:799 have their eigenvalues computed and never read. | `solve/wall.jl` | on `sum21` up to half of 4 185 calls of `hermitianEigenvalues`, 1.11 s of a solve of 2.7 s (§2.1) [M] |
+| 2 | The gradient is formed twice an evaluation: `certificates` forms it for the gap term (evalSlots.jl:522) and drops it; the dual solve's `_readSlot!` then calls `gradient!`. | `qcqp/evalSlots.jl`, playground `state.jl:593` | one pass of pairs over every representative |
+| 3 | `certificates` runs in full at a point that has not changed, at several of its ten call sites in the dual solve (`_noteVerified!` calls it, then again with `refine`). After a check only the lower end of λ_min, the split's correction and the refinement differ. | playground `state.jl` 576, 596, 811, 815; `outerLoop.jl` 125, 207, 247, 304; `polish.jl` 137; `generators.jl` 50 | one product of 1 + K columns and the families' errors each time; `certificates` is 7 and 10 % of the samples on `knap12` and `lifted3` [M] |
 | 4 | A check after a solve counts again at shift 0: the setup's count is not handed on (`_WallStart` carries the span and the shifts only). | `solve/wall.jl`, `solve/direct.jl` | one structure and count a check |
-| 5 | A plain `solve(q)` forms the groups' Gram matrix twice (`_basisParts`, then `_compress`) and runs `_takeApart` twice for a group that folds; the equalities' Gram is formed twice; `_bracket` compresses from nothing. | `solve/columnBasis.jl`, `compression.jl`, `direct.jl` | a p × p Gram each |
+| 5 | A plain `solve(q)` forms the groups' Gram matrix twice (`_basisParts`, then `_compress`) and runs `_takeApart` twice for a group that folds; the equalities' Gram is formed twice; `_bracket` compresses from nothing. | `solve/columnBasis.jl`, `compression.jl`, `direct.jl` | a p × p Gram each. The columns' basis is what W27 replaces: its part waits (§4) |
 | 6 | A solve by products nested in equalities, a span and stiff columns takes a true-error certificate at each level (§2.3, D). | `solve/restricted.jl`, `wall.jl`, `iterative.jl` | 1 to 3 products a column |
-| 7 | One new wall source measures its coverage twice (`_seen`, then `updateBarrier!`), goes to the host three times and is orthogonalized against the memory twice; `_sharesSettable` forms three K × K Gram matrices to test a few diagonal entries, and `recentreWalls!` forms them again. | `qcqp/barrierModel.jl` 703, 1021, 1075, 1231; playground `wall.jl:402` | host transfers of size n; Gram matrices |
+| 7 | One new wall source measures its coverage twice (`_seen`, then `updateBarrier!`), goes to the host three times and is orthogonalized against the memory twice; `_sharesSettable` forms three K × K Gram matrices to test a few diagonal entries, and `recentreWalls!` forms them again. | `qcqp/barrierModel.jl` 704, 1022, 1076, 1232; playground `wall.jl:435` | host transfers of size n; Gram matrices |
 | 8 | With rule parts every shift forms a Gram matrix that nothing reads (`_ruleCompression` omits `bracket = false`) and unstacks the groups by a product with the identity; `TwoPathDavidson` structures and counts its package twice at its first shift, and once to no use when deflated; a rule's product looks its method up by `which` at every call. | `rules/coupled.jl` 133, 237; `rules/davidson.jl` 218; `rules/interface.jl` 319 | per shift; per product |
-| 9 | `labels`, a K × K matrix of symbols, almost always all `:matrix`, is allocated and scanned in every quadratic. | `blocks.jl:261`, `quadratic.jl:1895` | 128 MB at K = 4 000 [M] |
+| 9 | `labels`, a K × K matrix of symbols, almost always all `:matrix`, is allocated and scanned in every quadratic. | `blocks.jl:261`, `quadratic.jl:1922` | 128 MB at K = 4 000 [M] |
 | 10 | `retract(q, …; at)` plans the pointwise structure again for a quadratic used for one product. | `placement.jl:1753` | 0.71 s of 0.89 s at 3 blocks of 10⁵ [M]; the dual solve passes no `at` |
-| 11 | A direct refinement ignores the caller's setup and factors anew, up to twice (`_refinementSetup` returns nothing unless the method is conjugate gradients). | `qcqp/evalSlots.jl:1828` | a factorization a refinement |
-| 12 | The margin's unit, `assemblyScale` (a direction quadratic assembled and its `spectrumBounds`), is computed at every `insideWall`: at a trial's check, at the same point's end check, and at the boundary. | playground `wall.jl` 27, 64 | an assembly and a p × p eigenproblem each; 6 % of the samples on `knap12` and `lifted3` [M] |
+| 11 | A direct refinement ignores the caller's setup and factors anew, up to twice (`_refinementSetup` returns nothing unless the method is conjugate gradients). | `qcqp/evalSlots.jl:1854` | a factorization a refinement |
+| 12 | The margin's unit, `assemblyScale` (a direction quadratic assembled and its `spectrumBounds`), is computed at every `insideWall`: at a trial's check, at the same point's end check, and at the boundary; and again in `wallMargin`, for the barrier's floor. | playground `wall.jl` 30, 97, 550 | an assembly and a p × p eigenproblem each; 5 to 6 % of the samples on `knap12` and `lifted3` [M] |
+| 21 | A count through a composition (a block plan with a border) solves each chunk for the border's columns and forms the border's system with the chunks' terms, which only a solve through the composition reads: the count is the arrow's, from (Z, G, P) and the border's own block. `InertiaCount`'s counts, `_widen`'s, the counts around a settled quotient and `_composedCount` read the count alone. (The guard on ‖X_c‖ is the solves' too. The arrow takes its scaling from that system: a count without it scales by the border's own block, so that a certified count is the same number, and which counts are left open may differ.) | `blockPlan.jl:752` `_borderedShift`, 1298, 1322 | an LU of each chunk's bordered matrix, r solves and their n_c × r products, at each such shift [V; the saving I: #34 has a check beside a border at 1.17 to 1.27 of its time before, in the median] |
 
 **Moving results within rounding, or counts within a method's resolution.** Each needs its measurement, and a record in the notes' §9.
 
@@ -216,11 +261,13 @@ Three solvers of one problem, a convex quadratic on the cone of the inequality m
 | 13 | The split certificate's bound takes a small eigendecomposition with vectors at every bisection step and discards the vectors (`_bisectedBound`, splitCertificate.jl:779–782, up to about 400 a bound). Eigenvalues alone; then one generalized eigenvalue in place of the bisection (§2.3, G). | 29 to 37 % of a dual solve by products is `_bisectedBound` (§2.1, 3) | the two routines may differ in the last bits; the pencil needs a column scaling on graded clusters; the split certificate is re-measured once |
 | 14 | S̃'s eigenvalues by cyclic Jacobi in Double64. A tridiagonal QL in Double64 is 5.5 times faster at order 12 for the values (300 → 54 µs) and 3.4 times with vectors; one LBLᴴ, which is all that a count without a probe needs, is 11 µs. | overriding the Jacobi routine by QL took `sum21` from 2.6 to 1.6 s with the same final record to every printed digit [M, one program] | Jacobi keeps the small eigenvalues of a graded matrix to their own size, QL to the norm's: the count's allowance must be shown to cover that; Double64 results move. Keep Jacobi as BigFloat's and the reference's. |
 | 15 | The restricted quadratic writes PAP + σΠ as explicit dense groups, PU_g on every row. | on n = 10⁴ in 1 000 blocks of 10 with rank-2 groups and a span of 4: a product 47 ms for q's 0.51 and the wrapped operator's 0.79; the setup 12.7 s and a solve 2.2 s, for the direct solve's 0.295 [M, one shape] | reverses a recorded choice (the notes' "Why the restricted quadratic stays": some twenty places that touch A would have to know of the equalities); every held result moves within rounding |
-| 16 | `spectrumBounds` forms one dense p × p product for each factor group (`_factorBounds`, quadratic.jl:1081), where `normBound` goes by the plan's chunks. | 46 s and 73 GB at 1 000 disjoint 3-column groups, for `normBound`'s 14 ms [M, the extreme case] | by one product the bounds move within rounding; by chunks they may tighten, and `_decreaseBound` turns them into carry-or-refresh decisions |
+| 16 | `spectrumBounds` forms one dense p × p product for each factor group (`_factorBounds`, quadratic.jl:1108), where `normBound` goes by the plan's chunks. | 46 s and 73 GB at 1 000 disjoint 3-column groups, for `normBound`'s 14 ms [M, the extreme case] | by one product the bounds move within rounding; by chunks they may tighten, and `_decreaseBound` turns them into carry-or-refresh decisions |
 | 17 | The operations multiply through the zero cores of equality groups. | `applyA!` 0.64 → 2.6 ms with 20 equalities at n = 10⁵ [M] | a recorded choice (notes §2); signed zeros and the propagation of non-finite entries change |
 | 18 | `_weightedGram` forms all of UᴴWU at every count and setup. | a Hermitian product gains for p ≥ 100 only (§2.2) | last bits |
 | 19 | `Quadratic` has ten type parameters, so that every pattern of parts present is a type and every solver method is compiled for it. | not measured; the notes' §9 records that test time is compilation | erase the rule parameters first and time one test file before and after |
-| 20 | One product of the full dual's Hessian crosses between the device and the host four times; the dual solve takes no `Workspace` and allocates at every call (4.8 GB in a level-two solve of 30 variables [M]). | – | the dual solve's algebra on the device (§2.2, a) |
+| 20 | One product of the full dual's Hessian crosses between the device and the host four times; the dual solve takes no `Workspace` and allocates at every call (4.8 GB in a level-two solve of 30 variables at the first reading [M]). | – | the dual solve's algebra on the device (§2.2, a) |
+| 22 | The products of the extended precision go through the reference backend's triple loop, 21 to 46 % of a direct solve's samples (§2.1), and most of them are the working-precision quadratic on columns in twice it, for which `_addTwiceTimes!` exists. | by an override in a script, whole solves took 0.60 to 0.67 of their time on `sum21`, `cut32` and `sum81`, one of them by another path (125 steps for 122), and 1.04 on `lifted5`, whose 39 million products a solve are of one column each (§2.1, the what-ifs) [M, four programs] | Double64 results move in their last bits (the kernel rounds a term by 21u², the loops by less: the notes' "B formed again"); complex and adjoint products need their forms; with MultiFloats the kernel is written again on its limbs (§2.9) |
+| 23 | The columns of `solve!(Z, L, k, G)` are refined one at a time, each with its own errors in the extended type and its own solves; and `_cancellation`, which decides what is refined, costs 17 % of a level-two solve by itself, in dispatch and allocation over the groups' runs (`_sharedRuns`, `_columnSums`). | 85 % of `lifted5`, which takes 42 s for 10 (§2.1, 6); #34's prototype refines the columns together, three to four times as fast at that, with the same digits [M, by its author] | not taken there so that the code stays as tested; W26 and W27 are meant to take the refinement's place (§5, 15) |
 
 ### 2.5 Structure
 
@@ -228,38 +275,39 @@ Three solvers of one problem, a convex quadratic on the cone of the inequality m
 
 | file | lines | subjects | after |
 |---|---|---|---|
-| `solve/direct.jl` | 1 473 | the solve and its setup (1–340); the checks (342–540, 738–1165); the shifted systems (542–735); λ_min without a diagonal (1171–1365); the range by powers of two (1367–1473) | `solve/direct/solve.jl`, `check.jl`, `shifts.jl`, `noDiagonal.jl`, `range.jl` |
+| `solve/direct.jl` | 1 599 | the solve and its setup (1–341); the checks (343–528, 790–1196); the shifted systems (530–788); λ_min without a diagonal (1202–1396); the range by powers of two, with the columns made even (1398–1599) | `solve/direct/solve.jl`, `check.jl`, `shifts.jl`, `noDiagonal.jl`, `range.jl` |
 | `solve/iterative.jl` | 2 150 | the kept set-ups (95–200); preconditioners (215–530, 1526–1580); conjugate gradients (536–1010); stiff columns (1019–1505); Lanczos (1592–2150) | `solve/iterative/kept.jl`, `preconditioners.jl`, `cg.jl`, `stiff.jl`, `lanczos.jl` |
-| `blockPlan.jl` | 2 164 | the plan and its cost model; the chunks; solves by chunks (193–613); the border (615–1142); the shifts (1144–1334) | `blockPlan.jl` (about 650), `chunks.jl`, `solve/chunked.jl`, `solve/border.jl`; the shifts join A of §2.3 |
-| `solve/wall.jl` | 1 547 | the span through the structure; the span by products (1058–1311) | `solve/wall.jl`, `solve/wallProducts.jl` |
-| `solve/helpers.jl` | 459 | array helpers; the equality projector; a solve's certificates; orthonormalization | `linalg/arrays.jl`; `solve/equalities.jl` (with `restricted.jl`); `solve/certificates.jl`; `linalg/subspace.jl` |
-| `qcqp/evalSlots.jl` | 2 190 | the slot's operations; its certificates (1181–1675); the setups' bookkeeping (1776–2127); the assembly | `qcqp/slots.jl`, `slotCertificates.jl`, `setups.jl`, `assembly.jl` |
+| `blockPlan.jl` | 2 313 | the plan and its cost model; the chunks; solves by chunks (193–618); the border (620–1292), of which the count of a composition (854–1093); the shifts (1294–1483) | `blockPlan.jl` (about 650), `chunks.jl`, `solve/chunked.jl`, `solve/border.jl`, `solve/borderCount.jl`; the shifts join A of §2.3 |
+| `solve/wall.jl` | 1 551 | the span through the structure; the span by products (1062–1315) | `solve/wall.jl`, `solve/wallProducts.jl` |
+| `solve/bordered.jl` | 1 068 | the bordered system and its inertia (1–549); the bound of its formation and B formed again (551–758, 829–920); the product in twice the precision (760–827); the solves (922–1068) | `solve/bordered.jl`, `solve/formation.jl`; the product to `linalg/extended.jl` |
+| `solve/helpers.jl` | 478 | array helpers; the equality projector; a solve's certificates; orthonormalization | `linalg/arrays.jl`; `solve/equalities.jl` (with `restricted.jl`); `solve/certificates.jl`; `linalg/subspace.jl` |
+| `qcqp/evalSlots.jl` | 2 216 | the slot's operations; its certificates (1185–1679); the setups' bookkeeping (1802–2153); the assembly | `qcqp/slots.jl`, `slotCertificates.jl`, `setups.jl`, `assembly.jl` |
 | `qcqp/families.jl` | 2 310 | seven structures, whose pairings are in `walls.jl` and derivatives in `underlying.jl` | `qcqp/families/`: `family.jl`, `pointwise.jl` (with diagonal), `product.jl` (with definition), `rule.jl`, `lifted.jl`, `scalar.jl`, each with all of its structure's kernels |
-| `quadratic.jl` | 2 538 | factor groups and equalities; construction; the operations; norm and spectrum bounds; the dense and trace forms | `quadratic/factored.jl`, `construct.jl`, `operations.jl`, `bounds.jl`, `reference.jl` |
+| `quadratic.jl` | 2 565 | factor groups and equalities; construction; the operations; norm and spectrum bounds; the dense and trace forms | `quadratic/factored.jl`, `construct.jl`, `operations.jl`, `bounds.jl`, `reference.jl` |
 | `placement.jl` | 1 761 | weighted sums; retraction; the combination of rule parameters | `placement.jl`, `retract.jl`, `rules/placement.jl` |
-| `linalg/backends.jl` | 969 | the interface (about 345 lines); the inertia certificate (373–605); the pivoted factorization of a core (635–802, 873–955); 2 × 2 kernels | `linalg/backends.jl`, `inertiaCertificate.jl`, `pivotedFactor.jl`, `twoByTwo.jl` |
+| `linalg/backends.jl` | 1 035 | the interface (about 345 lines); the inertia certificate, with the certified inverse (373–671); the pivoted factorization of a core (701–868, 939–1021); 2 × 2 kernels | `linalg/backends.jl`, `inertiaCertificate.jl`, `pivotedFactor.jl`, `twoByTwo.jl` |
 | `pointwise.jl` | 1 498 | components, pairs, phases, closures (about 800); a sparse LBLᴴ by fronts (about 650) | `pointwise.jl`, `linalg/sparseLBL.jl` |
-| `rules/` and its seams | – | rule code in `placement.jl` (520–611, 1404–1500), `mixed.jl` (413–423, 726), `evalSlots.jl` (1586–1677); the package's default methods in `rules/certified.jl` (184–280); `shiftInvert.jl`, which serves any quadratic; the conformance kit | `rules/placement.jl`, `rules/realified.jl`, `rules/norms.jl`; `solve/defaults.jl`; `solve/`; a submodule `Quadratics.Conformance`, the one worth making |
+| `rules/` and its seams | – | rule code in `placement.jl` (520–611, 1404–1500), `mixed.jl` (413–423, 726), `evalSlots.jl` (1590–1681); the package's default methods in `rules/certified.jl` (184–280); `shiftInvert.jl`, which serves any quadratic; the conformance kit | `rules/placement.jl`, `rules/realified.jl`, `rules/norms.jl`; `solve/defaults.jl`; `solve/`; a submodule `Quadratics.Conformance`, the one worth making |
 | `solve/hessian.jl` | 134 | no Hessian: the split solve | `solve/splitSolve.jl` |
-| `solve/refinement.jl` 583–646 | – | the helpers of twice the working precision, used by the wall, the columns' basis and the slots | `linalg/extended.jl` (W22: waiting on W19) |
+| `solve/refinement.jl` 714–777 | – | the helpers of twice the working precision, used by the wall, the columns' basis, the border's count and the slots | `linalg/extended.jl`, with the product of `solve/bordered.jl` (W22: waiting on W19; first here now, for §2.9) |
 
-**Layers.** The include order is not the layering (`computationalTree.md`, §6.2): `solve/helpers.jl` is called 51 times from `solve/iterative.jl` and 29 times from `solve/direct.jl`, both included before it; `blockPlan.jl` calls 53 names of the direct core included after it; `rules/` loads in two halves around the solves. Nothing breaks, since Julia resolves names at run time, but a reader has no order to read in. The splits above give one: `linalg/` → quadratic → `solve/` core → compositions → methods by products → `rules/` → `qcqp/`.
+**Layers.** The include order is not the layering (`computationalTree.md`, §6.2): `solve/helpers.jl` is called 54 times from `solve/iterative.jl` and 31 times from `solve/direct.jl`, both included before it; `blockPlan.jl` calls 69 names of the direct core included after it; `rules/` loads in two halves around the solves. Nothing breaks, since Julia resolves names at run time, but a reader has no order to read in. The splits above give one: `linalg/` → quadratic → `solve/` core → compositions → methods by products → `rules/` → `qcqp/`.
 
 **Types.** [V]
 
-- `types.jl` is 3 322 lines for 148 types. The convention (every struct in one file) can be kept as one directory, `types/`, a file for each layer.
+- `types.jl` is 3 329 lines for 148 types. The convention (every struct in one file) can be kept as one directory, `types/`, a file for each layer.
 - Contracts held as untyped `NamedTuple`s: `details.split` of a check's result, which `CarriedSplit` and the dual solve read and probe by `haskey`; the stiff columns' structure, with four shapes in `_CGKept.stiff::Any`; `_RuleBase.forced`; the two-path method's `deflation`, read by position; in the dual solve the `factor`, a slot's evaluation `ev`, `bestPoint` and the kept `certificate`.
-- Wide structs: `DualState` 44 fields (the counters, the checks' memory, the methods and the trace are four structs inside it); `_EvalSlot` built positionally from 21 arguments; `DualCertificates` 28 fields, of which the dual solve reads 11, and three (`gradientError`, `energyError`, `fieldDisplacement`) cost a pass over every family for readers in tests and two experiments; `BarrierModel` 23 fields, about 14 of them diagnostics; `BarrierOptions` 18 options, of which the dual solve sets 7.
+- Wide structs: `DualState` 45 fields (the counters, the checks' memory, the methods and the trace are four structs inside it; the second Lagrangian since #38); `_EvalSlot` built positionally from 21 arguments; `DualCertificates` 28 fields, of which the dual solve reads 11, and three (`gradientError`, `energyError`, `fieldDisplacement`) cost a pass over every family for readers in tests and two experiments; `BarrierModel` 23 fields, about 14 of them diagnostics; `BarrierOptions` 18 options, of which the dual solve sets 7.
 - Options repeated: `smallDiagonal`, `smallPivot`, `coreTolerance`, `singularTolerance`, `pointwise`, `ruleSchurLimit` in `DirectSolve`, `DirectEigen` and `InertiaCount`, and again in the two Davidson methods (19 options each), which rebuild a `DirectEigen` from them; `deflation` and `warmStart` are checked and then ignored by the direct methods.
 
-**Names.** "Held" has six meanings in `solve/`; `_columnNorms` is two functions (of a Gram matrix's diagonal, of a matrix's columns); `_GivenParts` marks two different things; "backend" names a library, a precision, a device and a reference on one switch; `CertifiedDavidson` holds no Davidson iteration.
+**Names.** "Held" has six meanings in `solve/`; `_columnNorms` is two functions (of a Gram matrix's diagonal, of a matrix's columns), and `_withColumns` three (of a compression, a basis and a set-up of conjugate gradients); `_GivenParts` marks two different things; "backend" names a library, a precision, a device and a reference on one switch; `CertifiedDavidson` holds no Davidson iteration.
 
 ### 2.6 Defects found on the way
 
 None was looked for; each is by reading, and the first was reproduced.
 
 1. **`ShiftInvertDavidson` at a singular shift.** `_shiftSystems` (rules/shiftInvert.jl:508) calls `_solvingSystem` with no guard: where a rule block is exactly singular at the shift and the border is not empty it throws `SingularException` out of `definiteCheck`. `DirectEigen` was mended for the same on 2026-12-16 (`_systemOrNothing`). Reproduced by calling `_shiftSystems` at such a shift; a whole check on that instance converged, so it takes a shift that meets the eigenvalue to the last bit. The caller already handles `nothing`. [V, M]
-2. **The border's equilibration.** `_borderSystem` (blockPlan.jl:981) calls `_equilibration(B, m)` without the terms' magnitudes that `_borderedSystem` passes (bordered.jl:234–236, `_coreMagnitudes`), which are there for a core row that is zero because an equality's terms cancel; a border can hold equality columns. Whether a count goes wrong by it is not shown. To decide before A of §2.3 merges the two assemblies. [V; the effect I]
+2. **The border's equilibration.** `_borderSystem` (blockPlan.jl:1138) calls `_equilibration(B, m)` without the terms' magnitudes that `_borderedSystem` passes (bordered.jl:234–236, `_coreMagnitudes`), which are there for a core row that is zero because an equality's terms cancel; a border can hold equality columns. Since #34 no count can go wrong by it: a composition's count is certified with a bound on everything that was rounded, whatever the scaling, and a poor scaling leaves it open at the most. What is left is the pivoting of the border's solves on such a row. Decided (§5, 3): the magnitudes, when A of §2.3 merges the assemblies. [V; the effect on the solves I]
 3. **The conformance kit's solves** of a rule without a factorization go through `_WithoutFactorization`, which is not a `PortRule`: the routes that such a port rule takes in use (MINRES with the workspace's buffers, shared port values) are not exercised by them. [V]
 4. **The kit's `opnorm` in Double64** works because DoubleFloats loads two packages that `Project.toml` does not list. [M]
 
@@ -278,7 +326,7 @@ Sizes are in `computationalTree.md`, §4.9. What follows is what each costs the 
 | `filteredCertificate` | about 200 lines and a failure probability carried by the slot and the certificates | "certified nothing that the split certificate did not" (the notes) |
 | `TwoPathDavidson`'s paths `:blockwise` and `:both` | about 55 lines | not the default since 2026-12-13 |
 | `traceInner` | about 60 lines, and the `includeLowRank` and `support` arguments of `_hMul!` and three helpers, which exist for it alone | tests and experiments |
-| `choleskySolve`, `isPositiveDefinite` | public, no caller; two sites do their work by hand | give them those callers |
+| `choleskySolve`, `isPositiveDefinite` | public, no caller; one site does the second's work by hand (`_stiffNegative`), and the one that did the first's is gone with #34 (`_withinRounding`) | the caller for `isPositiveDefinite`; `choleskySolve` stays on the interface or goes (§5, 10) |
 | in the dual solve: `coneCG` as the outer step's option, `checkResolution` | a second solver of the outer step | L of §2.3 |
 
 Public operations that the dual solve never calls: `compress!`, `currentEvalSlot`, `multiplierIndices`, `definitenessFailureProbability`, `blockPlan(L)`, `barrierModel(L)`, `wallSpan`, `recombineWallSources!`, `wallGrams`, `crossPairings!`, `barrierReport`.
@@ -288,7 +336,58 @@ Public operations that the dual solve never calls: `compress!`, `currentEvalSlot
 From the notes (§9, "Levers measured and not taken") and W22: one factorization for the count and the solves (built and reverted); rook pivoting for the counts; the bordered matrix formed in the wider type near the wall; the accelerated bisection on shift-invariant paths; small components diagonalized once a call; faer or BLAS by a product's shape; the span's part in the working precision (kept extended, 2026-12-21); a precompile workload; a workspace path for the realified rule; the memory's transfers pinned.
 Alike and to stay apart: `_offSpan!` beside `_ontoEqualities!` (the first is for orthonormal columns, with no Gram solve and no round trip to the host, inside Lanczos; that reason is read from the code and belongs in the notes), the walled check's search, the three `_onDirections`, the pivot policies of the four symmetric eliminations (the decisions sit inside each), the five refinement loops (their stopping rules differ), the kit's dense references beside the tests'.
 
+Recorded since by the round's last pull requests, and not proposed again here: the refinement's rounds as generalized conjugate residuals (built and measured on 2026-12-25 on a branch of its own, not taken; whether they take the rounds' place is Sean's to say: W23, f); the columns' arguments held by equalities, and the core on its basis in twice the precision (tried on 90 quadratics, each misses some: `plan.md`, §5.8).
+
 Where this plan does touch a recorded choice it says so: C (the two orthonormalizations, only with the split's re-measurement), B (the composed solves, their outline only), and items 14, 15 and 17 of §2.4.
+
+### 2.9 The extended type's supplier: MultiFloats for DoubleFloats
+
+Sean's direction of 2026-12-26: twice the working precision is to come from MultiFloats.jl (`Float64x2`) where it comes from DoubleFloats.jl (`Double64`) today.
+What follows is what was looked up and measured that day; nothing in either `src` was changed.
+
+**The package** (its README and registry entry, read on 2026-12-26): version 3.3.2, for Julia 1.6 and later, depending on SIMD.jl and MPFR_jll. `Float64x2`, `Float64x3` and `Float64x4`, and `Float32x2` to `Float32x4` for processors without Float64; arithmetic, `sqrt`, comparisons and the introspection functions in pure Julia, by branch-free algorithms that return normalized results (new with its version 3, with published error bounds); transcendental functions through MPFR; SIMD vector types (`Vec8Float64x2`). Its one caveat: "most arithmetic algorithms treat ±Inf inputs as if they were NaN".
+
+**Where the code names the type.** [V]
+
+| | lines that name `Double64` | what they are |
+|---|---|---|
+| Quadratics `src` | 30, in 13 files | `_extendedType(Float64)` (refinement.jl:744), the public name (`Quadratics.jl`: 33, 230), the product's kernel and its dispatch (bordered.jl:769–814), the formation's units (bordered.jl:902), and comments |
+| Quadratics `test` | 84, in 18 files | the element types of the batteries, `within`, the precision grids |
+| Quadratics `docs` | 156, in 5 files | the notes' and the manual's statements, and their records |
+| the playground | `src` 2 (`_ownLagrangian`), `test` 1, `docs` 8, `experiments` 244 in 36 files | the count under the margin; scripts and their records |
+
+Everything else reaches the type through `_extendedType` and generic code, which is why a what-if could be run at all (below).
+
+**Measured** (one machine, four threads, quiet; Quadratics' own reference routines called on each type, nothing of them changed). [M]
+
+| | `Double64` | `Float64x2` | |
+|---|---|---|---|
+| the reference backend's product, 21 × 12 by 12 × 12 | 41 µs | 19 µs | the kernel `_addTwiceTimes!` (Double64): 3.2 µs |
+| 81 × 17 by 17 × 17 | 288 µs | 145 µs | 20 µs |
+| 200 × 24 by 24 × 24 | 1.43 ms | 0.84 ms | 0.082 ms |
+| 2 000 × 60 by 60 × 60 | 93 ms | 54 ms | 4.5 ms |
+| S̃'s eigenvalues by Jacobi, order 12 | 274 µs | 145 µs | |
+| order 17 | 760 µs | 388 µs | |
+| with vectors, order 17 | 1.03 ms | 0.54 ms | |
+| LBLᴴ, order 17 | 20 µs | 12 µs | |
+| the eigenvalues' largest error against BigFloat, orders 6 to 40 | 8·10⁻³¹ to 3·10⁻²⁹ | 1·10⁻³⁰ to 3·10⁻²⁹ | |
+
+So the type alone is 1.7 to 2 times as fast through the loops as they are, and the product's kernel is 6 to 12 times faster again than the loop on `Float64x2`: the two are separate gains.
+`eps` is the same number (2⁻¹⁰⁴); `precision` is 105 for 106. `exponent`, `floatmin`, `floatmax`, `ldexp`, `nextfloat` and `hypot` are defined; `significand` is not.
+`Float64x2(Inf) + 1` and `inv(Float64x2(Inf))` are NaN (0 for the second in Double64); `isfinite`, comparisons and `max` treat an infinity as one, and it converts back to `Inf`.
+
+**In whole solves** (§2.1, the what-ifs: `_extendedType(Float64)` overridden to `Float64x2` in a script and nothing else, so that the products fall from the kernel to the loop, and the counts' units to those of an exactly rounded type): the code runs end to end, which says how little of it knows the supplier. `sum21` takes 1.00 s for 2.45, `cut32` 0.78 for 0.98 and `lifted5` 34.8 for 40.7; `sum81` takes 9.63 for 8.34, by a path with 24 sources where it had 17. Each converges to its gap. The paths are not the switch's verdict (the units and the infinities were not yet right), but they are its warning: this is a change that moves results, to be measured on the campaigns' 165 and 864 solves before it is the default.
+
+**What the switch has to settle** (RS37).
+
+1. *The bounds that the certified counts rest on.* A count formed again in the extended type is certified with that arithmetic's own rounding bounds (`_formationUnits`: for Double64 the proven bounds of double-word sums, products and quotients, held against BigFloat in the notes' §6, "B formed again"). MultiFloats' algorithms are others, with their own published bounds: the units are to be taken from those and held against BigFloat as the notes did. This is the one step that is mathematics and not replacement.
+2. *The kernel.* `_addTwiceTimes!` is written on Double64's two words (`.hi`, `.lo`). It is written again on `Float64x2`'s limbs, or on the package's SIMD types, with the bound of its own rounding beside it (today a sum by 3u² and a term by 21u²).
+3. *Infinities.* The extended type meets them: `Λ = ∞` for an equality's columns, infinite ends of brackets and of uncertified counts, a diagonal entry that is not finite. Each site that does arithmetic on one (and not a comparison) is found and guarded as `_formedTimes` and `_formationTimes` already guard theirs (`isfinite(λ) ? inv(λ) : 0`). The batteries that run in the extended type are the test; what they do not reach is read.
+4. *The name.* `Double64` is a public name of Quadratics, and the playground asks for it by name. A public name that does not carry the supplier (§5, 17) keeps the next change of supplier out of every caller.
+5. *What DoubleFloats brought with it.* The conformance kit's `opnorm` in the extended type works through a package that DoubleFloats loads and `Project.toml` does not list (defect 4): it goes through the pure-Julia pipeline, or the kit names its dependency. `_upperBound`'s comparison and `nextfloat` are stated for DoubleFloats' behaviour and are stated again.
+6. *The tests.* `within` exists because DoubleFloats' `isapprox` passes two numbers whose high words agree: with the type gone the helper stays (BigFloat is held by it too) and its reason is restated; `precisionTypes` and the backends' element types name the new type; BigFloat remains the independent reference, so DoubleFloats need not stay as a second one.
+7. *The record.* Results that pass through the extended type move in their last bits where they move at all: the four harnesses say where, and the notes' §9 records the sizes, as for any change that moves results. The notes' measurements made in Double64 stay as the record of what was measured; their present-tense statements, the manual and both `CLAUDE.md` name the new type.
+8. *A device.* `Float64x2` is a pair of machine numbers and its arithmetic has no branch, so that it may run in a device's kernels, with `Float32x2` to `Float32x4` where a device has no Float64: this is W19's subject, to be tried on the device when that item is taken. [I]
 
 ## 3. The target
 
@@ -296,38 +395,47 @@ The code is not long by copies. It is long because seven concepts have no home o
 
 | concept | today | target |
 |---|---|---|
-| dense linear algebra | an interface that lacks four routines; a reference backend in production; the dual solve outside it | the interface complete (§2.2); `linalg/subspace.jl` and `linalg/extended.jl` above it; the dual solve calling it as any other code does |
-| A's structure at a shift | eight builders, three assemblers of the bordered matrix | one provider with `structureAt`, `countAt`, `solveAt`; whole, by chunks, with a border and with a span as its methods; one driver for a check, one for a solve |
+| dense linear algebra | an interface that lacks four routines; a reference backend in production, with the one fast kernel of the extended type outside it; the dual solve outside it | the interface complete (§2.2); `linalg/subspace.jl` and `linalg/extended.jl` above it, the second holding the extended type, its supplier (§2.9) and its product; the dual solve calling it as any other code does |
+| A's structure at a shift | eight builders, four assemblers of the bordered matrix | one provider with `structureAt`, `countAt`, `solveAt`; whole, by chunks, with a border and with a span as its methods; one driver for a check, one for a solve |
 | directions taken out of an operator | three mechanisms with three ways back, a certificate at each level | one eliminated operator, one way back, one certificate |
 | the setup of a solve | three structs and eleven to fourteen verbs that no file declares; five predicates on `SolveSetup` | the verbs declared in one file; `SolveSetup` as a point's setup and a memory across points |
 | a constraint family | 22 callable structs, 36 kernels in three files | one data struct and one file a structure; a generic `combine!`; two bilinear kernels |
 | a check by products | ten names, five loops, three bounds | Lanczos; one `SearchSpace`; one bound; `details.split` a documented struct |
-| the dual solve's state | one struct of 44 fields, untyped tuples between its phases | the state in four structs; a typed factor, evaluation and kept certificate |
+| the dual solve's state | one struct of 45 fields, untyped tuples between its phases | the state in four structs; a typed factor, evaluation and kept certificate |
 
-Sizes, from the readers' estimates: about 2 000 lines leave without any decision (of 43 660 and 5 986), and about as many again by the decisions of §5. The larger change is in what a reader has to hold: one definition of each concept, files of one subject, and an order to read them in.
+Sizes, from the readers' estimates: about 2 000 lines leave without any decision (of 44 343 and 6 122 since the round's last pull requests), and about as many again by the decisions of §5. The larger change is in what a reader has to hold: one definition of each concept, files of one subject, and an order to read them in.
 
 What stays as it is, on purpose: the parts of a quadratic kept apart; the methods and their certificates; the four harnesses; the pure-Julia pipeline for BigFloat; the decisions inside each symmetric elimination; everything of §2.8.
 
 ## 4. The work, in order
 
-The order puts first what cannot go wrong and what every later step stands on: moves, then repeats removed bit for bit, then the interface, then one concept at a time, and last what moves results and needs a measurement or a decision.
+The order puts first what cannot go wrong and what every later step stands on: the removals that are decided, so that nothing is moved that is about to go; moves; then repeats removed bit for bit, then the interface, then one concept at a time, and last what moves results and needs a measurement or a decision.
 Every item is one pull request or less, run under the four harnesses (`bitIdentity.jl`, `ruleIdentity.jl`, `heldIdentity.jl`, `dualSolveMoves.jl`) and the debugging tier; an item marked *identical* must leave them identical, one marked *counts* may change the products or reformations that a result reports and nothing else, and one marked *moves* records the size of its moves in the notes' §9, as the certificates-to-rounding rule asks.
-Items are **RS1** to **RS34**, marked **Q** or **P** as the plan's are.
+Items are **RS1** to **RS37**, marked **Q** or **P** as the plan's are.
+
+**Beside W25 to W27.** The next session's work (`plan.md`, §5.8 to §5.10) gives the solve a factored form of its own beside the families', and is to take the place of the common basis of a group's columns, of the refinement for terms that cancel within a block, and, with W26, of the refinement between groups. Its prototype is in scripts and touches no source (Sean, 2026-12-26). So this plan and that work meet in three places, and are kept apart in them:
+
+- `solve/columnBasis.jl` and the first half of `solve/refinement.jl` (1 163 and about 700 lines) are moved with their files and not reworked: RS6's part in the columns' basis and RS12's two callers there wait, and nothing here merges or tunes the refinement's loops.
+- The provider of A's structure at a shift (RS16) is the place where a solve's factored form is built once it exists; its design waits for the prototype's report, and it is built before that session builds, so that the new form goes into one place and not eight.
+- The cost that the session is to remove is level two's first (§2.1, 6). Until it does, the columns refined together (RS35) is the small change that returns most of it.
+
+Stages 1 to 3 touch none of the three.
 
 ### Stage 0. Before the first change
 
-It starts once the last round of alterations is merged: the moves of stage 1 would conflict with any branch still open.
+The round's last alterations are merged (Quadratics' #33 to #35 and the playground's #38, 2026-12-26), and no branch of either repository is open against the files that stage 1 moves.
 
 | item | what | ends when |
 |---|---|---|
-| **RS1** (**Q**, **P**) | The baseline. The four harnesses' reference files at the merged head; the profile of §2.1 as an experiment of the playground (`experiments/dualSolveProfile.jl`, with its results file), run on the eight cases; the compile time of one file of the debugging tier, for RS33. | the numbers of §2.1 are reproduced from the repository |
+| **RS1** (**Q**, **P**) | The baseline. The four harnesses' reference files at the merged heads (`f1999c0`, `5fd4e9a`); the profile of §2.1 as an experiment of the playground (`experiments/dualSolveProfile.jl`, with its results file), run on the eight cases and on two of `experiments/dependentConstraints.jl`'s, where the refinement is the cost; the compile time of one file of the debugging tier, for RS33. | the numbers of §2.1 are reproduced from the repository |
 
-### Stage 1. Moves (*identical*)
+### Stage 1. Removals, then moves (*identical*)
 
 | item | what | ends when |
 |---|---|---|
-| **RS2** (**Q**) | The files of §2.5 split, one commit a file, `linalg/backends.jl` first and `rules/`'s seam last; the include order made the layers' order; `types.jl` becomes `types/`, a file a layer (§5, 1). The notes' paragraphs "How the code is organized" (§6, §7, §8), both `CLAUDE.md` and the nightly shards' list follow in the same pull request. | no source file but the types' exceeds about 1 300 lines; no call goes up the include order between layers |
-| **RS3** (**Q**) | Names: `solve/hessian.jl` becomes `solve/splitSolve.jl`; the two `_columnNorms` told apart; the reasons that W22 cites and the notes lack (`_offSpan!`) written into the notes. | – |
+| **RS34** (**Q**, **P**) | The removals that are decided (§5, 10), each a pull request of its own with its tests, its lines of the manual and the notes' record of what it was: first, so that the moves carry nothing that is about to go. | the harnesses identical but for the results that named what was removed |
+| **RS2** (**Q**) | The files of §2.5 split, one commit a file, `linalg/backends.jl` first and `rules/`'s seam last (`solve/columnBasis.jl` and `solve/refinement.jl` as they are, but for the helpers of RS30); the include order made the layers' order; `types.jl` becomes `types/`, a file a layer (§5, 1). The notes' paragraphs "How the code is organized" (§6, §7, §8), both `CLAUDE.md` and the nightly shards' list follow in the same pull request. | no source file but the types' exceeds about 1 300 lines; no call goes up the include order between layers |
+| **RS3** (**Q**) | Names: `solve/hessian.jl` becomes `solve/splitSolve.jl`; the two `_columnNorms` and the three `_withColumns` told apart; the reasons that W22 cites and the notes lack (`_offSpan!`) written into the notes. | – |
 
 ### Stage 2. Nothing computed twice (*identical*, or *counts*)
 
@@ -335,7 +443,7 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 |---|---|---|
 | **RS4** (**Q**) | S̃ decomposed once a count; `_wallParts`' eigenvalues formed when read (row 1). | identical |
 | **RS5** (**Q**, **P**) | `certificates` keeps its gradient for `gradient!`, and is not run again at a point that has not changed: a stamp of (assembly, solves, magnitudes, the sources' changes), and the parts that a check changes taken apart (rows 2, 3). | identical; counts |
-| **RS6** (**Q**) | The groups' Gram matrix formed once in a plain solve; `_bracket` from the compression at hand; the equalities' Gram once (row 5). | identical |
+| **RS6** (**Q**) | `_bracket` from the compression at hand; the equalities' Gram once (row 5). The groups' Gram matrix formed once in a plain solve waits for W27, which replaces the basis that forms it. | identical |
 | **RS7** (**Q**, **P**) | A new source's coverage and host direction passed from `_seen` to `updateBarrier!`; the fresh sources' diagonal entries alone in `_sharesSettable` (row 7). | identical |
 | **RS8** (**Q**) | Rule parts: `_ruleCompression`'s two keywords; the groups unstacked by a copy; `TwoPathDavidson`'s count handed on, and none when deflated; the guard at `_shiftSystems` (row 8; defect 1). | identical but a signed zero; counts |
 | **RS9** (**Q**) | `labels` stored only where a rule is undefined, behind an accessor; `_couplingsAlone` by the constructor that shares structures (rows 9, 10). | identical |
@@ -345,8 +453,8 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 
 | item | what | bits |
 |---|---|---|
-| **RS11** (**Q**) | `hermitianPart` at its 62 sites; `_onHost` for `Array(multiply(…))`; `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes); `isPositiveDefinite` and `choleskySolve` given the two callers that do their work by hand. | identical |
-| **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `columnBasis.jl`, `_scaledCondition`, `_unitLowerInverse`. | moves: faer for LAPACK in the last bits |
+| **RS11** (**Q**) | `hermitianPart` at its 62 sites; `_onHost` for `Array(multiply(…))`; `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`); `multiply` for the plain products of the composition's count. | identical |
+| **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `_scaledCondition` and `_unitLowerInverse` (with it `_certifiedInverse`); those of `columnBasis.jl` wait for W27. | moves: faer for LAPACK in the last bits |
 | **RS13** (**Q**) | `hermitianProduct`, with the device's rule for XᴴX inside it; the Gram sites, `_weightedGram`, `_wallParts`. | moves where the triangular product rounds otherwise |
 | **RS14** (**Q**) | `linalg/subspace.jl`: `gramRange`, `hermitianPencil`, `orthonormalBasis`, `ritzPairs`, public, every threshold and scaling an argument; the walls' and the barrier model's callers first. | identical where the arguments reproduce each site |
 | **RS15** (**Q**) | Eigenvalues alone where the vectors are discarded: `_bisectedBound`, `rules/davidson.jl:216` (row 13, its first half). | moves: the last bits of two routines |
@@ -355,12 +463,12 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 
 | item | what (the letters of §2.3) | bits |
 |---|---|---|
-| **RS16** (**Q**) | A: the provider of A's structure at a shift, its eight callers, one assembler of the bordered matrix, with the terms' magnitudes (§5, 3), the counts kept by shift (row 4 of §2.4). `ShiftInvertDavidson`'s site is left out (§5, 10). | identical; counts |
-| **RS17** (**Q**) | B: `_onChunks!`; the composed solve and count as the provider's methods; one driver of a check. | identical |
-| **RS18** (**Q**) | H: the setups' verbs declared in `solve/setups.jl`; a slot's solve as "make the setup, solve with it, keep it"; `_solutionCertificates` at the three sites; the direct refinement through the caller's setup (row 11). | identical; counts |
+| **RS16** (**Q**) | A: the provider of A's structure at a shift, its eight callers, one assembler of the bordered matrix, with the terms' magnitudes (§5, 3), a chunk's block of the arrow among its uses, the counts kept by shift (row 4 of §2.4). `ShiftInvertDavidson`'s site is left out (§5, 10). Designed with the prototype of W27 at hand (§5, 14). | identical; counts |
+| **RS17** (**Q**) | B: `_onChunks!`; the composed solve and count as the provider's methods, a count taking the arrow alone and a solve asking for the chunks' solves and the border's system (row 21 of §2.4); `_borderColumns!` and `_shiftedSolve!` one function; one driver of a check. | identical; counts |
+| **RS18** (**Q**) | H: the setups' verbs declared in `solve/setups.jl`; a slot's solve as "make the setup, solve with it, keep it", its end and `_directSolve!`'s one function; `_solutionCertificates` at the three sites; the direct refinement through the caller's setup (row 11). | identical; counts |
 | **RS19** (**Q**) | D: the eliminated operator, one way back, one certificate and one builder of a result; the twins gone (row 6 of §2.4). | identical solutions; counts |
 | **RS20** (**Q**) | E, steps 1 and 2: a data struct and a file a structure, a generic `combine!`, one driver for the five operations. The aliases (`DiagonalFamily{T}`, `isa`) keep working. | identical but a signed zero |
-| **RS21** (**Q**) | I: one constructor, the shared "plan, then build" and merge by kind, the one walker of the energies. | identical |
+| **RS21** (**Q**) | I: one constructor, the shared "plan, then build" and merge by kind, the one walker of the energies; one conversion of a quadratic's element type, behind `Quadratic{T}(q)`. | identical |
 | **RS22** (**Q**) | J and K: one port product, the kit's `_checkMethods!`, one driver for independent tasks. | identical |
 
 ### Stage 5. The dual solve on the interface (**P**; *moves*, measured by `dualSolveMoves.jl`)
@@ -369,8 +477,8 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 |---|---|---|
 | **RS23** (**P**) | `_orthonormalSpan`, `_gramRoot`, `_onSources` and `_restrictedPencil` on `linalg/subspace.jl`; `_selfAdjoint` on `hermitianPart`; `_onDevice` on Quadratics' own. | moves within rounding |
 | **RS24** (**Q**, **P**) | The families' operations over every family at once, stacked by Quadratics, which knows the layout (`errors!`, `errorsAlong!`, `pairings!`, `gradientNorms!` without `f`): the dual solve's six loops go, and `regularProduct!` projects on the device (row 20 of §2.4). | identical values; fewer transfers |
-| **RS25** (**P**) | `DualState` in four structs; the factor, a slot's evaluation and the kept certificate typed; a public `withFields` for `_methodFor` and `_freshMethod`; a verdict returned where an `ArgumentError` is caught. | identical |
-| **RS26** (**P**) | The cone's solvers behind one interface (§5, 8), their dense steps through the interface; the wall preconditioner's decomposition (§5, 9). | moves within rounding |
+| **RS25** (**P**) | `DualState` (45 fields) in four structs; the factor, a slot's evaluation and the kept certificate typed; a public `withFields` for `_methodFor` and `_freshMethod`; a verdict returned where an `ArgumentError` is caught. | identical |
+| **RS26** (**P**) | The cone's solvers behind one interface (§5, 8), their dense steps through the interface, the polish's fall from the span's step to conjugate gradients (`_polishStep`) a case of it; the wall preconditioner's decomposition (§5, 9). | moves within rounding |
 
 ### Stage 6. The checks by products, re-measured once (**Q**; *moves*)
 
@@ -382,12 +490,17 @@ It starts once the last round of alterations is merged: the moves of stage 1 wou
 
 The three share one re-measurement of the split certificate (the notes' tables of §7 and the playground's T2 to T6).
 
-### Stage 7. Twice the working precision as a tier (**Q**; with W19)
+### Stage 7. Twice the working precision as a tier (**Q**, **P**; with W19)
+
+RS30 depends on stage 1 alone, RS36 and RS37 on RS30, and RS35 on nothing here: with Sean's direction for the supplier (§2.9) the stage can follow stage 2, ahead of the concepts, since it is where the measured time is.
 
 | item | what | bits |
 |---|---|---|
-| **RS30** | `linalg/extended.jl`: the helpers that the wall, the columns' basis, the refinement and the slots share (W22's item that waits on W19); the reference backend described for what it does, and a counter of the silent falls to it. | identical |
+| **RS30** | `linalg/extended.jl`: the helpers that the wall, the columns' basis, the refinement, the border's count and the slots share (W22's item that waits on W19), with the product in twice the precision and its panels (from `solve/bordered.jl`) and the formation's units; the reference backend described for what it does, and a counter of the silent falls to it. After it the supplier is named in one file. | identical |
 | **RS31** | S̃'s eigenproblem by another method (row 14): an inertia count by LBLᴴ where no probe reads vectors, a faster eigen-solver where one does, the count's allowance shown to cover it. Held, to be revisited later (§5, 4); Jacobi stays until then. W19's double-word products land in RS30's file. | would move Double64 results; counts only within the method's resolution |
+| **RS35** | A slot's further columns refined together, as #34's prototype has them (row 23 of §2.4): by its author's pull request, or from it (§5, 15). | the same digits (its author's measurement); to be held by the harnesses and `dependentConstraints.jl` |
+| **RS36** | The reference backend's product of a matrix in the working precision with one in the extended type through the kernel (row 22 of §2.4), its adjoint and complex forms with it. | moves the extended type's results in their last bits; counts only within the method's resolution (§5, 16) |
+| **RS37** (**Q**, **P**) | MultiFloats' `Float64x2` in `Double64`'s place (§2.9): the units of the certified counts from its bounds, the kernel on its limbs, the infinities guarded, the public name (§5, 17), the tests' types, the documents; the playground's count under the margin and the experiments' environment after it. | moves what passes through the extended type; the sizes in the notes' §9 |
 
 ### Stage 8. Measured, and each a decision
 
@@ -395,32 +508,36 @@ The three share one re-measurement of the split certificate (the notes' tables o
 |---|---|---|
 | **RS32** (**Q**) | E, step 3: the two bilinear kernels, complex-valued, `pairings!` and `errorsAlong!` merged in them; `_imaginaryPairings` goes. Moves the families' results within rounding. | decided (§5, 2): after the restructuring |
 | **RS33** (**Q**) | Rows 15 to 19 of §2.4, one at a time: the restricted operator; `spectrumBounds` by one product and then by chunks; equality groups skipped in the operations (decided, on its test); the type parameters. | §5, 7, 11, 12 |
-| **RS34** (**Q**, **P**) | The removals of §2.7 that are decided. | §5, 10 |
 
 ## 5. Decisions for Sean
 
-Each changes what the code promises, or reverses something recorded. The first is needed before stage 1; no other before stage 3.
-Those marked **Decided** are Sean's of 2026-12-26, in conversation; the whole plan is read again against the repositories once the round's last alterations are merged.
+Each changes what the code promises, or reverses something recorded. The first is needed before stage 1, and with it whichever removals of 10 stage 1 is to start with; 14 before stage 4; no other before stage 3.
+Those marked **Decided** are Sean's of 2026-12-26, in conversation. The plan was read again that day against the merged heads (§1): 3, 8 and 10 are restated for what the round's last pull requests changed, and 14 to 17 are new.
 
 1. **The layout.** The splits of §2.5 and the layers' include order; and whether `types.jl` stays one file of 3 300 lines or becomes `types/` with a file a layer (the convention "every struct in one place" holds either way). **Decided**: the splits as listed, their names provisional, to be looked at again once the restructured code has been read through; `types/`, a directory.
 2. **New public names.** In `linalg/`: `hermitianPart`, `hermitianProduct`, `solveTriangular`, `columnQR`, `gramRange`, `hermitianPencil`, `orthonormalBasis`. For the dual solve: `withFields` on a method, and the families' operations over every family at once. In the families: one complex-valued pairing kernel in place of real `pairings!` and `errorsAlong!` as separate protocols (RS32), which changes what a caller's own family may supply. **Decided**: all three groups, `columnQR` once something moves onto it; `pairings!` and `errorsAlong!` are to be merged, after the restructuring is done.
-3. **The border's equilibration.** With the terms' magnitudes, as `_borderedSystem` has them, or without, as `_borderSystem` does today (defect 2): one of the two when RS16 merges the assemblies. **Decided**: with the magnitudes. What they are (`_coreMagnitudes`, `_equilibration`): a core row whose terms cancelled to exactly zero, an equality's column over eliminated coordinates of both signs, is scaled by the size of the terms that cancelled, which is the size of its formation's rounding, where without them it takes its scale from the row's other entries. The scales are powers of two and add no rounding of their own, and nothing changes where no row of the core is zero. For the border the magnitudes are of its own terms, the chunks' that are taken off among them.
+3. **The border's equilibration.** With the terms' magnitudes, as `_borderedSystem` has them, or without, as `_borderSystem` does today (defect 2): one of the two when RS16 merges the assemblies. (Since #34 no count depends on the choice, only the border's solves: §2.6.) **Decided**: with the magnitudes. What they are (`_coreMagnitudes`, `_equilibration`): a core row whose terms cancelled to exactly zero, an equality's column over eliminated coordinates of both signs, is scaled by the size of the terms that cancelled, which is the size of its formation's rounding, where without them it takes its scale from the row's other entries. The scales are powers of two and add no rounding of their own, and nothing changes where no row of the core is zero. For the border the magnitudes are of its own terms, the chunks' that are taken off among them.
 4. **S̃'s eigenproblem.** Extended precision stays, as decided on 2026-12-21. The question is the method in it: cyclic Jacobi (relative accuracy on graded matrices; the slowest), a tridiagonal QL, or an LBLᴴ count where only the inertia is read. It belongs with W19, which moves the same quantities' formation to the device. **Decided**: Jacobi stays for the time being, the method being sure. Extended precision is to leave wherever it can (W19) and to stay for small systems and for the checks. RS4 stands, being the same method and the same values; RS31's change of method is held, to be revisited later, with its measurements (§2.1; §2.4, row 14) kept for then.
 5. **One re-measurement of the split certificate.** Stage 6 moves its rounding three times over (the pencil, the grown projection, the orthonormalization declined on 2026-12-12). Taken together they cost one round of the notes' and the playground's measurements; declined, RS27's and RS28's first halves still stand, bit for bit.
 6. **The caller's deflation** in conjugate gradients (about 250 lines, a keyword through five entry points): retired once the iterative runs eliminate the span, as W22 holds it, or folded into the one loop as a hook.
 7. **The restricted quadratic as an operator** for conjugate gradients, the explicit form kept for what reads parts. It reverses "Why the restricted quadratic stays"; the measurement is one shape (§2.4, row 15) and wants the notes' held instances.
-8. **The cone's solvers in the dual solve.** Three stay behind one interface (a dense step for the inner solve, the span's for the outer, conjugate gradients for the restoration), or `coneCG` leaves the outer step's options.
+8. **The cone's solvers in the dual solve.** Three stay behind one interface (a dense step for the inner solve, the span's for the outer, conjugate gradients for the restoration), or `coneCG` leaves the outer step's options. Since #38 the polish falls to conjugate gradients where the span's step shows no decrease (`_polishStep`), so the solver stays whatever is decided; what is left to decide is whether `method = :cg` stays an option that a caller sets.
 9. **The wall preconditioner's singular values** (`_faceRows`): LAPACK's in the dual solve as now, a routine of the interface, or the eigenvalues of 𝒱𝒱ᵀ where its conditioning allows.
-10. **Removals**, each by its own word: the barrier model's packs with `crossPairings!` (pinned as open on 2026-12-21); the host memory outside the sources' span; `ShiftInvertDavidson` (and with it the hardest part of RS16; **decided**: it stays, a candidate to prune, its value not known before the photonic programs: it takes RS8's guard, and its site is left out of RS16); `filteredCertificate`; `TwoPathDavidson`'s paths `:blockwise` and `:both`; `traceInner` out of `_hMul!`; `stores = 0`; the three fields of `DualCertificates` that no program reads.
+10. **Removals**, each by its own word: the barrier model's packs with `crossPairings!` (pinned as open on 2026-12-21); the host memory outside the sources' span; `ShiftInvertDavidson` (and with it the hardest part of RS16; **decided**: it stays, a candidate to prune, its value not known before the photonic programs: it takes RS8's guard, and its site is left out of RS16); `filteredCertificate`; `TwoPathDavidson`'s paths `:blockwise` and `:both`; `traceInner` out of `_hMul!`; `stores = 0`; the three fields of `DualCertificates` that no program reads; `choleskySolve`, public and without a caller, the one site that did its work by hand gone with #34. These are what stage 1 starts with (RS34): each that is decided goes before the moves. (No internal function is without a caller: the extraction's one candidate, `_placeCoupling`, is passed as a value.)
 11. **Equality groups skipped in the operations** (their cores are zero): reverses a choice of the notes' §2, changes signed zeros and how non-finite entries spread; it matters for level two, whose identities are equalities. **Decided**: skipped, once a test confirms it (the harnesses identical but for signed zeros, and the lifted instances' time).
 12. **`Quadratic`'s type parameters**, ten to about five, after the compile time of the two rule parameters is measured.
 13. **The conformance kit**: a submodule; and the rule itself always among its routes (defect 3), which adds a solve and may raise a recorded maximum.
+14. **The order beside W25 to W27** (§4, *Beside W25 to W27*). The prototype of the families' factored forms is in scripts and touches no source. Either this plan starts without waiting: stages 1 to 3 touch nothing that it replaces, the columns' basis and the refinement are moved and not reworked, and RS16 is designed with the prototype's report at hand and built before that session builds, so that the new form goes into one place. Or the session builds first, into the eight sites as they are, and RS16 follows it.
+15. **The columns refined together** (RS35; §2.1, 6). A level-two solve of 30 variables takes four times as long since #34 (over the pull request's own 108 solves of dependent constraints, twice as long), and its author has the change that returns most of that, with the same digits, held back so that the merged code is the tested code. Taken now, by that pull request, since level two is where the next round works; or left, since W26 and W27 are to take the refinement's place.
+16. **The kernel for the extended type's products** (RS36). It moves that type's results in their last bits, and with MultiFloats it is written again on other words: before the switch, on Double64, for what it returns at once; or with the switch, once.
+17. **The extended type's name** (RS37; §2.9, 4). `Double64` is public and the playground asks for it by name. `Float64x2` public in its place; or a name of the package's own for twice the working precision of a type, so that no caller names the supplier. And whether DoubleFloats stays among the tests' dependencies for a time, as a second reference beside BigFloat.
 
 ## 6. What ends it
 
 - Stages 1 and 2 and every item marked *identical* leave the four harnesses identical; every item marked *moves* has its moves, with their sizes, in the notes' §9.
 - The extraction (`docs/codeGraph.jl`) finds no factorization, eigendecomposition or triangular solve of `LinearAlgebra` called outside `linalg/`, the conformance kit and the tests, in either repository.
 - Each concept of §3 has one definition: the extraction's counts of builders, bounds, kernels and ways back are one where they are eight, three, 36 and three.
+- The extended type's supplier is named in one source file of Quadratics, and in none of the playground's.
 - No source file but the types' holds more than one subject of §2.5, and none calls up the layers.
-- The profile of §2.1, run again from the repository, shows what each stage bought.
+- The profile of §2.1, run again from the repository, shows what each stage bought, level two among its cases.
 - `computationalTree.md` is drawn again from the new extraction, and becomes the students' artifact.

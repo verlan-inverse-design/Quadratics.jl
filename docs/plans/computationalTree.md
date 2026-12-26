@@ -1,6 +1,6 @@
 # The computational tree of the dual solve
 
-*A map of both repositories as they stand on 2026-12-25: Quadratics at `90919c6` (the branch `claude/extended-tier-fixes`) and subSetSum-playground at `76829f6` (`claude/polish-restored`).
+*A map of both repositories as they stand on 2026-12-26, after the round's last pull requests: Quadratics' `main` at `f1999c0` and subSetSum-playground's at `5fd4e9a`. (It was first drawn a day earlier, at `90919c6` and `76829f6`, and brought to these heads from the pull requests' diffs and a second extraction.)
 It was drawn for the restructuring planned in `restructure.md`, and is meant to become, once the code is simplified and the map drawn again, the students' guide to the mechanics of the two repositories.
 File and line references are those of the two commits; "the playground" is subSetSum-playground, and a path without a repository is under Quadratics' `src/`.*
 
@@ -63,19 +63,19 @@ flowchart TD
 
 | layer | files | lines | what it is |
 |---|---|---|---|
-| dual solve | playground `src/dual/`: `types` 721, `state` 822, `wall` 548, `constraints` 271, `inner/` 473, `outer/` 2 517, `lifted` 313 | 5 665 | the one program that calls Quadratics; subset sum, cuts, knapsacks and their lifts as QCQPs |
-| Lagrangian | `qcqp/`: `families` 2 310, `lagrangian` 1 300, `evalSlots` 2 190, `walls` 1 134, `underlying` 692, `barrierModel` 1 707 | 9 333 | the QCQP: constraint families, the assembled quadratic at given multipliers, its solve, check and certificates; the wall sources |
-| solves and checks | `solve/interface` 667, `solve/methods` 541 | 1 208 | the four public verbs and the method each one takes |
-| compositions | `solve/columnBasis` 1 154, `blockPlan` 2 164, `solve/wall` 1 547, `solve/restricted` 448, `solve/refinement` 819, `solve/hessian` 134 | 6 266 | what is wrapped around the core solve: dependent columns folded, the operator cut into chunks, a near-null space eliminated, equalities held, cancelled solutions refined |
-| direct core | `solve/direct` 1 473, `solve/compression` 480, `solve/bordered` 953 | 2 906 | A at a shift through its structure: an LBLᴴ inertia count or an LU solve of a small bordered matrix |
-| by products | `solve/iterative` 2 150, `splitCertificate` 782, `wallComplement` 313, `certificate` 150, `solve/helpers` 459 | 3 854 | conjugate gradients, Lanczos, and the certificates that turn Ritz pairs into bounds |
-| quadratic | `quadratic` 2 538, `placement` 1 761, `mixed` 896, `blocks` 701, `pointwise` 1 498, `workspace` 84 | 7 478 | the type, its operations, sums of quadratics, the pointwise part's factorization |
+| dual solve | playground `src/dual/`: `types` 737, `state` 861, `wall` 603, `constraints` 271, `inner/` 473, `outer/` 2 543, `lifted` 313 | 5 801 | the one program that calls Quadratics; subset sum, cuts, knapsacks and their lifts as QCQPs |
+| Lagrangian | `qcqp/`: `families` 2 310, `lagrangian` 1 284, `evalSlots` 2 216, `walls` 1 134, `underlying` 692, `barrierModel` 1 708 | 9 344 | the QCQP: constraint families, the assembled quadratic at given multipliers, its solve, check and certificates; the wall sources |
+| solves and checks | `solve/interface` 674, `solve/methods` 553 | 1 227 | the four public verbs and the method each one takes |
+| compositions | `solve/columnBasis` 1 163, `blockPlan` 2 313, `solve/wall` 1 551, `solve/restricted` 448, `solve/refinement` 950, `solve/hessian` 134 | 6 559 | what is wrapped around the core solve: dependent columns folded, the operator cut into chunks, a near-null space eliminated, equalities held, cancelled solutions refined |
+| direct core | `solve/direct` 1 599, `solve/compression` 480, `solve/bordered` 1 068 | 3 147 | A at a shift through its structure: an LBLᴴ inertia count or an LU solve of a small bordered matrix |
+| by products | `solve/iterative` 2 150, `splitCertificate` 782, `wallComplement` 313, `certificate` 150, `solve/helpers` 478 | 3 873 | conjugate gradients, Lanczos, and the certificates that turn Ritz pairs into bounds |
+| quadratic | `quadratic` 2 565, `placement` 1 761, `mixed` 896, `blocks` 701, `pointwise` 1 498, `workspace` 84 | 7 505 | the type, its operations, sums of quadratics, the pointwise part's factorization |
 | rule parts | `rules/` (eleven files) | 6 689 | operators known by their products (the photonic programs'); not reached by subset sum |
-| backends | `linalg/`: `backends` 969, `faer` 322, `lapack` 134, `device` 302, `julia` 366, `arrays` 237 | 2 330 | one interface for dense work, four implementations |
-| types | `types.jl` | 3 322 | every struct of the package |
+| backends | `linalg/`: `backends` 1 035, `faer` 322, `lapack` 134, `device` 302, `julia` 366, `arrays` 237 | 2 396 | one interface for dense work, four implementations |
+| types | `types.jl` | 3 329 | every struct of the package |
 
-Quadratics' `src` is 43 660 lines in 2 083 methods (1 509 names, 148 types); the playground's 5 986 lines in 196 methods (17 types).
-The dual solve calls 60 of Quadratics' 197 public names (§3.9) and none of the backend interface: all the dense algebra it does itself goes to Julia's `LinearAlgebra` (§5.2).
+Quadratics' `src` is 44 343 lines in 2 121 methods (1 536 names, 148 types); the playground's 6 122 lines in 204 methods (17 types).
+The dual solve calls 62 of Quadratics' 197 public names (§3.9) and none of the backend interface: all the dense algebra it does itself goes to Julia's `LinearAlgebra` (§5.2).
 
 ## 2. Forward: the types
 
@@ -104,8 +104,8 @@ q(x) = c + 2Re(bᴴx) − xᴴAx with A = D + Ξ + Σ_g U_g C_g U_gᴴ + rule pa
 | `_Compressed`, `_CompressedGroup` | the factor groups stacked and reduced to p independent columns U₊ with one core | `_compress` | every later stage |
 | `_ShiftedSystems` | what no shift changes: pairs, groups on them, ‖A‖, d_max | `_ShiftedSystems` | `_shifted(σ)` |
 | `_Partition` | the small set S (rows where D − σ is small) and its complement S̄ | `_partition` | `_borderedSystem` |
-| `_BorderedSystem`, `_Formation` | the bordered matrix B of order \|S\| + p, its scaling, the rounding of its formation, its LU once a solve asked | `_borderedSystem`; `_borderSystem` (block plan); `_coupledSystem` (rules) | counts, solves |
-| `_Count`, `_CountBracket` | the number of eigenvalues below a shift with its certified lower and upper ends; a bracket of λ_min by counts | `_inertiaCount`, `_wallCount`; the searches | the searches, a solve's status |
+| `_BorderedSystem`, `_Formation` | the bordered matrix B of order \|S\| + p, its scaling, the rounding of its formation, its LU once a solve asked | `_borderedSystem`; `_borderSystem` (block plan); `_arrowBlock` (a chunk with the border's columns on it, for a composition's count); `_coupledSystem` (rules) | counts, solves |
+| `_Count`, `_CountBracket` | the number of eigenvalues below a shift with its certified lower and upper ends; a bracket of λ_min by counts | `_inertiaCount`, `_wallCount`, `_arrowCount`; the searches | the searches, a solve's status |
 | `_DirectSetup`, `_ChunkedSetup` (`_BorderedShift`), `_WallSetup` (`_WallSpan`, `_WallShifts`) | a factored A at shift 0, whole, by chunks, or with the wall's span eliminated | `_directSetup`, `_chunkedSetup`, `_wallSetup` | `_directSolve!`; kept in a `SolveSetup` |
 | `_Restricted` | q held to equalities as an operator of its own, PAP + σΠ | `_restricted` | conjugate gradients and the checks by products on a held quadratic |
 | `_CGSetup`, `_CGKept`, `_ColumnsPreconditioner`, `_HeldPreconditioner` | the iteration's norm, preconditioner and deflation space; what is kept of them from solve to solve | `_cgSetup`, `_cgKept` | `_cgSolve!` |
@@ -117,9 +117,9 @@ A method is a struct of options; the verb dispatches on it.
 | | direct, through the structure | by products |
 |---|---|---|
 | `SolveMethod` | `DirectSolve` | `ConjugateGradient` |
-| `EigenMethod` | `DirectEigen` (bisection by counts, then inverse iteration), `InertiaCount` (one count) | `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`; for rule parts `TwoPathDavidson`, `ShiftInvertDavidson`, `CertifiedDavidson` |
+| `EigenMethod` | `DirectEigen` (bisection by counts, then inverse iteration), `InertiaCount` (one count; with `above`, one count that certifies λ_min ≥ a bound) | `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`; for rule parts `TwoPathDavidson`, `ShiftInvertDavidson`, `CertifiedDavidson` |
 
-`SolveResult` and `EigenResult` carry the certificates: status, residuals, the dual value, the bracket of λ_min, the vector, the counts of products and reformations, and `details`.
+`SolveResult` and `EigenResult` carry the certificates: status, residuals, the dual value, the bracket of λ_min, the vector, the counts of products and reformations, and `details`. A direct solve whose terms cancel and whose refinement did not settle them has the status `:unsettled` (§4.2).
 The dual solve uses `DirectSolve` and `DirectEigen` by default, and `ConjugateGradient` with `SplitLanczos` and `CarriedSplit` as its option by products.
 
 ### 2.4 The QCQP
@@ -140,7 +140,7 @@ The dual solve uses `DirectSolve` and `DirectEigen` by default, and `ConjugateGr
 | `FamilySpec`, `DualProblem` | a program as data: the objective (a `Quadratic`) and each family's kind (`:diagonal`, `:product`, `:scalar`, `:family`), label (`:equality`, `:inequality`), data and blocks |
 | `DualPolicy` with `WallPolicy`, `InnerPolicy`, `OuterPolicy`, `PolishPolicy`, `LockInPolicy`, `RestorePolicy`, `SolveTolerances` | every tolerance and switch: ε_gap, ε_feas, the margin, the stages, the budgets |
 | `Generator` | a family's representative vector r and its multiplier λ: the underlying multipliers are λ̄ = Σ λr |
-| `DualState` | 44 fields: the problem, the policy, the Lagrangian, the two slots (`cur`, `trial`), the generators, the free multipliers, the methods, one `SolveSetup` for each slot, the span and the deflation directions, the kept split certificate, the trace, the ledger |
+| `DualState` | 45 fields: the problem, the policy, the Lagrangian, a second one in twice the precision for the counts under the margin (`own`, made when the first such count asks for it), the two slots (`cur`, `trial`), the generators, the free multipliers, the methods, one `SolveSetup` for each slot, the span and the deflation directions, the kept split certificate, the trace, the ledger |
 | `UnderlyingPoint` | the full dual at the current slot: the factor [x Y] on the host and on the device, the point errors ĕ, the implied multipliers λ̄, the A-orthonormal fields Q̃ with their sources P̃, and the wall's factor 𝒱 |
 | `Ledger`, `LedgerRow` | the cost of every solve, check and product, by purpose |
 
@@ -174,7 +174,7 @@ All paths below are the playground's `src/dual/`.
 
 ```
 startDual(problem, policy, λ₁; r₁, device, solveMethod, eigenMethod)   state.jl:61
-├ _buildLagrangian                 state.jl:305   two slots, room for the sources
+├ _buildLagrangian                 state.jl:304   two slots, room for the sources
 │ ├ quadraticsFamily (per family)  constraints.jl:39   → Q: DiagonalFamily, ProductFamily,
 │ │                                                    ScalarConstraint, ConstraintFamily
 │ └ → Q: Lagrangian, updateRepresentative!, setMultipliers!
@@ -191,25 +191,25 @@ startDual(problem, policy, λ₁; r₁, device, solveMethod, eigenMethod)   stat
 Each pass takes one Newton step of the full dual (every underlying multiplier) at the current sources, realized by an inner solve on a few multipliers.
 
 ```
-solveDual!(state)                              outer/outerLoop.jl:94
-├ _noteVerified!                               state.jl:771   → Q: certificates (again with refine = true
+solveDual!(state)                              outer/outerLoop.jl:97
+├ _noteVerified!                               state.jl:810   → Q: certificates (again with refine = true
 │                                                             where the bound is at its rounding)
 └ each pass
-  ├ _outerDirection                            outerLoop.jl:307
+  ├ _outerDirection                            outerLoop.jl:317
   │ ├ underlyingPoint                          the full dual at the point (§3.5)
   │ └ newtonUnderlying                         its Newton step on the cone (§3.5)
   ├ _certificates → Q: certificates            the stage's test: decrement against R and ε_gap·s
-  ├ _barrierAtFloor → wallMargin               → Q: wallRitz, directionQuadratic!, spectrumBounds
-  ├ on a stage's end: _settle!                 wall.jl:479   → Q: consolidateWalls!, recentreWalls!,
+  ├ _barrierAtFloor → _leastShrink, wallMargin → Q: wallRitz, directionQuadratic!, spectrumBounds
+  ├ on a stage's end: _settle!                 wall.jl:512   → Q: consolidateWalls!, recentreWalls!,
   │                                            shrinkWalls!; then the direction taken again
   ├ _boundary!                                 outer/generators.jl:45  (§3.6)
   ├ innerSolve!                                inner/innerSolve.jl:45  (§3.3)
   └ the stall's test, the trace row (_traceRow → Q: barrierBudget, wallCapacity)
-then polish!                                   outer/polish.jl:124     (§3.7), unless ε_feas = ∞
-finalBound(state)                              outerLoop.jl:287   → Q: definiteCheck!(DirectEigen), certificates
+then polish!                                   outer/polish.jl:125     (§3.7), unless ε_feas = ∞
+finalBound(state)                              outerLoop.jl:297   → Q: definiteCheck!(DirectEigen), certificates
 ```
 
-`_guarded` (`state.jl:809`) wraps each of these steps: a `ResolutionReached` or a failed solve inside it becomes the solve's `status`.
+`_guarded` (`state.jl:848`) wraps each of these steps: a `ResolutionReached` or a failed solve inside it becomes the solve's `status`.
 
 ### 3.3 The inner solve
 
@@ -218,7 +218,7 @@ Newton on the free multipliers (one for each generator) at fixed sources; no ste
 ```
 innerSolve!(state)                             inner/innerSolve.jl:45
 each step
-├ _readSlot!                                   state.jl:554   → Q: certificates, then gradient!
+├ _readSlot!                                   state.jl:593   → Q: certificates, then gradient!
 ├ _hessianColumns!                             inner/cap.jl:27
 │ ├ → Q: hessianColumns!                       the columns G of the free multipliers' constraints
 │ ├ → Q: solve!(Z, L, k, G)                    Z = A⁻¹G with the slot's kept setup: one solve
@@ -229,27 +229,34 @@ each step
 ├ _capEstimate                                 inner/cap.jl:112   where the step meets the wall
 │ ├ → Q: directionQuadratic!, applyA           A and the direction's A_d on the span [x Y Z]
 │ └ _restrictedPencil                          pivoted QR, Cholesky, a generalized eigenproblem (host)
-├ _certify!                                    wall.jl:249   → Q: applyA: one product to confirm a
+├ _certify!                                    wall.jl:282   → Q: applyA: one product to confirm a
 │                                              negative Ritz value
 ├ the line search, each trial:
-│ ├ _evaluate!                                 state.jl:444
+│ ├ _evaluate!                                 state.jl:469
 │ │ ├ → Q: setMultipliers!, assemble!          the trial's quadratic
 │ │ ├ → Q: solve!(L, k; method, deflation, wall = span, setup)   x̃ and Ŷ: 1 + K columns
+│ │ ├ _noteUnsettled!                          state.jl:489   a solve that its refinement did not settle
+│ │ │                                          (Q's status :unsettled) is an event of the solve
 │ │ └ _readSlot!                               → Q: certificates, gradient!
 │ ├ _solveVerdict                              → Q: definiteness, wallDirection (a switch)
-│ ├ _check!                                    wall.jl:80   → Q: definiteCheck!(L, k; method, setup, …)
+│ ├ _check!                                    wall.jl:113   → Q: definiteCheck!(L, k; method, setup, …)
 │ │ └ _checkMethod                             DirectEigen, SplitLanczos, or CarriedSplit with the
 │ │                                            kept certificate (→ Q: multipliers, directionQuadratic!,
 │ │                                            spectrumBounds, normBound)
-│ ├ insideWall                                 wall.jl:27   the margin: → Q: definiteness, and
-│ │                                            assemblyScale → directionQuadratic!, spectrumBounds
+│ ├ insideWall                                 wall.jl:30   the margin: → Q: definiteness, and
+│ │ │                                          assemblyScale → directionQuadratic!, spectrumBounds
+│ │ └ _ownReaches                              wall.jl:55   under the margin (WallPolicy.count): the
+│ │                                            program's own matrix assembled in twice the precision
+│ │                                            (_ownLagrangian, state.jl:342 → Q: Quadratic{T}, Lagrangian)
+│ │                                            and one count: → Q: updateRepresentative!, setMultipliers!,
+│ │                                            assemble!, definiteCheck!(InertiaCount(above))
 │ └ _takeTrial!                                → Q: accept! (the slots change places); _setCurrent!
 │                                              → _noteSpan!: the next solves' span (§5.3)
-├ _rankUp!                                     wall.jl:379   a source along the wall the step met
+├ _rankUp!                                     wall.jl:412   a source along the wall the step met
 │ ├ _seen → Q: wallCoverage                    do the sources span it already?
 │ ├ _unseenWall                                another direction of the same wall: → Q: definiteCheck
 │ │                                            of q held off the sources (_onSources: Quadratic, LowRank)
-│ └ _addSource!                                wall.jl:340   → Q: updateBarrier!, setMultipliers!,
+│ └ _addSource!                                wall.jl:373   → Q: updateBarrier!, setMultipliers!,
 │                                              assemble!; _evaluate!
 └ _endCheck!                                   the current point checked again (_check!, insideWall)
 ```
@@ -262,12 +269,13 @@ each step
 |---|---|---|
 | `_check!` | `definiteCheck!` | every certification: a trial, an inner solve's end, a boundary |
 | `insideWall`, `assemblyScale` | `definiteness`, `directionQuadratic!`, `spectrumBounds` | the margin: the lower end of the bracket at least `margin`·ε times the scale of what the multipliers weigh |
+| `_counts`, `_ownReaches` (with `_ownLagrangian`, `_generatorLagrangian` of `state.jl`) | `Quadratic{T}`, `Lagrangian`, `InertiaCount`, `definiteCheck!` | under the margin, a count of the program's own matrix, assembled in twice the precision, in the margin's place (direct checks, no rule parts) |
 | `_checkMethod`, `_movedSince`, `_decreaseBound`, `_assemblyRounding` | `CarriedSplit`, `multipliers`, `directionQuadratic!`, `spectrumBounds`, `normBound`, `hasNormBound` | by products: the last split certificate carried to the next point |
 | `_certify!`, `_slotNorm` | `applyA`, `ontoEqualities!`, `normBound` | one product to confirm a negative direction |
 | `_atVerified`, `_seesNegative`, `_readablePoint` | `wallRitz`, `definiteness` | whether the wall model's own data see a negative direction at a point |
 | `_rankUp!`, `_seen`, `_unseenWall`, `_onSources`, `_addSource!` | `wallCoverage`, `definiteCheck`, `updateBarrier!`, `wallCapacity` | a new source |
 | `_settle!` | `consolidateWalls!`, `recentreWalls!`, `shrinkWalls!` | a stage's end |
-| `wallMargin`, `_barrierAtFloor`, `_shrinkFactor` | `wallRitz` | how far the barrier may shrink |
+| `wallMargin`, `_barrierAtFloor`, `_leastShrink`, `_dualExcess`, `_shrinkFactor` | `wallRitz` | how far the barrier may shrink: to the margin, or, where a count decides under it, to where the certificate's own correction meets the barrier's energy |
 
 ### 3.5 The full dual at a point
 
@@ -317,7 +325,7 @@ _boundary!(state, point, d, label)             outer/generators.jl:45
 The stages end on the gap. The moment at their end can be far from feasible, and the phase works on the moment at fixed multipliers first, then on the multipliers.
 
 ```
-polish!(state)                                 outer/polish.jl:124
+polish!(state)                                 outer/polish.jl:125
 ├ _recomputeBasis!                             the point solved and certified again on a fresh basis
 ├ lockIn                                       outer/lockIn.jl:107   the moment re-solved in the span
 │ │                                            of its factor: x′ = x + Ym, Y′ = YC
@@ -331,7 +339,8 @@ polish!(state)                                 outer/polish.jl:124
 │ │                                            hMul), _pairAll (→ Q: errorsAlong!), ontoEqualities!
 │ └ _slotProduct, _momentReport                → Q: applyA, pair
 ├ modelPoint → _wallFactor                     the full dual at the locked moment
-├ errorsRounding!, newtonUnderlying            the multipliers' Newton step (§3.5)
+├ errorsRounding!, _polishStep                 polish.jl:259   the multipliers' Newton step (newtonUnderlying,
+│                                              §3.5), by conjugate gradients where the span's shows no decrease
 ├ _boundary!                                   (§3.6)
 └ _polishSearch!                               the line search on the slope of the model's dual:
                                                _evaluate!, _check!, insideWall, lockIn, restoreMoment;
@@ -352,13 +361,13 @@ removeDirection(state)                         lifted.jl:306   → retractFamili
                                                → Q: retract, blockRange, wallSources
 ```
 
-### 3.9 The sixty names
+### 3.9 The sixty-two names
 
 Everything the dual solve asks of Quadratics, by what it is for. The callers are functions of the playground.
 
 | purpose | Quadratics' names | callers |
 |---|---|---|
-| building a program | `Quadratic`, `LowRank`, `Equalities`, `ConstraintFamily` (and the built-in families through `quadraticsFamily`), `Lagrangian`, `SolveSetup`, `BarrierOptions`, `DirectSolve`, `DirectEigen`, `ConjugateGradient`, `SplitLanczos`, `CarriedSplit` | `startDual`, `_buildLagrangian`, `lifted.jl`, `_methodFor`, `_freshMethod`, `_checkMethod` |
+| building a program | `Quadratic`, `LowRank`, `Equalities`, `ConstraintFamily` (and the built-in families through `quadraticsFamily`), `Lagrangian`, `SolveSetup`, `BarrierOptions`, `DirectSolve`, `DirectEigen`, `InertiaCount`, `ConjugateGradient`, `SplitLanczos`, `CarriedSplit`, `Double64` | `startDual`, `_buildLagrangian`, `_generatorLagrangian`, `_ownLagrangian`, `_ownReaches`, `lifted.jl`, `_methodFor`, `_freshMethod`, `_checkMethod` |
 | a slot's life | `setMultipliers!`, `assemble!`, `solve!`, `definiteCheck!`, `certificates`, `gradient!`, `accept!`, `updateRepresentative!` | `_evaluate!`, `_check!`, `_readSlot!`, `_takeTrial!`, `_boundary!`, `_writeGenerator!` |
 | reading a slot | `moments`, `multipliers`, `quadratic`, `definiteness`, `wallDirection` | throughout |
 | the full dual's products | `underlyingQuadratic!`, `directionQuadratic!`, `lift`, `hMul`, `errors!`, `errorsAlong!`, `pairings!`, `gradientNorms!`, `hessianColumns!`, `solve!(Z, L, k, G)` | `constraints.jl`, `fullDual.jl`, `cap.jl`, `lockIn.jl`, `restore.jl` |
@@ -387,27 +396,28 @@ flowchart LR
 ```
 setMultipliers!(L, k, v)           ES:25    copies v; the slot is no longer assembled
 assemble!(L, k)                    ES:69    q₀ and Σ_f (λ_f R_f + ν_f Q_f) summed into the slot's quadratic
-└ _assembleInto!                   ES:2176
-  ├ _familyTerm! (per family)      ES:821   → family.combine!(T, λ, R, ν, Q)        qcqp/families.jl
+└ _assembleInto!                   ES:2202
+  ├ _familyTerm! (per family)      ES:825   → family.combine!(T, λ, R, ν, Q)        qcqp/families.jl
   └ weightedSum!(quadratic, α, plan)        placement.jl:240: the terms summed in place, by the slot's SumPlan
 solve!(L, k; method, wall, setup)  ES:134   x̃ = A_λ⁻¹b and Ŷ = A_λ⁻¹Ŵ: 1 + K columns
-├ _solvedForm!                     ES:1954  the quadratic the methods see: groups on their columns' bases
-│                                           (solve/columnBasis.jl), a mixed quadratic realified
+├ _solvedForm!                     ES:1980  the quadratic the methods see: its columns made even by powers
+│                                           of two (_evenColumns, solve/direct.jl:1410), groups on their
+│                                           columns' bases (solve/columnBasis.jl), a mixed quadratic realified
 ├ by method, four branches         ES:152–209   §4.2 (direct), §4.4 (by products)
-└ _keepSetup!                      ES:1872  the setup, its span and kept Gram into the caller's SolveSetup
-definiteCheck!(L, k; method, setup)  ES:378   is A_λ positive definite? a bracket of λ_min and its vector
-├ _automaticStart                  ES:1094  the start: the last wall direction, the warm start
+└ _keepSetup!                      ES:1898  the setup, its span and kept Gram into the caller's SolveSetup
+definiteCheck!(L, k; method, setup)  ES:382   is A_λ positive definite? a bracket of λ_min and its vector
+├ _automaticStart                  ES:1098  the start: the last wall direction, the warm start
 ├ _keptSystems, _keptGram!, _slotRestricted   what the solve's setup already holds
-├ _definiteCheckInto!              solve/interface.jl:620   §4.3 (direct), §4.4 (by products)
-└ _definitenessLabel               ES:755   :verified, :refuted, …
-certificates(L, k; refine)         ES:486   DualCertificates
+├ _definiteCheckInto!              solve/interface.jl:627   §4.3 (direct), §4.4 (by products)
+└ _definitenessLabel               ES:759   :verified, :refuted, …
+certificates(L, k; refine)         ES:490   DualCertificates
 ├ evaluate, pair                   the raw dual and the fields' energies (quadratic.jl)
-├ _residualBounds                  ES:1181  E = [b − Ax̃, Ŵ − AŶ]: one product of 1 + K columns
-│ └ _refinedBounds                 ES:1371  with refine: errors in twice the precision, a second solve
-├ _gradient!                       ES:1680  one pair for each representative
-├ _pointErrorNorm (per family)     ES:1065  → family.errors!
-└ _dualScale                       ES:1567
-gradient!(g, L, k)                 ES:573   _scaledFields and _gradient! again (§5.6)
+├ _residualBounds                  ES:1185  E = [b − Ax̃, Ŵ − AŶ]: one product of 1 + K columns
+│ └ _refinedBounds                 ES:1375  with refine: errors in twice the precision, a second solve
+├ _gradient!                       ES:1684  one pair for each representative
+├ _pointErrorNorm (per family)     ES:1069  → family.errors!
+└ _dualScale                       ES:1571
+gradient!(g, L, k)                 ES:577   _scaledFields and _gradient! again (§5.6)
 ```
 
 ### 4.2 The direct solve
@@ -420,69 +430,84 @@ solve!(L, k) ── direct ──→ _solveKeepingSetup!        solve/direct.jl:
   ├ _wallSetup                                        solve/wall.jl:149   (with a span)
   │ ├ _wallSpan                                       wall.jl:67    Z, AZ, ZᴴAZ, ‖A‖
   │ ├ _wallQuadratic → _heldToSpan                    wall.jl:113   q with Equalities(Z) beside its own
-  │ ├ _directSetup of the held quadratic              direct.jl:128   ── the core, below
+  │ ├ _directSetup of the held quadratic              direct.jl:125   ── the core, below
   │ ├ _wallInverse                                    wall.jl:196   Ṽ and S̃ in Double64 on the host:
   │ │ │                                               applyA!, Ṽᴴ(AṼ), a Jacobi eigendecomposition
-  │ │ └ _wallRefined, _leastResidual!                 wall.jl:783   Ṽ corrected against its residual
+  │ │ └ _wallRefined, _leastResidual!                 wall.jl:785   Ṽ corrected against its residual
   │ └ _wallShifts, _wallCount at 0 and at ±window     the solve's status
-  ├ _directSetup                                      direct.jl:128   (without a span)
-  │ ├ _planOf                                         blockPlan.jl:2112   whole, or chunks with a border
+  ├ _directSetup                                      direct.jl:125   (without a span)
+  │ ├ _planOf                                         blockPlan.jl:2261   whole, or chunks with a border
   │ │ └ _chunkedSetup                                 blockPlan.jl:209    a _directSetup for each chunk,
   │ │                                                 _borderParts, _borderedShift, _borderSystem
-  │ ├ _ShiftedSystems                                 direct.jl:548   what no shift changes
+  │ ├ _ShiftedSystems                                 direct.jl:560   what no shift changes
   │ │ └ _compress                                     solve/compression.jl:41   the groups' columns
   │ │     stacked (_stackedGram), reduced (_reduceColumns), one core (_keptDecomposition):
   │ │     hermitianEigen of a p × p Gram
-  │ ├ _shifted(σ = 0)                                 direct.jl:650   _factorPointwise (pointwise.jl:223):
+  │ ├ _shifted(σ = 0)                                 direct.jl:662   _factorPointwise (pointwise.jl:223):
   │ │                                                 P − σ = T D_T Tᴴ; the groups in the factor basis
   │ ├ _partition                                      solve/bordered.jl:134   S: rows where D − σ is small
   │ ├ _borderedSystem                                 bordered.jl:193   B = [D_S − σ, U_S; U_Sᴴ, …] with
   │ │                                                 the weighted Gram of S̄ (_weightedGram), equilibrated
-  │ ├ _inertiaCount                                   bordered.jl:410   _factorLBLt of B, the count and its
+  │ ├ _inertiaCount                                   bordered.jl:408   _factorLBLt of B, the count and its
   │ │                                                 certificate (_inertiaCertificate, linalg/backends.jl)
-  │ └ _solveStatus                                    direct.jl:507   one more count
-  └ _directSolve! (x, then Ŷ)                         direct.jl:174
-    ├ _setupSolve! → _shiftedSolve! → _borderedSolve!   bordered.jl:824
+  │ └ _solveStatus                                    direct.jl:519   one more count
+  └ _directSolve! (x, then Ŷ)                         direct.jl:171
+    ├ _setupSolve! → _shiftedSolve! → _borderedSolve!   bordered.jl:926
     │ ├ _smallRightHandSide → _smallSolve             factorLU of B (kept), _substitute!
     │ └ _fromSmallSolution!                           back to n rows: products with U and 1/(D − σ)
-    ├ the refinement loop, _setupCorrection!          direct.jl:320
-    ├ _refineCancelled!                               solve/refinement.jl:172   where terms cancelled:
-    │                                                 errors in twice the precision, or the solve in it
+    ├ the refinement loop, _setupCorrection!          direct.jl:321
+    ├ _refineCancelled!                               solve/refinement.jl:225   where the terms of a solution
+    │ │                                               cancel between groups (_cancellation), or its residual
+    │ │                                               stays above 16ε:
+    │ ├ _refineColumns! → _refinedColumn              refinement.jl:277, 453   column by column, rounds of its
+    │ │                                               errors in twice the precision (_extendedErrors) and two
+    │ │                                               solves, the second with the columns' forces taken off
+    │ └ _solvedInExtended                             refinement.jl:633   or the whole solve in that precision,
+    │                                                 where it costs little; else the status :unsettled
     └ residuals, the dual value, SolveResult
 ```
 
-The dense work of a direct solve is therefore: one p × p Hermitian eigendecomposition (the compression), one Gram matrix of the columns on S̄ weighted by 1/(D − σ), one LBLᴴ of the bordered matrix for the count, one LU of it for the solves, and tall products n × p. With the span, add the K × K extended-precision work.
+The dense work of a direct solve is therefore: one p × p Hermitian eigendecomposition (the compression), one Gram matrix of the columns on S̄ weighted by 1/(D − σ), one LBLᴴ of the bordered matrix for the count, one LU of it for the solves, and tall products n × p. With the span, add the K × K extended-precision work; where terms cancel between groups, as they do in a program whose constraints depend on each other across blocks, add the refinement's errors and solves, which are then most of the work (`restructure.md`, §2.1, 6).
 
 ### 4.3 The direct check
 
 `definiteCheck!` with `DirectEigen`: a search on the shift, each step a count of the eigenvalues below it.
 
 ```
-definiteCheck!(L, k) → _definiteCheckInto! → _checkedDefiniteCheck     solve/interface.jl:620, 573
-├ _wallCheck                                    wall.jl:407   (with a span; from a kept setup, _WallStart)
-│ └ the search: take!(σ), step!, close!         wall.jl:434–556
-│   ├ _wallCount(shifts, span, μ, probe)        wall.jl:581   #{λ(A) < μ} = #{λ(B) < μ} + #{λ(S(μ)) < 0}
-│   │ ├ _wallShifted(shifts, ν)                 wall.jl:984   the held quadratic's structure at ν:
+definiteCheck!(L, k) → _definiteCheckInto! → _checkedDefiniteCheck     solve/interface.jl:627, 577
+├ _wallCheck                                    wall.jl:409   (with a span; from a kept setup, _WallStart)
+│ └ the search: take!(σ), step!, close!         wall.jl:436–558
+│   ├ _wallCount(shifts, span, μ, probe)        wall.jl:583   #{λ(A) < μ} = #{λ(B) < μ} + #{λ(S(μ)) < 0}
+│   │ ├ _wallShifted(shifts, ν)                 wall.jl:988   the held quadratic's structure at ν:
 │   │ │                                         _shifted, _partition, _borderedSystem, _inertiaCount
 │   │ ├ solve(ΠW)                               Y = B_ν⁺ΠW by that structure: K columns
-│   │ ├ _wallSchur → _wallParts                 wall.jl:727, 739   in Double64 on the host: Ṽ = Z − P⊥Y,
+│   │ ├ _wallSchur → _wallParts                 wall.jl:729, 739   in Double64 on the host: Ṽ = Z − P⊥Y,
 │   │ │                                         applyA!, S̃ = Ṽᴴ(A − μ)Ṽ, r = P⊥(A − μ)Ṽ, and S̃'s
 │   │ │                                         eigenvalues (hermitianEigenvalues, JuliaBackend: Jacobi)
-│   │ ├ _wallRefined                            wall.jl:783   while ‖r‖²/δ leaves an eigenvalue undecided:
+│   │ ├ _wallRefined                            wall.jl:785   while ‖r‖²/δ leaves an eigenvalue undecided:
 │   │ │                                         a solve for r, _wallSchur again (up to three times a round)
-│   │ └ _wallReadings                           wall.jl:645   S̃'s eigenvectors (hermitianEigen, JuliaBackend:
+│   │ └ _wallReadings                           wall.jl:647   S̃'s eigenvectors (hermitianEigen, JuliaBackend:
 │   │                                           the same matrix decomposed again), the next shift's quotient
-│   └ _wallVector                               wall.jl:849   the vector at the end
-├ _chunkedCheck                                 blockPlan.jl:389, 452   (a plan with chunks)
-│ └ _borderedCheck                              blockPlan.jl:1172   the same search over the composed counts
-└ _definiteCheck(DirectEigen)                   direct.jl:352   (whole, no span)
-  ├ _bracket, _widen                            direct.jl:748, 982
-  ├ bisection, or _acceleratedBisection → _acceleratedSearch      direct.jl:795, 838
+│   └ _wallVector                               wall.jl:853   the vector at the end
+├ _chunkedCheck                                 blockPlan.jl:394, 457   (a plan with chunks)
+│ └ _borderedCheck                              blockPlan.jl:1322   the same search over the composed counts
+│   └ _borderedShift(σ)                         blockPlan.jl:752    the composition at a shift:
+│     ├ _borderColumns!                         blockPlan.jl:824    each chunk's solve for the border's columns,
+│     │                                         and its pieces Z, G, P
+│     ├ _borderSystem                           blockPlan.jl:1094   the border's system (for the solves) and its
+│     │                                         own block (for the count)
+│     └ _arrowBlock, _arrowCount                blockPlan.jl:882, 934   the count: each chunk factored with the
+│                                               border's columns on it (_eliminated, _takenOff), with a bound on
+│                                               all that was rounded; again in twice the precision where that
+│                                               leaves it open (_arrowCountAgain, _eliminatedAgain)
+└ _definiteCheck(DirectEigen)                   direct.jl:353   (whole, no span)
+  ├ _bracket, _widen                            direct.jl:760, 1013
+  ├ bisection, or _acceleratedBisection → _acceleratedSearch      direct.jl:819, 862
   │ └ each step: structureAt(σ) → _shifted, _partition, _borderedSystem, _inertiaCount
-  └ _inverseIteration → _ladderIteration        direct.jl:1040, 1079
+  └ _inverseIteration → _ladderIteration        direct.jl:1071, 1110
 ```
 
-On the subset-sum and cut instances profiled, this branch is where a direct dual solve spends 64 to 91 % of its time: the K × K eigendecompositions and the n × K products in Double64 that `_wallCount` makes at every count, in the pure-Julia backend (`restructure.md`, §2.1).
+On the subset-sum and cut instances profiled, this branch is where a direct dual solve spends 64 to 92 % of its time: the K × K eigendecompositions and the n × K products in Double64 that `_wallCount` makes at every count, in the pure-Julia backend (`restructure.md`, §2.1).
 
 ### 4.4 By products
 
@@ -490,7 +515,7 @@ On the subset-sum and cut instances profiled, this branch is where a direct dual
 solve! by ConjugateGradient                     solve/iterative.jl:20, 48
 ├ equalities → _heldSolve!                      solve/restricted.jl:208   the restricted quadratic PAP + σΠ
 │                                               (_restricted, restricted.jl:70), then the same iteration on it
-├ a span → _wallSetup, _wallSolve! → _spanSolve!    wall.jl:1130, 1219, 1239   the complement by _heldSolve!,
+├ a span → _wallSetup, _wallSolve! → _spanSolve!    wall.jl:1134, 1223, 1239   the complement by _heldSolve!,
 │                                               the span by its Schur complement
 ├ stiff columns → _stiffHeldSolve!              iterative.jl:1379   the stiff directions held as equalities
 └ _keptCGSetup! → _cgSetup → _cgSolve!          iterative.jl:141, 215, 536
@@ -521,14 +546,14 @@ Every quantity of the full dual is a bilinear form of two homogeneous columns in
 
 | operation | computes | file |
 |---|---|---|
-| `errors!(E, L, k, f)` | the point errors E_f (n_f × (1 + K)): each moment column with itself | ES:607 |
+| `errors!(E, L, k, f)` | the point errors E_f (n_f × (1 + K)): each moment column with itself | ES:611 |
 | `pairings!(P, L, k, f)` | P[i, 1+k, 1+l]: column k with column l | WA:231 |
 | `crossPairings!` | the largest wall–wall pairing over i (the barrier model's packing report alone) | WA:154 |
 | `errorsAlong!(dE, L, k, f, Z)` | the derivative of the errors along a motion Z of the factor | UN:110 |
 | `gradientNorms!(N, L, k, f)` | ‖Q̂ᵢĥ‖² for each column | UN:169 |
 | `underlyingQuadratic!(L, v)`, `directionQuadratic!(L, d)` | Σᵢ vᵢqᵢ over the underlying constraints, and Σ_f d_f R_f, each as one `Quadratic` in a scratch store | UN:~40–110 |
-| `hessianColumns!(H, L, k, …)` | the columns [b_j − A_j x̃, −A_j Ŷ] of the free multipliers' representatives | ES:665 |
-| `solve!(Z, L, k, G)` | Z = A_λ⁻¹G with the slot's kept setup (`_slotSolve!`, ES:1705, five exits) | ES:262 |
+| `hessianColumns!(H, L, k, …)` | the columns [b_j − A_j x̃, −A_j Ŷ] of the free multipliers' representatives | ES:669 |
+| `solve!(Z, L, k, G)` | Z = A_λ⁻¹G with the slot's kept setup (`_slotSolve!`, ES:1719, five exits), its columns refined as a direct solve's are where their terms cancel: at level two most of a dual solve's time since #34 | ES:266 |
 
 Each of the first five dispatches on the type of `family.errors!` to a kernel for that structure (seven structures: Diagonal, Pointwise, Product, Rule, Scalar, Lifted, Definition). A structure's formulas are thus in three files: its data, update, combine and errors in `families.jl`, its pairings in `walls.jl`, its derivative and norms in `underlying.jl`.
 The dual solve uses Diagonal, Product, Scalar, the real Lifted (of a Diagonal base) and Definition.
@@ -536,33 +561,33 @@ The dual solve uses Diagonal, Product, Scalar, the real Lifted (of a Diagonal ba
 ### 4.6 The wall sources and the barrier model
 
 ```
-updateBarrier!(L, k; direction)    qcqp/barrierModel.jl:309   a wall direction arrives
-├ _coverage                        :1021   how much of it the sources span already
-├ _observeWall!                    :651    compaction when full, growth, _absorb! (Gram–Schmidt against the
+updateBarrier!(L, k; direction)    qcqp/barrierModel.jl:310   a wall direction arrives
+├ _coverage                        :1022   how much of it the sources span already
+├ _observeWall!                    :652    compaction when full, growth, _absorb! (Gram–Schmidt against the
 │                                          host memory), _addSource!, _rescaleShares!
 └ solve! of the anchor slot, recentreWalls!(only = :new)
-recentreWalls!                     :425    the sources rotated to the Ritz vectors of (ŴᴴŶ, ŶᴴŶ)
+recentreWalls!                     :426    the sources rotated to the Ritz vectors of (ŴᴴŶ, ŶᴴŶ)
 ├ _wallGrams, _wallRitz → _ritzPencil → _gramRange     WA:461–514   a Hermitian pencil by hand, two passes
 └ _recombineModel! → _recombineSources!                WA:272   Ŵ ← ŴC, Ŷ ← ŶC, refined by a solve at times
-consolidateWalls!                  :587    _truncateWalls! (sources whose share is spent), _packWalls!
+consolidateWalls!                  :588    _truncateWalls! (sources whose share is spent), _packWalls!
                                            (several sources into one), _consolidateMemory!
-shrinkWalls!                       :498    the budget and μ scaled down
+shrinkWalls!                       :499    the budget and μ scaled down
 wallCoverage, wallRitz, wallSources, wallCapacity, barrierBudget     reads
 ```
 
 ### 4.7 The quadratic's operations
 
 ```
-applyA!(out, q, V)        quadratic.jl:923   → _applyStored! (2269): D·, _applyCouplings! (2194),
-                                             per group _measure (2061: Uᴴ·) → multiply(C, ·) →
-                                             _addFactorProduct! (2086: U·); → _applyRules!
-hMul!(Ĝ, q, F̂)            quadratic.jl:878   → _hMul! (2290): the same walk on lifted arrays, with the top row
-evaluate, pair, hPair     quadratic.jl:732, 770, 831   the energies: _diagonalEnergy, _couplingEnergy,
+applyA!(out, q, V)        quadratic.jl:950   → _applyStored! (2296): D·, _applyCouplings! (2221),
+                                             per group _measure (2088: Uᴴ·) → multiply(C, ·) →
+                                             _addFactorProduct! (2113: U·); → _applyRules!
+hMul!(Ĝ, q, F̂)            quadratic.jl:905   → _hMul! (2317): the same walk on lifted arrays, with the top row
+evaluate, pair, hPair     quadratic.jl:759, 797, 831   the energies: _diagonalEnergy, _couplingEnergy,
                                              _measure with β, _ruleEnergy; lazy centred sums (_sumOf)
 weightedSum!(q, α, plan)  placement.jl:240   → _weightedSum! (905): vectors, offsets, groups, couplings, rules
-normBound(q)              quadratic.jl:981   Gershgorin rows of the pointwise part + _factoredNorm (2377):
+normBound(q)              quadratic.jl:1008   Gershgorin rows of the pointwise part + _factoredNorm (2404):
                                              the largest eigenvalue of the groups' balanced Gram, by chunks
-spectrumBounds(q)         quadratic.jl:1024  _pointwiseBounds + _factorBounds (1081): the whole Gram, dense
+spectrumBounds(q)         quadratic.jl:1051  _pointwiseBounds + _factorBounds (1108): the whole Gram, dense
 ontoEqualities!(X, proj)  solve/helpers.jl:158   X ← X − F(FᴴF)⁻¹(FᴴX + φ): one host round trip
 embed, retract            placement.jl:50, 99    a quadratic on more blocks, or on fewer
 ```
@@ -587,7 +612,8 @@ linearAlgebraBackend(arrays...)    linalg/backends.jl:68   chosen from storage a
 | `hermitianEigen`, `hermitianEigenvalues` | the compression, the norm bounds, every small projected problem, S̃ |
 | `hermitianInertia`, `choleskySolve`, `isPositiveDefinite` | no caller in `src` outside the rule kits and the tests |
 | `_amdOrder` | the ordering of the pointwise part's sparse factorization |
-| `_pivotedFactor`, `_inertiaCertificate`, `_eigen2` (one Julia code for every backend) | the compression's core, the count's certificate, pairs |
+| `_pivotedFactor`, `_inertiaCertificate`, `_certifiedInverse`, `_eigen2` (one Julia code for every backend) | the compression's core, the count's certificate, a chunk's inverse with its bound in a composition's count, pairs |
+| `_addTwiceTimes!` (in `solve/bordered.jl`, not in `linalg/`) | the product of a matrix in the working precision with one in twice it, double-word arithmetic written out: the counts formed again; the reference backend's `multiply!` does not use it |
 
 The sparse LBLᴴ of the pointwise part (`pointwise.jl`, about 650 lines of analysis and numeric factorization by fronts) is in effect a fifth, host-only engine; subset sum's quadratics, which have no couplings, never reach it.
 
@@ -608,7 +634,7 @@ The same mechanism appears in several branches above. Each is one concept that t
 
 ### 5.1 A's structure at a shift
 
-"Factor the pointwise part at σ, compress the groups, partition, form the bordered matrix, count, and solve with it" is the unit of every direct method. No type holds it. It is assembled by hand in `structureAt` (direct.jl:808), `solverAt` (direct.jl:1052), `_directSetup`, `_borderedShift` (blockPlan.jl:757), `_composedCount` (blockPlan.jl:1148), `_wallShifted` (wall.jl:984), `_packageSolve` (rules/davidson.jl:576) and `_shiftSystems` (rules/shiftInvert.jl:501); the bordered matrix itself in `_borderedSystem`, `_borderSystem` and, as a correction of the first, `_coupledSystem`.
+"Factor the pointwise part at σ, compress the groups, partition, form the bordered matrix, count, and solve with it" is the unit of every direct method. No type holds it. It is assembled by hand in `structureAt` (direct.jl:832), `solverAt` (direct.jl:1083), `_directSetup`, `_borderedShift` (blockPlan.jl:752), `_composedCount` (blockPlan.jl:1298), `_wallShifted` (wall.jl:988), `_packageSolve` (rules/davidson.jl:576) and `_shiftSystems` (rules/shiftInvert.jl:501); the bordered matrix itself in `_borderedSystem`, `_borderSystem`, `_arrowBlock` (a chunk's with the border's columns among its own) and, as a correction of the first, `_coupledSystem`.
 
 ### 5.2 A basis of a small subspace and the operator on it
 
@@ -616,9 +642,9 @@ The same mechanism appears in several branches above. Each is one concept that t
 
 | where | functions |
 |---|---|
-| Quadratics, the solves | `_orthonormalize`, `_orthonormalAgainst`, `_reprojected`, `_offSpan!` (solve/helpers.jl), `_orthonormalColumns` (iterative.jl:983), `_columnQR` (direct.jl:1266), `_rayleighRitz`, `_ritzPairs`, `_spaceModel`, `_spanBlocks`, `_wallBasis` |
+| Quadratics, the solves | `_orthonormalize`, `_orthonormalAgainst`, `_reprojected`, `_offSpan!` (solve/helpers.jl), `_orthonormalColumns` (iterative.jl:983), `_columnQR` (direct.jl:1297), `_rayleighRitz`, `_ritzPairs`, `_spaceModel`, `_spanBlocks`, `_wallBasis` |
 | Quadratics, the walls | `_gramRange`, `_ritzPencil`, `_wallRitz` (walls.jl), `_gramSchmidt`, `_orthonormalBasis`, `_aggregateSplit`, `_packWeights` (barrierModel.jl) |
-| the dual solve | `_orthonormalSpan` (state.jl:639), `_gramRoot` (fullDual.jl:384), `_onSources` (wall.jl:442), `_restrictedPencil` (cap.jl:127), `_faceRows` (fullDual.jl:325) |
+| the dual solve | `_orthonormalSpan` (state.jl:678), `_gramRoot` (fullDual.jl:384), `_onSources` (wall.jl:475), `_restrictedPencil` (cap.jl:127), `_faceRows` (fullDual.jl:325) |
 
 The dual solve's five call Julia's `LinearAlgebra` directly (`eigen`, `svd`, pivoted `qr`, `cholesky`), as does all of its dense algebra in the multipliers: none of it goes through the backends.
 
@@ -636,14 +662,15 @@ Three direct setups (`_DirectSetup`, `_ChunkedSetup`, `_WallSetup`) and the kept
 |---|---|---|---|---|
 | whole | `_setupSolve!` (direct) | `_splitSolve!` (hessian.jl:97) | `_inertiaCount` | `_definiteCheck` |
 | chunks | loop over chunks | loop | sum of counts | `_chunkedCheck` |
-| chunks and a border | `_composedSolve!` (blockPlan.jl:1006) | `_composedSplitSolve!` (1120) | `_composedCount` (1148) | `_borderedCheck` (1172) |
-| the wall's span | `_setupSolve!` (wall.jl:294) | `_splitSolve!` (wall.jl:906) | `_wallCount` | `_wallCheck` |
+| chunks and a border | `_composedSolve!` (blockPlan.jl:1156) | `_composedSplitSolve!` (1270) | `_composedCount` (1298) | `_borderedCheck` (1322) |
+| the wall's span | `_setupSolve!` (wall.jl:295) | `_splitSolve!` (wall.jl:910) | `_wallCount` | `_wallCheck` |
 
-The loop over chunks is written four times (blockPlan.jl:326, 556, 1022, 1128).
+The loop over chunks is written four times (blockPlan.jl:330, 561, 1172, 1278), and three more in `_borderedShift`.
+A composition's count is not composed from the chunks' solves: it is the count of an arrow of bordered matrices, each chunk's with the border's columns on it (`_arrowCount`), which a solve that has lost a direction cannot mislead. The composition still makes the chunks' solves and the border's system at every shift, for the solves that may follow.
 
 ### 5.6 A certificate at every level, and values computed again
 
-A solve by products nested four deep (stiff columns, the span, equalities, the iteration) computes a true-error certificate at each level and reports the outermost. `certificates` forms the gradient and drops it, and the dual solve's `_readSlot!` then calls `gradient!`; the dual solve calls `certificates` at ten sites, several of them at an unchanged point. A walled count decomposes S̃ once for its eigenvalues and again for its vectors.
+A solve by products nested four deep (stiff columns, the span, equalities, the iteration) computes a true-error certificate at each level and reports the outermost. `certificates` forms the gradient and drops it, and the dual solve's `_readSlot!` then calls `gradient!`; the dual solve calls `certificates` at ten sites, several of them at an unchanged point. A walled count decomposes S̃ once for its eigenvalues and again for its vectors. A count through a composition solves each chunk for the border's columns, which only a solve reads.
 
 ### 5.7 Host and device
 
@@ -651,7 +678,9 @@ The Lagrangian's arrays live on its device; the dual solve's own algebra is on t
 
 ### 5.8 Twice the working precision
 
-Four users, each with its own helpers: the refinement of cancelled solutions (`refinement.jl`), the wall's span (`wall.jl`: `_wallParts`, `_wallRefined`), the columns' basis, and the refined certificates (`evalSlots.jl`: `_refinedBounds`, `_refinedEnergy`). They share `_extended`, `_inPrecision` and `_projectorIn` (refinement.jl:583–646), and all run through `JuliaBackend`, the "reference" backend.
+Five users, each with its own helpers: the refinement of cancelled solutions (`refinement.jl`), the wall's span (`wall.jl`: `_wallParts`, `_wallRefined`), the columns' basis, the refined certificates (`evalSlots.jl`: `_refinedBounds`, `_refinedEnergy`), and the counts formed again, a composition's among them (`bordered.jl`: `_formedAgain`, `_formedTimes`; `blockPlan.jl`: `_arrowCountAgain`). They share `_extended`, `_inPrecision` and `_projectorIn` (refinement.jl:714–777), and all run through `JuliaBackend`, the "reference" backend, but for the last, whose products go by a kernel of their own (`_addTwiceTimes!`).
+Above them, the playground keeps a whole Lagrangian in that precision for its counts under the margin (`_ownLagrangian`).
+The type is DoubleFloats' `Double64`, named in 30 lines of `src`; Sean's direction of 2026-12-26 is MultiFloats' `Float64x2` in its place (`restructure.md`, §2.9).
 
 ## 6. Sizes and dependencies
 
@@ -661,31 +690,31 @@ Lines and methods; a star marks a file that holds several subjects (`restructure
 
 | Quadratics | lines | methods | | Quadratics | lines | methods |
 |---|---|---|---|---|---|---|
-| `types.jl` | 3 322 | 29 | | `solve/interface.jl` | 667 | 41 |
-| `quadratic.jl` * | 2 538 | 146 | | `solve/methods.jl` | 541 | 11 |
-| `qcqp/families.jl` * | 2 310 | 126 | | `solve/direct.jl` * | 1 473 | 71 |
-| `qcqp/evalSlots.jl` * | 2 190 | 85 | | `solve/compression.jl` | 480 | 21 |
-| `blockPlan.jl` * | 2 164 | 86 | | `solve/bordered.jl` | 953 | 52 |
-| `solve/iterative.jl` * | 2 150 | 78 | | `solve/columnBasis.jl` | 1 154 | 57 |
-| `placement.jl` * | 1 761 | 97 | | `solve/refinement.jl` | 819 | 35 |
-| `qcqp/barrierModel.jl` | 1 707 | 61 | | `solve/restricted.jl` | 448 | 14 |
-| `solve/wall.jl` * | 1 547 | 63 | | `solve/helpers.jl` * | 459 | 44 |
+| `types.jl` | 3 329 | 29 | | `solve/interface.jl` | 674 | 41 |
+| `quadratic.jl` * | 2 565 | 147 | | `solve/methods.jl` | 553 | 11 |
+| `qcqp/families.jl` * | 2 310 | 126 | | `solve/direct.jl` * | 1 599 | 81 |
+| `qcqp/evalSlots.jl` * | 2 216 | 85 | | `solve/compression.jl` | 480 | 21 |
+| `blockPlan.jl` * | 2 313 | 95 | | `solve/bordered.jl` * | 1 068 | 61 |
+| `solve/iterative.jl` * | 2 150 | 78 | | `solve/columnBasis.jl` | 1 163 | 57 |
+| `placement.jl` * | 1 761 | 97 | | `solve/refinement.jl` | 950 | 37 |
+| `qcqp/barrierModel.jl` | 1 708 | 61 | | `solve/restricted.jl` | 448 | 14 |
+| `solve/wall.jl` * | 1 551 | 64 | | `solve/helpers.jl` * | 478 | 47 |
 | `pointwise.jl` * | 1 498 | 62 | | `solve/hessian.jl` | 134 | 2 |
-| `qcqp/lagrangian.jl` | 1 300 | 54 | | `splitCertificate.jl` | 782 | 23 |
+| `qcqp/lagrangian.jl` | 1 284 | 52 | | `splitCertificate.jl` | 782 | 23 |
 | `qcqp/walls.jl` | 1 134 | 45 | | `wallComplement.jl` | 313 | 9 |
-| `linalg/backends.jl` * | 969 | 70 | | `certificate.jl` | 150 | 5 |
-| `mixed.jl` | 896 | 46 | | `linalg/` (five more files) | 1 361 | 126 |
+| `linalg/backends.jl` * | 1 035 | 73 | | `certificate.jl` | 150 | 5 |
+| `mixed.jl` | 896 | 46 | | `linalg/` (five more files) | 1 361 | 128 |
 | `blocks.jl` | 701 | 68 | | `rules/` (eleven files) | 6 689 | 419 |
 | `qcqp/underlying.jl` | 692 | 29 | | `workspace.jl`, `Quadratics.jl` | 358 | 8 |
 
 | playground `src/dual/` | lines | methods | | | lines | methods |
 |---|---|---|---|---|---|---|
-| `state.jl` | 822 | 50 | | `outer/coneSpan.jl` | 353 | 10 |
-| `types.jl` | 721 | 3 | | `outer/restore.jl` | 338 | 9 |
-| `wall.jl` | 548 | 33 | | `lifted.jl` | 313 | 5 |
-| `outer/outerLoop.jl` | 404 | 9 | | `constraints.jl` | 271 | 16 |
+| `state.jl` | 861 | 53 | | `outer/coneSpan.jl` | 353 | 10 |
+| `types.jl` | 737 | 3 | | `outer/restore.jl` | 338 | 9 |
+| `wall.jl` | 603 | 37 | | `lifted.jl` | 313 | 5 |
+| `outer/outerLoop.jl` | 414 | 9 | | `constraints.jl` | 271 | 16 |
 | `outer/fullDual.jl` | 398 | 17 | | `inner/innerSolve.jl` | 232 | 5 |
-| `outer/polish.jl` | 397 | 8 | | `outer/coneCG.jl` | 183 | 5 |
+| `outer/polish.jl` | 413 | 9 | | `outer/coneCG.jl` | 183 | 5 |
 | `outer/lockIn.jl` | 357 | 8 | | `inner/cap.jl`, `inner/coneStep.jl`, `outer/generators.jl` | 328 | 12 |
 
 ### 6.2 Calls against the include order
@@ -694,10 +723,10 @@ Julia resolves names at run time, so a file may call one included after it; the 
 
 | from | to | calls |
 |---|---|---|
-| `solve/iterative.jl` | `solve/helpers.jl` | 51 |
+| `solve/iterative.jl` | `solve/helpers.jl` | 54 |
 | `rules/` | `solve/helpers.jl`, `solve/direct.jl`, `solve/bordered.jl` | 36, 30, 23 |
-| `blockPlan.jl` | `solve/direct.jl`, `solve/bordered.jl` | 30, 23 |
-| `solve/direct.jl` | `solve/helpers.jl`, `solve/bordered.jl` | 29, 23 |
+| `blockPlan.jl` | `solve/bordered.jl`, `solve/direct.jl` | 39, 30 |
+| `solve/direct.jl` | `solve/helpers.jl`, `solve/bordered.jl` | 31, 23 |
 | `quadratic.jl` | `rules/`, `mixed.jl` | 18, 16 |
 | `solve/iterative.jl` | `solve/restricted.jl`, `solve/refinement.jl`, `solve/wall.jl` | 11, 8, 6 |
 | `types.jl` | `solve/interface.jl` | 10 |
@@ -707,7 +736,7 @@ So `solve/helpers.jl` is a low layer included late, `blockPlan.jl` holds solves 
 
 ### 6.3 What the extraction cannot see
 
-Dispatch (a name's methods are taken together), functions passed as values (`any(Quad.holdsBasis, state.setups)`), and callable structs (a family's `errors!` field called as a function). By names, 1 388 of Quadratics' 1 509 are reachable from the dual solve; the true figure is lower (§4.9).
+Dispatch (a name's methods are taken together), functions passed as values (`any(Quad.holdsBasis, state.setups)`), and callable structs (a family's `errors!` field called as a function). By names, 1 417 of Quadratics' 1 536 are reachable from the dual solve; the true figure is lower (§4.9).
 
 ## 7. Drawing the map again
 
