@@ -182,6 +182,21 @@ function _projectorIn(::Type{T}, projector::EqualityProjector
                               projector.offsets)
 end
 
+# Whether a field g (n × 1, on the host, in the projector's type) has nothing
+# on the directions of S: without a projector where it is zero, and with one
+# where on every row what is left of it there is the rounding of its parts,
+# each equality's held as long as the longest.
+_vanishesOnto(g::AbstractMatrix, ::Nothing)::Bool = all(iszero, g)
+function _vanishesOnto(g::AbstractMatrix, projector::EqualityProjector)::Bool
+    own, m = eltype(projector.gram), last(last(projector.columns))
+    F = _subtractEqualities!(zeros(own, size(g, 1), m), projector,
+                             -Matrix{own}(I, m, m))
+    c = _gramSolve(projector, F' * g)
+    lengths = sqrt.(real.(diag(projector.gram)))
+    parts = abs.(g) .+ abs.(F) * (maximum(abs, lengths .* c) ./ lengths)
+    return all(abs.(g .- F * c) .<= 64 * eps(real(own)) .* parts)
+end
+
 # What a point and fields off S leave uncertain (the columns of X: a point
 # x̃ with `offsets`, fields without): for each column its nearest point on
 # S, x̃ − Ne with e = Fᴴx̃ + φ and N = F G⁻¹, as the step −Ne (n × k, in X's
