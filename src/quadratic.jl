@@ -539,14 +539,41 @@ end
 Adapt.adapt_structure(to, part::OffsetDiagonal)::OffsetDiagonal =
     OffsetDiagonal(adapt(to, part.d), adapt(to, part.o), part.support)
 
+"""
+    Quadratic{T}(q::Quadratic)
+
+The quadratic `q` with its numbers in the element type `T`: a copy, on q's
+device, of every part as q stores it, its rule terms' parameters among them
+(the rules are shared). A wider type holds them exactly, as
+`Quadratic{Double64}(q)` those of a quadratic in Float64, and a narrower one
+rounds each once; the diagonal of several parts with offsets, their sum, is
+added again in `T`. A real quadratic can become a complex one, and a complex
+one cannot become real; a mixed one keeps its blocks' fields.
+"""
+function Quadratic{T}(q::Quadratic)::Quadratic{T} where {T<:Number}
+    eltype(q) === T && return copy(q)
+    T <: Real && eltype(q) <: Complex && throw(ArgumentError(
+        "a complex quadratic cannot be converted to the real type $T"))
+    # A mixed quadratic keeps its fields, its parts read as they are stored
+    # (src/mixed.jl).
+    blockSizes, fields = isMixed(q) ?
+        (_coordinateSizes(q.layout), q.layout.fields) :
+        (q.layout.sizes, nothing)
+    return Quadratic{T}(q.n; c = q.c, b = q.b,
+                        D = q.offsets === nothing ? q.D : q.offsets,
+                        lowRank = q.lowRank, blockSizes, fields,
+                        couplings = q.couplings, labels = q.labels,
+                        rules = q.rules, completeSquares = false)
+end
+
 # So that partially specified types, such as ComplexQuadratic{Float64},
 # construct.
-function Quadratic{T, RealT}(n::Integer; kwargs...
+function Quadratic{T, RealT}(given::Union{Integer, Quadratic}; kwargs...
                              )::Quadratic{T, RealT} where {T<:Number,
                                                            RealT<:Real}
     RealT === real(T) || throw(ArgumentError(
         "the second parameter must be real($T)"))
-    return Quadratic{T}(n; kwargs...)
+    return Quadratic{T}(given; kwargs...)
 end
 
 """

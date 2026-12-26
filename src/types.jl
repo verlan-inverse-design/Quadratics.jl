@@ -1374,8 +1374,10 @@ end
 The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
-- `status`: `:converged`; `:notConcave` (direct: A has an eigenvalue below
-  −singularTolerance·d_max, so x is a stationary point but not a maximizer);
+- `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
+  refining it did not settle it, `details` below); `:notConcave` (direct: A
+  has an eigenvalue below −singularTolerance·d_max, so x is a stationary
+  point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,
   or a breakdown, x then NaN; conjugate gradients: a right-hand side that is
   not finite, x then NaN); `:negativeCurvature` (a curvature below zero
@@ -1424,7 +1426,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   εd/λ along a direction that A holds by λ, less than its diagonal part's d),
   `:extended` where they were solved whole in the extended type instead, to
   the same, and `:unsettled` where neither was had: x is then as near as the
-  rounds brought it, and may be off by far more than `residual` says.
+  rounds brought it, and may be off by far more than `residual` says, and
+  the status is `:unsettled` where it would be `:converged`.
   Conjugate gradients report it for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
@@ -1823,15 +1826,17 @@ struct InertiaCount <: EigenMethod
     pointwise::PointwiseFactorization
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
+    above::Float64                      # what λ_min is to reach
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                          smallPivot::Real = 0.0)::InertiaCount
+                          smallPivot::Real = 0.0,
+                          above::Real = 0.0)::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
-                          ruleSchurLimit, smallPivot)
+                          ruleSchurLimit, smallPivot, above)
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot)
+                   ruleSchurLimit, smallPivot, above)
     end
 end
 
@@ -1880,7 +1885,8 @@ certificates:
   without a confirmed fixed point); above, λ, a Rayleigh quotient.
   `SplitLanczos` and `CarriedSplit`: (ℓ, λ), the split's bound and the
   bottom Ritz value. `TwoPathDavidson`: (−Inf, λ). `InertiaCount`:
-  ±singularTolerance·d_max, as its counts place λ_min.
+  ±singularTolerance·d_max, as its counts place λ_min, the upper one its
+  option `above` where that is more.
   `ShiftInvertDavidson`: above, λ; below, the count that closed it when
   every rule has a factorization (or there are none), −Inf otherwise.
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better

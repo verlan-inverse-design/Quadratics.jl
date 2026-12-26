@@ -1236,6 +1236,24 @@ end
     end
 end
 
+@testset "a program's own matrix counted in twice the precision beside such a \
+          border ($T)" for T in (Float64, ComplexF64)
+    # At a stiffness that leaves Float64 nothing of λ_min, as a caller asks
+    # whether what it assembled in Float64 is inside: the counts in Double64
+    # said that it was with λ_min below zero, too.
+    for name in (:near, :opposed), side in (1, -1),
+        seed in 1:(DEBUGGING ? 4 : 2)
+
+        q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * 1e-10, -3 / 4)
+        own = Quadratic{T <: Complex ? Complex{Double64} : Double64}(q)
+        plan = blockPlan(own; path = :blocks)
+        reaches(above) = definiteCheck(own; plan, method = InertiaCount(
+            Double64; above)).status === :definite
+        @test reaches(max(λ, 0) / 2) == (side > 0)
+        @test !reaches(2 * abs(λ))
+    end
+end
+
 @testset "a chunk with a soft direction that the working precision loses: \
           the whole's counts ($(B.name), $T)" for
         B in BACKENDS,
@@ -1614,9 +1632,10 @@ end
             A \ rhs
         end
         solved = solve(q)
-        @test solved.status === :converged && solved.residual <= 16 * ε(T)
+        @test solved.residual <= 16 * ε(T)
         isempty(solved.details) && continue
-        solved.details.refinement.outcome === :unsettled && continue
+        solved.status === :unsettled && continue
+        @test solved.status === :converged
         @test relativeError(solved.x, x) <= 100 * ε(T)
         settled += 1
     end
@@ -1754,7 +1773,7 @@ end
                                             sum(sizes)))])
     fine, off = solve(B.to(lost(1))), solve(B.to(lost(1e6 / ε(T))))
     @test isempty(fine.details) && fine.residual <= 16 * ε(T)
-    @test off.residual > 16 * ε(T)
+    @test off.residual > 16 * ε(T) && off.status === :unsettled
     @test off.details.refinement == (cancellation = 0.0, rounds = 0,
                                      outcome = :unsettled)
 end
@@ -2131,6 +2150,19 @@ end
     solved = solve(large)
     @test solved.details.refinement.outcome === :unsettled
     @test all(isfinite, Array(solved.x))
+    # So does its status, with the count that classifies it or without, and
+    # a slot's certificates keep it.
+    @test solved.status === :unsettled && solved.negativeCount == 0
+    quick = solve(large; method = DirectSolve(T; statusCounts = false))
+    @test quick.status === :unsettled
+    L = Lagrangian(large, Quadratics.ConstraintFamily[];
+                   multipliers = real(T)[])
+    assemble!(L, 1)
+    solve!(L, 1)
+    @test certificates(L, 1).status === :unsettled
+    # And the columns that the slot solves for say it.
+    W = B.to(rnd(rng, T, 3m, 2))
+    @test solve!(similar(W), L, 1, W).status === :unsettled
 end
 
 DEBUGGING && @testset "an extended solve in BigFloat keeps what it does not \

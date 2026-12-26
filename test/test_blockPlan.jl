@@ -164,6 +164,9 @@ end
               definiteCheck(q; method = InertiaCount(T), plan = whole).status
         @test counts.status === (loose ? :singular :
                                  shift > 0 ? :definite : :notConcave)
+        counts.status === :definite && @test countsAbove(λexact[1], T) do method
+            definiteCheck(q; method, plan = blocks)
+        end
         @test counts.negativeCount == eigen.negativeCount ||
               counts.status === :definite
 
@@ -346,6 +349,9 @@ end
         @test counts.status ===
               definiteCheck(q; method = InertiaCount(T), plan = whole).status
         @test counts.status === (λexact[1] > 0 ? :definite : :notConcave)
+        λexact[1] > 0 && @test countsAbove(λexact[1], T) do method
+            definiteCheck(q; method, plan = bordered)
+        end
 
         # A workspace reused keeps every result.
         workspace = Workspace()

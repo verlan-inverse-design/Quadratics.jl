@@ -606,9 +606,10 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
         if a !== nothing
             given = _rescaled(given, a)
             return _unscaled(
-                _checkedDefiniteCheck(_solvedForm(given), method, warmStart,
-                                      rng, workspace, nothing; plan, wall,
-                                      given), a)
+                _checkedDefiniteCheck(_solvedForm(given),
+                                      _rescaled(method, a), warmStart, rng,
+                                      workspace, nothing; plan, wall, given),
+                a)
         end
         wall === nothing ||
             return _wallCheck(method, q, wall, rng, workspace, plan; given)

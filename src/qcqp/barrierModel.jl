@@ -50,9 +50,10 @@ the model is built.
 - `growthLimit`: the `wallCapacity` up to which the model grows by itself
   when a wall direction finds it full and its compaction try has recovered
   no room ([`updateBarrier!`](@ref)): each growth doubles the sources'
-  capacity, the memory's in proportion ([`growWalls!`](@ref)), with a note
-  in the log. 0, the default, never grows: the model then alerts the
-  program that it is full, and applies `onFull`.
+  capacity, the memory's in proportion ([`growWalls!`](@ref)), with a
+  warning that the capacity the program asked for was too small. With twice
+  `wallCapacity` the model doubles once, and full again it alerts the
+  program and applies `onFull`; 0, the default, never grows.
 - `feasTolerance`, `gapTolerance` (ε_feas, ε_gap; a program passes its own):
   a source or direction is droppable when removing it moves no point error
   by more than ε_feas, and neither the gap term nor R by more than
@@ -260,7 +261,7 @@ is the program's decision. The update:
      does: its compaction, [`consolidateWalls!`](@ref) with packing, when
      the anchor is solved and not past the wall; growth, when the options
      allow it (`growthLimit`: the capacity doubles, [`growWalls!`](@ref),
-     with a note in the log); and `onFull`: the source whose removal moves
+     with a warning); and `onFull`: the source whose removal moves
      the least at the anchor is removed, an unsafe drop, with the alert
      that tells the program to grow the model, or the call throws;
    - the direction is orthogonalized against the memory, on the host, and
@@ -943,16 +944,16 @@ function _growthTarget(bm::BarrierModel,
 end
 
 # A full model grown by itself, where its options allow (`_growthTarget`,
-# growWalls! with the memory in proportion), with a note in the log that
-# says what was `found` full. Returns the new wallCapacity, or 0 when the
-# model may not grow.
+# growWalls! with the memory in proportion), with a warning that says what
+# was `found` full. Returns the new wallCapacity, or 0 when the model may
+# not grow.
 function _growWhenFull!(bm::BarrierModel, L::Lagrangian,
                         found::String)::Int
     capacity = _growthTarget(bm, L)
     capacity === nothing && return 0
     growWalls!(L, capacity)
     bm.growths += 1
-    @info "BarrierModel: $found; grown to wallCapacity = $capacity " *
+    @warn "BarrierModel: $found; grown to wallCapacity = $capacity " *
           "(memory: $(bm.options.memoryCapacity) columns), of at most " *
           "growthLimit = $(bm.options.growthLimit)."
     return capacity

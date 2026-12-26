@@ -68,7 +68,8 @@ system.
   rounds do not settle it the quadratic is solved whole in that precision,
   if that costs little (always in single precision), and its count of
   negative eigenvalues and status are taken from there where the counts
-  leave them open. `details.refinement` says what was done
+  leave them open; otherwise the status is `:unsettled` where it would be
+  `:converged`. `details.refinement` says what was done
   ([`SolveResult`](@ref); developer notes §6, "Terms that cancel"). `0`
   turns off both.
 - `pointwise = PointwiseFactorization()`: with couplings, the solve runs in
@@ -89,10 +90,10 @@ system.
   not certified), which comes from the systems it solves, and skips the
   count that classifies the status (one
   more bordered system, or one more factorization of the pointwise part where
-  it has components larger than pairs). The status is then `:converged`, or
-  `:singular` for a breakdown,
-  and, as for conjugate gradients, certifies nothing about definiteness. x is
-  bit for bit the same either way. This is the solve of a dual loop that
+  it has components larger than pairs). The status is then `:converged`,
+  `:unsettled` (above) or, for a breakdown, `:singular`, and, as for
+  conjugate gradients, certifies nothing about definiteness. x is bit for
+  bit the same either way. This is the solve of a dual loop that
   checks definiteness only when it asks for it ([`InertiaCount`](@ref) gives
   the classification on its own).
 - `ruleTolerance = √ε`, `ruleIterations = 1000`, `ruleRefinementSteps = 10`:
@@ -437,8 +438,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
                           singularTolerance, smallPivot)
 
 """
-    InertiaCount(T = Float64; singularTolerance, smallDiagonal, smallPivot,
-                 coreTolerance, pointwise, ruleSchurLimit)
+    InertiaCount(T = Float64; above, singularTolerance, smallDiagonal,
+                 smallPivot, coreTolerance, pointwise, ruleSchurLimit)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -461,12 +462,19 @@ is
   certified (developer notes §6, "Certified counts"), and the bracket's end
   it would have set is ±Inf, `negativeCount` `nothing`;
 
-and its bracket says the same in numbers. Defaults, with ε = `eps(real(T))`:
-`singularTolerance = 100ε`, `smallDiagonal = √ε`, `smallPivot = 0`,
-`coreTolerance = 100ε` and `ruleSchurLimit = 2048`, as in `DirectSolve` and
-[`DirectEigen`](@ref), and `pointwise = PointwiseFactorization()`.
+and its bracket says the same in numbers. With `above`, a number (0 by
+default), `:definite` says more, that λ_min ≥ `above`: the first count is
+below `above` where that exceeds +singularTolerance·d_max, and an eigenvalue
+between the two makes the status `:singular`. One count then certifies a
+bound on λ_min that another check gave, in another precision for instance
+(the manual's "The program's own matrix", §6.4).
+
+Defaults, with ε = `eps(real(T))`: `singularTolerance = 100ε`,
+`smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε` and
+`ruleSchurLimit = 2048`, as in `DirectSolve` and [`DirectEigen`](@ref), and
+`pointwise = PointwiseFactorization()`.
 """
-InertiaCount(T::Type{<:Number} = Float64;
+InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              singularTolerance = 100 * eps(real(T)),
              smallDiagonal = sqrt(eps(real(T))),
              coreTolerance = 100 * eps(real(T)),
@@ -474,7 +482,7 @@ InertiaCount(T::Type{<:Number} = Float64;
              ruleSchurLimit = _RULE_SCHUR_LIMIT,
              smallPivot = 0.0)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit, smallPivot)
+                 ruleSchurLimit, smallPivot, above)
 
 # The result of a method without counts of its own beyond its fields: the
 # details empty.
