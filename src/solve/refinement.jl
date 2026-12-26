@@ -27,10 +27,19 @@
 # refined with its errors in twice the working precision. The errors are
 # those of the quadratic as it was given: its groups on their bases have
 # columns right to ε, which the terms magnify as they do the solution's.
+#
+# A single group's terms cancel in one case: where the solution lies along
+# its stiff columns, under ε times D⁻¹rhs. Those of its columns it holds then
+# are all rounding, and the residual says so: such a solution is refined in
+# the same way.
 
 # By how much the terms of a solution may exceed what holds it before it is
 # refined: about what it loses to them, in units of its rounding.
 const _CANCELLED = 16
+
+# Above how much of the accuracy asked for a residual shows a solution to be
+# lost.
+const _LOST = 16
 
 # The most rounds of refinement of one solution.
 const _EXTENDED_ROUNDS = 20
@@ -68,13 +77,17 @@ const _EXTENDED_WORK = 2^23
 # √(d·uᴴD⁻¹u) of each one's columns and its weight against d, ‖UCUᴴ‖_F on
 # orthogonal columns of these lengths. Nothing where no terms may cancel
 # (`_mayCancel`), and with rule parts, whose errors the extended type does not
-# reach.
+# reach. With `whole` for the terms of a single group too, and with the
+# `shares`: for each column of X the size of all that x is the sum of,
+# ‖D⁻¹rhs‖ and the terms, over ‖x‖, which the rounding of a solution, or of
+# its errors, is to be multiplied with where it is asked against x alone.
 function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
-                       offsets::Bool)::Union{Nothing, NamedTuple}
-    (q.rules === nothing && q.lowRank !== nothing && _mayCancel(q)) ||
-        return nothing
+                       offsets::Bool, whole::Bool = false
+                       )::Union{Nothing, NamedTuple}
+    (q.rules === nothing && q.lowRank !== nothing &&
+     (whole || _mayCancel(q))) || return nothing
     isMixed(q) && return _cancellation(_realification(q; phases = false), X,
-                                       rhs, offsets)
+                                       rhs, offsets, whole)
     soft = [group for group in q.lowRank if !group.hard]
     isempty(soft) && return nothing
     rows = _pointwiseRows(q)
@@ -107,7 +120,16 @@ function _cancellation(q::Quadratic, X::AbstractMatrix, rhs::AbstractMatrix,
         maximum(iszero(l²) ? one(d) : r² / l²
                 for (l², r²) in zip(lengths², reach²); init = one(d))
     end
-    return (; ratios, d, light, soft,
+    shares = nothing
+    if whole
+        terms² = sum(vec(part[2] * abs2.(part[3])) for part in parts)
+        rhs², x² = _tuplesOnHost([(_columnSums(_liftedSquare, lift, rhs),
+                                   _columnSums(abs2, X))])[1]
+        shares = [iszero(t² + r²) ? zero(t²) :
+                  (sqrt(t²) + sqrt(r²)) / (d * sqrt(h²))
+                  for (t², h², r²) in zip(terms², x², rhs²)]
+    end
+    return (; ratios, shares, d, light, soft,
             lengths = [sqrt.(vec(part[1])) for part in parts], weights)
 end
 
@@ -168,12 +190,12 @@ _leftUnsettled(details::NamedTuple)::Bool =
 # taken off (`_borderedSolve!`), since one would leave up to ε‖A‖/d of it
 # along the stiff directions; after a polish of the error's part along those
 # where the setup's systems lose it all the same. The solutions that the
-# rounds do not settle are the whole quadratic's in the
-# extended type (`_solvedInExtended`), if that costs little; so are, at
-# once, those of single precision whose solves leave that much, since the
-# solve in double costs about two of its own. An extended solve hands on what
-# it does not settle in its turn, and one in BigFloat keeps it: the types end
-# there, and a quadratic that is singular in every one would settle in none.
+# rounds do not settle are the whole quadratic's in the extended type
+# (`_solvedInExtended`), if that costs little; so are, at once, those of
+# single precision whose solves leave that much, since the solve in double
+# costs about two of its own. An extended solve hands on what it does not
+# settle in its turn, and one in BigFloat keeps it: the types end there, and
+# a quadratic that is singular in every one would settle in none.
 #
 # Beside a stiff core of negative sign (`_stiffNegative`) every solution is
 # refined, whatever its terms: others must outweigh that core where A is
@@ -182,6 +204,14 @@ _leftUnsettled(details::NamedTuple)::Bool =
 # which are small then, do not show it. So is every one where the solves may
 # leave all of it along the stiff directions, ε‖A‖/d above one: what they lose
 # of the rest there does not show in the terms either.
+#
+# And so is every one whose `residuals` show it to be lost, beside a single
+# group too, whose terms are not looked at otherwise. (A small residual says
+# that x is right for the right-hand side as it is rounded: along stiff
+# columns alone, where x is as much smaller as they are stiff, its error may
+# still be as large as itself. What is refined is asked against x alone, and
+# so is what an extended solve returns, where the rounding of the terms and
+# the right-hand side, their `shares`, sends to the refinement as well.)
 #
 # Returns nothing where nothing cancels, and else what `SolveResult` states:
 # the rounds and products taken and `details.refinement`, the largest
@@ -194,23 +224,36 @@ function _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve,
                            q::Quadratic, given::Quadratic,
                            rhs::AbstractMatrix, Wmatrix,
                            workspace::Workspace,
-                           accuracy::Union{Nothing, Real}
+                           accuracy::Union{Nothing, Real},
+                           residuals::Vector{<:Real}
                            )::Union{Nothing, NamedTuple}
-    found = _cancellation(q, X, rhs, Wmatrix === nothing)
-    found === nothing && return nothing
     RealT = real(eltype(X))
-    # An extended solve's: every solution, in its own type where that has
-    # the digits for all of their errors. (Cores that cancel lose the square
-    # of their weight in the bordered system, and the terms show the weight:
-    # a solution whose terms leave the type its digits may be off too.)
+    asked = something(accuracy, eps(RealT))
+    lost = residuals .> _LOST * asked
+    found = _cancellation(q, X, rhs, Wmatrix === nothing,
+                          accuracy !== nothing || any(lost))
+    if found === nothing
+        any(lost) || return nothing
+        refinement = (; cancellation = 0.0, rounds = 0, outcome = :unsettled)
+        return (; rounds = 0, products = 0, counted = nothing,
+                details = (; refinement))
+    end
+    # An extended solve's are asked against x alone, where the working
+    # precision's stand for b as it is rounded; and every one of them in a
+    # type that has the digits for all of their errors, in that type. (Cores
+    # that cancel lose the square of their weight in the bordered system, and
+    # the terms show the weight: a solution whose terms leave the type its
+    # digits may be off too.)
+    accuracy === nothing || (lost .|= eps(RealT) .* found.shares .> asked)
     spare = accuracy !== nothing && !(RealT <: Base.IEEEFloat)
-    accuracy = something(accuracy, eps(RealT))
+    accuracy = asked
     cancelled = spare ? max(_CANCELLED, accuracy / eps(RealT)) : _CANCELLED
     negative = _stiffNegative(found)
     loss = iszero(found.d) ? zero(RealT) :
            eps(RealT) * _setupNormA(setup) * found.light / found.d
-    columns = iszero(negative) && loss <= 1 ?
-              findall(>(cancelled), found.ratios) : collect(axes(X, 2))
+    columns = _mayCancel(q) && (negative > 0 || loss > 1) ?
+              collect(axes(X, 2)) :
+              findall(lost .| (found.ratios .> cancelled))
     TE = _extendedType(eltype(X))
     spare && ((columns, TE) = (collect(axes(X, 2)),
                                isempty(columns) ? eltype(X) : TE))
@@ -373,17 +416,25 @@ _isOpen(setup)::Bool =
 # arrived where the last one is itself below a sixteenth of what is asked of
 # the solution, which is then right to that wherever a round takes a
 # sixteenth of the error out; and it has settled where they have, if the
-# setup's solves see every direction of A (`seesAll`, `_seesAll`). A solve
-# that does not see one, as cores that cancel make it, takes small steps
-# whatever it leaves along it, and the errors alone show that: measured
-# there, at the iterate that the last solve starts from or after it, they
-# must then be below a quarter of what is asked times d. The solution is then
+# setup's solves see every direction of A (`seesAll`, `_seesAll`) and the
+# errors that the last one starts from are below d‖x‖/4. Those are rounded
+# to the working precision for it, and their part along columns stiffer than
+# 1/ε² may be so much larger than the rest that this rounding hides an error
+# in the other directions, which no step shows then. A solve that does not
+# see a direction, as cores that cancel make it, takes small steps whatever
+# it leaves along it, and the errors alone show that: measured there, at the
+# iterate that the last solve starts from or after it, they must then be
+# below a quarter of what is asked times d. The solution is then
 # that of a quadratic as near the given one as this is to d, which is what
 # the working precision gives where nothing cancels: along a direction that A
 # holds by λ < d it may be off by up to d/(4λ) times what is asked. (Asked of
 # every solution, that would hold the errors' part along the stiff directions
 # to it as well, which moves the solution by nothing and may be below what
-# twice the precision resolves.)
+# twice the precision resolves.) And the errors have to show what is asked,
+# all else being a chance: the rounding of what they are the sum of
+# (`exact.share`) must be below it. A solution along stiff columns alone is
+# as much smaller than its right-hand side as they are stiff, and beside
+# columns stiffer than 1/ε its other parts are lost there.
 #
 # The rounds go on while the steps shrink to half or less, or the errors do.
 # A solve that does not see every direction loses its digits to the errors'
@@ -400,8 +451,10 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
     (; onto, TE) = exact
     ε = real(TE)(accuracy)
     wide = w === nothing ? nothing : _extended(() -> TE.(w), T)
-    small(z, e)::Bool =
-        seesAll || _extended(() -> 4 * norm(e) <= d * ε * norm(z), T)
+    small(z, e, bound = ε)::Bool =
+        _extended(() -> 4 * norm(e) <= d * bound * norm(z), T) &&
+        _extended(() -> eps(real(TE)) * exact.share(z, w) <= ε, T)
+    shown = seesAll ? _extended(() -> ε / eps(real(T)), T) : ε
     z = best = _extended(() -> onto(TE.(x)), T)
     last = least = lastLeft = typeof(ε)(Inf)
     rounds = products = 0
@@ -429,12 +482,12 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
             norm(next .- start), ε * norm(next), norm(e)
         end
         isfinite(step) || break
-        shrinks = 2 * step <= last && rounds > 1
+        shrinks = 0 < 2 * step <= last && rounds > 1
         shrunk |= shrinks
         shrunk && step < least && ((best, least) = (start, step))
         moves = shrinks || 2 * left <= lastLeft
         arrived = 16 * step <= level
-        settled = arrived && small(z, e)
+        settled = arrived && small(z, e, shown)
         if !settled && !moves
             polishes && break
             polishes = true
@@ -473,11 +526,13 @@ end
 # type of the working type T or T itself, with its `offsets` or of it and
 # fields, what a refinement asks of them, as functions made once for all of
 # them: their errors, for the field `wide` in that type or nothing, on the
-# directions of the equalities; the map `onto` the equalities; and the
-# products of A with vectors on those directions, in the working precision
-# (`inWorking`) and in TE (`times`). The terms of a core far heavier than
-# the rest are taken apart in the errors where, cancelling by `ratio`, their
-# rounding would reach the `accuracy` asked for even so (`_heavyBlocks`).
+# directions of the equalities; the map `onto` the equalities; the products
+# of A with vectors on those directions, in the working precision
+# (`inWorking`) and in TE (`times`); and, for the field w in the working type
+# or nothing, the `share` of what the errors are the sum of
+# (`_cancellation`). The terms of a core far heavier than the rest are taken
+# apart in the errors where, cancelling by `ratio`, their rounding would
+# reach the `accuracy` asked for even so (`_heavyBlocks`).
 function _extendedErrors(host::Quadratic, ::Type{T}, ::Type{TE},
                          offsets::Bool, ratio::Real, accuracy::Real
                          )::NamedTuple where {T, TE}
@@ -499,7 +554,13 @@ function _extendedErrors(host::Quadratic, ::Type{T}, ::Type{TE},
     times(V)::Matrix = _extended(T) do
         _ontoEqualities!(applyA!(similar(V), plain, V), along, false)
     end
-    return (; TE, errors, onto, inWorking, times)
+    linear = offsets ? _linearColumn(plain) : nothing
+    function share(z, w)::Real
+        found = _cancellation(plain, _roundedTo(T, z), something(w, linear),
+                              offsets, true)
+        return found === nothing ? zero(real(T)) : only(found.shares)
+    end
+    return (; TE, errors, onto, inWorking, times, share)
 end
 
 # The errors of solve(q) at X (n × 1), where the arguments of q's stiff

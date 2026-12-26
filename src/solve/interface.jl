@@ -259,10 +259,11 @@ end
 # =============================================================================
 
 # The quadratic that the solves and checks of q run on, the same function of
-# the same vectors, on S where q is held to equalities: q with its factored
-# part on a rough basis of its columns (`_onColumnBasis`,
-# src/solve/columnBasis.jl; q itself where no column is near the others and
-# the equalities'), and of a mixed quadratic its realification
+# the same vectors, on S where q is held to equalities: q with the columns of
+# its factored part even (`_evenColumns`, src/solve/direct.jl; q itself where
+# they are), then on a rough basis of them (`_onColumnBasis`,
+# src/solve/columnBasis.jl; as they are where no column is near the others
+# and the equalities'), and of a mixed quadratic its realification
 # (src/mixed.jl). The mixed one's groups are brought to their bases in their
 # own fields, so that a complex group's realification keeps the form a proper
 # chunk reads back (`_isRealifiedGroup`); only those that the realification
@@ -276,6 +277,7 @@ end
 # groups (`_onColumnBasis`).
 function _solvedForm(q::Quadratic, bases = (nothing, nothing);
                      kept::Union{Nothing, _KeptGram} = nothing)::Quadratic
+    q = _evenColumns(q)
     isMixed(q) || return _onColumnBasis(q; holds = bases[1], kept)
     across = _acrossFields(q)
     inFields = _onColumnBasis(q; leave = group -> group.support in across,
@@ -311,8 +313,8 @@ function _groupsGram(q::Quadratic{T}, plan::BlockPlan
                      )::Union{Nothing, _KeptGram} where {T}
     (_sharesGram(q) && !_isChunked(plan)) || return nothing
     gram = _stackedGram(q.layout, q.lowRank, plan.pairs)
-    # (Beyond the direct methods' range, `_rangeExponent`: the solve refuses
-    # or rescales the quadratic before any Gram matrix.)
+    # (Beyond the type's range: such a quadratic's columns are made even
+    # first, `_evenColumns`, and these are not theirs.)
     all(isfinite, gram) || return nothing
     return _ofGroups(q, gram, Ref{Union{Nothing, real(T)}}(nothing))
 end
@@ -596,16 +598,19 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
         return _chunkedCheck(method, q, systems.plan, rng, workspace, systems)
     systems isa _WallStart && return _wallCheck(method, q, systems, rng)
     # The direct methods follow the plan: by chunks, or through the shifted
-    # systems of the whole quadratic; beyond their range, on the quadratic
-    # rescaled by powers of two, the eigenvalues scaled back
+    # systems of the whole quadratic; beyond their range, on the solved form
+    # of the quadratic rescaled by a power of two, the eigenvalues scaled back
     # (`_rangeExponent`).
     if systems === nothing && method isa Union{DirectEigen, InertiaCount}
-        a = _rangeExponent(q)
-        a === nothing || return _unscaled(
-            _checkedDefiniteCheck(
-                _onColumnBasis(_rescaled(q, a)), _rescaled(method, a),
-                warmStart, rng, workspace, nothing; plan, wall,
-                given = _rescaled(given, a)), a)
+        a = _rangeExponent(given)
+        if a !== nothing
+            given = _rescaled(given, a)
+            return _unscaled(
+                _checkedDefiniteCheck(_solvedForm(given),
+                                      _rescaled(method, a), warmStart, rng,
+                                      workspace, nothing; plan, wall, given),
+                a)
+        end
         wall === nothing ||
             return _wallCheck(method, q, wall, rng, workspace, plan; given)
         plan = _planOf(q, plan)

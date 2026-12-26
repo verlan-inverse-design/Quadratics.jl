@@ -1112,10 +1112,11 @@ end
     # reads as σ + 1/solve(σ).
     λ, start = T(0.3), fill(one(T), 1, 1)
     resolution(x...) = 64 * ε(T) * max(maximum(abs, x), 1)
-    function search(solve)
+    function search(solve, missing = _ -> false)
         count(σ) = Quadratics._Count(σ > λ ? 1 : 0)
         return Quadratics._acceleratedSearch(
-            T, σ -> (count(σ), solve === nothing ? nothing :
+            T, σ -> missing(σ) ? nothing :
+                    (count(σ), solve === nothing ? nothing :
                                w -> solve(σ) .* w),
             count, resolution, T(0), T(1), start, 1000)
     end
@@ -1141,6 +1142,10 @@ end
         return aside[] ? copysign(inv(2 * resolution(σ)), λ - σ) : inv(ε(T)^2)
     end)
     @test settling <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
+    # No structure at the quotients (their systems singular): two counts
+    # around each in its place.
+    around = closed(search(σ -> -T(1e5), _ -> (aside[] = !aside[])))
+    @test around <= 2 * bisections + Quadratics._QUOTIENT_LEAD + 2
 end
 
 DEBUGGING &&
@@ -1407,6 +1412,35 @@ DEBUGGING &&
                               multipliers = [1.0])
     Quadratics.assemble!(L, 1)
     @test_throws ArgumentError Quadratics.solve!(L, 1)
+end
+
+@testset "a quadratic without factor groups beyond the direct methods' range \
+          ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # A diagonal, alone and with pairs, at scales whose squares leave the
+    # type: the results are those at the scale of one, bit for bit.
+    rng, R, n = Xoshiro(34), real(T), 4
+    D, ξ = R.(1 .+ rand(rng, 2n)), rnd(rng, T, n) ./ 4
+    b, W = rnd(rng, T, 2n), rnd(rng, T, 2n, 2)
+    far = 2 * ((3 * Quadratics._rangeLimit(R)) ÷ 8)
+    for pairs in (false, true)
+        at(s) = B.to(Quadratic{T}(
+            2n; b = b .* exp2(R(s)), D = Diagonal(D .* exp2(R(s))),
+            blockSizes = [n, n], couplings = pairs ?
+                [PointwiseCoupling(1, 2, 1:n, 1:n, ξ .* exp2(R(s)))] : []))
+        here(s) = (solve(at(s)), solve(at(s), B.to(W .* exp2(R(s)))),
+                   definiteCheck(at(s)))
+        x, fields, check = here(0)
+        @test check.negativeCount == 0 && x.status === :converged
+        for s in (far, -far)
+            xₛ, fieldsₛ, checkₛ = here(s)
+            @test Array(xₛ.x) == Array(x.x) && xₛ.status === x.status
+            @test Array(fieldsₛ.x) == Array(fields.x)
+            @test checkₛ.bracket == ldexp.(check.bracket, s) &&
+                  checkₛ.negativeCount == 0
+        end
+    end
 end
 
 @testset "a check where one group's core on another's columns leaves the \
