@@ -328,7 +328,7 @@ end
                              scale(2k + 20)]))
     q = groupQuadratic(rng, T, U, C)
     p = Quadratics._onColumnBasis(B.to(q))
-    beyond(q) = Quadratics._rangeExponents(q) != (0, [0])
+    beyond(q) = Quadratics._rangeExponent(q) !== nothing
     @test beyond(B.to(q)) && !beyond(p)
     L = Lagrangian(B.to(q), [DiagonalFamily(ones(T, n), zeros(T, n),
                                             ones(T, n); label = :equality)];
@@ -340,6 +340,57 @@ end
         A \ rhs
     end
     @test relativeError(moments(L, 1)[1], x) <= 1e3 * ε(T)
+end
+
+@testset "columns whose squares leave a type's range ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    RealT = real(T)
+    rng = Xoshiro(26)
+    scale(e) = ldexp(one(RealT), e)
+    least = -exponent(nextfloat(zero(RealT)))
+    # A product with a tiny left side near its right one, which takes nothing
+    # of A: the sum of its squares holds no digit, and the passes folded one
+    # of the two onto the other again and again, without end.
+    n = 30
+    b = ones(T, n)
+    for t in RealT[0.1, 0.3, 1], _ in 1:(DEBUGGING ? 10 : 5)
+        u = rnd(rng, T, n)
+        v = (u .+ t .* rnd(rng, T, n)) .* scale(-(least ÷ 2) - 2)
+        q = B.to(Quadratic{T}(n; b, D = Diagonal(fill(RealT(3), n)),
+                              lowRank = LowRank([v u], zeros(T, 2),
+                                                T[0 1//2; 1//2 0])))
+        @test Quadratics._rangeExponent(q) === nothing
+        @test relativeError(solve(q).x, big.(b) ./ 3) <= 10 * ε(T)
+    end
+    # 2ᵈ(I + 3xxᴴ − 2yyᴴ + zzᴴ), x at 2ᵃ and y and z at 2ᵇ with cores that
+    # bring them back: rescaled by one power of two for all of the group, or
+    # unscaled, within the range by its largest entries, y and z lost their
+    # squares and A its negative eigenvalue.
+    n = 6
+    x, y, z = (rnd(rng, T, n) for _ in 1:3)
+    half, top = Quadratics._rangeLimit(RealT) ÷ 2, exponent(floatmax(RealT))
+    for (d, a, b) in ((0, least ÷ 4, -(least ÷ 4)),
+                      (-half, -half, -(half + top - 1) ÷ 2))
+        q = B.to(Quadratic{T}(
+            n; b = ones(T, n) .* scale(d), D = Diagonal(fill(scale(d), n)),
+            lowRank = LowRank(hcat(x .* scale(a), y .* scale(b),
+                                   z .* scale(b)), zeros(T, 3),
+                              Matrix{T}(Diagonal([3 * scale(d - 2a),
+                                                  -2 * scale(d - 2b),
+                                                  scale(d - 2b)])))))
+        @test Quadratics._rangeExponent(q) !== nothing
+        x̂, λ = exactly(T) do
+            A, rhs = exactSystem(q)
+            A \ rhs, exactEigen(q)[1]
+        end
+        r, checked = solve(q), definiteCheck(q)
+        allowed = 4 * ε(T) * maximum(abs, λ)
+        @test relativeError(r.x, x̂) <= 1e3 * ε(T)
+        @test r.negativeCount == checked.negativeCount == count(<(0), λ) == 1
+        @test checked.bracket[1] - allowed <= λ[1] <=
+              checked.bracket[2] + allowed
+    end
 end
 
 @testset "cores that cancel on equal columns leave their linear part \

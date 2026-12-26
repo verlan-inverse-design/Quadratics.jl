@@ -311,7 +311,7 @@ function _groupsGram(q::Quadratic{T}, plan::BlockPlan
                      )::Union{Nothing, _KeptGram} where {T}
     (_sharesGram(q) && !_isChunked(plan)) || return nothing
     gram = _stackedGram(q.layout, q.lowRank, plan.pairs)
-    # (Beyond the direct methods' range, `_rangeExponents`: the solve refuses
+    # (Beyond the direct methods' range, `_rangeExponent`: the solve refuses
     # or rescales the quadratic before any Gram matrix.)
     all(isfinite, gram) || return nothing
     return _ofGroups(q, gram, Ref{Union{Nothing, real(T)}}(nothing))
@@ -598,14 +598,13 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
     # The direct methods follow the plan: by chunks, or through the shifted
     # systems of the whole quadratic; beyond their range, on the quadratic
     # rescaled by powers of two, the eigenvalues scaled back
-    # (`_rangeExponents`).
+    # (`_rangeExponent`).
     if systems === nothing && method isa Union{DirectEigen, InertiaCount}
-        a, k = _rangeExponents(q)
-        (iszero(a) && all(iszero, k)) || return _unscaled(
-            _checkedDefiniteCheck(
-                _onColumnBasis(_rescaled(q, a, k)), method, warmStart, rng,
-                workspace, nothing; plan, wall,
-                given = _rescaled(given, a, _columnExponents(given))), a)
+        a = _rangeExponent(q)
+        a === nothing || return _unscaled(
+            _checkedDefiniteCheck(_onColumnBasis(_rescaled(q, a)), method,
+                                  warmStart, rng, workspace, nothing; plan,
+                                  wall, given = _rescaled(given, a)), a)
         wall === nothing ||
             return _wallCheck(method, q, wall, rng, workspace, plan; given)
         plan = _planOf(q, plan)

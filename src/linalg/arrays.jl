@@ -70,31 +70,22 @@ function _allOnHost(arrays::AbstractVector)::Vector{Array}
     return hosts
 end
 
-# The largest magnitude of each array's entries, as `_maxAbs` gives it: for
-# host arrays `_maxAbs` itself, and for device arrays reductions kept on
-# their device (of a dense copy of a wrapped one, `_reducible`), gathered
-# per real element type, and brought over once (the largest magnitude is
-# exact, so it is the same number either way).
-function _maxAbsAll(arrays::AbstractVector)::Vector{Real}
-    maxima = Vector{Real}(undef, length(arrays))
-    gathered = Int[]
-    for (i, array) in enumerate(arrays)
-        (_isOnDevice(array) && !isempty(array)) ? push!(gathered, i) :
-                                                  (maxima[i] = _maxAbs(array))
-    end
-    for R in unique(real(eltype(arrays[i])) for i in gathered)
-        members = [i for i in gathered if real(eltype(arrays[i])) === R]
-        buffer = similar(_dataArray(arrays[first(members)]), R,
-                         length(members))
-        for (j, i) in enumerate(members)
-            array = _reducible(arrays[i])
-            view(buffer, j:j) .=
-                vec(maximum(abs, array; dims = ntuple(identity,
-                                                      ndims(array))))
-        end
-        maxima[members] .= Array(buffer)
-    end
-    return maxima
+# The largest magnitude of the entries of each of the `arrays`, as `_maxAbs`
+# gives it, and of each column of each of the `matrices`: for device arrays
+# by reductions kept on their device (of a dense copy of a wrapped one,
+# `_reducible`) and brought over once (the largest magnitude is exact, so it
+# is the same number either way).
+function _maxAbsAll(arrays::AbstractVector, matrices::AbstractVector
+                    )::Tuple{Vector{Real}, Vector{Vector{<:Real}}}
+    of(x)::AbstractArray =
+        _isOnDevice(x) && !isempty(x) ?
+        maximum(abs, _reducible(x); dims = ntuple(identity, ndims(x))) :
+        [_maxAbs(x)]
+    maxima = _allOnHost(AbstractArray[[of(x) for x in arrays];
+                                      [_columnMaxima(abs, U)
+                                       for U in matrices]])
+    k = length(arrays)
+    return only.(maxima[1:k]), vec.(maxima[k+1:end])
 end
 
 # Consecutive ranges of the given lengths, from 1.

@@ -1343,7 +1343,7 @@ DEBUGGING &&
     for (s, k) in ((a, 0), (-a, 0), (0, (emax - 3) ÷ 2))
         q = build(s, k)
         # The rescaling centres A's scales: 2⁻ᵃ takes A·2ˢ back to about one.
-        iszero(k) && @test abs(first(Quadratics._rangeExponents(q)) - s) <= 2
+        iszero(k) && @test abs(Quadratics._rangeExponent(q) - s) <= 2
         x, fields, check = solve(q), solve(q, B.to(W)), definiteCheck(q)
         @test x.status === x₀.status && close(Array(x.x), Array(x₀.x))
         @test close(Array(fields.x) .* exp2(RealT(s)), Array(fields₀.x))
@@ -1361,6 +1361,30 @@ DEBUGGING &&
                               multipliers = [1.0])
     Quadratics.assemble!(L, 1)
     @test_throws ArgumentError Quadratics.solve!(L, 1)
+end
+
+@testset "a check where one group's core on another's columns leaves the \
+          range ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    # Every group is within the range and its term of order one, but the
+    # second one's core times the square of the first one's columns is not:
+    # the first bracket reached down to −∞, and the check threw.
+    RealT = real(T)
+    p = exponent(floatmax(RealT)) ÷ 4 + 2
+    scale(e) = ldexp(one(RealT), e)
+    group(u, e, core, support) =
+        LowRank(reshape(T.(u) .* scale(e), :, 1), zeros(T, 1),
+                fill(T(core), 1, 1); support)
+    q = B.to(Quadratic{T}(
+        3; b = ones(T, 3), D = Diagonal(ones(RealT, 3)), blockSizes = [2, 1],
+        lowRank = LowRank[group([1, 1 / 2], p, scale(-2p), [1]),
+                          group([1], -p - 7, -scale(2p + 13), [2]),
+                          group([1, 1 / 4, 1 / 2], 0, 1 / 2, [1, 2])]))
+    λ = exactEigen(q)[1][1]
+    checked = definiteCheck(q; plan = blockPlan(q; path = :whole))
+    @test checked.status === :converged && checked.negativeCount == 0
+    @test checked.bracket[1] - 8 * ε(T) <= λ <= checked.bracket[2] + 8 * ε(T)
 end
 
 DEBUGGING &&

@@ -70,7 +70,7 @@ const _LEFT_TO = 4
 # does not reach in the linear part. An equality group, a group of one column
 # with no equality beside it and one for which `leave` holds stay as they are,
 # unread; so does a group whose numbers are not finite (the direct methods
-# rescale such a quadratic and call this again, `_rangeExponents`).
+# rescale such a quadratic and call this again, `_rangeExponent`).
 #
 # From a caller that assembles its quadratic again and again: `holds`, the
 # groups' bases as they were at the last assembly (`_HeldBasis`, by the
@@ -536,11 +536,17 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
                      )::_ColumnBasis{T, TU} where {T, TU}
     given = _gramNorms(gram)
     lost = (columns = nothing, offsets = zero(basis.β))
+    # (Four times what a column's sum of squares may lose under the range: a
+    # coefficient on it is right to a quarter, and what is left smaller.)
+    least² = 2 * size(U, 1) * nextfloat(zero(real(T)))
     while true
         (; own, rest, rests, R, order) = basis
         norms = _gramNorms(basis.gram)
-        # (A column whose squares underflow is not zero, and stays.)
-        left = [a for a in setdiff(eachindex(own), order) if norms[a] > 0]
+        # (A column whose squares are lost under the type's range may not be
+        # zero and has no norm to go by: it stays, since what a pass leaves
+        # of it, or of one folded onto it, may be no smaller, without end.)
+        left = [a for a in setdiff(eachindex(own), order)
+                if norms[a]^2 >= least²]
         stiffness = [own[a] > length(weights) ? real(T)(Inf) :
                      norms[a]^2 * sum(j -> abs2(R[a, j]) * weights[j],
                                       eachindex(weights)) for a in left]
@@ -774,7 +780,7 @@ end
 # left of a column may be any part of it, and the core on it that much larger,
 # so that a group's columns and core, each by its largest entry, would look
 # beyond a type's range where what they form together is not
-# (`_rangeExponents`). Then the columns at them, U′N, on which the core is
+# (`_rangeExponent`). Then the columns at them, U′N, on which the core is
 # N⁻¹C′N⁻¹ and the offsets are Nβ′, exactly.
 _unitScales(basis::_ColumnBasis)::Vector =
     inv.(2 .* _columnScales(basis.gram))
