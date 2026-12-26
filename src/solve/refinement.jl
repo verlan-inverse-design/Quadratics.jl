@@ -150,6 +150,11 @@ function _linearColumn(q::Quadratic)::AbstractMatrix
            _asMatrix(b)
 end
 
+# Whether a solve's `details` say that its refinement left a solution
+# unsettled, for the status `:unsettled`.
+_leftUnsettled(details::NamedTuple)::Bool =
+    haskey(details, :refinement) && details.refinement.outcome === :unsettled
+
 # The solutions X of a direct solve, those whose terms cancel refined, in
 # place (the comment above): X as `setup` solved them, the setup of q, the
 # solved form of `given`, for the right-hand sides `rhs` (b for solve(q), with
@@ -565,9 +570,7 @@ function _solvedInExtended(method::DirectSolve, setup, q::Quadratic,
         (; negativeCount, status, details) = something(results[1], results[2])
         x = Array(X)
         all(isfinite, x) || return nothing
-        unsettled = !isempty(details) &&
-                    details.refinement.outcome === :unsettled
-        (; X = x, outcome = unsettled ? :unsettled : :extended,
+        (; X = x, outcome = _leftUnsettled(details) ? :unsettled : :extended,
          counted = open && negativeCount !== nothing ?
                    (; negativeCount, status) : nothing)
     end

@@ -969,6 +969,12 @@ end
     @test definiteCheck(Quadratic(3; b = ones(3));
                         method = InertiaCount(; above = 1.0)).status ===
           :singular
+    # In single precision the number is rounded up, not below what was asked.
+    single = Quadratic{Float32}(3; D = [2, 1, 1])
+    for above in (0.7, 0.3)
+        reached = definiteCheck(single; method = InertiaCount(Float32; above))
+        @test reached.status === :definite && reached.bracket[1] >= above
+    end
     @test_throws ArgumentError InertiaCount(; above = -1.0)
 end
 

@@ -249,8 +249,9 @@ groups are refined further, as in every direct solve ([`DirectSolve`](@ref),
 `refinementSteps`; `details.refinement`). With `wall` the split is that of the
 quadratic with the span eliminated, and the span's part comes from its Schur
 complement.
-The status is `:converged`, or `:singular` where the solution is not finite,
-and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
+The status is `:converged`, `:unsettled` where that refinement left a column
+short of the working precision, or `:singular` where the solution is not
+finite, and the residual the largest ‖gⱼ − A_λzⱼ‖/(‖A_λ‖‖zⱼ‖ + ‖gⱼ‖), from one
 product per column. Conjugate gradients solve through `setup` where it
 holds theirs (made with the same options; with a span, to a tolerance no
 tighter), with the space of the directions `deflation` in the place of
@@ -1788,13 +1789,14 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
             products += refined.products + size(G, 2)
         end
     end
-    return SolveResult(Z, finite ? :converged : :singular,
-                       finite ? Float64(_largest(residuals)) : Inf,
+    details = refined === nothing ? (;) : refined.details
+    status = !finite ? :singular :
+             _leftUnsettled(details) ? :unsettled : :converged
+    return SolveResult(Z, status, finite ? Float64(_largest(residuals)) : Inf,
                        refined === nothing ? 0 : refined.rounds, products,
                        nothing, nothing, _setupZeroShiftError(setup), nothing,
                        finite ? _equalityError(Z, projector, false) :
-                       projector === nothing ? 0.0 : Inf, 0,
-                       refined === nothing ? (;) : refined.details)
+                       projector === nothing ? 0.0 : Inf, 0, details)
 end
 
 # The setup of a direct solve with `method` of the evaluation slot's

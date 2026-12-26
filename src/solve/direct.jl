@@ -277,8 +277,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
         (status = _largest(residuals) <= method.ruleTolerance ? :converged :
                                                                 :maxIterations)
     details = refined === nothing ? (;) : refined.details
-    status === :converged && !isempty(details) &&
-        details.refinement.outcome === :unsettled && (status = :unsettled)
+    status === :converged && _leftUnsettled(details) && (status = :unsettled)
     return SolveResult(Xout, status, Float64(_largest(residuals)), steps,
                        products, nothing, negativeCount,
                        _setupFactorizationError(setup), _setupCoreRank(setup),
@@ -472,7 +471,7 @@ end
 function _countShifts(method::InertiaCount,
                       dMax::RealT)::NTuple{2, RealT} where {RealT<:Real}
     window = RealT(method.singularTolerance) * dMax
-    return max(window, RealT(method.above)), -window
+    return max(window, _upperBound(RealT, method.above)), -window
 end
 
 # InertiaCount's verdict from `countAt(σ)`, the count of eigenvalues below a

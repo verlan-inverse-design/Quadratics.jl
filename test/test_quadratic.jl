@@ -147,7 +147,11 @@ end
             @test widened isa Quadratic{W, wide}
             @test Quadratics._deviceArray(widened) isa B.array
             @test sameNumbers(given(widened), given(q))
-            @test sameStructure(Quadratic{T}(widened), q)
+            back = Quadratic{T}(widened)
+            @test eltype(back) === T && sameNumbers(given(back), given(q))
+            # (Every field; on a device a vector of parts that are not of one
+            # type may state theirs otherwise than the constructor's.)
+            B.name == "CPU" && @test sameStructure(back, q)
         end
         # The same type: a copy, which shares no array of numbers.
         same = Quadratic{T}(q)
