@@ -842,7 +842,10 @@ function sharedLines(name::String, q::Quadratic; chunk::Int,
     setup = formsSetup(q)
     reference = solveFast(setup, q; estimate = false).x
     need = sum(FanOut.footprint(setup; chunk, gram))
-    hostWorkers = min(8, Threads.nthreads())
+    # (One thread is left to the task that drives the device: a host
+    # worker's stage does not yield, and with a worker on every thread the
+    # device's launches wait behind one of them.)
+    hostWorkers = max(1, min(8, Threads.nthreads() - 1))
     @printf("\n%s: %d rows, %d parts, runs of %d rows, the host's units on %d workers in pieces of %d rows, Gram in %s; the fan whole on the device needs %.3f GB\n",
             name, q.n, length(setup.parts), chunk, hostWorkers, hostPanel,
             gram, need / 1e9)
