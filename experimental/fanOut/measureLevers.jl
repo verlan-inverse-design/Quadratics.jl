@@ -59,6 +59,8 @@
 # - `scaled`: the host's strong and weak scaling of `measureFanOut.jl`
 #   again, with every unit in pieces that stay in a core's cache (run it
 #   with 16 threads).
+# - `twice`: the setup's product in twice the precision as the package
+#   forms it, and with its rows in pieces on one task and on all.
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -1348,6 +1350,95 @@ function scaled()::Nothing
 end
 
 # =============================================================================
+# twice: the setup's product in twice the precision, rows first
+# =============================================================================
+
+# The package's `_addTwiceTimes!` on the rows `rows_` alone: its
+# operations in its order for every sum, and only the order of the rows
+# changed, which no sum sees.
+function addTwiceOnRows!(high::Matrix{Float64}, low::Matrix{Float64},
+                         rest::Matrix{Float64}, M::Matrix{Float64},
+                         X::Matrix{Quad.Double64},
+                         rows_::UnitRange{Int})::Nothing
+    @inbounds for c in axes(X, 2), l in axes(X, 1)
+        t, tₗ = X[l, c].hi, X[l, c].lo
+        @simd ivdep for k in rows_
+            u = M[k, l]
+            q, qₗ = u * t, u * tₗ
+            high[k, c], e = twoSum(high[k, c], q)
+            s, e₁ = twoSum(low[k, c], fma(u, t, -q))
+            s, e₂ = twoSum(s, qₗ)
+            low[k, c], e₃ = twoSum(s, e)
+            rest[k, c] += (e₁ + e₂) + (e₃ + fma(u, tₗ, -qₗ))
+        end
+    end
+    return nothing
+end
+
+# Y += M X as the package forms it, a piece of `rows` rows at a time (all
+# of a piece's columns before the next piece, so that its sums stay in a
+# core's cache and M is read from memory once), on `tasks` tasks.
+function addTwiceInPieces!(Y::Matrix{Quad.Double64}, M::Matrix{Float64},
+                           X::Matrix{Quad.Double64}; rows::Int,
+                           tasks::Int)::Matrix{Quad.Double64}
+    high, low = [y.hi for y in Y], [y.lo for y in Y]
+    rest = zeros(size(Y))
+    firsts = collect(1:rows:size(M, 1))
+    shares = Iterators.partition(firsts, cld(length(firsts), tasks))
+    @sync for share in shares
+        Threads.@spawn for first_ in share
+            addTwiceOnRows!(high, low, rest, M, X,
+                            first_:min(first_ + rows - 1, size(M, 1)))
+        end
+    end
+    Y .= Quad.Double64.(high) .+ low .+ rest
+    return Y
+end
+
+function twiceLine(n::Int, p::Int)::Nothing
+    rng = Xoshiro(12)
+    M = randn(rng, n, p)
+    X = reshape(Quad.Double64.(randn(rng, p)) .+ 1e-17 .* randn(rng, p), :, 1)
+    Y = zeros(Quad.Double64, n, 1)
+    package = least(() -> Quad._addTwiceTimes!(fill!(Y, 0), M, X); most = 3)
+    reference = copy(Y)
+    @printf("  %9d × %-4d | the package's kernel %9.2f ms (%.2f ns an entry) |",
+            n, p, 1e3package, 1e9package / (n * p))
+    same = true
+    for (rows, tasks) in ((n, 1), (2^12, 1), (2^10, 1),
+                          (2^12, Threads.nthreads()),
+                          (2^10, Threads.nthreads()))
+        seconds_ = least(() -> addTwiceInPieces!(fill!(Y, 0), M, X; rows,
+                                                 tasks); most = 5)
+        same &= Y == reference
+        @printf(" %s, %d task(s) %8.2f ms |",
+                rows == n ? "whole" : "pieces of $rows rows", tasks,
+                1e3seconds_)
+    end
+    high, low = [x.hi for x in vec(X)], [x.lo for x in vec(X)]
+    Md, highd, lowd = CuArray(M), CuArray(high), CuArray(low)
+    device = least(() -> timesInThreeWords(Md, highd, lowd); sync = true)
+    @printf(" the device's kernel %8.3f ms | the pieces' bits are the package's: %s\n",
+            1e3device, same)
+    flush(stdout)
+    return nothing
+end
+
+function twice()::Nothing
+    println("\n## twice: the setup's product in twice the precision, ",
+            "Y += M X, as the package forms it (one thread, a column at a ",
+            "time over all rows) and with the rows in pieces, on one task ",
+            "and on ", Threads.nthreads())
+    for (n, p) in (QUICK ? ((10^5, 24),) :
+                   ((10^5, 24), (10^6, 24), (10^7, 24), (10^6, 96),
+                    (10^5, 960)))
+        twiceLine(n, p)
+        release()
+    end
+    return nothing
+end
+
+# =============================================================================
 # rounds: what a point's accuracy asks of the columns
 # =============================================================================
 
@@ -1592,7 +1683,8 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "rounds" => rounds_, "cells" => cells,
                     "runs" => runs, "toggle" => toggle,
                     "hostPanels" => hostPanels, "shapes" => shapes,
-                    "shared" => shared, "scaled" => scaled)
+                    "shared" => shared, "scaled" => scaled,
+                    "twice" => twice)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()
