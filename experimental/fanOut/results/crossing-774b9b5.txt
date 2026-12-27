@@ -1,0 +1,40 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl crossing
+# machine sheet, 2026-12-27 13:16:55 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.4 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 0.91 0.86 1.19; no other Julia process running
+# Quadratics at 5027530 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## crossing: a copy between host and device by its size (Float64), and within the device
+             8 bytes | to the device    0.0037 ms   0.00 GB/s, page-locked    0.0041 ms   0.00 GB/s | to the host    0.0048 ms   0.00 GB/s, page-locked    0.0045 ms   0.00 GB/s | on the device   0.0051 ms     0.0 GB/s
+          1024 bytes | to the device    0.0037 ms   0.27 GB/s, page-locked    0.0041 ms   0.25 GB/s | to the host    0.0048 ms   0.21 GB/s, page-locked    0.0043 ms   0.24 GB/s | on the device   0.0050 ms     0.2 GB/s
+         65536 bytes | to the device    0.0140 ms   4.68 GB/s, page-locked    0.0074 ms   8.91 GB/s | to the host    0.0159 ms   4.13 GB/s, page-locked    0.0068 ms   9.62 GB/s | on the device   0.0052 ms    12.7 GB/s
+       1048576 bytes | to the device    0.1177 ms   8.91 GB/s, page-locked    0.0477 ms  21.97 GB/s | to the host    0.1657 ms   6.33 GB/s, page-locked    0.0444 ms  23.60 GB/s | on the device   0.0059 ms   179.1 GB/s
+      16777216 bytes | to the device    1.5956 ms  10.51 GB/s, page-locked    1.4346 ms  11.69 GB/s | to the host    1.7658 ms   9.50 GB/s, page-locked    1.5185 ms  11.05 GB/s | on the device   0.0474 ms   354.3 GB/s
+     268435456 bytes | to the device   26.8929 ms   9.98 GB/s, page-locked   21.4264 ms  12.53 GB/s | to the host   27.4796 ms   9.77 GB/s, page-locked   23.1650 ms  11.59 GB/s | on the device   0.6040 ms   444.4 GB/s
+    2147483648 bytes | to the device  213.9993 ms  10.04 GB/s, page-locked  174.4375 ms  12.31 GB/s | to the host  218.9410 ms   9.81 GB/s, page-locked  182.8675 ms  11.74 GB/s | on the device   4.8057 ms   446.9 GB/s
+
+## crossing: the fixed costs of a stage
+  Float64 a wait for the device, nothing pending   least      0.2 µs, median      0.3 µs, worst       3.9 µs
+  Float64 a kernel on one entry, waited for        least      4.4 µs, median      5.0 µs, worst      27.7 µs
+  Float64 a sum of one entry, read back            least      4.0 µs, median      4.4 µs, worst      29.3 µs
+  Float64 a product of 24 × 24, waited for         least     23.6 µs, median     24.3 µs, worst      78.2 µs
+  Float64 24 × 24 to the host (Array)              least      4.8 µs, median      5.3 µs, worst      60.4 µs
+  Float64 24 × 24 to the device (copyto!)          least      3.9 µs, median      4.2 µs, worst       7.3 µs
+  Float64 a task spawned and fetched               least      0.3 µs, median      1.0 µs, worst     105.6 µs
+  Float32 a wait for the device, nothing pending   least      0.2 µs, median      0.3 µs, worst       3.1 µs
+  Float32 a kernel on one entry, waited for        least      4.5 µs, median      4.9 µs, worst      30.8 µs
+  Float32 a sum of one entry, read back            least      4.1 µs, median      4.4 µs, worst      29.1 µs
+  Float32 a product of 24 × 24, waited for         least     15.1 µs, median     16.2 µs, worst      81.8 µs
+  Float32 24 × 24 to the host (Array)              least      4.4 µs, median      5.0 µs, worst      29.0 µs
+  Float32 24 × 24 to the device (copyto!)          least      3.8 µs, median      4.0 µs, worst      29.3 µs
+  Float32 a task spawned and fetched               least      0.4 µs, median      0.9 µs, worst      27.1 µs
+# ended with exit 0 at 13:17:14

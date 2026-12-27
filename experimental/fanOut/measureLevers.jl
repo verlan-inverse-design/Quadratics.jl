@@ -43,7 +43,10 @@
 #   with the host's own time beside it, and several points' Gram matrices
 #   in one crossing;
 # - `rounds`: the errors of x on hard quadratics by the Gram matrix's type
-#   and the number of refinement rounds.
+#   and the number of refinement rounds;
+# - `cells`: a diagonal that is constant on cells of rows, whose Gram
+#   matrix at a point is a sum of the cells' own, formed once;
+# - `runs`: a point on the host with its rows in runs of several lengths.
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -848,6 +851,99 @@ function beyond()::Nothing
 end
 
 # =============================================================================
+# cells: a diagonal that is constant on cells of rows
+# =============================================================================
+
+# Where every family's diagonal is constant on cells of rows (multipliers
+# by region), a point's weighted Gram matrix is a sum of the cells' own,
+# G = Σ_c G_c / δ_c with G_c = R_cᴴR_c formed once, and h likewise from
+# R_cᴴb_c: stage A then reads no row. Here n rows of m columns in K cells
+# of equal runs of rows: the cells' Gram matrices in one batched product
+# (the setup), then a point's G and h from them, on the host and on the
+# device, against stage A over the rows as the prototype asks it of the
+# device.
+function cellsLine(n::Int, m::Int, K::Int)::Nothing
+    T = Float64
+    rng = Xoshiro(22)
+    each = n ÷ K
+    R, b = randn(rng, T, each * K, m), randn(rng, T, each * K)
+    δ = rand(rng, T, K) .+ T(0.5)
+    Rd, bd = CuArray(R), CuArray(b)
+    # The setup: the columns by cells, and each cell's Rᴴ[R b].
+    byCells = CuArray(permutedims(reshape([R b], each, K, m + 1), (1, 3, 2)))
+    cellsOf = CUDA.zeros(T, m, m + 1, K)
+    formed = least(() -> CUDA.cuBLAS.gemm_strided_batched!(
+        'C', 'N', one(T), view(byCells, :, 1:m, :), byCells, zero(T),
+        cellsOf); sync = true, most = 3)
+    byCells = nothing
+    release()
+    flat = reshape(cellsOf, m * (m + 1), K)
+    flatHost = Array(flat)
+    ω, ωd = inv.(δ), CuArray(inv.(δ))
+    onHost = least(() -> reshape(flatHost * ω, m, m + 1))
+    onDevice = least(() -> Array(reshape(flat * ωd, m, m + 1)))
+    fromCells = reshape(flatHost * ω, m, m + 1)
+    # Stage A over the rows, as the prototype asks it of the device.
+    wd = CuArray(repeat(ω; inner = each))
+    Sd, out = CUDA.zeros(T, each * K, m + 1), CUDA.zeros(T, m, m + 1)
+    function overRows()
+        view(Sd, :, 1:m) .= Rd .* wd
+        view(Sd, :, m+1:m+1) .= bd .* wd
+        Quad.multiply!(out, Rd', Sd)
+        CUDA.synchronize()
+        return Array(out)
+    end
+    rows = least(overRows)
+    reference = overRows()
+    apart = maximum(abs, fromCells .- reference) / maximum(abs, reference)
+    @printf("  %9d × %-3d in %7d cells of %7d rows | the cells' matrices: %7.1f MiB, formed in %8.2f ms | a point's G and h from them: host %8.3f ms, device %7.3f ms | stage A over the rows, device %8.3f ms | %7.0f and %6.0f times | apart %.0e\n",
+            each * K, m, K, each, sizeof(flatHost) / 2^20, 1e3formed,
+            1e3onHost, 1e3onDevice, 1e3rows, rows / onHost, rows / onDevice,
+            apart)
+    flush(stdout)
+    return nothing
+end
+
+function cells()::Nothing
+    println("\n## cells: a diagonal that is constant on K cells of rows; a ",
+            "point's Gram matrix from the cells' own, against stage A over ",
+            "the rows")
+    shapes = QUICK ? ((10^5, 24, 100),) :
+             ((10^7, 24, 10^2), (10^7, 24, 10^4), (10^7, 24, 10^5),
+              (10^6, 96, 10^2), (10^6, 96, 10^3))
+    for (n, m, K) in shapes
+        cellsLine(n, m, K)
+        release()
+    end
+    return nothing
+end
+
+# =============================================================================
+# runs: the host's passes in runs of rows
+# =============================================================================
+
+# A point on the host with its rows in runs of `chunk`, on one worker and
+# on eight: each run's vectors stay in the cache through the stage's
+# passes.
+function runs()::Nothing
+    println("\n## runs: a point on the host with its rows in runs (one ",
+            "round); 24 columns")
+    for rows in (QUICK ? (10^5,) : (10^6, 10^7))
+        q = timed(1, rows, 6)
+        setup = formsSetup(q)
+        reference = solveFast(setup, q; estimate = false, rounds = 1).x
+        for workers in (1, min(8, Threads.nthreads())),
+            chunk in (QUICK ? (rows, 2^13) :
+                      (rows, 2^20, 2^18, 2^16, 2^14, 2^12))
+            workers > 1 && chunk == rows && continue
+            fanLine("$rows rows, $workers workers, runs of $chunk", setup, q;
+                    reference, workers, chunk)
+        end
+    end
+    return nothing
+end
+
+# =============================================================================
 # rounds: what a point's accuracy asks of the columns
 # =============================================================================
 
@@ -1089,7 +1185,8 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "spread" => spread, "cores" => cores,
                     "stages" => stages, "widened" => widened,
                     "hosted" => hosted, "beyond" => beyond,
-                    "rounds" => rounds_)
+                    "rounds" => rounds_, "cells" => cells,
+                    "runs" => runs)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()

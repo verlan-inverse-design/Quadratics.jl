@@ -1,0 +1,28 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl rounds
+# machine sheet, 2026-12-27 13:15:51 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.4 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 43, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 0.72 0.82 1.21; no other Julia process running
+# Quadratics at 5027530 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## rounds: the errors of x where families depend on each other and cancel, by the Gram matrix's type and the rounds
+  300 quadratics (0 more that the prototype refuses), weights over 18 orders; without a mark and off by more than 0.001 | 1.0e-6 | 1.0e-10 | 1.0e-13; marked; the median error in ε; the worst without a mark; the rounds made, median and most
+    Gram in Float64, no round                 0 |    0 |    0 |    0 ;    0 ;       0.49 ; 4.4e-14 ; 0, 0
+    Gram in Float64, one round                0 |    0 |    0 |    0 ;    0 ;       0.31 ; 3.0e-14 ; 1, 1
+    Gram in Float64, two rounds               0 |    0 |    0 |    0 ;    0 ;       0.31 ; 9.3e-15 ; 1, 2
+    Gram in Float64, six at most              0 |    0 |    0 |    0 ;    0 ;       0.31 ; 1.2e-14 ; 1, 4
+    Gram in Float32, no round                 0 |    1 |  300 |  300 ;    0 ; 146652969.04 ; 4.4e-05 ; 0, 0
+    Gram in Float32, one round                0 |    0 |    1 |   30 ;    0 ;      34.91 ; 1.9e-09 ; 1, 1
+    Gram in Float32, two rounds               0 |    0 |    0 |    0 ;    0 ;       0.32 ; 6.0e-14 ; 2, 2
+    Gram in Float32, three rounds             0 |    0 |    0 |    0 ;    0 ;       0.32 ; 1.4e-14 ; 3, 3
+    Gram in Float32, six at most              0 |    0 |    0 |    0 ;    0 ;       0.32 ; 5.0e-15 ; 3, 6
+    Gram in Float32, the last predicted       0 |    0 |    0 |    0 ;    0 ;       0.32 ; 1.4e-14 ; 2, 3
+# ended with exit 0 at 13:16:19
