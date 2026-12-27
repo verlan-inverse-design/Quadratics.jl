@@ -289,8 +289,10 @@ function scaling()::Nothing
     return nothing
 end
 
-for set in (isempty(ARGS) ? ["tables"] : ARGS)
-    set == "tables" ? tables() : set == "stress" ? stress() :
-    set == "times" ? fastTimes() : set == "scaling" ? scaling() :
-    error("no set $set")
+if abspath(PROGRAM_FILE) == @__FILE__
+    for set in (isempty(ARGS) ? ["tables"] : ARGS)
+        set == "tables" ? tables() : set == "stress" ? stress() :
+        set == "times" ? fastTimes() : set == "scaling" ? scaling() :
+        error("no set $set")
+    end
 end

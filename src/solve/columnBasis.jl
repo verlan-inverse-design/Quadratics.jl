@@ -34,6 +34,17 @@
 # cores too while their order holds: a caller of a Lagrangian's evaluation
 # slots holds it (`SolveSetup`), and each point checks it, at a small part of
 # the cost of making it.
+#
+# The group's core on the basis is a small matrix whose terms may cancel:
+# cores of opposite signs on columns that depend on each other, a stiff core
+# of low rank beside a light one, a stiff column on lighter ones. What the
+# working precision keeps of it is then less than the group as given holds,
+# and so is what a factorization of it keeps. The sizes of the terms say
+# where (`_cancels`), and so do those of the force that its offsets put on
+# the basis: there both are formed in the extended precision and the core is
+# factored there, and the group comes back on its independent factors,
+# rounded once (`_decomposedForm`; developer notes §6, "The core where its
+# terms cancel"). A group whose columns are all apart is read for the same.
 
 # =============================================================================
 # The quadratic on a basis of its columns
@@ -60,6 +71,14 @@ const _CANCELLING = 8
 # the coefficients are right to their own rounding.
 const _LEFT_TO = 4
 
+# How far the terms that a pivot of a group's core on its basis was summed
+# from may exceed what is left of it and what the diagonal holds along its
+# column before the core is formed and factored in the extended precision
+# (`_cancels`): what the working precision loses of the group otherwise is
+# at most that many times its rounding. (An ordinary dense core has pivots
+# of some tens of times their terms, and stays as it is.)
+const _PIVOT_TERMS = 1024
+
 # q with each factor group's columns on a rough basis (see above): the same
 # function of x to rounding, constant included, on S where q is held to
 # equalities; q itself where no group has a column near the span of its
@@ -67,9 +86,11 @@ const _LEFT_TO = 4
 # group has the basis's columns and the core C′ on them; where a column left
 # with an offset of its own, which moves the offsets of those it was folded
 # onto, it comes back decomposed (`_completedSquare`), with what the core
-# does not reach in the linear part. An equality group, a group of one column
-# with no equality beside it and one for which `leave` holds stay as they are,
-# unread; so does a group whose numbers are not finite.
+# does not reach in the linear part; and so does a group, folded or not,
+# whose core loses to the working precision what its terms cancel to, from
+# the extended precision (`_decomposedForm`). An equality group, a group of one
+# column with no equality beside it and one for which `leave` holds stay as
+# they are, unread; so does a group whose numbers are not finite.
 #
 # From a caller that assembles its quadratic again and again: `holds`, the
 # groups' bases as they were at the last assembly (`_HeldBasis`, by the
@@ -93,9 +114,19 @@ function _onColumnBasis(q::Quadratic{T}; leave = _ -> false,
     for (g, hold, part) in zip(several, held, parts)
         group = q.lowRank[g]
         found = _groupBasis!(holds, g, hold, q, beside[g], part)
-        found === nothing && continue
-        folded = _foldedGroup!(holds === nothing ? nothing : holds[g], group,
-                               found..., part[end-1])
+        # (The equalities' offsets stand behind the group's own.)
+        C = part[end-1]
+        β = part[end][axes(C, 1)]
+        if found === nothing
+            gram = hold === nothing ? part[1] : hold.gram
+            folded = _apartGroup(q, group, gram, C, β)
+            folded === nothing && continue
+        else
+            alone, U′, basis = found
+            given = (; β, basis, beside = () -> _heldBeside(q, group, U′))
+            folded = _foldedGroup!(holds === nothing ? nothing : holds[g],
+                                   group, alone, U′, C, given)
+        end
         groups === nothing && (groups = copy(q.lowRank))
         folded.group isa eltype(groups) ||
             (groups = LowRank[group for group in groups])
@@ -254,9 +285,10 @@ function _heldFor(holds::Dict{Int, _HeldBasis}, g::Integer,
            typeof(hold.given) == typeof(group.U) ? hold : nothing
 end
 
-# Group g's basis at its core with the basis's columns on its device, or
-# nothing where nothing is folded. Without a held one it is made of all the
-# columns, and then held where the caller holds bases.
+# Group g's basis at its core with the basis's columns on its device, and
+# the basis with the equalities' columns that it was made beside; or nothing
+# where nothing is folded. Without a held one it is made of all the columns,
+# and then held where the caller holds bases.
 function _groupBasis!(holds, g::Integer, ::Nothing, q::Quadratic,
                       equalities::Vector{Int}, (gram, C, β)::Tuple
                       )::Union{Nothing, Tuple}
@@ -266,13 +298,13 @@ function _groupBasis!(holds, g::Integer, ::Nothing, q::Quadratic,
                        () -> _equalityColumns(q, group, equalities))
     basis === nothing && return nothing
     alone = _withoutEqualities(basis)
-    holds === nothing && return alone, _unitColumns(U, alone)
+    holds === nothing && return alone, _unitColumns(U, alone), basis
     hold = _HeldBasis(copy(U), Vector(β), Matrix(gram),
                       fill(false, size(U, 2)), basis,
                       _ratios(basis, _columnWeights(gram, C)), nothing,
                       nothing)
     holds[g] = hold
-    return alone, _heldColumns!(hold, U)
+    return alone, _heldColumns!(hold, U), basis
 end
 
 # The basis of the columns U, the zero ones aside, at their core C, from
@@ -355,7 +387,8 @@ function _groupBasis!(holds, g::Integer, hold::_HeldBasis, q::Quadratic,
     alone = _withoutEqualities(basis)
     _isWhole(alone, gram) && return nothing
     same = basis.own == hold.basis.own && basis.rests === hold.basis.rests
-    return alone, same ? _heldColumns!(hold, U) : _unitColumns(U, alone)
+    return alone, same ? _heldColumns!(hold, U) : _unitColumns(U, alone),
+           basis
 end
 
 # The held basis's columns, formed once: the quadratics on it share them.
@@ -486,8 +519,8 @@ function _startingBasis(U::AbstractMatrix, F::Union{Nothing, AbstractMatrix},
     r, p = size(U, 2), size(gram, 1)
     start = _ColumnBasis{T, typeof(similar(U, T, 0, 0))}(
         collect(r+1:p), collect(1:p-r), F, gram[r+1:p, r+1:p],
-        T[i == j for i in r+1:p, j in 1:p], β[r+1:p], zeros(T, r), Int[],
-        zeros(T, 0, 0))
+        T[i == j for i in r+1:p, j in 1:p], zeros(T, p - r, p), β[r+1:p],
+        zeros(T, r), Int[], zeros(T, 0, 0))
     return _withColumns(start, U, collect(columns), gram, β)
 end
 
@@ -514,8 +547,8 @@ function _withColumns(basis::_ColumnBasis{T, TU}, U::AbstractMatrix,
     G[m+1:end, m+1:end] .= view(gram, new, new)
     units = T[j == i for i in new, j in axes(R, 2)]
     return _ColumnBasis{T, TU}([own; new], [rest; zeros(Int, k)], rests, G,
-                               [R; units], [basis.β; β[new]], δ, basis.order,
-                               basis.L)
+                               [R; units], [basis.lowR; zero(units)],
+                               [basis.β; β[new]], δ, basis.order, basis.L)
 end
 
 # The basis with every column apart from the span of those before it: its
@@ -554,7 +587,8 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         taken = _takeApart(basis.gram, norms, order, basis.L, left)
         isempty(taken.folded) &&
             return _ColumnBasis{T, TU}(own, rest, rests, basis.gram, R,
-                                       basis.β, basis.δ, taken.order, taken.L)
+                                       basis.lowR, basis.β, basis.δ,
+                                       taken.order, taken.L)
         basis, lost, done = _foldedOnce(U, basis, lost, norms, taken, given)
         done && return basis
     end
@@ -626,7 +660,8 @@ function _foldedOnce(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
                      given::Vector)::Tuple where {T, TU}
     (; own, R) = basis
     J, K = taken.folded, taken.order
-    r, gone = _projectedOff(U, basis, lost.columns, norms, taken, given)
+    r, gone, lowr = _projectedOff(U, basis, lost.columns, norms, taken,
+                                  given)
     β, δ, βLost = copy(basis.β), copy(basis.δ), copy(lost.offsets)
     β[J], βLost[J] = _foldedOffsets(β, βLost, K, J, r, gone)
     for j in J[gone]
@@ -634,6 +669,7 @@ function _foldedOnce(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
     end
     R = copy(R)
     R[K, :] .+= multiply(r, R[J, :])
+    lowR = _lostCoefficients(basis, K, J, r, lowr, R)
     rest, rests, gram, columns = basis.rest, basis.rests, basis.gram,
                                  lost.columns
     near = J[.!gone]
@@ -658,12 +694,33 @@ function _foldedOnce(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         order, L = position[K], taken.L
     end
     return _ColumnBasis{T, TU}(own[stay], rest[stay], rests, gram[stay, stay],
-                               R[stay, :], β[stay], δ, order, L),
+                               R[stay, :], lowR[stay, :], β[stay], δ, order,
+                               L),
            (; columns, offsets = βLost[stay]), isempty(near)
 end
 
+# What the rounding of the coefficients R lost in a pass (`_foldedOnce`): the
+# columns J folded onto those taken, K, with the coefficients r and what
+# their own rounding lost, `lowr`, bring R_K + rR_J, formed in the extended
+# precision from R with what it had lost before; less R as the pass has it.
+function _lostCoefficients(basis::_ColumnBasis{T}, K::Vector{Int},
+                           J::Vector{Int}, r::Matrix{T}, lowr::Matrix{T},
+                           R::Matrix{T})::Matrix{T} where {T}
+    X = _extendedType(T)
+    lost = _extended(real(T)) do
+        exact = X.(basis.R) .+ X.(basis.lowR)
+        exact[K, :] .+= (X.(r) .+ X.(lowr)) * exact[J, :]
+        exact .- X.(R)
+    end
+    return one(real(T)) .* T.(lost)          # (a BigFloat's, rounded here)
+end
+
 # The coefficients r (|K| × |J|) of a pass's folded columns on the columns
-# taken before each, and which of them are in their span. The coefficients
+# taken before each, which of them are in their span, and what the rounding
+# of r lost for those: a column that leaves is its multiples of those kept by
+# the coefficients before they are rounded, and so the core on the basis is
+# formed, where its terms cancel, from r with what it lost (`_ColumnBasis`,
+# `lowR`); a remainder that stays is formed with r as it is. The coefficients
 # are the Gram matrix's, corrected once from what they leave formed to more
 # than the working precision (`_leftOver`), and so right to their own
 # rounding: a column that leaves is then its multiples of those kept to that
@@ -687,7 +744,7 @@ end
 function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
                        lost::Union{Nothing, AbstractMatrix}, norms::Vector,
                        taken::NamedTuple, given::Vector
-                       )::Tuple{Matrix{T}, Vector{Bool}} where {T}
+                       )::Tuple{Matrix{T}, Vector{Bool}, Matrix{T}} where {T}
     (; gram, own) = basis
     tolerance = 100 * eps(real(T))
     J, K, L = taken.folded, taken.order, LowerTriangular(taken.L)
@@ -710,10 +767,15 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
     left, rounding = _leftOver(U, basis, lost, J, K[on], first_[on, :], norms)
     more = coefficients(view(_productsWith(U, own, basis.rest, basis.rests,
                                            left), K, :))
-    r = withoutSmall!(first_ .+ more, tolerance .*
-                                      max.(rounding .* norms[J],
-                                           _columnNorms(left)))
+    small = tolerance .* max.(rounding .* norms[J], _columnNorms(left))
+    r = withoutSmall!(first_ .+ more, small)
     more = ifelse.(iszero.(r), .-first_, more)
+    # What the rounding of first_ + more lost, where the correction has it:
+    # below what it rounds, r is the coefficient itself (a copy's 1).
+    X = _extendedType(T)
+    lowr = withoutSmall!(one(real(T)) .* T.(_extended(real(T)) do
+        X.(first_) .+ X.(more) .- X.(r)
+    end), small)
     off = _columnNorms(_lessMultiples!(left, U, basis, K, more))
     # The smallest left out, `along` what they take off together (in the
     # coordinates of the unit columns' Gram matrix LLᴴ, where it is as long).
@@ -727,7 +789,10 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
     end
     largest = [maximum(abs(r[a, p]) * norms[k] for (a, k) in enumerate(K))
                for p in eachindex(J)]
-    return r, off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
+    gone = off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
+    lowr[iszero.(r)] .= 0
+    lowr[:, .!gone] .= 0
+    return r, gone, lowr
 end
 
 # The folded columns' offsets β′_J − rᴴβ′_K, formed in the extended
@@ -871,12 +936,23 @@ function _leftOver(U::AbstractMatrix{T}, basis::_ColumnBasis, lost,
     lostJ, lostK = _lostColumns(basis, lost, J), _lostColumns(basis, lost, K)
     lostJ === nothing || (X .+= lostJ)
     lostK === nothing || multiply!(X, lostK, _onDeviceOf(U, r), -1, true)
-    return X, min(one(RealT), max(8 * terms * exp2(-RealT(bits)),
-                                  sqrt(eps(RealT))))
+    return X, _leftRounding(T, length(K))
 end
 _leftOver(U::AbstractMatrix{T}, basis::_ColumnBasis, lost, J::Vector{Int},
           K::Vector{Int}, r::Matrix{T}, norms::Vector) where {T} =
-    first(_remainders(U, basis, lost, J, K, r)), sqrt(eps(real(T)))
+    first(_remainders(U, basis, lost, J, K, r)), _leftRounding(T, length(K))
+
+# How much of the working precision's rounding is left in what `_leftOver`
+# forms of a column on `count` others: in double precision what the
+# products of the split factors round, and the square root of ε otherwise.
+function _leftRounding(::Type{T}, count::Integer)::Real where {T}
+    RealT = real(T)
+    T <: Union{Float64, ComplexF64} || return sqrt(eps(RealT))
+    terms = max(count, 1) * (T <: Complex ? 2 : 1)
+    bits = (precision(RealT) - 2 - ceil(Int, log2(terms))) ÷ 2
+    return min(one(RealT), max(8 * terms * exp2(-RealT(bits)),
+                               sqrt(eps(RealT))))
+end
 
 _leading(x::Real, shift::Real) = (x + shift) - shift
 _leading(x::Complex, shift::Real) =
@@ -959,8 +1035,8 @@ function _withoutEqualities(basis::_ColumnBasis{T, TU}
     size(R, 2) == r && return basis
     mine = findall(<=(r), own)
     return _ColumnBasis{T, TU}(own[mine], rest[mine], rests, gram[mine, mine],
-                               R[mine, 1:r], β[mine], δ, Int[],
-                               zeros(T, 0, 0))
+                               R[mine, 1:r], basis.lowR[mine, 1:r], β[mine],
+                               δ, Int[], zeros(T, 0, 0))
 end
 
 # Whether nothing was folded: the basis is the group's columns themselves,
@@ -979,17 +1055,19 @@ _isWhole(basis::_ColumnBasis, gram::AbstractMatrix)::Bool =
 # point on it is decomposed, so that a method no longer factors its core,
 # rotates its columns and forms their Gram matrix at every point.
 _foldedGroup!(::Nothing, group::LowRank, basis::_ColumnBasis,
-              U′::AbstractMatrix, C::AbstractMatrix)::NamedTuple =
-    _foldedGroup(group, basis, U′, C)
+              U′::AbstractMatrix, C::AbstractMatrix,
+              given::NamedTuple)::NamedTuple =
+    _foldedGroup(group, basis, U′, C, given)
 function _foldedGroup!(hold::_HeldBasis, group::LowRank, basis::_ColumnBasis,
-                       U′::AbstractMatrix, C::AbstractMatrix)::NamedTuple
+                       U′::AbstractMatrix, C::AbstractMatrix,
+                       given::NamedTuple)::NamedTuple
     # (A written column has another place on the basis at every point.)
-    any(hold.written) && return _foldedGroup(group, basis, U′, C)
+    any(hold.written) && return _foldedGroup(group, basis, U′, C, given)
     last = hold.folded
     again = last !== nothing && last.columns === U′ &&
             last.form.group.support == group.support && isequal(last.core, C)
     again && last.decomposed && return last.form
-    form = _foldedGroup(group, basis, U′, C; decompose = again)
+    form = _foldedGroup(group, basis, U′, C, given; decompose = again)
     hold.folded = (; columns = U′, core = again ? last.core : copy(C),
                    decomposed = again, form)
     return form
@@ -1004,16 +1082,81 @@ end
 #                            + 2 Re(xᴴU_Lρ) + constant,
 #
 # with a diagonal core C₊ where a column left with an offset of its own
-# (c ≠ 0), and for `decompose`.
+# (c ≠ 0), for `decompose`, and where the core's terms cancel (`_cancels`):
+# there from the extended precision (`_decomposedForm`), for which `given` has
+# the group's offsets β as given, the `basis` with the equalities' columns
+# beside the group, and what the diagonal holds along U′, `beside()`
+# (`_heldBeside`).
 function _foldedGroup(group::LowRank{S}, basis::_ColumnBasis,
-                      U′::AbstractMatrix, C::AbstractMatrix;
-                      decompose::Bool = false)::NamedTuple where {S}
+                      U′::AbstractMatrix, C::AbstractMatrix,
+                      given::NamedTuple; decompose::Bool = false
+                      )::NamedTuple where {S}
     tolerance = 100 * eps(real(S))
-    C′, c, κ = _coreOnBasis(basis, C, tolerance)
+    C′, c, κ, terms = _coreOnBasis(basis, C, tolerance)
     β′ = _unitScales(basis) .* basis.β
-    form = all(iszero, c) && !decompose ?
+    R̃, β̃ = _onUnitColumns(S, basis, given.basis, given.β)
+    # (In the working precision the group has the offsets β′ on its basis,
+    # where what is left of a column has its whole offset over its length:
+    # the force is C′β′ + c, and a value of the core counts against what
+    # stands beside it for an argument of that size, `_cancels`.)
+    force = _forceOn(R̃, C, β̃)
+    force = merge(force, (sizes = max.(force.sizes,
+                                       abs.(C′) * abs.(β′) .+ abs.(c)),))
+    left = .!insorted.(axes(C, 1), Ref(sort(basis.own)))
+    form = _cancels(C′, terms, force, given.beside, tolerance;
+                    offsets = maximum(abs, β′; init = zero(real(S)))) ?
+           _decomposedForm(U′, _onUnitColumns(_extendedType(S), basis,
+                                              given.basis, given.β)..., C,
+                           left, _leftRounding(S, length(given.basis.own))) :
+           all(iszero, c) && !decompose ?
            (U = U′, β = β′, C = C′, linear = nothing, constant = κ) :
            _completedSquare(U′, β′, C′, c, κ, tolerance)
+    return _groupOnForm(group, U′, form)
+end
+
+# A group that is not folded, of Gram matrix `gram` (its own columns first),
+# core C and offsets β on the host, where its core loses to the working
+# precision what its terms cancel to (`_cancels`): on its independent
+# factors from the extended precision, as `_foldedGroup` gives one, the zero
+# columns left out with their offsets as their constants. Nothing where it
+# does not: every column alone in the core, which has nothing to cancel, or
+# the terms of no pivot beyond what is left of it.
+function _apartGroup(q::Quadratic, group::LowRank{S}, gram::AbstractMatrix,
+                     C::AbstractMatrix, β::AbstractVector
+                     )::Union{Nothing, NamedTuple} where {S}
+    r = size(C, 1)
+    length(_coreComponents(C)) == r && return nothing
+    G = gram[1:r, 1:r]
+    all(A -> all(isfinite, A), (G, C, β)) || return nothing
+    U = group.U
+    K = setdiff(1:r, _zeroColumns(U, axes(U, 2), G))
+    isempty(K) && return nothing
+    N = inv.(2 .* _columnScales(G))[K]          # (as `_unitScales`)
+    H = C[K, K] ./ (N .* transpose(N))
+    function beside()::Union{Nothing, Vector}
+        held = _heldBeside(q, group, U)
+        return held === nothing ? nothing : held[K] ./ N .^ 2
+    end
+    # The columns on those of unit norm, in the type TW: R̃ (m × r).
+    function onUnit(::Type{TW})::Matrix{TW} where {TW}
+        R̃ = zeros(TW, length(K), r)
+        for (a, k) in enumerate(K)
+            R̃[a, k] = inv(TW(N[a]))
+        end
+        return R̃
+    end
+    _cancels(H, nothing, _forceOn(onUnit(S), C, β), beside,
+             100 * eps(real(S))) || return nothing
+    X = _extendedType(S)
+    U′ = U[:, _indexSet(U, K)]
+    U′ .*= _deviceRow(U′, N)
+    return _groupOnForm(group, U′, _decomposedForm(U′, onUnit(X), X.(β), C))
+end
+
+# The factor group of a form (U, β, C, linear, constant) on the columns U′,
+# as `_foldedGroup` returns one, for a group of the same support.
+function _groupOnForm(group::LowRank{S}, U′::AbstractMatrix,
+                      form::NamedTuple)::NamedTuple where {S}
     # (Nothing left of the core, or of the columns: one of zeros.)
     isempty(form.C) &&
         (form = merge(form, (U = fill!(similar(U′, size(U′, 1), 1), 0),
@@ -1025,6 +1168,183 @@ function _foldedGroup(group::LowRank{S}, basis::_ColumnBasis,
              grouped(form.linear.U, form.linear.ρ,
                      zeros(S, length(form.linear.ρ), length(form.linear.ρ)))
     return (; group = grouped(form.U, form.β, form.C), form.constant, linear)
+end
+
+# Whether a group on columns of unit norm, of core H there and with the
+# `force` of its offsets (`_forceOn`), loses to the working precision what
+# its terms cancel to. It does where some pivot of the core's elimination
+# (`_pivotedElimination`, the largest left first) was summed from terms of
+# more than `_PIVOT_TERMS` times what is left of it and what the diagonal
+# holds along its column; or where the force along some factor was, against
+# itself and what that pivot and the diagonal hold of an argument of the
+# offsets' size (`_forceTerms`). `terms` has the sizes of the sums that H's
+# entries are, and which of them are stored (`_coreOnBasis`); nothing for a
+# core that is stored as it is, whose entries are no sums. What the
+# diagonal holds is `beside()` (`_heldBeside`), asked for only where the
+# terms exceed what is left by as much without it; nothing where it is not
+# known, and nothing is then taken to stand beside. `offsets`: the largest
+# offset that the group has on these columns in the working precision's
+# form (zero for none). A value of the core acts on an argument of that
+# size, where the diagonal holds one of the size that the given offsets ask
+# for (`force.scale`): what stands beside a pivot counts for that much less.
+function _cancels(H::Matrix{T}, terms::Union{Nothing, NamedTuple},
+                  force::NamedTuple, beside, tolerance::Real;
+                  offsets::Real = 0)::Bool where {T}
+    isempty(H) && return false
+    magnitudes = terms === nothing ? nothing : terms.sizes
+    stored = terms === nothing ? nothing : terms.stored
+    all(A -> A === nothing || all(isfinite, A),
+        (H, magnitudes, force.f, force.sizes)) || return false
+    function worst(held)::Real
+        less = held === nothing || offsets <= force.scale ? held :
+               held .* (force.scale / offsets)
+        values, Q, rows, cancelled =
+            _pivotedElimination(H, tolerance; magnitudes, stored,
+                                beside = less)
+        return max(cancelled, _forceTerms(values, Q, rows, force, held))
+    end
+    worst(nothing) > _PIVOT_TERMS || return false
+    held = beside()
+    return held === nothing || worst(held) > _PIVOT_TERMS
+end
+
+# The force of a group's offsets on columns U′ of unit norm, y = U′ᴴx: with
+# its columns U = U′R̃, its core C and its offsets β̃, the group is
+# yᴴ(R̃CR̃ᴴ)y + 2 Re(yᴴf) + β̃ᴴCβ̃ with f = R̃Cβ̃. Returns f, the `sizes` of
+# its terms, |R̃||C||β̃|, and the `scale` of the arguments that the offsets
+# ask for: the largest offset over its column's length on U′.
+function _forceOn(R̃::Matrix, C::AbstractMatrix, β̃::AbstractVector
+                  )::NamedTuple
+    along = abs.(C) * abs.(β̃)
+    scale = zero(real(eltype(R̃)))
+    for j in axes(R̃, 2)
+        long = maximum(abs, view(R̃, :, j); init = zero(scale))
+        long > 0 && (scale = max(scale, abs(β̃[j]) / long))
+    end
+    return (f = R̃ * (C * β̃), sizes = abs.(R̃) * along, scale)
+end
+
+# How far the terms of the force along a factor of a core exceed the force
+# and what holds an argument of the offsets' size there: the largest such
+# ratio over the factors of H = QΛQᴴ (`_pivotedElimination`'s values, Q and
+# rows) and over the rows that the elimination does not reach. The force is
+# taken off factor by factor, as `_pivotedFactor` takes a vector along, with
+# the sizes of its terms; what holds an argument is the factor's value and
+# what stands `beside` it on its rows (nothing for nothing), times
+# `force.scale`.
+function _forceTerms(values::Vector, Q::Matrix{T}, rows::Vector{Int},
+                     force::NamedTuple, beside)::Real where {T}
+    RealT = real(T)
+    m = length(values)
+    ρ, sizes = Vector{T}(force.f), Vector{RealT}(force.sizes)
+    stands(at) = beside === nothing ? zero(RealT) : minimum(view(beside, at))
+    over(terms, left, holds) =
+        iszero(terms) ? zero(RealT) : terms / (left + holds * force.scale)
+    worst = zero(RealT)
+    s = 1
+    while s <= m
+        pivots = s < m && !iszero(Q[rows[s], s+1]) ? (s:s+1) : (s:s)
+        at = rows[pivots]
+        z = Q[at, pivots]' * ρ[at]
+        terms = abs.(Q[at, pivots])' * sizes[at]
+        for (t, j) in enumerate(pivots)
+            reached = any(!iszero, view(Q, :, j))
+            worst = max(worst, over(reached ? terms[t] : sizes[rows[j]],
+                                    reached ? abs(z[t]) : abs(ρ[rows[j]]),
+                                    abs(values[j]) + stands(at)))
+            ρ .-= view(Q, :, j) .* z[t]
+            sizes .+= abs.(view(Q, :, j)) .* abs(z[t])
+        end
+        s = last(pivots) + 1
+    end
+    return worst
+end
+
+# What the diagonal holds along each of the columns U of a group of q, on
+# the host: 1/(uᴴ|D|⁻¹u), the stiffness that the diagonal alone leaves to
+# the argument uᴴx, beside which a core's value on the column counts
+# (`_cancels`); zero where the diagonal is zero on a row of the column.
+# Nothing where more than the diagonal stands beside the groups (pointwise
+# couplings, rule parts), or the group is on the coordinates of a field.
+function _heldBeside(q::Quadratic, group, U::AbstractMatrix
+                     )::Union{Nothing, Vector}
+    (q.D === nothing || q.couplings !== nothing || q.rules !== nothing ||
+     _onCoordinates(q.layout, group)) && return nothing
+    d = _supportRows(q.D.diag, q.layout, group.support)
+    return inv.(vec(Array(_columnSums(_heldTerm, U, d))))
+end
+_heldTerm(u::Number, d::Real)::Real =
+    ifelse(iszero(u), zero(abs2(u)), abs2(u) / abs(d))
+
+# A folded group's columns and offsets on its basis's unit columns, in the
+# type TW: with y = U′ᴴx, and on S where the group is beside equalities,
+#
+#     (Uᴴx + β)ᴴC(Uᴴx + β) = (R̃ᴴy + β̃)ᴴC(R̃ᴴy + β̃),
+#
+# R̃ the coefficients R with what their rounding lost (`lowR`), on the unit
+# columns, and β̃ the offsets as given less what the equalities' columns
+# take of them on S: their coefficients' multiples of their offsets, from
+# the basis that has them, `full`. In the extended type they are the group
+# to twice the working precision (`_decomposedForm`).
+function _onUnitColumns(::Type{TW}, alone::_ColumnBasis{T},
+                        full::_ColumnBasis, β::AbstractVector
+                        )::Tuple{Matrix{TW}, Vector{TW}} where {TW, T}
+    r = length(alone.δ)
+    beside = findall(>(r), full.own)
+    return _extended(real(T)) do
+        exact(basis, rows) =
+            TW.(basis.R[rows, 1:r]) .+ TW.(basis.lowR[rows, 1:r])
+        exact(alone, :) ./ TW.(_unitScales(alone)),
+        TW.(β) .- exact(full, beside)' * TW.(full.β[beside])
+    end
+end
+
+# The group (R̃ᴴy + β̃)ᴴC(R̃ᴴy + β̃), y = U′ᴴx, on its independent factors:
+# its core on the columns U′ and the force of its offsets,
+#
+#     yᴴWy + 2 Re(yᴴf) + β̃ᴴCβ̃,   W = R̃CR̃ᴴ,   f = R̃Cβ̃,
+#
+# formed and decomposed in the extended precision (`_completedSquare`, with
+# no offsets on U′), and rounded once: the form (U, β, C, linear, constant)
+# with a diagonal core. The constant is the one that gives the rounded form
+# the group's value where y = 0.
+#
+# An entry of W or f is zero where it is so to the rounding of its sum, or
+# to that of the coefficients of the columns that `left` the basis, which
+# are right to `rounding` of the working precision's (`_leftRounding`; the
+# columns kept and the remainders are what they are, as in
+# `_entryOnBasis`): cores that cancel exactly on a column that left leave
+# nothing of it.
+function _decomposedForm(U′::AbstractMatrix{T}, R̃::Matrix, β̃::Vector,
+                         C::AbstractMatrix,
+                         left::AbstractVector{Bool} = falses(size(C, 1)),
+                         rounding::Real = 0)::NamedTuple where {T}
+    X = _extendedType(T)
+    form, constant = _extended(real(T)) do
+        wide = X.(C)
+        onto = R̃ * wide
+        W, f = onto * R̃', onto * β̃
+        W = (W .+ W') ./ 2
+        # The sizes of their terms, and of those through a column that left.
+        A, kept = abs.(R̃), .!left
+        sums = A * abs.(wide)
+        stayed = view(A, :, kept) * abs.(view(wide, kept, kept))
+        terms, along = sums * A', sums * abs.(β̃)
+        lost = max.(terms .- stayed * view(A, :, kept)', 0)
+        lostAlong = max.(along .- stayed * abs.(view(β̃, kept)), 0)
+        ofSum = 100 * eps(real(X))
+        ofLeft = _LEFT_TO * eps(real(T)) * rounding
+        W[abs.(W) .<= ofLeft .* lost .+ ofSum .* terms] .= 0
+        f[abs.(f) .<= ofLeft .* lostAlong .+ ofSum .* along] .= 0
+        κ = real(dot(β̃, wide, β̃))
+        form = _completedSquare(U′, zeros(X, size(R̃, 1)), W, f, κ, ofSum)
+        form, κ - real(dot(X.(form.β), X.(form.C), X.(form.β)))
+    end
+    rounded(A) = real(T) <: BigFloat ? _roundedTo(eltype(A), A) : A
+    linear = form.linear === nothing ? nothing :
+             (U = rounded(form.linear.U), ρ = rounded(form.linear.ρ))
+    return (U = rounded(form.U), β = rounded(form.β), C = rounded(form.C),
+            linear, constant = one(real(T)) * real(T)(constant))
 end
 
 # The group's core on its basis: with y = U′ᴴx + β′ the group is
@@ -1041,7 +1361,8 @@ end
 # above that of what is left, which the group as given does not have: an
 # entry whose terms exceed `_CANCELLING` times what its rows hold, on columns
 # of unit norm, or cancel to `tolerance` of them, is formed again
-# (`_entryOnBasis`).
+# (`_entryOnBasis`). With them the `terms` of C′'s entries: the `sizes` of
+# their sums, and which are `stored`, one term and no sum.
 function _coreOnBasis(basis::_ColumnBasis{T}, C::AbstractMatrix,
                       tolerance::Real)::Tuple where {T}
     RealT = real(T)
@@ -1068,12 +1389,13 @@ function _coreOnBasis(basis::_ColumnBasis{T}, C::AbstractMatrix,
         return sums
     end
     C′, sizes = summed(identity, T), summed(abs, RealT)
+    stored = summed(x -> RealT(!iszero(x)), RealT) .<= 1
     N = _gramNorms(basis.gram)
     held = [N[a] * norm(N .* view(C′, :, a)) for a in 1:m]
     @inbounds for b in 1:m, a in b:m
-        terms = sizes[a, b]
-        terms * N[a] * N[b] > _CANCELLING * min(held[a], held[b]) ||
-            0 < abs(C′[a, b]) <= tolerance * terms || continue
+        size_ = sizes[a, b]
+        size_ * N[a] * N[b] > _CANCELLING * min(held[a], held[b]) ||
+            0 < abs(C′[a, b]) <= tolerance * size_ || continue
         value = _entryOnBasis(basis, C, a, b)
         # (A diagonal entry is real; of its sum in ℂ rounding is left.)
         a == b && (value = T(real(value)))
@@ -1081,14 +1403,16 @@ function _coreOnBasis(basis::_ColumnBasis{T}, C::AbstractMatrix,
     end
     units = _unitScales(basis)
     C′ ./= units .* transpose(units)
-    all(iszero, view(δ, J)) && return C′, zeros(T, m), zero(RealT)
+    sizes ./= units .* transpose(units)
+    terms = (; sizes, stored)
+    all(iszero, view(δ, J)) && return C′, zeros(T, m), zero(RealT), terms
     along::Vector{T} = multiply(CJJ, δ[J])
     c::Vector{T} = multiply(RJ, along)
     for a in 1:m
         iszero(rest[a]) || continue
         c[a] += transpose(view(CJ, own[a], :)) * view(δ, J)
     end
-    return C′, c ./ units, real(dot(view(δ, J), along))
+    return C′, c ./ units, real(dot(view(δ, J), along)), terms
 end
 
 # Entry (a, b) of a group's core on its basis, RCRᴴ, its terms summed in the

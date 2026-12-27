@@ -679,6 +679,101 @@ end
     end
 end
 
+# -----------------------------------------------------------------------------
+# The core where its terms cancel
+# -----------------------------------------------------------------------------
+
+# Groups whose cores lose to the working precision what their terms cancel
+# to (developer notes §6, "The core where its terms cancel"), on columns of
+# whole numbers over 2²⁰, of a length near one. The stiff entries are the
+# largest power of two that leaves the cores' entries whole numbers of the
+# type, so that the group as stored is the one meant, and what is left of
+# them is light: `:opposite`, two families on the same columns whose stiff
+# cores cancel; `:lowRank`, a stiff core of rank one on two columns and a
+# light column in their span; `:apart`, two columns apart whose core is a
+# stiff one of rank one and a light entry. With the factors that are left.
+function cancellingGroup(name, rng, T, n)
+    s, v = whole(rng, T, n) ./ 2^20, whole(rng, T, n) ./ 2^20
+    w = T(2)^(min(precision(real(T)), 110) - 4)
+    G, E = T[2 1; 1 3], T[1 0; 0 2]
+    name === :opposite &&
+        return hcat(s, v, s, v), T[w.*G 0 .* G; 0 .* G E.-w.*G], 2
+    name === :lowRank && return hcat(s, v, s .- v), T[w w 0; w w 0; 0 0 1], 2
+    name === :apart && return hcat(s, v), T[w w; w w+1], 2
+    error("no group $name")
+end
+
+@testset "a core whose terms cancel is the group's, from the extended \
+          precision ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    n = 12
+    for name in (DEBUGGING ? (:opposite, :lowRank, :apart) : (:lowRank,))
+        rng = Xoshiro(31)
+        U, C, rank = cancellingGroup(name, rng, T, n)
+        q = B.to(groupQuadratic(rng, T, U, C))
+        W = B.to(rnd(rng, T, n, 2))
+        x, Y, λ = exactly(T) do
+            A, rhs = exactSystem(q)
+            A \ rhs, A \ big.(Array(W)), exactEigen(q)[1][1]
+        end
+        # On its independent factors, whose core is diagonal.
+        group = only(Quadratics._solvedForm(q).lowRank)
+        @test size(group.U, 2) == rank && isdiag(Array(group.C))
+        @test B.name == "CPU" || group.U isa B.array
+        solved = solve(q)
+        @test solved.status === :converged && solved.coreRank == rank
+        @test relativeError(solved.x, x) <= 1e3 * ε(T)
+        @test relativeError(solve(q, W).x, Y) <= 1e3 * ε(T)
+        @test abs(definiteCheck(q).λ - λ) <= 1e3 * ε(T) * abs(λ)
+        @test definiteCheck(q; method = InertiaCount(T)).status === :definite
+    end
+end
+
+@testset "a core whose terms do not cancel stays as it is \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Columns apart under a dense core: the quadratic itself; and a column
+    # that is the sum of two others under one, its offset theirs: the
+    # basis's columns, with the core on them whole.
+    rng = Xoshiro(32)
+    n = 12
+    U, _ = dependentColumns(:apart, rng, T, n)
+    q = B.to(groupQuadratic(rng, T, U, coreOf(:dense, rng, T, 2)))
+    @test Quadratics._solvedForm(q) === q
+    U, rank = dependentColumns(:sum, rng, T, n)
+    q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
+                          D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                          lowRank = LowRank(U, T[-3, 5, 2],
+                                            coreOf(:dense, rng, T, 3))))
+    group = only(Quadratics._solvedForm(q).lowRank)
+    @test size(group.U, 2) == rank && !isdiag(Array(group.C))
+end
+
+DEBUGGING &&
+@testset "a core whose terms cancel on the equalities' set \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Two columns that differ by an equality's are one on S, where their
+    # stiff cores of opposite signs leave a light one, and their offsets,
+    # which agree there, its own.
+    n = 12
+    rng = Xoshiro(33)
+    f, s = whole(rng, T, n) ./ 2^20, whole(rng, T, n) ./ 2^20
+    w = T(2)^(min(precision(real(T)), 110) - 4)
+    group = LowRank(hcat(s, s .+ f), T[3, 5], Matrix{T}(Diagonal([w, 1 - w])))
+    q = B.to(Quadratic{T}(n; b = rnd(rng, T, n),
+                          D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                          lowRank = LowRank[group, Equalities(f, T(2))]))
+    W = B.to(rnd(rng, T, n, 2))
+    ref, x, Y = exactly(T) do
+        ref = heldReference(q)
+        ref, onS(ref), fieldsOnS(ref, Array(W))
+    end
+    solved, fields = solve(q), solve(q, W)
+    @test solved.status === fields.status === :converged
+    @test relativeError(solved.x, x) <= 1e3 * ε(T)
+    @test relativeError(fields.x, Y) <= 1e3 * ε(T)
+    λ = minimum(ref.values)
+    @test abs(definiteCheck(q).λ - λ) <= 1e3 * ε(T) * abs(λ)
+end
+
 @testset "more columns than rows ($(B.name), $T)" for
         B in BACKENDS, T in precisionTypes(B)
     # Any column beside a dense objective's depends on them (Max-Cut's form

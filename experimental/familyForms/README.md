@@ -177,6 +177,20 @@ A point takes 0.4 to 1.0 times the package's solve, but for the smallest quadrat
 - *Equalities*, which `solveForms` has, rows without a diagonal, the certified count, and the rest of *What is open* below.
 - *Fanning a solve out* (Sean, 2026-12-27): the products over the rows are independent block by block, and the parts' small systems of each other. Nothing here uses that yet.
 
+## In the package
+
+The first step of the plan's §5.10 is built (2026-12-27; developer notes §6, "The columns' basis", *The core where its terms cancel*, and §9 for the measurements). Where the sizes of the terms that a group's core on its basis was summed from say that the working precision has lost the group, the package forms and factors the core in twice the precision, from coefficients held to twice the precision, and solves on the group's independent factors. It is the fast form's rule with two differences: an entry that is stored counts with no terms, and the threshold is 1024 times what is left where the fast form has 16, so that an ordinary dense core stays as it is (a group formed again comes back on rotated columns, which the plan's next step is to spare). "The package" in the tables above is the package before that step. With it, by the same scripts (errors of $\mathbf{x}$ in $\varepsilon$, median and worst of 100 quadratics a line):
+
+| one block of 8 rows | the package before | now | `solveFast` |
+|---|---|---|---|
+| two nearly opposite, $10^{15}$, that leave 1 | $`2\times 10^{14}`$, $`2\times 10^{16}`$ | 0.8, 2.0 | 0.5, 1.0 |
+| five that cancel, $10^{15}$, and leave 1 | $`1\times 10^{16}`$, $`2\times 10^{18}`$ | 0.8, 1.7 | 0.5, 1.2 |
+| two directions of $2^{30}$, $2^{40}$ and $2^{52}$, and a light family in their span | $`3\times 10^{7}`$ to $`8\times 10^{14}`$, $`1\times 10^{16}`$ | 0.7 to 0.8, 6.1 | 0.5, 3.8 |
+| one in another's directions, or $10^{-8}$ outside them, both $10^{8}$ or $10^{15}$ (4 lines) | 0.9 to 1.0, 130 | 0.9 to 1.0, 79 | 0.5, 1.4 |
+| one of $10^{15}$ in the directions of a family of $10^{8}$, of $10^{4}$ | 1.3 and 1.4, 350 | 1.3 and 1.4, 350 | 0.6, 3.5 |
+
+Of the stress test's 2000 quadratics the package had 52, 162, 280 and 383 solutions off by more than $10^{-3}$, $10^{-6}$, $10^{-10}$ and $10^{-13}$ of their size, marked or not, and has 0, 0, 0 and 5, the worst by $`9\times 10^{-13}`$. At the points of dual solves no solution of its `solve` is off by more than $`10^{5}\varepsilon`$ without a mark, where 30 were. The last two lines of the table are as they were: the terms there stay under the threshold, and what the working precision loses of them, some tens of $\varepsilon$, is left to it. At the fast form's threshold of 16 the fourth line's worst is 5.9 and the last line's 140. The lines across blocks are as they were too: there the package refines, and the fast form's one basis for all supports is the plan's third step.
+
 ## What was learnt on the way
 
 - **A family's columns must not be rounded before all supports are combined.** The first version rounded each support's independent factors, then combined the forces. With three blocks of 8 and a family in the span of two others that lost $`8\times 10^{2}`$, $`8\times 10^{6}`$ and $`8\times 10^{10}\varepsilon`$ at the weights $10^{4}$, $10^{8}$ and $10^{12}$: a column rounded in its last bit is another column to the ones that depend on it. The factors stay in twice the precision until the end now. The same holds for any basis that is rounded on each support and then meets others.

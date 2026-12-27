@@ -526,6 +526,39 @@ end
     @test length(first(Quadratics._pivotedFactor(H, tol))) == m ÷ 2
 end
 
+@testset "the terms that a pivot was summed from, over what is left of it \
+          ($T)" for T in (Float32, Float64, ComplexF32, ComplexF64)
+    # The elimination's measure of what the working precision may have lost
+    # of a core (developer notes §6, "The core where its terms cancel"). A
+    # stored entry is no sum: a pair of stored entries has no terms, however
+    # far its values lie apart, and a pivot has those that the pivots before
+    # it brought.
+    R = real(T)
+    tol, w = 100 * ε(T), R(2)^(precision(R) ÷ 2)
+    ratio(H; options...) =
+        last(Quadratics._pivotedElimination(Matrix{T}(H), tol; options...))
+    @test ratio(R[w 1; 1 2/w]) == 0
+    # A light value under a stiff core of rank one, w − w²/(w + 1); and with
+    # as much standing beside each row.
+    H = R[w w 0; w w+1 0; 0 0 1]
+    @test w / 2 <= ratio(H) <= 2w
+    @test ratio(H; beside = fill(w, 3)) <= 2
+    # Entries that are sums count with their terms, unless they are stored.
+    one_ = Matrix{R}(I, 3, 3)
+    @test ratio(one_; magnitudes = fill(w, 3, 3)) >= w
+    @test ratio(one_; magnitudes = one_, stored = trues(3, 3)) == 0
+    # By blocks, to the order of the steps' (in a type that LAPACK has not).
+    m = Quadratics._BLOCKED_ORDER + 12
+    v = R(2)^(precision(R) ÷ 4)
+    G = rnd(Xoshiro(21), T, m, m ÷ 2)
+    stiff = Matrix(Hermitian(v .* (G * G') ./ m + I))
+    blocked = last(Quadratics._blockedElimination(stiff, tol))
+    wide = T <: Complex ? Complex{Double64} : Double64
+    steps = last(Quadratics._pivotedElimination(Matrix{wide}(stiff),
+                                                100 * ε(Double64)))
+    @test steps / 8 <= blocked <= 8 * steps && blocked >= v / 16
+end
+
 DEBUGGING &&
 @testset "BigFloat reference: Float64 errors at the expected scale" begin
     # The pure-Julia BigFloat pipeline as a reference for the faer Float64 one:

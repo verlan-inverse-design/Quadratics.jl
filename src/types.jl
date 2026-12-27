@@ -2449,8 +2449,11 @@ end
 #
 # R (m × r, and a column more for each equality's) has a copy's column as a
 # unit vector, and δ_j is the constant that a column in the span of the
-# others leaves, zero for one that is not. `gram` is U′ᴴU′, `order` the
-# basis's columns as they were taken, each apart from the span of those
+# others leaves, zero for one that is not. `lowR` is what the rounding of R
+# lost: the passes add up coefficients of sizes far apart, and R + `lowR`
+# is their sum to twice the working precision, on which the group's core is
+# formed where its terms cancel (`_decomposedForm`). `gram` is U′ᴴU′, `order`
+# the basis's columns as they were taken, each apart from the span of those
 # before it, and `L` the Cholesky factor of their Gram matrix in that order,
 # the columns scaled to unit norm. All but `rests` on the host. Nothing
 # writes one that is made.
@@ -2460,6 +2463,7 @@ struct _ColumnBasis{T<:Number, TU<:AbstractMatrix}
     rests::Union{Nothing, TU}
     gram::Matrix{T}
     R::Matrix{T}
+    lowR::Matrix{T}
     β::Vector{T}                          # β′
     δ::Vector{T}
     order::Vector{Int}
