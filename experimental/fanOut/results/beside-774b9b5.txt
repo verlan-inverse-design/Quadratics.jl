@@ -1,0 +1,45 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureFanOut.jl beside
+# machine sheet, 2026-12-27 15:01:55 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.4 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 3.74 3.92 3.20; no other Julia process running
+# Quadratics at c92dfb3 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## beside: N programs of one block of 24 columns, each on one worker, one after another and at once (a task each)
+  device     10000 rows, 1 programs | one after another     0.507 ms | at once     0.698 ms | points a second   1971.1 and   1433.2 (0.73 times)
+  device     10000 rows, 2 programs | one after another     0.954 ms | at once     0.712 ms | points a second   2095.5 and   2809.3 (1.34 times)
+  device     10000 rows, 4 programs | one after another     1.927 ms | at once     0.852 ms | points a second   2075.3 and   4695.1 (2.26 times)
+  device     10000 rows, 8 programs | one after another     3.868 ms | at once     1.107 ms | points a second   2068.3 and   7230.0 (3.50 times)
+  device    100000 rows, 1 programs | one after another     1.019 ms | at once     0.962 ms | points a second    981.5 and   1039.9 (1.06 times)
+  device    100000 rows, 2 programs | one after another     1.865 ms | at once     1.470 ms | points a second   1072.2 and   1360.5 (1.27 times)
+  device    100000 rows, 4 programs | one after another     3.613 ms | at once     2.312 ms | points a second   1107.1 and   1729.8 (1.56 times)
+  device    100000 rows, 8 programs | one after another     7.229 ms | at once     4.277 ms | points a second   1106.7 and   1870.4 (1.69 times)
+  device   1000000 rows, 1 programs | one after another     6.115 ms | at once     6.154 ms | points a second    163.5 and    162.5 (0.99 times)
+  device   1000000 rows, 2 programs | one after another    12.090 ms | at once    11.212 ms | points a second    165.4 and    178.4 (1.08 times)
+  device   1000000 rows, 4 programs | one after another    24.157 ms | at once    21.310 ms | points a second    165.6 and    187.7 (1.13 times)
+  device   1000000 rows, 8 programs | one after another    48.045 ms | at once    42.596 ms | points a second    166.5 and    187.8 (1.13 times)
+  device   3000000 rows, 1 programs | one after another    17.051 ms | at once    16.856 ms | points a second     58.6 and     59.3 (1.01 times)
+  device   3000000 rows, 2 programs | one after another    33.720 ms | at once    32.877 ms | points a second     59.3 and     60.8 (1.03 times)
+  device   3000000 rows, 4 programs | one after another    67.656 ms | at once    62.120 ms | points a second     59.1 and     64.4 (1.09 times)
+  device   3000000 rows, 8 programs | one after another   134.523 ms | at once   127.700 ms | points a second     59.5 and     62.6 (1.05 times)
+  host       10000 rows, 1 programs | one after another     0.639 ms | at once     0.736 ms | points a second   1563.9 and   1359.0 (0.87 times)
+  host       10000 rows, 2 programs | one after another     1.339 ms | at once     0.671 ms | points a second   1494.0 and   2982.1 (2.00 times)
+  host       10000 rows, 4 programs | one after another     2.672 ms | at once     0.774 ms | points a second   1496.9 and   5165.6 (3.45 times)
+  host       10000 rows, 8 programs | one after another     6.524 ms | at once     1.633 ms | points a second   1226.3 and   4898.2 (3.99 times)
+  host      100000 rows, 1 programs | one after another     7.694 ms | at once     7.769 ms | points a second    130.0 and    128.7 (0.99 times)
+  host      100000 rows, 2 programs | one after another    16.697 ms | at once    10.144 ms | points a second    119.8 and    197.2 (1.65 times)
+  host      100000 rows, 4 programs | one after another    32.594 ms | at once    20.080 ms | points a second    122.7 and    199.2 (1.62 times)
+  host      100000 rows, 8 programs | one after another    67.278 ms | at once    30.652 ms | points a second    118.9 and    261.0 (2.19 times)
+  host     1000000 rows, 1 programs | one after another    95.111 ms | at once    96.429 ms | points a second     10.5 and     10.4 (0.99 times)
+  host     1000000 rows, 2 programs | one after another   191.556 ms | at once   114.630 ms | points a second     10.4 and     17.4 (1.67 times)
+  host     1000000 rows, 4 programs | one after another   382.688 ms | at once   200.524 ms | points a second     10.5 and     19.9 (1.91 times)
+  host     1000000 rows, 8 programs | one after another   741.109 ms | at once   399.264 ms | points a second     10.8 and     20.0 (1.86 times)
+# ended with exit 0 at 15:04:16

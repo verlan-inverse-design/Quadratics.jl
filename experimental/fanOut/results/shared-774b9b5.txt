@@ -1,0 +1,61 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=9 experimental/fanOut/measureLevers.jl shared
+# machine sheet, 2026-12-27 15:15:44 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 9 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.96 2.08 2.37; no other Julia process running
+# Quadratics at 3bddfaa (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 9 Julia threads
+
+## shared: a point with its rows shared between the device (whole units) and the host's own workers (pieces that stay in a core's cache), by the share of the fan given to the device; no round with the Gram matrix in Float64, rounds as needed with it in Float32
+
+one block, 24 columns: 10000000 rows, 1 parts, runs of 131072 rows, the host's units on 8 workers in pieces of 1024 rows, Gram in Float64; the fan whole on the device needs 4.560 GB
+  100.0% of the columns on the device | least    49.386 ms, median    49.528, worst    51.409 | Gram    45.050 rows     3.817 correct     0.000 | the host's small algebra   0.419 | rounds 0 | apart 9.5e-17
+   89.5% of the columns on the device | least    46.523 ms, median    47.276, worst    47.920 | Gram    41.165 rows     4.541 correct     0.000 | the host's small algebra   0.642 | rounds 0 | apart 9.6e-17
+   80.0% of the columns on the device | least    45.545 ms, median    46.586, worst    47.241 | Gram    36.737 rows     8.037 correct     0.000 | the host's small algebra   0.605 | rounds 0 | apart 9.7e-17
+   69.9% of the columns on the device | least    45.226 ms, median    46.621, worst    57.514 | Gram    32.350 rows    12.070 correct     0.000 | the host's small algebra   0.607 | rounds 0 | apart 9.6e-17
+   59.4% of the columns on the device | least    47.710 ms, median    49.507, worst    66.359 | Gram    28.912 rows    18.010 correct     0.000 | the host's small algebra   0.615 | rounds 0 | apart 9.6e-17
+   49.8% of the columns on the device | least    52.120 ms, median    57.141, worst    62.924 | Gram    29.482 rows    21.876 correct     0.000 | the host's small algebra   0.584 | rounds 0 | apart 9.6e-17
+   39.7% of the columns on the device | least    60.591 ms, median    66.129, worst    74.115 | Gram    34.825 rows    25.025 correct     0.000 | the host's small algebra   0.568 | rounds 0 | apart 9.5e-17
+   19.7% of the columns on the device | least    80.540 ms, median    89.227, worst    92.483 | Gram    46.694 rows    33.093 correct     0.000 | the host's small algebra   0.578 | rounds 0 | apart 9.7e-17
+    0.0% of the columns on the device | least    98.013 ms, median   109.964, worst   112.791 | Gram    57.423 rows    39.844 correct     0.000 | the host's small algebra   0.564 | rounds 0 | apart 9.8e-17
+
+one block, 24 columns: 10000000 rows, 1 parts, runs of 131072 rows, the host's units on 8 workers in pieces of 1024 rows, Gram in Float32; the fan whole on the device needs 4.520 GB
+  100.0% of the columns on the device | least    47.896 ms, median    48.140, worst    48.704 | Gram     9.178 rows    10.977 correct    26.971 | the host's small algebra   0.629 | rounds 2 | apart 7.9e-17
+   89.5% of the columns on the device | least    44.636 ms, median    45.405, worst    47.872 | Gram     8.604 rows    10.185 correct    24.871 | the host's small algebra   0.757 | rounds 2 | apart 8.1e-17
+   80.0% of the columns on the device | least    45.907 ms, median    47.034, worst    48.397 | Gram     8.549 rows    10.984 correct    25.390 | the host's small algebra   0.771 | rounds 2 | apart 8.2e-17
+   69.9% of the columns on the device | least    63.259 ms, median    65.621, worst   108.417 | Gram    11.438 rows    14.918 correct    35.249 | the host's small algebra   0.752 | rounds 2 | apart 8.0e-17
+   59.4% of the columns on the device | least    83.426 ms, median    86.626, worst   116.242 | Gram    16.323 rows    19.834 correct    46.223 | the host's small algebra   0.814 | rounds 2 | apart 7.9e-17
+   49.8% of the columns on the device | least   102.132 ms, median   103.822, worst   146.405 | Gram    18.859 rows    24.164 correct    58.097 | the host's small algebra   0.775 | rounds 2 | apart 8.6e-17
+   39.7% of the columns on the device | least   120.842 ms, median   124.650, worst   200.496 | Gram    19.490 rows    32.824 correct    67.529 | the host's small algebra   0.760 | rounds 2 | apart 8.7e-17
+   19.7% of the columns on the device | least   153.218 ms, median   162.310, worst   245.264 | Gram    27.871 rows    37.717 correct    86.018 | the host's small algebra   0.877 | rounds 2 | apart 8.8e-17
+    0.0% of the columns on the device | least   192.150 ms, median   198.996, worst   294.555 | Gram    31.468 rows    47.250 correct   112.082 | the host's small algebra   0.801 | rounds 2 | apart 8.4e-17
+
+pairs of blocks of 10⁵ rows: 3200000 rows, 16 parts, runs of 131072 rows, the host's units on 8 workers in pieces of 1024 rows, Gram in Float64; the fan whole on the device needs 1.008 GB
+  100.0% of the columns on the device | least    17.652 ms, median    17.905, worst    18.050 | Gram    14.258 rows     1.188 correct     0.000 | the host's small algebra   2.062 | rounds 0 | apart 1.2e-16
+   87.7% of the columns on the device | least    16.099 ms, median    16.440, worst    16.967 | Gram    12.587 rows     1.301 correct     0.000 | the host's small algebra   2.021 | rounds 0 | apart 1.2e-16
+   78.4% of the columns on the device | least    15.711 ms, median    16.226, worst    16.737 | Gram    11.557 rows     1.867 correct     0.000 | the host's small algebra   2.074 | rounds 0 | apart 1.2e-16
+   69.1% of the columns on the device | least    15.313 ms, median    15.941, worst    17.017 | Gram    10.105 rows     2.843 correct     0.000 | the host's small algebra   2.119 | rounds 0 | apart 1.2e-16
+   59.9% of the columns on the device | least    14.854 ms, median    15.408, worst    15.883 | Gram     8.835 rows     3.607 correct     0.000 | the host's small algebra   2.169 | rounds 0 | apart 1.2e-16
+   47.5% of the columns on the device | least    14.714 ms, median    15.468, worst    17.356 | Gram     7.534 rows     4.958 correct     0.000 | the host's small algebra   2.038 | rounds 0 | apart 1.2e-16
+   38.3% of the columns on the device | least    15.882 ms, median    18.004, worst    19.877 | Gram     7.729 rows     5.664 correct     0.000 | the host's small algebra   2.247 | rounds 0 | apart 1.2e-16
+   19.8% of the columns on the device | least    19.671 ms, median    21.557, worst    23.723 | Gram    10.074 rows     7.153 correct     0.000 | the host's small algebra   2.199 | rounds 0 | apart 1.2e-16
+    0.0% of the columns on the device | least    21.918 ms, median    24.152, worst    26.882 | Gram    10.957 rows     8.549 correct     0.000 | the host's small algebra   2.138 | rounds 0 | apart 1.2e-16
+
+one block of 10⁶ rows, 96 columns: 1000000 rows, 1 parts, runs of 16384 rows, the host's units on 8 workers in pieces of 256 rows, Gram in Float64; the fan whole on the device needs 1.629 GB
+  100.0% of the columns on the device | least    86.358 ms, median    92.023, worst   101.481 | Gram    70.215 rows     2.227 correct     0.000 | the host's small algebra  13.344 | rounds 0 | apart 1.2e-16
+   88.5% of the columns on the device | least    79.518 ms, median    81.474, worst    94.790 | Gram    63.173 rows     2.202 correct     0.000 | the host's small algebra  13.533 | rounds 0 | apart 1.2e-16
+   78.7% of the columns on the device | least    74.064 ms, median    76.170, worst    87.215 | Gram    56.221 rows     3.739 correct     0.000 | the host's small algebra  13.493 | rounds 0 | apart 1.2e-16
+   68.9% of the columns on the device | least    68.648 ms, median    70.633, worst    83.235 | Gram    49.411 rows     5.100 correct     0.000 | the host's small algebra  13.514 | rounds 0 | apart 1.2e-16
+   59.0% of the columns on the device | least    63.724 ms, median    64.925, worst    76.020 | Gram    42.620 rows     7.057 correct     0.000 | the host's small algebra  13.401 | rounds 0 | apart 1.2e-16
+   49.2% of the columns on the device | least    59.254 ms, median    62.763, worst    76.295 | Gram    35.973 rows     9.165 correct     0.000 | the host's small algebra  13.446 | rounds 0 | apart 1.2e-16
+   39.4% of the columns on the device | least    57.544 ms, median    68.373, worst    86.698 | Gram    33.034 rows    10.335 correct     0.000 | the host's small algebra  13.473 | rounds 0 | apart 1.2e-16
+   19.7% of the columns on the device | least    78.530 ms, median    84.399, worst    94.849 | Gram    50.309 rows    13.693 correct     0.000 | the host's small algebra  13.828 | rounds 0 | apart 1.3e-16
+    0.0% of the columns on the device | least    81.954 ms, median    97.395, worst   140.656 | Gram    51.141 rows    16.864 correct     0.000 | the host's small algebra  13.252 | rounds 0 | apart 1.2e-16
+# ended with exit 0 at 15:24:08
