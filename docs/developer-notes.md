@@ -973,8 +973,8 @@ The weights have no part in it. With the family at any weight from 1 to $10^{15}
 Nor has the core: formed and factored in twice the precision in every group, at a threshold of zero, the errors are as they were.
 They follow the condition number of the columns that the small system stands on, the group's independent factors: the logarithms of the two correlate by 0.73 to 0.87, and both grow with the family's size.
 
-The basis takes the stiffest column first, here the single direction, and keeps every later one as it was given that has an eighth of its length outside those before it (`_NEAR`); the family's last column lies in the span of the others, and leaves.
-The columns kept may be as near to each other as the rule lets them, each one more so than the last, and the factors, which are these columns times the core's unit triangular factor, are skewed with them.
+The basis takes its columns in the order of their stiffness, and keeps each as it was given that has an eighth of its length outside those before it (`_NEAR`). So where a family's column lies in the span of its others and of a stiffer direction, the one that leaves is the family's lightest, whatever its distance from the rest: the rule bounds how near each column kept is to those before it, and not what that comes to along a family.
+The group's independent factors are the columns kept times the core's unit triangular factor, and are skewed with them.
 The small system is the factors' Gram matrix under $\mathbf{D}^{-1}$, with $\boldsymbol{\Lambda}^{-1}$ on its diagonal. One solve of it loses $\varepsilon$ times its condition number in the forces, and the columns carry that into $\mathbf{x}$: the square of the columns' own condition number, as the normal equations lose it in least squares.
 
 Errors of $\mathbf{x}$ in $\varepsilon$, the median, the 99th of 100 and the worst, for a direction of $10^{15}$ inside a family of $10^{4}$; the condition number is that of the factors' Gram matrix with each column at unit length under $\mathbf{D}^{-1}$, its median and its largest:
@@ -985,12 +985,35 @@ Errors of $\mathbf{x}$ in $\varepsilon$, the median, the 99th of 100 and the wor
 | 32, 8 (300) | 56, 13 000 | 3.0, 360, 850 | 1.2, 39, 73 | 21, 480 | 1.9, 17, 33 | 0.9, 4.6, 14 |
 | 64, 16 (150) | 210, 65 000 | 6.6, 670, 670 | 2.3, 230, 610 | 65, 2500 | 3.8, 48, 100 | 1.4, 11, 30 |
 | 128, 24 (100) | 260, 32 000 | 8.7, 280, 290 | 2.5, 160, 220 | | | |
+| 192, 48 (60) | 490, 140 000 | 17, 2400, 2400 | 5.6, 110, 110 | 190, 6300 | 8.6, 2400, 2400 | 4.0, 56, 56 |
+| 384, 96 (24) | 1900, 22 000 | 50, 320, 320 | 14, 110, 110 | 890, 4400 | 31, 320, 320 | 9.9, 99, 99 |
+
+*Which column leaves* decides it. With the family's weights in a fixed order and the heavy direction $\mathbf{u} = \mathbf{V}\mathbf{a}$, the share $a_{c}$ of the lightest column, the one that leaves, is made the largest of $\mathbf{a}$'s, left as it falls, or made the smallest (the condition number's median and largest; then the errors of `solve(q)`):
+
+| rows, directions (programs) | the largest share leaves | as it falls | the smallest share leaves |
+|---|---|---|---|
+| 32, 8 (200) | 11, 29; 1.2, 3.8, 6.4 | 54, 11 000; 2.7, 130, 950 | 2600, $`4\times 10^{7}`$; 45, 2900, 6400 |
+| 64, 16 (100) | 19, 39; 1.7, 6.8, 12 | 150, 23 000; 6.8, 320, 330 | 17 000, $`5\times 10^{7}`$; 110, 12 000, 14 000 |
+| 192, 48 (40) | 3, 7; 2.5, 3.5, 3.5 | 440, 120 000; 6.0, 1500, 1500 | $`1.3\times 10^{6}`$, $`1.2\times 10^{8}`$; 0.2, 32 000, 32 000 |
+
+(In the last column 10, 23 and 28 of the solutions are refined, their residuals showing the loss, and those are right: hence the median of 0.2 beside a worst of 32 000.)
+
+*Taken by distance* (a scratch copy of the source: `_takeApart` by classes). The columns whose stiffness lies within a factor of 16 of each other are a class, and the classes are taken the stiffest first, as the columns are now. Within a class the column farthest from the span of those taken comes next, and once none of its columns is farther than the rule asks, the rest of the class is folded onto all that are taken: what a QR with column pivoting does, inside a class. The three orders above then come to the same, condition numbers of 3 to 52 in the median and 104 at the most, errors of 1.2 to 3.2 in the median and 3.5 to 12 at the worst. The programs of the first table:
+
+| rows, directions (programs) | condition | `solve(q)` | with a second pass |
+|---|---|---|---|
+| 8, 3 (150) | 8, 90 | 0.9, 2.8, 3.3 | 0.6, 2.3, 2.7 |
+| 32, 8 (150) | 13, 29 | 1.6, 4.9, 5.4 | 0.8, 2.0, 2.6 |
+| 64, 16 (75) | 24, 49 | 2.7, 19, 19 | 1.1, 2.6, 2.6 |
+| 128, 24 (50) | 37, 62 | 3.7, 8.3, 8.3 | 1.3, 4.0, 4.0 |
+
+On the 26 lines of the experiment's tables (`measureFast.jl tables`, 100 programs a line) the six lines of a family or a direction in another's directions go from 11 to $350\varepsilon$ at the worst to 2.4 to 3.3, and the twenty others are the same to the digits printed. The stress test, the points of dual solves, the harnesses and the tests have not been run with it.
 
 *The second pass* is in the working precision. The forces $\boldsymbol{\eta}$ of the first solution are taken off the right-hand side over the rows, $`\mathbf{W} = \mathbf{b} - \mathbf{U}_{+}\boldsymbol{\eta}`$, and the small system is solved again for what is left of them, so that the rounding of the Gram matrix no longer counts (`_borderedSolve!`'s `again`, which the refinement's corrections and the wall's solves take; here with the offsets, in the script). It is to this system what the corrected semi-normal equations are to least squares (Björck, 1987), and leaves $\varepsilon$ times the columns' condition number where one pass leaves its square. It costs two products with the columns and one more solve of the small system, and no Gram matrix.
 
-*The rule at a half* keeps a column as it was given only where half of its length is outside those before it, and folds the others, whose remainders are formed once, in twice the precision, when the basis is made (the rule read from the environment in a scratch copy of the source; at 0.9 the passes did not end within fifteen minutes, being written for a rule that folds few). It also takes the worst of the table's line "one in the other's directions, both $10^{8}$" from 79 to $3.8\varepsilon$, which the second pass leaves at 79: there the loss is the core's on a skewed basis, under the threshold. The lines whose terms cancel are as they were under either.
+*The rule at a half* keeps a column as it was given only where half of its length is outside those before it, and folds the others, whose remainders are formed once, in twice the precision, when the basis is made (the rule read from the environment in a scratch copy of the source; at 0.9 the passes did not end within fifteen minutes, being written for a rule that folds few). It also takes the worst of the table's line "one in the other's directions, both $10^{8}$" from 79 to $3.8\varepsilon$, which the second pass leaves at 79. At 48 and 96 directions it takes half of the median and nothing of the worst: the columns of such a family are far from each other one by one, and it is their order that skews the basis. The lines whose terms cancel are as they were under either.
 
-So the structure holds, and what it asks for is a basis that is conditioned. The loss is bounded by the basis's condition number and not by the weights; the rule lets that number grow with the columns' number; and the two levers take it back: the second pass a third to two thirds of the median and about half or more of the 99th of 100, the rule most of the worst, and the two together nearly all of it. Neither is built: each moves results wherever a column is folded or a system is solved, and both belong to the form's next steps (the plan's §5.10, *The shape*), where a basis by a QR of the columns, the rule's end, is what the rule is to be compared with.
+So the structure holds, with one deficiency, which is in the order: among columns of like stiffness the basis takes them as they come, and its condition number is left to that, without a bound. Taken by distance, the loss is gone in every case measured, and a second pass, the first level of a refinement, takes what is left to $4\varepsilon$ at the worst. None of the three is built: each moves results wherever a column is folded or a system is solved (the plan's §5.10, *The shape*), and a basis by a QR of all the columns, which is where the rule and the order end, is what they are to be compared with.
 
 *Held from point to point.* Most columns outlive a change of multipliers (§10, "The Gram matrix of a wide factor"), and with them their basis, whose coefficients do not depend on the cores; only its order does.
 A caller that solves again and again keeps the groups' bases in its `SolveSetup` (`_HeldBasis`), with copies of the columns and offsets that they were made of.
