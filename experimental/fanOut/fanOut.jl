@@ -36,7 +36,12 @@
 # stage then takes each panel once, so a point with one round is three
 # crossings of the columns, and nothing of the rows' size comes back. A
 # stage does the same operations on the same runs of rows either way, so
-# the two give the same bits.
+# the two give the same bits. With a `budget` of bytes a worker, which the
+# caller reads from the device, the choice is made unit by unit from what
+# the setup says the fan needs (`footprint`): the vectors and the panels'
+# buffers first, then as many units' columns as fit, and the others are
+# streamed. With `ahead` the next panel is copied while the stage works on
+# the one before it.
 #
 # In which type. The Gram matrix is where the arithmetic is (2nm² flops on
 # 8nm bytes); the other passes are bound by the memory they read. With
@@ -92,85 +97,228 @@ A `FormsSetup` with its columns on workers: the `units`, by part
 (`byPart`) and by worker (`byWorker`); `to`, which takes a host array to
 where a worker's arrays live, and `synchronize`, which waits for the work
 asked of a device (for a `CuArray`, `CUDA.synchronize`); `panel`, the rows
-that a stage takes at a time (0: all of a unit's); `streamed`, whether the
-columns stay on the host; and `gram`, the type of the Gram matrix's
-arithmetic.
+that a stage takes at a time (0: all of a unit's); `ahead`, whether a
+streamed panel is copied while the one before it is worked on; and `gram`,
+the type of the Gram matrix's arithmetic. A unit's columns are streamed
+where it holds them in panels on the host (`isStreamed`). The units need
+not be of one kind: with `overflow = :host` those that the budget does not
+hold are the host's own, arrays and work (`onHost`).
 """
-struct Fan{T, TE, RT, TM <: AbstractMatrix, TG <: AbstractMatrix}
+struct Fan{T, TE, RT}
     setup::FormsSetup{T, TE, RT}
-    units::Vector{Unit{TM, TG}}
+    units::Vector{Unit}
     byPart::Vector{Vector{Int}}
     byWorker::Vector{Vector{Int}}
     to::Any
     synchronize::Any
     panel::Int
-    streamed::Bool
+    ahead::Bool
     gram::Type
 end
 
-"""
-    fanOut(setup; to = identity, synchronize = () -> nothing, workers = 1,
-           chunk = typemax(Int), panel = 0, streamed = false,
-           lock = identity, gram = T) -> Fan
+isStreamed(unit::Unit)::Bool = !isempty(unit.held)
+# (A unit whose columns stay on the host as its own, not as panels to send:
+# an overflow unit under `overflow = :host` on a fan of a device.)
+onHost(unit::Unit)::Bool = unit.R isa Array && isempty(unit.held)
 
-The columns that `formsSetup` holds, put on `workers` workers: each block
-of each part in runs of at most `chunk` rows, the largest units first, each
-to the worker with the least on it so far (by rows times columns). With
-`streamed` the columns stay on the host, in panels of `panel` rows that
-`lock` has seen (for a `CuArray`, `CUDA.pin`, which page-locks them), and
-only the vectors are moved. `gram` is the type in which the Gram matrix is
-formed, from a copy of the columns in that type where it is not the working
-one.
 """
-function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
-                synchronize = () -> nothing, workers::Int = 1,
-                chunk::Int = typemax(Int), panel::Int = 0,
-                streamed::Bool = false, lock = identity,
-                gram::Type = T)::Fan{T, TE, RT} where {T, TE, RT}
-    streamed && panel <= 0 &&
-        throw(ArgumentError("streamed columns come in panels: set `panel`"))
+    residentShare(fan) -> Float64
+
+The share of the fan's columns, by their entries, that live where the
+workers are (the host's own units among them: `hostShare` has theirs).
+"""
+function residentShare(fan::Fan)::Float64
+    entries(unit) = length(unit.rows) * length(unit.touching)
+    all_ = sum(entries, fan.units; init = 0)
+    return all_ == 0 ? 1.0 :
+           sum(entries, filter(!isStreamed, fan.units); init = 0) / all_
+end
+function hostShare(fan::Fan)::Float64
+    entries(unit) = length(unit.rows) * length(unit.touching)
+    all_ = sum(entries, fan.units; init = 0)
+    return all_ == 0 ? 0.0 :
+           sum(entries, filter(onHost, fan.units); init = 0) / all_
+end
+
+# The runs of rows that `fanOut` makes of a setup: each block of each part
+# in runs of at most `chunk` rows.
+function runsOf(setup::FormsSetup, chunk::Int)::Vector{NamedTuple}
     pieces = NamedTuple[]
     for (p, part) in enumerate(setup.parts)
         for (rows, R, touching) in zip(part.rows, part.R, part.touching)
             isempty(touching) && continue
             for first_ in 1:chunk:length(rows)
                 range = first_:min(first_ + chunk - 1, length(rows))
-                push!(pieces, (; part = p, rows = rows[range], touching,
-                               R = R[range, :]))
+                push!(pieces, (; part = p, rows = rows[range], touching, R,
+                               range))
             end
         end
     end
+    return pieces
+end
+
+# The bytes that a run of n rows and m columns asks of its worker: its
+# vectors and small arrays; the buffers of its panels and of its weighted
+# columns; and its columns, where they live there.
+function needsOf(::Type{T}, n::Int, m::Int, panel::Int, sides::Int,
+                 gram::Type, ahead::Bool)::NamedTuple where {T}
+    narrow = gram !== T
+    taken = 0 < panel < n ? panel : n
+    vectors = sizeof(real(T)) * 2n + sizeof(T) * (6n * sides + 3m * sides) +
+              sizeof(gram) * m * (m + sides)
+    landing = 0 < panel ?
+              (ahead ? 2 : 1) * (1 + (n > panel && n % panel > 0)) * taken *
+              m * (sizeof(T) + (narrow ? sizeof(gram) : 0)) : 0
+    buffers = landing + sizeof(gram) * taken * (m + sides)
+    columns = n * m * (sizeof(T) + (narrow ? sizeof(gram) : 0))
+    return (; vectors, buffers, columns)
+end
+
+"""
+    footprint(setup; chunk = typemax(Int), panel = 0, sides = 1, gram = T,
+              ahead = false) -> (; vectors, buffers, columns)
+
+The bytes that a fan of `setup` asks of its workers, in all: the vectors
+of its units for points of `sides` right-hand sides, which are always where
+the workers are; the buffers of its panels; and its columns, where they
+live there. It is of the setup alone, so that a caller can hold it against
+what a device has free before anything is moved.
+"""
+function footprint(setup::FormsSetup{T}; chunk::Int = typemax(Int),
+                   panel::Int = 0, sides::Int = 1, gram::Type = T,
+                   ahead::Bool = false)::NamedTuple where {T}
+    needs = [needsOf(T, length(piece.range), length(piece.touching), panel,
+                     sides, gram, ahead) for piece in runsOf(setup, chunk)]
+    return (; vectors = sum(need -> need.vectors, needs; init = 0),
+            buffers = sum(need -> need.buffers, needs; init = 0),
+            columns = sum(need -> need.columns, needs; init = 0))
+end
+
+"""
+    fanOut(setup; to = identity, synchronize = () -> nothing, workers = 1,
+           chunk = typemax(Int), panel = 0, streamed = false,
+           budget = nothing, sides = 1, ahead = false, lock = identity,
+           gram = T, overflow = :streamed, hostWorkers = 1) -> Fan
+
+The columns that `formsSetup` holds, put on `workers` workers: each block
+of each part in runs of at most `chunk` rows, the largest units first, each
+to the worker with the least on it so far (by rows times columns). With
+`streamed` the columns stay on the host, in panels of `panel` rows that
+`lock` has seen (for a `CuArray`, `CUDA.pin`, which page-locks them), and
+only the vectors are moved. With `budget`, the bytes that a worker may
+hold of this fan (for a device, what it has free, less a margin), every
+unit's vectors and buffers are counted first, for points of `sides`
+right-hand sides, then as many units' columns as fit stay on the worker,
+the largest first, and the others are streamed; every unit is then taken
+by panels, so that the point's bits do not depend on the budget. `ahead`
+copies a streamed panel while the one before it is worked on. `gram` is
+the type in which the Gram matrix is formed, from a copy of the columns in
+that type where it is not the working one. With `overflow = :host` the
+units that the budget does not hold are not streamed: they stay on the
+host with their vectors, as the units of `hostWorkers` more workers, which
+are tasks of the host.
+"""
+function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
+                synchronize = () -> nothing, workers::Int = 1,
+                chunk::Int = typemax(Int), panel::Int = 0,
+                streamed::Bool = false, budget::Union{Nothing, Real} = nothing,
+                sides::Int = 1, ahead::Bool = false, lock = identity,
+                gram::Type = T, overflow::Symbol = :streamed,
+                hostWorkers::Int = 1)::Fan{T, TE, RT} where {T, TE, RT}
+    (streamed || budget !== nothing) && panel <= 0 &&
+        throw(ArgumentError("streamed columns come in panels: set `panel`"))
+    overflow in (:streamed, :host) ||
+        throw(ArgumentError("overflow is :streamed or :host"))
+    pieces = runsOf(setup, chunk)
+    sizes = [length(piece.range) * length(piece.touching)
+             for piece in pieces]
     load, placed = zeros(Int, workers), Vector{Int}(undef, length(pieces))
-    for i in sortperm([length(piece.R) for piece in pieces]; rev = true)
+    order = sortperm(sizes; rev = true)
+    for i in order
         placed[i] = argmin(load)
-        load[placed[i]] += length(pieces[i].R)
+        load[placed[i]] += sizes[i]
+    end
+    # Whose columns live on their worker.
+    resident = fill(!streamed, length(pieces))
+    if budget !== nothing
+        needs = [needsOf(T, length(piece.range), length(piece.touching),
+                         panel, sides, gram, ahead) for piece in pieces]
+        left = fill(Float64(budget), workers)
+        for (i, need) in enumerate(needs)
+            left[placed[i]] -= need.vectors + need.buffers
+        end
+        if overflow === :host
+            # (A unit that stays on the host takes nothing of the budget:
+            # each is counted whole, vectors and buffers with its columns.)
+            left .= Float64(budget)
+            resident .= false
+            for i in order
+                all_ = needs[i].vectors + needs[i].buffers + needs[i].columns
+                if all_ <= left[placed[i]]
+                    resident[i] = true
+                    left[placed[i]] -= all_
+                end
+            end
+        else
+            any(<(0), left) && throw(ArgumentError(
+                "the budget does not hold the fan's vectors and buffers, " *
+                "which the prototype keeps where the worker is"))
+            resident .= false
+            for i in order
+                if needs[i].columns <= left[placed[i]]
+                    resident[i] = true
+                    left[placed[i]] -= needs[i].columns
+                end
+            end
+        end
+    end
+    # The units that stay on the host as its own, each to the host's worker
+    # with the least on it so far.
+    hosted = budget !== nothing && overflow === :host ? .!resident :
+             falses(length(pieces))
+    if any(hosted)
+        hostLoad = zeros(Int, hostWorkers)
+        for i in order
+            hosted[i] || continue
+            placed[i] = workers + argmin(hostLoad)
+            hostLoad[placed[i] - workers] += sizes[i]
+        end
+        workers += hostWorkers
     end
     narrow = gram !== T
     locked(panel_) = (lock(panel_); panel_)
     inPanels(R) = [locked(R[first_:min(first_ + panel - 1, size(R, 1)), :])
                    for first_ in 1:panel:size(R, 1)]
+    columnsOf(piece) = piece.R[piece.range, :]
     # (Streamed columns leave an array without rows where the worker is,
     # which says of what kind its arrays are.)
-    there(R) = to(streamed ? R[1:0, :] : R)
-    moved = [there(piece.R) for piece in pieces]
-    movedg = narrow ? [there(gram.(piece.R)) for piece in pieces] : moved
-    held = streamed ? [inPanels(piece.R) for piece in pieces] :
-           [Matrix{T}[] for _ in pieces]
-    heldg = !streamed ? held :
-            narrow ? [inPanels(gram.(piece.R)) for piece in pieces] : held
-    TM = isempty(moved) ? Matrix{T} : typeof(first(moved))
-    TG = isempty(movedg) ? Matrix{gram} : typeof(first(movedg))
-    units = Unit{TM, TG}[Unit{TM, TG}(piece.part, placed[i], piece.rows,
-                                      piece.touching, moved[i], movedg[i],
-                                      held[i], heldg[i], Tally())
-                         for (i, piece) in enumerate(pieces)]
-    return Fan{T, TE, RT, TM, TG}(
+    there(R, here) = to(here ? R : R[1:0, :])
+    units = Unit[]
+    for (i, piece) in enumerate(pieces)
+        R = columnsOf(piece)
+        if hosted[i]
+            Rg = narrow ? gram.(R) : R
+            push!(units, Unit{typeof(R), typeof(Rg)}(
+                piece.part, placed[i], piece.rows, piece.touching, R, Rg,
+                Matrix{T}[], Matrix{T}[], Tally()))
+            continue
+        end
+        moved = there(R, resident[i])
+        held = resident[i] ? Matrix{T}[] : inPanels(R)
+        movedg = narrow ? there(gram.(R), resident[i]) : moved
+        heldg = !narrow || resident[i] ? held : inPanels(gram.(R))
+        push!(units, Unit{typeof(moved), typeof(movedg)}(
+            piece.part, placed[i], piece.rows, piece.touching, moved, movedg,
+            held, heldg, Tally()))
+    end
+    return Fan{T, TE, RT}(
         setup, units,
         [findall(unit -> unit.part == p, units)
          for p in eachindex(setup.parts)],
         [findall(unit -> unit.worker == w, units) for w in 1:workers],
-        to, synchronize, panel, streamed, gram)
+        to, synchronize, panel, ahead, gram)
 end
+
 # A unit's arrays at a point, where the worker has them: the diagonal `d`
 # and its inverse `w`, the right-hand sides `b`, and what the stages write:
 # the solution's rows `y`, the product `t` = Rγ, the residual `r`, two
@@ -179,7 +327,8 @@ end
 # Gram matrix's type, `pair`, of m × 2k, and the coefficients `γ`, of
 # m × k. `P` and `Pg` are where a panel of the columns lands, by its number
 # of rows (the last panel may be shorter): one that the host sends, or a
-# run of rows of columns that live here.
+# run of rows of columns that live here; two places a size where panels are
+# copied ahead.
 struct UnitPoint{TV <: AbstractVector, TM <: AbstractMatrix,
                  TG <: AbstractMatrix}
     d::TV
@@ -194,8 +343,8 @@ struct UnitPoint{TV <: AbstractVector, TM <: AbstractMatrix,
     out::TG
     pair::TM
     γ::TM
-    P::Dict{Int, TM}
-    Pg::Dict{Int, TG}
+    P::Dict{Int, Vector{TM}}
+    Pg::Dict{Int, Vector{TG}}
 end
 
 # A unit's arrays for a point with the diagonal `d` and the right-hand
@@ -205,16 +354,24 @@ function unitPoint(fan::Fan{T}, unit::Unit{TM, TG}, d::AbstractVector,
     n, m, k = length(unit.rows), length(unit.touching), size(b, 2)
     like(dims...) = similar(unit.R, T, dims...)
     likeG(dims...) = similar(unit.Rg, fan.gram, dims...)
-    du = fan.to(d)
+    # (Where the unit's own arrays are, which need not be the fan's `to`.)
+    here(x) = copyto!(similar(unit.R, eltype(x), size(x)...), x)
+    du = here(d)
     # The sizes of the pieces that a stage takes, where they are not the
     # whole unit: full panels, and a shorter last one.
-    sizes = 0 < fan.panel < n ?
-            unique([fan.panel; [n % fan.panel for _ in 1:(n % fan.panel > 0)]]) :
-            fan.streamed ? [n] : Int[]
-    P = Dict{Int, TM}(rows => like(rows, m) for rows in sizes)
+    short = n % max(fan.panel, 1)
+    sizes = !isStreamed(unit) && unit.R isa Array ? Int[] :
+            0 < fan.panel < n ?
+            (short > 0 ? [fan.panel, short] : [fan.panel]) :
+            isStreamed(unit) ? [n] : Int[]
+    # (Two places a size where the next panel is copied ahead.)
+    places = fan.ahead && isStreamed(unit) ? 2 : 1
+    P = Dict{Int, Vector{TM}}(rows => [like(rows, m) for _ in 1:places]
+                              for rows in sizes)
     Pg = fan.gram === T ? P :
-         Dict{Int, TG}(rows => likeG(rows, m) for rows in sizes)
-    return UnitPoint(du, similar(du), fan.to(b), like(n, k), like(n, k),
+         Dict{Int, Vector{TG}}(rows => [likeG(rows, m) for _ in 1:places]
+                               for rows in sizes)
+    return UnitPoint(du, similar(du), here(b), like(n, k), like(n, k),
                      like(n, k), like(n, k), like(n, k),
                      likeG(fan.panel > 0 ? min(fan.panel, n) : n, m + k),
                      likeG(m, m + k), like(m, 2k), like(m, k), P, Pg)
@@ -291,11 +448,15 @@ end
 function eachPiece(f, fan::Fan, unit::Unit, at::UnitPoint,
                    narrow::Bool)::Nothing
     n = length(unit.rows)
-    if fan.streamed
+    places = narrow ? at.Pg : at.P
+    if isStreamed(unit)
+        held = narrow ? unit.heldg : unit.held
+        fan.ahead && length(held) > 1 &&
+            return piecesAhead(f, fan, unit, held, places)
         first_ = 1
-        for host in (narrow ? unit.heldg : unit.held)
+        for host in held
             rows = first_:first_ + size(host, 1) - 1
-            place = (narrow ? at.Pg : at.P)[length(rows)]
+            place = first(places[length(rows)])
             copyto!(place, host)
             unit.tally.streamed += sizeof(host)
             unit.tally.panels += 1
@@ -309,15 +470,56 @@ function eachPiece(f, fan::Fan, unit::Unit, at::UnitPoint,
             rows = first_:min(first_ + step - 1, n)
             if length(rows) == n
                 f(R, rows)
+            elseif R isa Array
+                f(view(R, rows, :), rows)
             else
                 # (Into the place where a streamed panel lands: a device's
                 # product of a run of rows inside a larger array need not
-                # round as that of the same rows in an array of their own.)
-                place = (narrow ? at.Pg : at.P)[length(rows)]
+                # round as that of the same rows in an array of their own.
+                # The host's does: the tests hold it to that.)
+                place = first(places[length(rows)])
                 place .= view(R, rows, :)
                 f(place, rows)
             end
         end
+    end
+    return nothing
+end
+
+# The same for panels that the host holds, the next one copied by a task
+# of its own while f works on the one before it. A place goes back to that
+# task once the worker has finished with it.
+function piecesAhead(f, fan::Fan, unit::Unit, held::Vector,
+                     places::Dict)::Nothing
+    free = Dict(rows => Channel{Any}(length(list))
+                for (rows, list) in places)
+    for (rows, list) in places, place in list
+        put!(free[rows], place)
+    end
+    ready = Channel{Any}(1)
+    sender = Threads.@spawn begin
+        first_ = 1
+        for host in held
+            rows = first_:first_ + size(host, 1) - 1
+            place = take!(free[length(rows)])
+            copyto!(place, host)
+            fan.synchronize()
+            put!(ready, (place, rows, sizeof(host)))
+            first_ = last(rows) + 1
+        end
+    end
+    bind(ready, sender)
+    try
+        for (place, rows, bytes) in ready
+            unit.tally.streamed += bytes
+            unit.tally.panels += 1
+            f(place, rows)
+            fan.synchronize()
+            put!(free[length(rows)], place)
+        end
+    finally
+        close(ready)
+        foreach(close, values(free))
     end
     return nothing
 end

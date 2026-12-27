@@ -1,0 +1,82 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl hosted
+# machine sheet, 2026-12-27 13:17:49 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.3 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.03 0.90 1.18; no other Julia process running
+# Quadratics at 5027530 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## hosted: a point whose columns stay on the host and pass through the device a panel of rows at a time (2¹⁸ unless a line says otherwise), beside the same point with its columns on the device; the vectors are on the device in both
+
+one block, 24 columns: 1000000 rows, 1 parts; the columns held 0.19 GB
+  on the device, no round                         4.941 ms | Gram     4.397 rows     0.331 correct     0.000 | host    0.213 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  on the device, one round                        6.053 ms | Gram     4.452 rows     0.927 correct     0.449 | host    0.225 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.3e-17, converged
+  on the device, rounds as needed                 6.520 ms | Gram     4.453 rows     0.880 correct     0.954 | host    0.232 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.3e-17, converged
+  on the device, Gram in Float32                  3.735 ms | Gram     0.753 rows     0.859 correct     1.898 | host    0.225 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.3e-17, converged
+  from the host, no round                        36.936 ms | Gram    20.379 rows    16.298 correct     0.000 | host    0.260 | rounds 0 | columns crossed   0.384 GB in     8 panels,  10.47 GB/s | apart 1.1e-16, converged
+  from the host, one round                       53.930 ms | Gram    20.333 rows    16.918 correct    16.448 | host    0.231 | rounds 1 | columns crossed   0.576 GB in    12 panels,  10.73 GB/s | apart 9.3e-17, converged
+  from the host, Gram in Float32                 60.296 ms | Gram     8.680 rows    16.840 correct    34.391 | host    0.385 | rounds 2 | columns crossed   0.672 GB in    16 panels,  11.22 GB/s | apart 9.3e-17, converged
+  from the host, one round, panels of 2¹⁶        54.605 ms | Gram    20.448 rows    17.246 correct    16.655 | host    0.256 | rounds 1 | columns crossed   0.576 GB in    48 panels,  10.60 GB/s | apart 9.3e-17, converged
+  from the host, one round, panels of 2²⁰        53.299 ms | Gram    20.137 rows    16.725 correct    16.191 | host    0.246 | rounds 1 | columns crossed   0.576 GB in     3 panels,  10.86 GB/s | apart 9.3e-17, converged
+  the host's 8 workers, no round                 19.278 ms | Gram    14.584 rows     4.230 correct     0.000 | host    0.464 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  the host's 8 workers, one round                29.812 ms | Gram    14.579 rows    10.800 correct     3.934 | host    0.499 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+
+one block, 24 columns: 10000000 rows, 1 parts; the columns held 1.92 GB
+  on the device, no round                        45.922 ms | Gram    42.670 rows     2.601 correct     0.000 | host    0.651 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  on the device, one round                       54.566 ms | Gram    42.858 rows     7.872 correct     3.320 | host    0.516 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 7.9e-17, converged
+  on the device, rounds as needed                59.855 ms | Gram    42.875 rows     7.835 correct     8.600 | host    0.544 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 7.9e-17, converged
+  on the device, Gram in Float32                 32.620 ms | Gram     7.064 rows     7.854 correct    17.148 | host    0.553 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 3.5e-16, converged
+  from the host, no round                       366.847 ms | Gram   203.224 rows   162.947 correct     0.000 | host    0.675 | rounds 0 | columns crossed   3.840 GB in    78 panels,  10.49 GB/s | apart 9.6e-17, converged
+  from the host, one round                      533.911 ms | Gram   201.954 rows   167.512 correct   163.774 | host    0.671 | rounds 1 | columns crossed   5.760 GB in   117 panels,  10.80 GB/s | apart 8.0e-17, converged
+  from the host, Gram in Float32                596.367 ms | Gram    87.118 rows   168.707 correct   339.826 | host    0.716 | rounds 2 | columns crossed   6.720 GB in   156 panels,  11.28 GB/s | apart 8.0e-17, converged
+  from the host, one round, panels of 2¹⁶       539.574 ms | Gram   202.731 rows   170.772 correct   165.428 | host    0.643 | rounds 1 | columns crossed   5.760 GB in   459 panels,  10.69 GB/s | apart 8.0e-17, converged
+  from the host, one round, panels of 2²⁰       526.985 ms | Gram   200.123 rows   165.553 correct   160.604 | host    0.705 | rounds 1 | columns crossed   5.760 GB in    30 panels,  10.94 GB/s | apart 7.9e-17, converged
+  the host's 8 workers, no round                203.239 ms | Gram   160.207 rows    42.296 correct     0.000 | host    0.736 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  the host's 8 workers, one round               340.787 ms | Gram   160.384 rows   127.606 correct    51.998 | host    0.799 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 6.0e-17, converged
+
+pairs of blocks of 10⁵ rows: 3200000 rows, 16 parts; the columns held 0.39 GB
+  on the device, no round                        17.920 ms | Gram    14.381 rows     1.235 correct     0.000 | host    2.305 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  on the device, one round                       21.631 ms | Gram    14.250 rows     3.034 correct     2.107 | host    2.239 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.4e-17, converged
+  on the device, rounds as needed                23.552 ms | Gram    14.259 rows     3.064 correct     3.969 | host    2.261 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.4e-17, converged
+  on the device, Gram in Float32                 15.783 ms | Gram     2.683 rows     3.035 correct     7.940 | host    2.125 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.5e-17, converged
+  from the host, no round                        81.668 ms | Gram    46.374 rows    33.239 correct     0.000 | host    2.055 | rounds 0 | columns crossed   0.778 GB in    64 panels,   9.77 GB/s | apart 1.2e-16, converged
+  from the host, one round                      117.981 ms | Gram    46.392 rows    35.153 correct    34.207 | host    2.230 | rounds 1 | columns crossed   1.166 GB in    96 panels,  10.08 GB/s | apart 9.4e-17, converged
+  from the host, Gram in Float32                128.361 ms | Gram    18.930 rows    35.107 correct    72.116 | host    2.209 | rounds 2 | columns crossed   1.361 GB in   128 panels,  10.79 GB/s | apart 9.5e-17, converged
+  from the host, one round, panels of 2¹⁶       122.053 ms | Gram    47.575 rows    36.710 correct    35.542 | host    2.226 | rounds 1 | columns crossed   1.166 GB in   192 panels,   9.73 GB/s | apart 9.4e-17, converged
+  from the host, one round, panels of 2²⁰       117.833 ms | Gram    46.354 rows    35.160 correct    34.179 | host    2.140 | rounds 1 | columns crossed   1.166 GB in    96 panels,  10.08 GB/s | apart 9.4e-17, converged
+  the host's 8 workers, no round                 42.340 ms | Gram    31.451 rows     8.509 correct     0.000 | host    2.380 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  the host's 8 workers, one round                70.052 ms | Gram    31.325 rows    25.127 correct    10.981 | host    2.619 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+
+one block of 10⁵ rows, 96 columns: 100000 rows, 1 parts; the columns held 0.08 GB
+  on the device, no round                        20.825 ms | Gram     7.162 rows     0.266 correct     0.000 | host   13.398 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.7e-16, converged
+  on the device, one round                       20.852 ms | Gram     7.078 rows     0.393 correct     0.162 | host   13.219 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.5e-17, converged
+  on the device, rounds as needed                20.743 ms | Gram     7.091 rows     0.384 correct     0.394 | host   12.873 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.5e-17, converged
+  on the device, Gram in Float32                 14.205 ms | Gram     0.378 rows     0.385 correct     0.773 | host   12.668 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.7e-17, converged
+  from the host, no round                        31.599 ms | Gram    12.188 rows     6.681 correct     0.000 | host   12.730 | rounds 0 | columns crossed   0.154 GB in    14 panels,   8.14 GB/s | apart 1.7e-16, converged
+  from the host, one round                       40.562 ms | Gram    12.633 rows     7.397 correct     7.234 | host   13.298 | rounds 1 | columns crossed   0.230 GB in    21 panels,   8.45 GB/s | apart 9.7e-17, converged
+  from the host, Gram in Float32                 37.960 ms | Gram     3.687 rows     7.053 correct    14.421 | host   12.799 | rounds 2 | columns crossed   0.269 GB in    28 panels,  10.68 GB/s | apart 9.7e-17, converged
+  from the host, one round, panels of 2¹⁶        41.897 ms | Gram    15.786 rows     6.730 correct     6.483 | host   12.898 | rounds 1 | columns crossed   0.230 GB in     6 panels,   7.95 GB/s | apart 9.7e-17, converged
+  from the host, one round, panels of 2²⁰        39.082 ms | Gram    13.220 rows     6.681 correct     6.446 | host   12.735 | rounds 1 | columns crossed   0.230 GB in     3 panels,   8.74 GB/s | apart 9.5e-17, converged
+  the host's 8 workers, no round                 25.840 ms | Gram    10.545 rows     1.657 correct     0.000 | host   13.638 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  the host's 8 workers, one round                28.284 ms | Gram     9.373 rows     3.373 correct     1.396 | host   14.143 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.2e-17, converged
+
+one block of 10⁵ rows, 384 columns: 100000 rows, 1 parts; the columns held 0.31 GB
+  on the device, no round                      1036.436 ms | Gram    77.493 rows     0.597 correct     0.000 | host  958.345 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 3.9e-16, converged
+  on the device, one round                     1036.309 ms | Gram    77.464 rows     1.400 correct     0.562 | host  956.883 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  on the device, rounds as needed              1042.020 ms | Gram    77.492 rows     1.369 correct     1.251 | host  961.909 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  on the device, Gram in Float32                969.705 ms | Gram     2.885 rows     1.403 correct     2.572 | host  962.845 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+  from the host, no round                      1061.260 ms | Gram    90.424 rows    26.816 correct     0.000 | host  944.020 | rounds 0 | columns crossed   0.622 GB in    14 panels,   5.31 GB/s | apart 2.6e-16, converged
+  from the host, one round                     1068.244 ms | Gram    90.388 rows    27.576 correct    26.695 | host  923.585 | rounds 1 | columns crossed   0.934 GB in    21 panels,   6.45 GB/s | apart 1.2e-16, converged
+  from the host, Gram in Float32               1031.007 ms | Gram    15.865 rows    27.802 correct    54.535 | host  932.805 | rounds 2 | columns crossed   1.089 GB in    28 panels,  11.09 GB/s | apart 1.4e-16, converged
+  from the host, one round, panels of 2¹⁶      1076.137 ms | Gram   103.010 rows    26.916 correct    26.167 | host  920.043 | rounds 1 | columns crossed   0.934 GB in     6 panels,   5.98 GB/s | apart 1.1e-16, converged
+  from the host, one round, panels of 2²⁰      1072.267 ms | Gram   101.025 rows    26.818 correct    26.286 | host  918.137 | rounds 1 | columns crossed   0.934 GB in     3 panels,   6.06 GB/s | apart 1.1e-16, converged
+  the host's 8 workers, no round               1017.857 ms | Gram    85.238 rows     6.531 correct     0.000 | host  926.088 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.6e-16, converged
+  the host's 8 workers, one round              1031.883 ms | Gram    83.235 rows    16.568 correct     5.986 | host  926.094 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.2e-16, converged
+# ended with exit 0 at 13:28:37

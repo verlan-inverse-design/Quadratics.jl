@@ -128,6 +128,55 @@ end
                                       streamed = true)
 end
 
+@testset "a budget decides, and changes no bit" begin
+    # What a fan needs is known from the setup; with a budget its vectors
+    # and buffers come first, then as many runs' columns as fit, and the
+    # others are streamed. The point is the same to the last bit whatever
+    # the budget, and with the next panel copied ahead.
+    for (name, q) in QUADRATICS, to in (identity, JLArray)
+        setup = formsSetup(q)
+        options = (; to, chunk = 137, panel = 50)
+        _, x = fanned(setup, q; options...)
+        for ahead in (false, true)
+            need = FanOut.footprint(setup; chunk = 137, panel = 50, ahead)
+            fixed = need.vectors + need.buffers
+            shares = map((1.0, 0.5, 0.0)) do share
+                fan = fanOut(setup; options..., ahead,
+                             budget = fixed + share * need.columns + 1)
+                point = loadPoint(fan, q)
+                result = solvePoint!(fan, point; rounds = 1)
+                @test vec(gather(fan, point)) == x
+                streamed = 8 * sum(length(unit.rows) * length(unit.touching)
+                                   for unit in fan.units
+                                   if FanOut.isStreamed(unit); init = 0)
+                @test result.crossed.streamed == 3 * streamed
+                FanOut.residentShare(fan)
+            end
+            @test shares[1] == 1 && shares[3] == 0
+            @test 0.2 < shares[2] <= 0.5
+            @test_throws ArgumentError fanOut(setup; options..., ahead,
+                                              budget = fixed / 2)
+        end
+        @test_throws ArgumentError fanOut(setup; to, budget = 1e12)
+        # The units that do not fit left to the host as its own: the same
+        # point to rounding (their sums are the host's, not the worker's).
+        fast = solveFast(setup, q; estimate = false)
+        all_ = sum(FanOut.footprint(setup; chunk = 137, panel = 50))
+        for share in (0.6, 0.0)
+            fan = fanOut(setup; options..., budget = share * all_ + 1,
+                         overflow = :host, hostWorkers = 2)
+            point = loadPoint(fan, q)
+            result = solvePoint!(fan, point)
+            @test result.status == fast.status
+            @test apartFrom(vec(gather(fan, point)), fast.x) <= 64 * eps()
+            @test result.crossed.streamed == 0
+            @test FanOut.hostShare(fan) >= 1 - share - 0.15
+            to === identity || @test (share == 0) ==
+                                     all(FanOut.onHost, fan.units)
+        end
+    end
+end
+
 @testset "the Gram matrix in Float32, the rounds in Float64" begin
     for (name, q) in QUADRATICS
         setup = formsSetup(q)
@@ -232,6 +281,19 @@ CUDA_TOO && @testset "on a device's arrays: CuArray" begin
                              streamed = true, lock = CUDA.pin, there...)
         @test streamed == resident
         @test apartFrom(streamed, fast.x) <= 64 * eps()
+        # A budget for half of the columns, the next panel copied ahead:
+        # the same bits again. And with the other half left to the host as
+        # its own units: the same point to rounding.
+        need = FanOut.footprint(setup; chunk = 301, panel = 128, ahead = true)
+        _, half = fanned(setup, q; panel = 128, chunk = 301, there...,
+                         lock = CUDA.pin, ahead = true,
+                         budget = need.vectors + need.buffers +
+                                  need.columns / 2)
+        @test half == resident
+        _, mixed = fanned(setup, q; panel = 128, chunk = 301, there...,
+                          budget = sum(need) / 2, overflow = :host,
+                          hostWorkers = 2)
+        @test apartFrom(mixed, fast.x) <= 64 * eps()
         # The Gram matrix in Float32 on the device, resident and streamed.
         for options in ((;), (; panel = 128, streamed = true,
                               lock = CUDA.pin))

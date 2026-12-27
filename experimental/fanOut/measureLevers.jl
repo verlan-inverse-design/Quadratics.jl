@@ -39,6 +39,9 @@
 # - `hosted`: a point whose columns stay on the host and pass through the
 #   device a panel at a time, in Float64 and with its Gram matrix in
 #   Float32, beside the same point with its columns on the device;
+# - `toggle`: a fan placed by a budget of the device's memory, from what
+#   the setup says it needs: all of its columns on the device, a share of
+#   them, or none, the next panel copied ahead or not;
 # - `beyond`: a unit whose columns the device cannot hold, stage by stage,
 #   with the host's own time beside it, and several points' Gram matrices
 #   in one crossing;
@@ -708,6 +711,113 @@ function hosted()::Nothing
 end
 
 # =============================================================================
+# toggle: where the columns live, by what the device has free
+# =============================================================================
+
+# What a fan of the setup asks of a device, and what the device has: the
+# budget that the toggle would give `fanOut`.
+function deviceBudget(; margin::Float64 = 0.9)::Float64
+    release()
+    return margin * CUDA.free_memory()
+end
+
+# One quadratic through the toggle: what its fan needs against what the
+# device has free and what `fanOut` then does with that budget; and, as if
+# the device were smaller, budgets that hold all of the vectors and a share
+# of the columns, with the others streamed, the next panel copied ahead or
+# not. Runs of `chunk` rows, panels of `panel`.
+function toggleLines(name::String, q::Quadratic; chunk::Int, panel::Int,
+                     gram::Type = Float64)::Nothing
+    setup = formsSetup(q)
+    reference = solveFast(setup, q; estimate = false).x
+    needs(ahead) = FanOut.footprint(setup; chunk, panel, gram, ahead)
+    need, has = needs(true), deviceBudget()
+    @printf("\n%s: %d rows, %d parts, runs of %d rows, panels of %d, Gram in %s | the fan needs %.3f GB of vectors, %.3f GB of buffers and %.3f GB of columns; the device has %.1f GB to give\n",
+            name, q.n, length(setup.parts), chunk, panel, gram,
+            need.vectors / 1e9, need.buffers / 1e9, need.columns / 1e9,
+            has / 1e9)
+    hostWorkers = min(8, Threads.nthreads())
+    function line(label, budget, ahead, rounds; overflow = :streamed)
+        there = PLACES[:device]
+        fan = fanOut(setup; to = there.to, synchronize = there.synchronize,
+                     chunk, panel, lock = CUDA.pin, gram, budget, ahead,
+                     overflow, hostWorkers)
+        share = FanOut.residentShare(fan) - FanOut.hostShare(fan)
+        point = loadPoint(fan, q)
+        predict = gram !== Float64
+        solvePoint!(fan, point; rounds, predict)
+        best, result = Inf, nothing
+        start = time()
+        for _ in 1:7
+            now = solvePoint!(fan, point; rounds, predict)
+            now.seconds[:all] < best &&
+                ((best, result) = (now.seconds[:all], now))
+            time() - start > (QUICK ? 1.0 : 5.0) && break
+        end
+        s, c = result.seconds, result.crossed
+        apart = norm(vec(gather(fan, point)) .- vec(reference)) /
+                norm(reference)
+        @printf("  %-34s %5.1f%% of the columns on the device, the others %-28s | %10.3f ms | Gram %9.3f rows %9.3f correct %9.3f | rounds %d | crossed %7.3f GB | apart %.1e\n",
+                label, 100share,
+                overflow === :host ? "the host's own ($hostWorkers workers)" :
+                ahead ? "streamed, copied ahead" : "streamed",
+                1e3best, 1e3s[:gram], 1e3s[:rows], 1e3s[:correct],
+                result.rounds, c.streamed / 1e9, apart)
+        flush(stdout)
+        return nothing
+    end
+    rounds = gram === Float64 ? 0 : 6
+    attempt(label, budget, ahead; options...) = try
+        line(label, budget, ahead, rounds; options...)
+    catch err
+        @printf("  %-34s none: %s\n", label,
+                first(replace(sprint(showerror, err), '\n' => ' '), 160))
+    finally
+        release()
+    end
+    attempt("what the device has free", has, true)
+    for share in (1.0, 0.75, 0.5, 0.25, 0.0), ahead in (false, true)
+        share == 1.0 && ahead && continue
+        now = needs(ahead)
+        attempt(@sprintf("a budget for %3.0f%% of the columns", 100share),
+                now.vectors + now.buffers + share * now.columns + 1, ahead)
+    end
+    # The same shares with the units that do not fit left to the host.
+    all_ = need.vectors + need.buffers + need.columns
+    for share in (0.75, 0.5, 0.25, 0.0)
+        attempt(@sprintf("a budget for %3.0f%% of the fan", 100share),
+                share * all_ + 1, false; overflow = :host)
+    end
+    return nothing
+end
+
+function toggle()::Nothing
+    println("\n## toggle: a fan placed by a budget of the device's memory: ",
+            "the vectors and the buffers first, then as many runs' columns ",
+            "as fit, the others page-locked on the host and streamed; no ",
+            "round with the Gram matrix in Float64, rounds as needed with ",
+            "it in Float32")
+    if QUICK
+        toggleLines("one block, 24 columns", timed(1, 10^5, 6);
+                    chunk = 2^14, panel = 2^12)
+        return nothing
+    end
+    q = timed(1, 10^7, 6)
+    toggleLines("one block, 24 columns", q; chunk = 2^20, panel = 2^18)
+    toggleLines("one block, 24 columns", q; chunk = 2^20, panel = 2^18,
+                gram = Float32)
+    q = nothing
+    q = inPairs(32, 10^5, 4)
+    toggleLines("pairs of blocks of 10⁵ rows", q; chunk = 2^17, panel = 2^17)
+    q = oneBlock(10^5, 384)
+    toggleLines("one block of 10⁵ rows, 384 columns", q; chunk = 2^14,
+                panel = 2^14)
+    toggleLines("one block of 10⁵ rows, 384 columns", q; chunk = 2^14,
+                panel = 2^14, gram = Float32)
+    return nothing
+end
+
+# =============================================================================
 # beyond: columns that the device cannot hold
 # =============================================================================
 
@@ -761,7 +871,7 @@ function gramsACrossing(held::Vector, place::Dict, S::AbstractMatrix,
     first_ = 1
     for host in held
         rows = first_:first_ + size(host, 1) - 1
-        P = place[length(rows)]
+        P = first(place[length(rows)])
         copyto!(P, host)
         Sp = size(S, 1) == length(rows) ? S : view(S, 1:length(rows), :)
         for j in eachindex(G)
@@ -778,7 +888,8 @@ end
 # page-locked, more of them than the device holds: the three stages as the
 # prototype asks them of the device, the host's own stage A and rows beside
 # them, and the Gram matrices of several points in one crossing.
-function beyondLine(n::Int, m::Int, panel::Int, gram::Type)::Nothing
+function beyondLine(n::Int, m::Int, panel::Int, gram::Type;
+                    ahead::Bool = false)::Nothing
     T = Float64
     rng = Xoshiro(21)
     locked(a) = (pageLocked!(a); a)
@@ -790,9 +901,9 @@ function beyondLine(n::Int, m::Int, panel::Int, gram::Type)::Nothing
     unit = FanOut.Unit{typeof(none), typeof(noneg)}(
         1, 1, collect(1:n), collect(1:m), none, noneg, held, heldg,
         FanOut.Tally())
-    fan = FanOut.Fan{T, Quad._extendedType(T), T, typeof(none),
-                     typeof(noneg)}(noSetup(n), [unit], [[1]], [[1]], CuArray,
-                                    CUDA.synchronize, panel, true, gram)
+    fan = FanOut.Fan{T, Quad._extendedType(T), T}(
+        noSetup(n), FanOut.Unit[unit], [[1]], [[1]], CuArray,
+        CUDA.synchronize, panel, ahead, gram)
     d, b = rand(rng, n) .+ 1, randn(rng, n, 1)
     at = FanOut.unitPoint(fan, unit, d, b)
     γ = randn(rng, m, 1) ./ m
@@ -802,10 +913,12 @@ function beyondLine(n::Int, m::Int, panel::Int, gram::Type)::Nothing
     C = twice(() -> FanOut.correctStage!(fan, unit, at, 1e-8 .* γ, false))
     onDevice = CUDA.used_memory() / 2^30
     bytes, bytesg = 8.0 * n * m, sizeof(gram) * 1.0 * n * m
-    @printf("  %9d × %-4d (%5.1f GB of columns on the host, %4.1f GiB in use on the device), Gram in %-7s | stage A %7.3f s (%5.2f GB/s crossing) | stage B %7.3f s (%5.2f GB/s) | stage C %7.3f s (%5.2f GB/s) | a point with one round %7.3f s\n",
-            n, m, bytes / 1e9, onDevice, gram, A, bytesg / A / 1e9, B,
-            bytes / B / 1e9, C, bytes / C / 1e9, A + B + C)
+    @printf("  %9d × %-4d (%5.1f GB of columns on the host, %4.1f GiB in use on the device), Gram in %-7s%s | stage A %7.3f s (%5.2f GB/s crossing) | stage B %7.3f s (%5.2f GB/s) | stage C %7.3f s (%5.2f GB/s) | a point with one round %7.3f s, with none %7.3f s\n",
+            n, m, bytes / 1e9, onDevice, gram,
+            ahead ? ", the next panel copied ahead" : "", A, bytesg / A / 1e9,
+            B, bytes / B / 1e9, C, bytes / C / 1e9, A + B + C, A + B)
     flush(stdout)
+    ahead && (at = nothing; release(); return nothing)
     # Several points' Gram matrices in one crossing.
     most = QUICK ? 2 : 4
     W = CUDA.rand(gram, n, most) .+ one(gram)
@@ -834,13 +947,16 @@ function beyond()::Nothing
             "(its vectors do), streamed from the host a panel at a time")
     # (The stages, compiled on a small unit first.)
     beyondCompile() = (beyondLine(2^17, 24, 2^15, Float64);
-                       beyondLine(2^17, 24, 2^15, Float32))
+                       beyondLine(2^17, 24, 2^15, Float32);
+                       beyondLine(2^17, 24, 2^15, Float64; ahead = true);
+                       beyondLine(2^17, 24, 2^15, Float32; ahead = true))
     redirect_stdout(beyondCompile, devnull)
     shapes = QUICK ? ((2 * 10^6, 24, 2^16),) :
              ((120_000_000, 24, 2^20), (7_500_000, 384, 2^16))
-    for (n, m, panel) in shapes, gram in (Float64, Float32)
+    for (n, m, panel) in shapes, gram in (Float64, Float32),
+        ahead in (false, true)
         try
-            beyondLine(n, m, panel, gram)
+            beyondLine(n, m, panel, gram; ahead)
         catch err
             @printf("  %9d × %-4d, Gram in %s | none: %s\n", n, m, gram,
                     first(replace(sprint(showerror, err), '\n' => ' '), 200))
@@ -1186,7 +1302,7 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "stages" => stages, "widened" => widened,
                     "hosted" => hosted, "beyond" => beyond,
                     "rounds" => rounds_, "cells" => cells,
-                    "runs" => runs)
+                    "runs" => runs, "toggle" => toggle)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()

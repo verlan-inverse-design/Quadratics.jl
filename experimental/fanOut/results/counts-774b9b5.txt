@@ -1,16 +1,17 @@
-# machine sheet, 2026-12-27 11:46:41 -0500
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureFanOut.jl counts
+# machine sheet, 2026-12-27 13:35:33 -0500
 # CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
 # caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
-# memory: 20.0 GiB, 18.0 GiB free; governor powersave
-# GPU (index, name, memory, used, driver, PCIe generation and width, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 1105 MiB, 580.196.07, 1, 16, 41, 480.00 W
+# memory: 61.3 GiB, 52.3 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 41, 480.00 W
 # CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
 #   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
 #   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
 # Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
 # BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
-# environment: JULIA_NUM_THREADS=24 OMP_NUM_THREADS=1 QUADRATICS_CPU_BACKEND=faer; this process may run on logical 12-23
-# load average 1.92 2.20 2.70; 1 OTHER JULIA PROCESS(ES) RUNNING: the times below are not the machine's own
-# Quadratics at 20bd40d (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.23 2.04 1.87; no other Julia process running
+# Quadratics at 006e174 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
 
 ## counts: kernel launches and transfers of a point on JLArrays (they do not depend on the machine)
   one block: 10000 rows, 1 blocks, 1 parts
@@ -34,4 +35,4 @@
     fanned out, one round          launches   163   to the host   40   to the device   16   on the device    0
     fanned out, two rounds         launches   195   to the host   48   to the device   16   on the device    0
     the same, rows in 4 runs       launches   163   to the host   40   to the device   16   on the device    0
-capped.sh: exit 0 at 11:48:08
+# ended with exit 0 at 13:36:53
