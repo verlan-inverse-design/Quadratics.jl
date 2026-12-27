@@ -50,6 +50,10 @@
 # - `cells`: a diagonal that is constant on cells of rows, whose Gram
 #   matrix at a point is a sum of the cells' own, formed once;
 # - `runs`: a point on the host with its rows in runs of several lengths.
+# - `hostPanels`: the host's own stages for columns that it holds, by the
+#   rows of a panel of the weighted columns: one that stays in a core's
+#   cache against one that does not.
+# - `shapes`: the device's product AᴴB by the columns of A and of B.
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -1060,6 +1064,160 @@ function runs()::Nothing
 end
 
 # =============================================================================
+# hostPanels: the host's own stages by the rows of a panel
+# =============================================================================
+
+# Stage A and the rows of stage B on the host's threads, for n × m columns
+# that the host holds, the weighted columns formed `rows` rows at a time. A
+# panel that stays in a core's cache through the broadcast and the product
+# is read from memory once; a larger one is read and written again for
+# each. In the columns' own type, a task a thread, each on rows of its own.
+function hostPanelLine(R::Matrix{T}, w::Vector{T}, b::Vector{T},
+                       γ::Matrix{T}, rows::Int)::NamedTuple where {T}
+    n, m = size(R)
+    firsts = collect(1:rows:n)
+    shares = collect(Iterators.partition(
+        firsts, cld(length(firsts), Threads.nthreads())))
+    G = [zeros(T, m, m + 1) for _ in shares]
+    S = [zeros(T, rows, m + 1) for _ in shares]
+    t, y = zeros(T, n, 1), zeros(T, n)
+    function gramShare(k)
+        fill!(G[k], 0)
+        for first_ in shares[k]
+            piece = first_:min(first_ + rows - 1, n)
+            Sk = length(piece) == rows ? S[k] :
+                 view(S[k], 1:length(piece), :)
+            Rk, wk = view(R, piece, :), view(w, piece)
+            view(Sk, :, 1:m) .= Rk .* wk
+            view(Sk, :, m + 1) .= view(b, piece) .* wk
+            Quad.multiply!(G[k], Rk', Sk, true, true)
+        end
+        return nothing
+    end
+    function rowsShare(k)
+        for first_ in shares[k]
+            piece = first_:min(first_ + rows - 1, n)
+            Quad.multiply!(view(t, piece, :), view(R, piece, :), γ)
+            view(y, piece) .= view(w, piece) .*
+                              (view(b, piece) .- view(t, piece, 1))
+        end
+        return nothing
+    end
+    together(f) = @sync for k in eachindex(shares)
+        Threads.@spawn f(k)
+    end
+    together(gramShare)
+    together(rowsShare)
+    return (; gram = minimum(@elapsed(together(gramShare)) for _ in 1:3),
+            rows = minimum(@elapsed(together(rowsShare)) for _ in 1:3),
+            G = sum(G))
+end
+
+function hostPanelLines(n::Int, m::Int)::Nothing
+    rng = Xoshiro(22)
+    R = randn(rng, n, m)
+    w, b = inv.(rand(rng, n) .+ 1), randn(rng, n)
+    γ = randn(rng, m, 1) ./ m
+    sizes = QUICK ? (2^16, 2^20) :
+            (2^15, 2^17, 2^19, 2^21, 2^23, 2^25, 2^27)
+    for T in (Float64, Float32)
+        Rt = T === Float64 ? R : T.(R)
+        wt, bt, γt = T.(w), T.(b), T.(γ)
+        @printf("\n  %d × %d in %s: %.2f GB of columns\n", n, m, T,
+                sizeof(Rt) / 1e9)
+        reference = nothing
+        for bytes in sizes
+            rows = max(bytes ÷ (sizeof(T) * m), 8)
+            line = hostPanelLine(Rt, wt, bt, γt, rows)
+            reference === nothing && (reference = line.G)
+            @printf("    panels of %8d rows (%9.3f MB) | stage A %8.3f s: %6.2f GB/s of columns, %7.1f Gflop/s | the rows of stage B %8.3f s: %6.2f GB/s | its Gram matrix from the first line's %.1e\n",
+                    rows, rows * m * sizeof(T) / 1e6, line.gram,
+                    sizeof(Rt) / line.gram / 1e9,
+                    2.0 * n * m * (m + 1) / line.gram / 1e9, line.rows,
+                    sizeof(Rt) / line.rows / 1e9,
+                    norm(line.G .- reference) / norm(reference))
+            flush(stdout)
+        end
+    end
+    return nothing
+end
+
+# The same through the prototype: a point on the host's workers, the
+# units' rows in pieces of `panel` rows at every stage.
+function hostPanelPoints(rows::Int)::Nothing
+    q = timed(1, rows, 6)
+    setup = formsSetup(q)
+    reference = solveFast(setup, q; estimate = false).x
+    workers = min(8, Threads.nthreads())
+    chunk = max(q.n ÷ (4 * workers), 1000)
+    @printf("\n  a point of one block, 24 columns, %d rows on the host's %d workers, in runs of %d rows\n",
+            rows, workers, chunk)
+    panels = QUICK ? (0, 2^10) : (0, 2^16, 2^14, 2^12, 2^10, 2^8)
+    for panel in panels, rounds in (0, 1)
+        hostedLine("pieces of $panel rows, $rounds round(s)", setup, q;
+                   reference, rounds, place = :host, workers, chunk, panel)
+    end
+    for panel in (QUICK ? (2^10,) : (2^12, 2^10))
+        hostedLine("pieces of $panel rows, Gram in Float32", setup, q;
+                   reference, gram = Float32, predict = true, place = :host,
+                   workers, chunk, panel)
+    end
+    return nothing
+end
+
+function hostPanels()::Nothing
+    println("\n## hostPanels: stage A and the rows of stage B on the ",
+            "host's ", Threads.nthreads(), " threads, for columns that the ",
+            "host holds, by the size of a panel of the weighted columns")
+    shapes = QUICK ? ((2 * 10^5, 24),) :
+             ((48_000_000, 24), (12_000_000, 96), (3_000_000, 384))
+    for (n, m) in shapes
+        hostPanelLines(n, m)
+        GC.gc()
+    end
+    for rows in (QUICK ? (10^5,) : (10^6, 10^7))
+        hostPanelPoints(rows)
+    end
+    return nothing
+end
+
+# =============================================================================
+# shapes: the device's product AᴴB by the columns of its two operands
+# =============================================================================
+
+# The rate of AᴴB on the device for A of `rows` rows and a columns and B of
+# b columns, b by b: cuBLAS chooses its kernel by the shape, and in Float64
+# a square result of a few hundred columns can cost twice a result with one
+# column more.
+function shapeLine(::Type{T}, rows::Int, a::Int)::Nothing where {T}
+    A = CUDA.randn(T, rows, a)
+    @printf("  %-7s a = %4d |", T, a)
+    for b in (a - 1, a, a + 1, a + 8, 2a)
+        B, C = CUDA.randn(T, rows, b), CUDA.zeros(T, a, b)
+        t = least(() -> Quad.multiply!(C, A', B, true, true); sync = true,
+                  most = 20, budget = QUICK ? 0.2 : 1.0)
+        @printf(" b = %4d: %8.3f ms, %8.1f Gflop/s |", b, 1e3t,
+                2.0 * rows * a * b / t / 1e9)
+    end
+    println()
+    flush(stdout)
+    return nothing
+end
+
+function shapes()::Nothing
+    println("\n## shapes: the product AᴴB on the device, A of 2¹⁶ rows and ",
+            "a columns, B of b: its time and rate by the two")
+    for T in (Float64, Float32),
+        a in (QUICK ? (24, 384) :
+              (24, 48, 64, 96, 128, 192, 200, 256, 383, 384, 385, 512, 600,
+               768, 1024))
+        shapeLine(T, 2^16, a)
+        release()
+    end
+    return nothing
+end
+
+# =============================================================================
 # rounds: what a point's accuracy asks of the columns
 # =============================================================================
 
@@ -1302,7 +1460,8 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "stages" => stages, "widened" => widened,
                     "hosted" => hosted, "beyond" => beyond,
                     "rounds" => rounds_, "cells" => cells,
-                    "runs" => runs, "toggle" => toggle)
+                    "runs" => runs, "toggle" => toggle,
+                    "hostPanels" => hostPanels, "shapes" => shapes)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()
