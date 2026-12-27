@@ -1,0 +1,9 @@
+# run on logical CPUs 16-23, memory capped at 30G: julia --project=SCRATCH/work/deviceTests --threads=4 experimental/fanOut/hostSolveLoss.jl cuda
+  100000 rows | solve(q)      0.003 s,      6.1 MiB allocated, not refined,  error   0.36 ε | refinementSteps = 0: residual      0.0 ε, error     0.4 ε | device:   0.0022 s, not refined,  error  0.35 ε
+  200000 rows | solve(q)      0.010 s,     12.3 MiB allocated, not refined,  error   0.18 ε | refinementSteps = 0: residual      0.0 ε, error     0.2 ε | device:   0.0017 s, not refined,  error  0.18 ε
+  262144 rows | solve(q)      0.015 s,     22.1 MiB allocated, not refined,  error   0.85 ε | refinementSteps = 0: residual      2.3 ε, error     0.8 ε | device:   0.0015 s, not refined,  error  0.85 ε
+  262145 rows | solve(q)      0.016 s,     22.1 MiB allocated, not refined,  error   1.88 ε | refinementSteps = 0: residual      3.7 ε, error     1.9 ε | device:   0.0015 s, not refined,  error  0.17 ε
+  270000 rows | solve(q)      3.354 s,   2921.2 MiB allocated, refined,      error   0.14 ε | refinementSteps = 0: residual     56.3 ε, error    14.6 ε | device:   0.0015 s, not refined,  error  0.44 ε
+  300000 rows | solve(q)      9.294 s,   7347.6 MiB allocated, refined,      error   0.14 ε | refinementSteps = 0: residual    241.0 ε, error    53.8 ε | device:   0.0015 s, not refined,  error  0.33 ε
+ 1000000 rows | solve(q)     29.840 s,  21904.6 MiB allocated, refined,      error   0.23 ε | refinementSteps = 0: residual   1409.1 ε, error   347.1 ε | device:   0.0060 s, not refined,  error  0.33 ε
+# ended with exit 0 at 17:54:57
