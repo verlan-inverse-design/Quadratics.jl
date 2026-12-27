@@ -43,6 +43,13 @@
 # streamed. With `ahead` the next panel is copied while the stage works on
 # the one before it.
 #
+# What the host keeps. With `overflow = :host` the units that the budget
+# does not hold are not streamed: they stay on the host with their vectors,
+# as the units of workers that are tasks of the host, beside the device's.
+# The host's own units take their rows `hostPanel` at a time: in pieces
+# that stay in a core's cache a stage reads their columns from memory
+# once, where a unit taken whole reads them for every pass.
+#
 # In which type. The Gram matrix is where the arithmetic is (2nm² flops on
 # 8nm bytes); the other passes are bound by the memory they read. With
 # `gram = Float32` stage A reads a copy of the columns in that type and
