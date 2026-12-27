@@ -769,22 +769,47 @@ end
 # that is not resolved, the columns of Q that belong to them (zero from
 # where S is) and the rows of H in the order they were taken. By blocks where
 # H is large and every pivot is resolved (`_blockedElimination`).
-function _pivotedElimination(H::AbstractMatrix{T}, tolerance::Real
-                             )::Tuple{Vector, Matrix{T}, Vector{Int}} where {T}
+#
+# With them, how far the terms that a pivot was summed from exceed what is
+# left of it, the largest such ratio over the pivots and over the rows that
+# the elimination does not reach; of a pivot pair, the larger value against
+# the terms of its three entries and the smaller, the determinant over the
+# larger, against the determinant's terms over it (`_termsOver`). An entry
+# of H that is stored is no sum and has no rounding, so that it counts with
+# no terms until a pivot brings it some. `magnitudes`: the sizes of the terms
+# that H's entries were formed from, where H is itself a sum, with `stored`
+# true for the entries that are one term all the same; `beside`: for each
+# row of H what stands beside a pivot on it, added to what is left (nothing
+# for nothing). Times ε, the ratio is what the working precision may have
+# lost of what H holds there (a core on its columns' basis, `_cancels`,
+# src/solve/columnBasis.jl).
+function _pivotedElimination(H::AbstractMatrix{T}, tolerance::Real;
+                             magnitudes::Union{Nothing,
+                                               AbstractMatrix} = nothing,
+                             stored::Union{Nothing, AbstractMatrix} = nothing,
+                             beside::Union{Nothing, AbstractVector} = nothing
+                             )::Tuple{Vector, Matrix{T}, Vector{Int},
+                                      Real} where {T}
     RealT = real(T)
     tolerance = RealT(tolerance)
     m = size(H, 1)
     if T <: LinearAlgebra.BlasFloat && m >= _BLOCKED_ORDER
-        blocked = _blockedElimination(H, tolerance)
+        blocked = _blockedElimination(H, tolerance, magnitudes, stored,
+                                      beside)
         blocked === nothing || return blocked
     end
     S = Matrix{T}(H)
-    M = Matrix{RealT}(abs.(S))           # the magnitudes of S's terms
+    # The magnitudes of S's terms, and what of them is a stored entry's, by
+    # H's rows: the rest was summed.
+    M = Matrix{RealT}(magnitudes === nothing ? abs.(S) : magnitudes)
+    whole = _storedTerms(M, magnitudes, stored)
     α = _bunchKaufmanα(RealT)
     values, Q = zeros(RealT, m), zeros(T, m, m)
     rows = collect(1:m)                  # the rows of H that S's stand for
     largest = [_largestBelow(S, y) for y in 1:m]
     L = zeros(T, m, 2)
+    cancelled = zero(RealT)
+    summed(x, y) = M[x, y] - whole[rows[x], rows[y]]
     s = 1                                # S's first row left
     while s <= m - 2
         d = _argmax(x -> abs(real(S[x, x])), s:m)
@@ -795,13 +820,21 @@ function _pivotedElimination(H::AbstractMatrix{T}, tolerance::Real
             values[s], Q[rows[s], s] = real(S[s, s]), one(T)
             G = S[:, s:s]
             pivots = s:s
+            cancelled = max(cancelled,
+                            _termsOver(summed(s, s), abs(values[s]), beside,
+                                       rows[s]))
         else
             i = _argmax(x -> _size1(S[x, j]), j+1:m)
             _swapRows!(S, M, rows, s, s, j)
             _swapRows!(S, M, rows, s, s + 1, i)
+            pair = (real(S[s, s]), real(S[s+1, s+1]), S[s+1, s])
             W = _pivotPair!(values, Q, S, rows, s)
             G = S[:, s:s+1] * W
             pivots = s:s+1
+            cancelled = max(cancelled,
+                            _termsOver((summed(s, s), summed(s + 1, s + 1),
+                                        summed(s + 1, s)), pair, values,
+                                       beside, rows, s))
         end
         # S = [W; G μ⁻¹] μ [W; G μ⁻¹]ᴴ + S′ on the pivots and the rest, with
         # G = S_rest,pivots W and S′ = S_rest,rest − G μ⁻¹ Gᴴ.
@@ -824,10 +857,58 @@ function _pivotedElimination(H::AbstractMatrix{T}, tolerance::Real
                         2 * abs(ξ′) * _atScale(M[m, s], e))
             values[abs(values[s]) < abs(values[m]) ? s : m] = zero(RealT)
         end
+        cancelled = max(cancelled,
+                        _termsOver((summed(s, s), summed(m, m), summed(m, s)),
+                                   (a, c, ξ), values, beside, rows, s))
     elseif s == m
         values[m], Q[rows[m], m] = real(S[m, m]), one(T)
+        cancelled = max(cancelled, _termsOver(summed(m, m), abs(values[m]),
+                                              beside, rows[m]))
+    else                                 # (the rows that S is zero on)
+        for x in s:m
+            cancelled = max(cancelled, _termsOver(summed(x, x), zero(RealT),
+                                                  beside, rows[x]))
+        end
     end
-    return values, Q, rows
+    return values, Q, rows, cancelled
+end
+
+# What of the magnitudes M of H's entries is a stored entry's, and so no
+# sum's (`_pivotedElimination`): all of them where H is given as it is
+# stored (no `magnitudes`), and otherwise those of the entries marked
+# `stored`.
+function _storedTerms(M::Matrix, magnitudes, stored)::Matrix
+    magnitudes === nothing && return copy(M)
+    stored === nothing && return zero(M)
+    return M .* stored
+end
+
+# How far the terms that a pivot on `row` of H was summed from exceed what is
+# `left` of it and what stands beside it there (`_pivotedElimination`); zero
+# for no terms.
+function _termsOver(terms::Real, left::Real, beside, row::Integer)::Real
+    iszero(terms) && return zero(terms)
+    return terms / (left + (beside === nothing ? zero(left) : beside[row]))
+end
+# The same for the pivot pair [a ξ; conj(ξ) c] on S's rows s and s + 1, of
+# the given values and with the `terms` of a, c and ξ: the larger value
+# against the terms of the three entries, and the smaller, which is the
+# determinant ac − |ξ|² over the larger (`_accurateEigen2`), against the
+# determinant's terms over it, to first order in the entries'. What stands
+# beside is the lesser of the two rows'.
+function _termsOver(terms::NTuple{3, Real}, (a, c, ξ)::Tuple,
+                    values::Vector, beside, rows::Vector{Int},
+                    s::Integer)::Real
+    of_a, of_c, of_ξ = terms
+    all(iszero, terms) && return zero(of_a)
+    stands = beside === nothing ? zero(of_a) :
+             min(beside[rows[s]], beside[rows[s+1]])
+    small, large = minmax(abs(values[s]), abs(values[s+1]))
+    entries = (of_a + of_c + 2 * of_ξ) / (large + stands)
+    iszero(large) && return entries
+    determinant = (abs(c) / large) * of_a + (abs(a) / large) * of_c +
+                  2 * (abs(ξ) / large) * of_ξ
+    return max(entries, determinant / (small + stands))
 end
 
 # The order from which the elimination is LAPACK's, in the types it has: about
@@ -842,20 +923,42 @@ const _BLOCKED_ORDER = 48
 # returns nothing where a pivot is within `tolerance` of the terms that it
 # was formed from, |h_kk| + Σₛ|q_ks|²|λₛ| over the pivots before it, and what
 # is zero is decided by the elimination above.
-function _blockedElimination(H::AbstractMatrix{T}, tolerance::Real
+function _blockedElimination(H::AbstractMatrix{T}, tolerance::Real,
+                             magnitudes = nothing, stored = nothing,
+                             beside = nothing
                              )::Union{Nothing, Tuple} where {T}
     F = _factorLBLt(LapackBackend(), H; rook = true)
     (; L, d, s, p) = F
-    values, terms = copy(d), abs.(real.(diag(H)))[p]
+    sizes = magnitudes === nothing ? H : magnitudes
+    values, terms = copy(d), abs.(real.(diag(sizes)))[p]
+    # The terms that an entry was summed from: its own unless it is stored,
+    # and what the pivots before it brought (for one off the diagonal at
+    # most the geometric mean of what they brought its two rows).
+    given = copy(terms)
+    own(i, j) = magnitudes === nothing ||
+                (stored !== nothing && stored[i, j]) ? zero(real(T)) :
+                abs(sizes[i, j])
+    summed(j) = own(p[j], p[j]) + (terms[j] - given[j])
+    cancelled = zero(real(T))
     for (k, order) in _lbltBlocks(F)
         block = k:k+order-1
+        across = order == 1 ? zero(real(T)) : abs(sizes[p[k+1], p[k]])
         resolved = order == 1 ? abs(d[k]) > tolerance * terms[k] :
                    abs(s[k]) > tolerance * (max(terms[k], terms[k+1]) +
-                                            abs(H[p[k+1], p[k]]))
+                                            across)
         resolved || return nothing
         if order == 2
             values[block], W = _pivotPair(d[k], d[k+1], conj(s[k]))
             L[:, block] = L[:, block] * W
+            between = own(p[k+1], p[k]) +
+                      sqrt((terms[k] - given[k]) * (terms[k+1] - given[k+1]))
+            cancelled = max(cancelled,
+                            _termsOver((summed(k), summed(k + 1), between),
+                                       (d[k], d[k+1], s[k]), values, beside,
+                                       p, k))
+        else
+            cancelled = max(cancelled, _termsOver(summed(k), abs(values[k]),
+                                                  beside, p[k]))
         end
         for j in block
             weight = abs(values[j])
@@ -864,7 +967,7 @@ function _blockedElimination(H::AbstractMatrix{T}, tolerance::Real
             end
         end
     end
-    return values, L[invperm(p), :], p
+    return values, L[invperm(p), :], p, cancelled
 end
 
 # The pivot pair on S's rows s and s + 1 (`_pivotedFactor`): its values and

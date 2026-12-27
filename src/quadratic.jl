@@ -921,7 +921,7 @@ function hMul!(Ĝ::Lifted, q::Quadratic, F̂::Lifted)::Lifted
         Ĝ.body .= _onDeviceOf(Ĝ.body, product.body)
         return Ĝ
     end
-    return _hMul!(Ĝ, q, F̂, true)
+    return _hMul!(Ĝ, q, F̂)
 end
 
 function hMul(q::Quadratic, F̂::Lifted)::Lifted
@@ -1141,7 +1141,8 @@ quadratics on the same layout. With `Q̂ = H − ÛCÛᴴ`, `H = [c bᴴ; b −D
   form, the last sum over the coupled entries present in both (matched on the
   host; Ξ has no diagonal, so Tr(DΞ) = 0);
 - a term with a factored side reduces to pairings, `Tr(Q̂ ÛCÛᴴ) = Tr(C ÛᴴQ̂Û)`,
-  one factor group at a time and over the rows of its support.
+  one factor group at a time, through the product [`hMul!`](@ref) with its
+  lifted factor on every block (zero outside the group's support).
 
 Unlike the pairing with a moment matrix, it depends on the coordinates: a
 change of variables `x̂ = Tẑ` preserves it only for unitary `T` (developer
@@ -1198,14 +1199,15 @@ function traceInner(q1::Quadratic, q2::Quadratic)::Real
         end
     end
     if q1.lowRank !== nothing          # Tr(L₁H₂) = −Σ_g Tr(C_g Û_gᴴH₂Û_g)
+        explicit = _explicitPart(q2)
         for group in q1.lowRank
-            G = _gram(q2, liftedFactor(group), false, group.support)
+            G = _gram(explicit, _flatFactor(q1.layout, group))
             value -= real(_traceProduct(group.C, G))
         end
     end
     if q2.lowRank !== nothing          # Tr(Q̂₁L₂) = −Σ_h Tr(C_h Û_hᴴQ̂₁Û_h)
         for group in q2.lowRank
-            G = _gram(q1, liftedFactor(group), true, group.support)
+            G = _gram(q1, _flatFactor(q2.layout, group))
             value -= real(_traceProduct(group.C, G))
         end
     end
@@ -2077,21 +2079,21 @@ end
 # -----------------------------------------------------------------------------
 #
 # Group g stores U_g on the rows of its support only. Every product with it
-# runs over the rows it shares with the other operand, whose rows are those
-# of a support too (every block, i.e. the flat x, unless given): one product
-# per run of shared blocks (`_sharedRuns`). A group on every block against the
-# flat x is a single product with the whole arrays, which is the code of a
-# quadratic with one block, rounding included.
+# runs over the rows it shares with the other operand, the flat x (every
+# block) or another group (`_crossGram`): one product per run of shared
+# blocks (`_sharedRuns`). A group on every block against the flat x is a
+# single product with the whole arrays, which is the code of a quadratic
+# with one block, rounding included.
 
-# U_gᴴX: the measurements of the columns of X (a vector or a matrix whose rows
-# stack `support`), r × m, or r for a vector.
-function _measure(layout::BlockLayout, group, X::AbstractVecOrMat,
-                  support = _allBlocks(layout))::AbstractVecOrMat
+# U_gᴴX: the measurements of the columns of X (a vector or a matrix over the
+# flat x), r × m, or r for a vector.
+function _measure(layout::BlockLayout, group,
+                  X::AbstractVecOrMat)::AbstractVecOrMat
     # A complex group of a mixed quadratic, on coordinates (src/mixed.jl).
     _onCoordinates(layout, group) &&
-        return _measureCoordinates(layout, group, X, support)
+        return _measureCoordinates(layout, group, X)
     U = group.U
-    runs = _sharedRuns(layout, group.support, support)
+    runs = _sharedRuns(layout, group.support, _allBlocks(layout))
     _coversAll(runs, axes(U, 1), axes(X, 1)) && return multiply(U', X)
     T = promote_type(eltype(U), eltype(X))
     Z = fill!(X isa AbstractVector ? similar(X, T, size(U, 2)) :
@@ -2104,19 +2106,17 @@ end
 
 # The measurements Ûᴴf̂ⱼ = β tⱼ + Uᴴbodyⱼ of every column of a lifted array
 # (r × m).
-_measurements(layout::BlockLayout, group, F̂::Lifted,
-              support = _allBlocks(layout))::AbstractMatrix =
-    _measure(layout, group, F̂.body, support) .+ group.β .* transpose(F̂.top)
+_measurements(layout::BlockLayout, group, F̂::Lifted)::AbstractMatrix =
+    _measure(layout, group, F̂.body) .+ group.β .* transpose(F̂.top)
 
-# out += α U_g W on the rows of out (which stack `support`) that the group
-# shares.
+# out += α U_g W on the rows of out (over the flat x) that the group's
+# support holds.
 function _addFactorProduct!(out::AbstractVecOrMat, layout::BlockLayout, group,
-                            W::AbstractVecOrMat, α::Real,
-                            support = _allBlocks(layout))::AbstractVecOrMat
+                            W::AbstractVecOrMat, α::Real)::AbstractVecOrMat
     _onCoordinates(layout, group) &&                       # (src/mixed.jl)
-        return _addCoordinateProduct!(out, layout, group, W, α, support)
+        return _addCoordinateProduct!(out, layout, group, W, α)
     U = group.U
-    runs = _sharedRuns(layout, group.support, support)
+    runs = _sharedRuns(layout, group.support, _allBlocks(layout))
     _coversAll(runs, axes(U, 1), axes(out, 1)) &&
         return multiply!(out, U, W, α, true)
     for (rowsU, rowsOut) in runs
@@ -2199,22 +2199,12 @@ end
 # collision-free, and couplings are applied one after another, so a target
 # shared by two couplings is safe.
 
-# The couplings with both blocks in `support`, as (ξ, rows, cols) with the
-# rows and columns in that support's stacking (index sets); for every block
-# these are the stored global indices.
-function _couplingsOn(q::Quadratic, support = _allBlocks(q.layout)
-                      )::Union{Tuple{}, Base.Generator, Vector}
+# The couplings between blocks without rules, as (ξ, rows, cols) with the
+# stored global indices of their rows and columns (index sets).
+function _couplingsOn(q::Quadratic)::Union{Tuple{}, Base.Generator}
     q.couplings === nothing && return ()
-    support == _allBlocks(q.layout) &&
-        return ((x.ξ, x.globalRows, x.globalCols) for x in q.couplings
-                if _isPlain(x))
-    # A mixed quadratic's indices are coordinates, of every block.
-    isMixed(q) && _restrictedMixed("_couplingsOn")
-    start, _ = _stackingStarts(q.layout.sizes, support)
-    return [(x.ξ, _indexSet(x.ξ, start[x.k] .+ x.rows),
-             _indexSet(x.ξ, start[x.l] .+ x.cols))
-            for x in q.couplings
-            if _isPlain(x) && haskey(start, x.k) && haskey(start, x.l)]
+    return ((x.ξ, x.globalRows, x.globalCols) for x in q.couplings
+            if _isPlain(x))
 end
 
 # out += α Ξ V for a vector or matrix V, through the given couplings.
@@ -2310,86 +2300,78 @@ function _applyStored!(out::AbstractVecOrMat, q::Quadratic,
     return out
 end
 
-# The product restricted to the rows of `support`: F̂ has the rows of that
-# support's stacking (zero implied elsewhere) and Ĝ receives the same rows of
-# Q̂F̂. With every block this is hMul!; the trace inner product uses it for the
-# lifted factor of one group, so that no group is padded to the flat x.
-function _hMul!(Ĝ::Lifted, q::Quadratic, F̂::Lifted, includeLowRank::Bool,
-                support = _allBlocks(q.layout))::Lifted
-    rows = _supportSize(q.layout, support)
-    (size(F̂.body, 1) == rows && size(Ĝ.body, 1) == rows) ||
+# Ĝ = Q̂F̂ on q's device: hMul!, once its arguments are there.
+function _hMul!(Ĝ::Lifted, q::Quadratic, F̂::Lifted)::Lifted
+    (size(F̂.body, 1) == q.n && size(Ĝ.body, 1) == q.n) ||
         throw(DimensionMismatch(
-            "expected lifted arrays over $rows variables, got " *
+            "expected lifted arrays over $(q.n) variables, got " *
             "$(size(F̂.body, 1)) and $(size(Ĝ.body, 1))"))
     size(Ĝ.body, 2) == size(F̂.body, 2) || throw(DimensionMismatch(
         "Ĝ has $(size(Ĝ.body, 2)) columns; F̂ has $(size(F̂.body, 2))"))
     (Base.mightalias(Ĝ.top, F̂.top) || Base.mightalias(Ĝ.body, F̂.body)) &&
         throw(ArgumentError("Ĝ must not alias F̂"))
-    # A mixed quadratic's structure is its realification's.
-    isMixed(q) && support != _allBlocks(q.layout) && _restrictedMixed("_hMul!")
     t, B = F̂.top, F̂.body
     Ĝ.top .= q.c .* t
     fill!(Ĝ.body, 0)
     if q.b !== nothing
-        b = _supportRows(q.b, q.layout, support)
-        Ĝ.top .+= conj.(multiply(B', b))            # bᴴbodyⱼ
-        Ĝ.body .+= b .* transpose(t)                # b tⱼ
+        Ĝ.top .+= conj.(multiply(B', q.b))          # bᴴbodyⱼ
+        Ĝ.body .+= q.b .* transpose(t)              # b tⱼ
     end
     if q.offsets !== nothing       # [oᴴD(f − oτ); −D(f − oτ)] for f̂ = (τ, f)
-        # Outside the support f vanishes, and what is left of the top row
-        # there is the constant −oᴴDo τ of those blocks.
         # One n × m array per part, f − oτ, weighted in place (the same
         # expression, entry by entry) for the top row's sums once the body
         # has read it.
-        outside = setdiff(_allBlocks(q.layout), support)
         for part in q.offsets
-            d = _supportRows(part.d, q.layout, support)
-            o = _supportRows(part.o, q.layout, support)
-            centred = B .- o .* transpose(t)
-            Ĝ.body .-= d .* centred
-            centred .= conj.(o) .* d .* centred
+            centred = B .- part.o .* transpose(t)
+            Ĝ.body .-= part.d .* centred
+            centred .= conj.(part.o) .* part.d .* centred
             Ĝ.top .+= vec(sum(centred; dims = 1))
-            isempty(outside) && continue
-            d = _supportRows(part.d, q.layout, outside)
-            o = _supportRows(part.o, q.layout, outside)
-            Ĝ.top .-= sum(abs2.(o) .* d) .* t
         end
     elseif q.D !== nothing
-        Ĝ.body .-= _supportRows(q.D.diag, q.layout, support) .* B
+        Ĝ.body .-= q.D.diag .* B
     end
-    if q.couplings !== nothing
-        isMixed(q) ? _applyCouplings!(Ĝ.body, q, B, -1) :
-                     _applyCouplings!(Ĝ.body, _couplingsOn(q, support), B, -1)
-    end
-    if includeLowRank && q.lowRank !== nothing
+    q.couplings === nothing || _applyCouplings!(Ĝ.body, q, B, -1)
+    if q.lowRank !== nothing
         for group in q.lowRank
             # C Ûᴴf̂ⱼ, then βᴴ C Ûᴴf̂ⱼ into the top row and U C Ûᴴf̂ⱼ into
             # the body.
-            W = multiply(group.C,
-                         _measurements(q.layout, group, F̂, support))
+            W = multiply(group.C, _measurements(q.layout, group, F̂))
             if _onCoordinates(q.layout, group)    # Π: the real part on top
                 Ĝ.top .-= real.(multiply(W', group.β))
             else
                 Ĝ.top .-= conj.(multiply(W', group.β))
             end
-            _addFactorProduct!(Ĝ.body, q.layout, group, W, -1, support)
+            _addFactorProduct!(Ĝ.body, q.layout, group, W, -1)
         end
     end
-    if q.rules !== nothing             # on every block only (not traceInner's)
-        support == _allBlocks(q.layout) || throw(RuleUnsupportedError(
-            "hMul!", "a product restricted to some blocks"))
-        _applyRules!(Ĝ.body, q, B, -1)
-    end
+    q.rules === nothing || _applyRules!(Ĝ.body, q, B, -1)
     return Ĝ
 end
 
-# F̂ᴴQ̂F̂ through the matrix–vector primitive (optionally without q's factored
-# part), for a lifted array over the rows of `support`.
-function _gram(q::Quadratic, F̂::Lifted, includeLowRank::Bool,
-               support = _allBlocks(q.layout))::AbstractMatrix
-    Ĝ = _hMul!(similar(F̂, promote_type(eltype(q), eltype(F̂))), q, F̂,
-               includeLowRank, support)
+# F̂ᴴQ̂F̂ through the product, for a lifted array over the flat x.
+function _gram(q::Quadratic, F̂::Lifted)::AbstractMatrix
+    Ĝ = _hMul!(similar(F̂, promote_type(eltype(q), eltype(F̂))), q, F̂)
     return conj.(F̂.top) .* transpose(Ĝ.top) .+ multiply(F̂.body', Ĝ.body)
+end
+
+# The explicit part H = [c bᴴ; b −D − Ξ] of q as a quadratic: q without its
+# factored part, on q's arrays (the trace inner product's).
+(_explicitPart(q::Quadratic{T})::Quadratic{T}) where {T} =
+    Quadratic{T}(q, q.c, q.b, q.D, nothing, q.couplings, q.offsets, q.rules)
+
+# The lifted factor Û = [βᴴ; U] of a group over the flat x, zero on the
+# blocks outside its support (the group's own arrays where it is on every
+# block).
+function _flatFactor(layout::BlockLayout, group::LowRank)::Lifted
+    Û = liftedFactor(group)
+    n = _dimension(layout)
+    runs = _sharedRuns(layout, group.support, _allBlocks(layout))
+    _coversAll(runs, axes(group.U, 1), 1:n) && return Û
+    body = fill!(similar(group.U, n, size(group.U, 2)), 0)
+    for (rowsU, rowsX) in runs
+        view(body, rowsX, :) .= view(group.U, rowsU, :)
+    end
+    return Lifted(Û.top, body)
 end
 
 # The factored part's term of normBound(q): where the block plan keeps q

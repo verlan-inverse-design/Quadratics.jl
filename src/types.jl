@@ -8,7 +8,7 @@
 #   1. Linear algebra backends     src/linalg/
 #   2. Workspaces                  src/workspace.jl
 #   3. Blocks and couplings        src/blocks.jl
-#   4. Rule parts                  src/rules/, src/certificate.jl
+#   4. Rule parts                  src/rules/
 #   5. Quadratics                  src/quadratic.jl
 #   6. Placement                   src/placement.jl
 #   7. The pointwise part          src/pointwise.jl
@@ -239,7 +239,7 @@ end
 const _Indices{TI} = Union{UnitRange{Int}, TI}
 
 # =============================================================================
-# 4. Rule parts (src/rules/, src/certificate.jl)
+# 4. Rule parts (src/rules/)
 # =============================================================================
 
 """
@@ -643,33 +643,6 @@ end
 # preconditioner and bounds, no factorization.
 struct _WithoutFactorization{R<:RulePart} <: RulePart
     rule::R
-end
-
-"""
-    CertificateReport
-
-What [`filteredCertificate`](@ref) found: `certified`, whether A has no
-eigenvalue at or below `below` (zero by default) except with probability at
-most `failureProbability` over the random start; the Lanczos `estimate` of
-λ_max(h(A)) against the `threshold` growth²/2; the interval
-[`lower`, `upper`] of the filter, the level `below`, its `degree`, the
-Lanczos `steps` and the `products` with A; and the Rayleigh `quotient` of A
-at the top Ritz `vector` of h(A) (negative: a negative eigenvalue, certified
-outright).
-"""
-struct CertificateReport{TV<:AbstractVector}
-    certified::Bool
-    estimate::Float64
-    threshold::Float64
-    lower::Float64
-    upper::Float64
-    below::Float64
-    degree::Int
-    steps::Int
-    products::Int
-    failureProbability::Float64
-    quotient::Float64
-    vector::TV
 end
 
 # =============================================================================
@@ -1696,36 +1669,11 @@ struct _ComplexSpan{TP <: AbstractMatrix, TC <: AbstractMatrix,
     Δ::TΔ
 end
 
-# The filtered certificate as the certifying stage of CertifiedDavidson: the
-# filter's interval from the search's λ (ℓ = fraction·λ, to normBound) and
-# the level it certifies below (belowFraction·ℓ). Constructor, defaults and
-# documentation: src/rules/certified.jl.
-struct FilteredCertificate
-    fraction::Float64
-    belowFraction::Float64
-    failureProbability::Float64
-    growth::Float64
-    function FilteredCertificate(fraction::Real, belowFraction::Real,
-                                 failureProbability::Real,
-                                 growth::Real)::FilteredCertificate
-        0 < fraction <= 1 || throw(ArgumentError(
-            "fraction must lie in (0, 1]; got $fraction"))
-        0 <= belowFraction < 1 || throw(ArgumentError(
-            "belowFraction must lie in [0, 1); got $belowFraction"))
-        0 < failureProbability < 1 || throw(ArgumentError(
-            "failureProbability must lie in (0, 1)"))
-        growth > 1 || throw(ArgumentError("growth must exceed 1"))
-        return new(fraction, belowFraction, failureProbability, growth)
-    end
-end
-
 # The definite check certified both ways from products: a search for λ_min
-# from above (a Davidson method), then a certificate of the lower bound from
-# its vector. Constructor, defaults and documentation:
-# src/rules/certified.jl.
-struct CertifiedDavidson{S<:EigenMethod,
-                         C<:Union{EigenMethod, FilteredCertificate}} <:
-       EigenMethod
+# from above (a Davidson method), then a certificate of the lower bound, an
+# eigenvalue method from its own start. Constructor, defaults and
+# documentation: src/rules/certified.jl.
+struct CertifiedDavidson{S<:EigenMethod, C<:EigenMethod} <: EigenMethod
     search::S
     certificate::C
 end
@@ -1908,10 +1856,8 @@ certificates:
   the verification's vector (a start for the next point's check beside the
   eigenvector: `ruleVector` and `lastWall` of a slot's `definiteCheck!`).
   `CertifiedDavidson`: its search's details, `searchProducts`, the
-  certificate's result or report as `certificate` (`nothing` where the
-  search's λ decided), a split certificate's `split`, and
-  `failureProbability`, the probability that the lower end is wrong (0 but
-  where the filtered certificate certified). `WallComplement`:
+  certificate's result as `certificate` (`nothing` where the search's λ
+  decided), and a split certificate's `split`. `WallComplement`:
   `wallComplement`, the span's rank, the complement's bracket (`ℓB`, `θB`),
   the span's Ritz value `θV`, the solves' status, residual, iterations and
   products, the complement check's products and vector, and `fallback`.
@@ -2503,8 +2449,11 @@ end
 #
 # R (m × r, and a column more for each equality's) has a copy's column as a
 # unit vector, and δ_j is the constant that a column in the span of the
-# others leaves, zero for one that is not. `gram` is U′ᴴU′, `order` the
-# basis's columns as they were taken, each apart from the span of those
+# others leaves, zero for one that is not. `lowR` is what the rounding of R
+# lost: the passes add up coefficients of sizes far apart, and R + `lowR`
+# is their sum to twice the working precision, on which the group's core is
+# formed where its terms cancel (`_decomposedForm`). `gram` is U′ᴴU′, `order`
+# the basis's columns as they were taken, each apart from the span of those
 # before it, and `L` the Cholesky factor of their Gram matrix in that order,
 # the columns scaled to unit norm. All but `rests` on the host. Nothing
 # writes one that is made.
@@ -2514,6 +2463,7 @@ struct _ColumnBasis{T<:Number, TU<:AbstractMatrix}
     rests::Union{Nothing, TU}
     gram::Matrix{T}
     R::Matrix{T}
+    lowR::Matrix{T}
     β::Vector{T}                          # β′
     δ::Vector{T}
     order::Vector{Int}
@@ -2879,9 +2829,7 @@ The state of a [`BarrierModel`](@ref) and its diagnostics
   A diagnostic, never a cap.
 - `packSizes`: pₖ per source (1 unpacked); `slack`: the majorizer's slack at
   the last re-centring (NaN unless computed, `slack = true`);
-  `addedSinceConsolidation`: the sources added since the last consolidation;
-  `outsideRitz`: the bottom Ritz values of the memory outside the sources at
-  the last memory consolidation.
+  `addedSinceConsolidation`: the sources added since the last consolidation.
 - `growths`, `replacements`: what the model did when a wall direction found
   it full after its compaction try ([`updateBarrier!`](@ref)), since it was
   built: the times it grew, and the sources it replaced, each an unsafe
@@ -2904,7 +2852,6 @@ struct BarrierReport
     packSizes::Vector{Int}
     slack::Float64
     addedSinceConsolidation::Int
-    outsideRitz::Vector{Float64}
     growths::Int
     replacements::Int
 end
@@ -2933,7 +2880,6 @@ struct BarrierOptions
     packTolerance::Union{Nothing, Real}
     tapiaThreshold::Float64
     memoryType::Union{Nothing, Type}
-    panelColumns::Int
     onFull::Symbol
     slack::Bool
     memoryTolerance::Union{Nothing, Real}
@@ -2954,7 +2900,6 @@ struct _BarrierOptions{R<:Real}
     gapTolerance::R
     packTolerance::R
     tapiaThreshold::Float64
-    panelColumns::Int
     onFull::Symbol
     slack::Bool
     memoryTolerance::Float64
@@ -2967,9 +2912,9 @@ end
 
 # The barrier model of a Lagrangian's wall sources, which the Lagrangian
 # holds (its option `barrier`): the memory E of wall directions on the host
-# (n × capacity, the first `columns` orthonormal), with per column its origin
-# and its last Ritz value; the coordinates C of the unit sources, Ŵ = EC
-# (capacity × K, zero beyond the memory's columns); the per-source states;
+# (n × capacity, the first `columns` orthonormal); the coordinates C of the
+# unit sources, Ŵ = EC (capacity × K, zero beyond the memory's columns);
+# the per-source states;
 # the budget R⋆; what the indicators, the report and the alert keep; and
 # the options as given. The memory's arrays and the options
 # are replaced when the model grows (`growWalls!`). Built by `setBarrier!`
@@ -2977,8 +2922,6 @@ end
 mutable struct BarrierModel{MT<:Number, RealT<:Real}
     memory::Matrix{MT}
     columns::Int                         # n_E
-    origins::Vector{Symbol}              # :source, :crash or :ritz
-    ritzValues::Vector{Float64}
     coordinates::Matrix{MT}              # C, capacity × K
     states::Vector{_WallState{Matrix{MT}}}
     budget::RealT                        # R⋆
@@ -2991,7 +2934,6 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
     faceCount::Int
     slack::Float64
     addedSinceConsolidation::Int
-    outsideRitz::Vector{Float64}
     changes::Int                         # L.wallChanges after the last sync
     # The alert that the model is full was given, and not yet withdrawn (K
     # below the capacity again); what the model did when full, so far.
@@ -3106,11 +3048,6 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     fields::Union{Nothing, SolveResult}
     check::Union{Nothing, EigenResult}
     definiteness::Symbol    # :unverified, :violated, :verified or :singular
-    # The probability, at most, that the label is wrong, over the random
-    # start of the certificate that gave it: 0 for every deterministic one,
-    # the filtered certificate's failure probability where it verified
-    # (definiteCheck!, src/qcqp/evalSlots.jl); read only under :verified.
-    definitenessFailureProbability::Float64
     stage::Symbol           # :multipliers, :assembled or :solved
     # Assemblies so far: which quadratic it holds, for a caller's
     # `SolveSetup` to be known as made for it.
@@ -3256,6 +3193,9 @@ The certificates of a solved evaluation slot of a [`Lagrangian`](@ref)
   from the stationary point of the slot's quadratic as assembled, not of the
   exact sum of its terms (developer notes §1, "Rounding"); `Inf` as for
   `dual`.
+- The next three are computed on request, `certificates(…; errorBounds =
+  true)`, and are `nothing` otherwise: they take the fields' residuals and
+  a norm bound of every constraint, and no other certificate reads them.
 - `fieldDisplacement`: maxₖ μₖ‖rₖ‖/λ_lower ≥ maxₖ ‖yₖ − ỹₖ‖, the same for
   the fields Y = Ŷ diag(μ), with rₖ = ŵₖ − A_λŷₖ (0 without wall sources).
 - `gradientError`: a bound on the error of every entry of the gradient
@@ -3269,18 +3209,10 @@ The certificates of a solved evaluation slot of a [`Lagrangian`](@ref)
   in the second-order form.
 - `definiteness`: the slot's label, `:unverified`, `:violated`, `:verified`
   or `:singular`.
-- `definitenessFailureProbability`: δ, at most the probability that the
-  label is wrong, over the random start of the certificate that gave it
-  ([`definitenessFailureProbability`](@ref)): 0 for every label but a
-  `:verified` one from a probabilistic certificate (the filtered
-  certificate, [`FilteredCertificate`](@ref)), and that certificate's
-  failure probability there.
 - `inCone`: every active inequality multiplier is nonnegative.
 - `certified`: the label is `:verified` and the multipliers are in the cone,
   so `dual` bounds the primal (for valid representatives and folds, which
-  nothing checks); with δ > 0 it is a bound except with probability δ, and
-  `dual` is the same value (nothing of δ is folded into it). Otherwise no
-  bound is certified.
+  nothing checks). Otherwise no bound is certified.
 - `status`, `residual`, `factorizationError`, `coreRank`: the solve's: the
   first status that is not `:converged` (the stationary point's first), the
   larger residual and factorization error. The fields' status is
@@ -3311,11 +3243,10 @@ struct DualCertificates{R<:Real}
     pointErrors::R
     defect::R
     displacement::R
-    fieldDisplacement::R
-    gradientError::R
-    energyError::R
+    fieldDisplacement::Union{Nothing, R}
+    gradientError::Union{Nothing, R}
+    energyError::Union{Nothing, R}
     definiteness::Symbol
-    definitenessFailureProbability::Float64
     inCone::Bool
     certified::Bool
     status::Symbol

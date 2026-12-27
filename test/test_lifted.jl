@@ -336,7 +336,7 @@ end
                                 μ = 0.1 + 0.3 * rand(rng)), 1:K)
     solved!(L, 1)
     check = definiteCheck!(L, 1)
-    c = certificates(L, 1)
+    c = certificates(L, 1; errorBounds = true)
 
     # The program from first principles: the objective's matrix and, at its
     # multiplier, each family's representative Σᵢ rᵢP̂ᵢ, placed.

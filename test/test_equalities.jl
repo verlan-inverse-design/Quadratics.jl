@@ -9,8 +9,7 @@
 
 using Quadratics: Equalities, isEquality, equalityCount, equalityErrors,
     equalityProjector, ontoEqualities!, EqualityProjector,
-    retract, realified, isMixed, DiagonalFamily, ScalarConstraint, Lagrangian,
-    filteredCertificate
+    retract, realified, isMixed, DiagonalFamily, ScalarConstraint, Lagrangian
 
 # A quadratic on three blocks with a diagonal, a coupling, a factor group on
 # every block and one on block 2, and the same held to four equalities: a
@@ -281,7 +280,6 @@ end
         @test refused(() -> definiteCheck(held; method))
         @test refused(() -> definiteCheck!(x, held; method))
     end
-    @test refused(() -> filteredCertificate(held; lower = 1.0))
     # A family's representative holds none; a Lagrangian holds its
     # objective's by methods that do (test_heldLagrangian.jl).
     @test refused(() -> ScalarConstraint(held; label = :inequality))

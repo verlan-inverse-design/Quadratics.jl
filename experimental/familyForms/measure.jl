@@ -43,6 +43,47 @@ function quadratic(rng, sizes, families)::Quadratic
                                          for (U, C, β, support) in families])
 end
 
+# The single direction V a of weight `one` inside the family of weight w on
+# the columns V, n rows and r directions (the tables' line, at any size).
+inside(w, one; n = 8, r = 3) = rng -> begin
+    V = directions(rng, n, r)
+    quadratic(rng, [n], [heavy(rng, V, w),
+                         single(rng, V * randn(rng, r), one)])
+end
+
+# F families on n rows: a family of three random directions; or, two in five
+# from the second on, a family in the directions of an earlier one's
+# columns; or, one in five, a single direction there. Weights 10⁰ to 10¹⁵.
+# With `whole` the columns are whole multiples of a power of two near
+# 1/(16√n) and the combinations have whole coefficients up to 2, so that
+# every product is exact and the columns depend on each other exactly as
+# they are stored.
+grown(F; n, whole = false) = rng -> begin
+    made = Family[]
+    unit = 2.0^-(4 + round(Int, log2(sqrt(n))))
+    fresh() = whole ? unit .* round.(16 .* randn(rng, n, 3)) :
+                      directions(rng, n, 3)
+    function mixed(r, k)
+        whole || return randn(rng, r, k)
+        while true
+            M = Float64.(rand(rng, -2:2, r, k))
+            all(!iszero, eachcol(M)) && return M
+        end
+    end
+    for f in 1:F
+        w, kind = 10.0^(15 * rand(rng)), rand(rng)
+        if f == 1 || kind < 0.4
+            push!(made, heavy(rng, fresh(), w))
+        else
+            V = made[rand(rng, 1:f-1)][1]
+            r = size(V, 2)
+            push!(made, kind < 0.8 ? heavy(rng, V * mixed(r, 3), w) :
+                                     single(rng, vec(V * mixed(r, 1)), w))
+        end
+    end
+    quadratic(rng, [n], made)
+end
+
 # The solution of A x = b − Σ U C β in BigFloat.
 function exact(q::Quadratic)::Vector{BigFloat}
     A, h = Matrix{BigFloat}(Diagonal(big.(q.D.diag))), big.(q.b)
@@ -72,7 +113,8 @@ function report(name::String, make; seeds = 1:200)::Nothing
     return nothing
 end
 
-function oneBlock()::Nothing
+# The tables' lines, each given to `report` with what makes its quadratics.
+function oneBlock(report = report)::Nothing
     println("one block of 8 rows, families on three directions")
     three(rng) = directions(rng, 8, 3)
     for w in (1e8, 1e15)
@@ -118,9 +160,10 @@ function oneBlock()::Nothing
     return nothing
 end
 
-function acrossBlocks()::Nothing
+function acrossBlocks(report = report;
+                      weights = (1e4, 1e8, 1e12))::Nothing
     println("across blocks")
-    for w in (1e4, 1e8, 1e12)
+    for w in weights
         report("three blocks of 8, one in the span of two others, $w",
                rng -> begin
             V, W = randn(rng, 16, 2), randn(rng, 16, 2)
@@ -159,36 +202,45 @@ function milliseconds(f)::Float64
     return 1000 * minimum(_ -> @elapsed(f()), 1:7)
 end
 
+# The quadratic that is timed: `families` families of three columns at 10⁸
+# on at most two of the blocks, and two more in the directions of the first.
+function timed(blocks::Int, rows::Int, families::Int)::Quadratic
+    rng = Xoshiro(1)
+    made = map(1:families) do _
+        on = sort(randperm(rng, blocks)[1:min(blocks, 2)])
+        heavy(rng, randn(rng, rows * length(on), 3), 1e8, on)
+    end
+    U, _, _, on = made[1]
+    for _ in 1:2
+        push!(made, heavy(rng, U * randn(rng, 3, 3), 1e8, on))
+    end
+    return quadratic(rng, fill(rows, blocks), made)
+end
+
+const TIMED = ((1, 100, 6), (1, 1000, 6), (4, 200, 10), (4, 1000, 10),
+               (12, 400, 15))
+
 function times()::Nothing
     println("times in ms: solve | the independent factors and solve | ",
             "the whole method; blocks × rows, families of three columns")
-    for (blocks, rows, families) in ((1, 100, 6), (1, 1000, 6), (4, 200, 10),
-                                     (4, 1000, 10), (12, 400, 15))
-        rng = Xoshiro(1)
-        sizes = fill(rows, blocks)
-        made = map(1:families) do _
-            on = sort(randperm(rng, blocks)[1:min(blocks, 2)])
-            heavy(rng, randn(rng, rows * length(on), 3), 1e8, on)
-        end
-        # Two more in the directions of the first.
-        U, _, _, on = made[1]
-        for _ in 1:2
-            push!(made, heavy(rng, U * randn(rng, 3, 3), 1e8, on))
-        end
-        q = quadratic(rng, sizes, made)
+    for (blocks, rows, families) in TIMED
+        q = timed(blocks, rows, families)
         @printf("%2d × %4d, %2d families: %8.2f | %8.2f | %8.2f\n", blocks,
-                rows, length(made), milliseconds(() -> solve(q)),
+                rows, families + 2, milliseconds(() -> solve(q)),
                 milliseconds(() -> solve(independentForms(q))),
                 milliseconds(() -> solveForms(q)))
     end
     return nothing
 end
 
-if "times" in ARGS
-    times()
-else
-    println("errors of x in ε, median and worst: solve | on independent ",
-            "factors | the whole method | marked by the package")
-    oneBlock()
-    acrossBlocks()
+# (measureFast.jl includes this file for what makes the quadratics.)
+if abspath(PROGRAM_FILE) == @__FILE__
+    if "times" in ARGS
+        times()
+    else
+        println("errors of x in ε, median and worst: solve | on independent ",
+                "factors | the whole method | marked by the package")
+        oneBlock()
+        acrossBlocks()
+    end
 end

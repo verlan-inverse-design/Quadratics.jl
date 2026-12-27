@@ -195,8 +195,7 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   solves and definiteness checks, direct and iterative, `blockPlan.jl` the
   chunks of blocks the direct methods split their work into,
   `splitCertificate.jl` the split certificate of λ_min, `wallComplement.jl`
-  the check on the wall's complement, `certificate.jl` the
-  filtered certificate from products alone, `workspace.jl` the storage they
+  the check on the wall's complement, `workspace.jl` the storage they
   reuse, and `linalg/` the linear algebra pipelines behind one interface: faer
   or LAPACK for CPU arrays of machine floats, the vendor libraries for GPU
   arrays, and plain Julia for everything else, in particular the high-precision
