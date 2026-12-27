@@ -1194,16 +1194,25 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
     lower = s.check === nothing ? RealT(NaN) : RealT(s.check.bracket[1])
     # e/λ_lower, an exact zero staying zero (no 0·Inf below).
     over(e) = iszero(e) ? zero(RealT) : lower > 0 ? e / lower : RealT(Inf)
-    # The point's errors, and with `errorBounds` the fields'.
-    E = workspaceArray(workspace, (:lagrangian, :certificateErrors), s.x, T,
-                       L.objective.n, errorBounds ? 1 + K : 1)
-    _solveErrors!(view(E, :, 1:1), s.quadratic, reshape(s.x, :, 1), nothing)
-    errorBounds && K > 0 &&
-        _solveErrors!(view(E, :, 2:1+K), s.quadratic, view(s.Ŷ, :, 1:K),
-                      view(L.Ŵ, :, 1:K))
+    # The point's errors, and with `errorBounds` the fields'. Beside
+    # equalities the fields' columns stand in E either way, zero without
+    # `errorBounds`: the point's error cancels in its projection onto S's
+    # directions, down to its rounding, and a product of another shape
+    # rounds it otherwise, so that the bounds on request would move the
+    # others.
     projector = L.projector
+    columns = errorBounds || projector !== nothing ? 1 + K : 1
+    E = workspaceArray(workspace, (:lagrangian, :certificateErrors), s.x, T,
+                       L.objective.n, columns)
+    _solveErrors!(view(E, :, 1:1), s.quadratic, reshape(s.x, :, 1), nothing)
+    if K > 0 && columns > 1
+        errorBounds ?
+            _solveErrors!(view(E, :, 2:1+K), s.quadratic, view(s.Ŷ, :, 1:K),
+                          view(L.Ŵ, :, 1:K)) :
+            fill!(view(E, :, 2:1+K), 0)
+    end
     off = projector === nothing ? nothing :
-          _offEqualities!(E, L, s, projector, setup)
+          _offEqualities!(E, L, s, projector, setup; fields = errorBounds)
     errorNorms = RealT.(_columnNorms(E))
     # (Off S by −Ne, the projected point's residual is at most that much
     # larger: ‖P(g + ANe)‖ ≤ ‖Pg‖ + ‖A‖‖Ne‖.)
@@ -1294,10 +1303,12 @@ end
 # the bound 2|Re(η̂ᴴe)| + ‖A‖‖Ne‖² on that difference (`correction`), the
 # distances ‖Ne‖ of the point and of each field whose errors E holds (its
 # columns after the first) from S and its directions (`distances`), and
-# the bound on ‖A‖ used (`normA`).
+# the bound on ‖A‖ used (`normA`). Without `fields` the fields' distances
+# are not formed, and stand as zeros.
 function _offEqualities!(E::AbstractMatrix, L::Lagrangian{T, RealT},
                          s::_EvalSlot, projector::EqualityProjector,
-                         setup::Union{Nothing, SolveSetup} = nothing
+                         setup::Union{Nothing, SolveSetup} = nothing;
+                         fields::Bool = true
                          )::NamedTuple where {T, RealT}
     K = size(E, 2) - 1
     normA = RealT(_slotNormBound(L, s, setup))
@@ -1305,9 +1316,11 @@ function _offEqualities!(E::AbstractMatrix, L::Lagrangian{T, RealT},
     _subtractEqualities!(E, projector, multipliers)
     step, e = _stepsOntoEqualities(reshape(s.x, :, 1), projector, true)
     distances = RealT.(_columnNorms(step))
-    if K > 0
+    if K > 0 && fields
         steps, _ = _stepsOntoEqualities(view(s.Ŷ, :, 1:K), projector, false)
         append!(distances, RealT.(_columnNorms(steps)))
+    else
+        append!(distances, zeros(RealT, K))
     end
     correction = 2 * abs(real(dot(view(multipliers, :, 1), view(e, :, 1)))) +
                  normA * distances[1]^2
