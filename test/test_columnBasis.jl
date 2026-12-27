@@ -996,15 +996,15 @@ function acrossGroups(name, rng, T, weight = 1)
 end
 
 # Those groups beside a diagonal on three blocks of seven, right-hand sides
-# W, the exact solution, fields and eigenvalues, and the number of columns
-# apart.
-function acrossQuadratic(name, rng, T, to; weight = 1)
+# W, as many as `fields`, the exact solution, fields and eigenvalues, and the
+# number of columns apart.
+function acrossQuadratic(name, rng, T, to; weight = 1, fields = 2)
     n = 21
     groups, rank = acrossGroups(name, rng, T, weight)
     q = to(Quadratic{T}(n; b = rnd(rng, T, n),
                         D = Diagonal(real(T).(1 .+ rand(rng, n))),
                         blockSizes = [7, 7, 7], lowRank = groups))
-    W = to(rnd(rng, T, n, 2))
+    W = to(rnd(rng, T, n, fields))
     x, Y, values = exactly(T) do
         ref = heldReference(q)
         onS(ref), fieldsOnS(ref, Array(W)), ref.values
@@ -1348,6 +1348,27 @@ end
             @test isempty(plain.details) && plain.iterations == 0
             @test plain.status === :singular ||
                   relativeError(plain.x, x) > 1e4 * ε(T)
+        end
+    end
+end
+
+@testset "fields refined together come out as each does alone \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Beside nearly equal columns some settle in the rounds that all are
+    # taken through at once (`_refinedTogether`), and others go on alone.
+    for name in (:parts, :near, :cancel), path in (:whole, :blocks)
+        (; q, W, Y) = acrossQuadratic(name, Xoshiro(33), T, B.to; fields = 9)
+        plan = blockPlan(q; path)
+        together = solve(q, W; plan)
+        @test together.status === :converged
+        # (Fields have no offsets, whose terms may be the ones that cancel.)
+        refinement = get(together.details, :refinement, nothing)
+        @test refinement === nothing ? name !== :near :
+              refinement.outcome in (:settled, :extended)
+        for k in axes(W, 2)
+            alone = solve(q, W[:, k:k]; plan)
+            @test relativeError(together.x[:, k:k], Y[:, k:k]) <= 100 * ε(T)
+            @test relativeError(alone.x, Y[:, k:k]) <= 100 * ε(T)
         end
     end
 end

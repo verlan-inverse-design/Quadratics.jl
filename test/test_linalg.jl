@@ -167,6 +167,28 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "a Float64 factor times columns in twice its precision" begin
+    # By a kernel of its own, which the errors of a refinement take.
+    rng = Xoshiro(22)
+    A = randn(rng, 9, 5)
+    for M in (A, view(A, 2:2:8, :), A')
+        X = randn(rng, size(M, 2), 3) .+
+            Double64(1e-17) .* randn(rng, size(M, 2), 3)
+        C = Double64.(randn(rng, size(M, 1), 3))
+        terms = abs.(M) * abs.(X) .+ abs.(C)
+        for (α, β) in ((1, 0), (1, 1), (-1, 1), (-0.5, 0.25))
+            exact = α .* (big.(M) * big.(X)) .+ β .* big.(C)
+            into = iszero(β) ? fill(Double64(NaN), size(C)) : copy(C)
+            got = multiply!(JuliaBackend(), into, M, X, α, β)
+            @test got === into
+            @test all(abs.(big.(got) .- exact) .<= 16 * eps(Double64) .* terms)
+        end
+    end
+    @test_throws DimensionMismatch multiply!(
+        JuliaBackend(), zeros(Double64, 9, 2), A, zeros(Double64, 4, 2), 1, 0)
+end
+
+DEBUGGING &&
 @testset "solvers: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
                     Complex{BigFloat}))

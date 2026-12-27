@@ -19,6 +19,44 @@ function multiply!(::JuliaBackend, C::AbstractVecOrMat, A::AbstractVecOrMat,
     return C
 end
 
+# Of a real factor in double precision and columns in twice it, as the
+# errors of a refinement take them, by the sums' own kernel.
+function multiply!(::JuliaBackend, C::AbstractMatrix{Double64},
+                   A::AbstractMatrix{Float64}, B::AbstractMatrix{Double64},
+                   α::Real, β::Real)::AbstractMatrix{Double64}
+    _checkProduct(C, A, B)
+    B = isone(α) ? Matrix(B) : α .* B
+    iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
+    return _addTwiceTimes!(C, Matrix(A), B)
+end
+
+# Y += MX for real M in the working precision and Y and X in twice it: the
+# double-word product and sum of `Double64` written out on the numbers' two
+# parts, the innermost loop over the sums, which are independent, so that it
+# is compiled to vector instructions (developer notes §6, "The revision: B
+# formed again").
+function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
+                         X::Matrix{Double64})::AbstractMatrix{Double64}
+    size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
+        throw(DimensionMismatch("the sizes of a product differ"))
+    high, low = [y.hi for y in Y], [y.lo for y in Y]
+    @inbounds for c in axes(X, 2), l in axes(X, 1)
+        t, tₗ = X[l, c].hi, X[l, c].lo
+        @simd ivdep for k in axes(M, 1)
+            u, h = M[k, l], high[k, c]
+            q = u * t
+            qₗ = muladd(u, tₗ, fma(u, t, -q))
+            s = h + q
+            e = s - h
+            w = low[k, c] + (qₗ + ((h - (s - e)) + (q - e)))
+            high[k, c] = s + w
+            low[k, c] = w - ((s + w) - s)
+        end
+    end
+    Y .= Double64.(high) .+ low
+    return Y
+end
+
 function innerProduct(::JuliaBackend, a::AbstractArray,
                       b::AbstractArray)::Number
     _checkSameSize(a, b)

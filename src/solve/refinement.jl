@@ -309,7 +309,21 @@ function _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve,
                             accuracy)
     seesAll = !atOnce && _seesAll(setup)
     rounds = products = 0
-    for k in (atOnce ? Int[] : columns)
+    left = atOnce ? Int[] : columns
+    if seesAll && length(left) > 1
+        many, left = left, Int[]
+        for some in Iterators.partition(many, max(1, _TOGETHER ÷ size(X, 1)))
+            refined = _refinedTogether(exact, Array(X[:, some]),
+                                       W === nothing ? nothing : W[:, some],
+                                       d, accuracy, solved)
+            rounds = max(rounds, refined.rounds)
+            products += refined.products
+            (; settled) = refined
+            _copyColumns!(X, some[settled], refined.X[:, settled])
+            append!(left, some[.!settled])
+        end
+    end
+    for k in left
         refined = _refinedColumn(exact, Array(view(X, :, k:k)),
                                  W === nothing ? nothing : W[:, k:k], d,
                                  accuracy, seesAll, solved)
@@ -405,6 +419,51 @@ _seesAll(setup)::Bool =
 _isOpen(setup)::Bool =
     setup.negativeCount === nothing || setup.status === :singular
 
+# How many rounds solutions are refined together by, and how many numbers
+# they have at most.
+const _TOGETHER_ROUNDS = 3
+const _TOGETHER = 2^18
+
+# The solutions X refined together by the first rounds of `_refinedColumn`,
+# without its polishes, each settled as it does there: for a setup whose
+# solves see every direction, where nearly all settle so and the products
+# and solves of many columns cost a fraction of as many of one. Returns them
+# in the extended type, the rounds and products, and which `settled`: the
+# others are for that function to refine from where they came, as is one that
+# may vanish.
+function _refinedTogether(exact::NamedTuple, X::Matrix{T}, W, d::Real,
+                          accuracy::Real, solved)::NamedTuple where {T}
+    (; onto, TE) = exact
+    ε = real(TE)(accuracy)
+    of(Y, on) = Y === nothing ? nothing : Y[:, on]
+    wide = W === nothing ? nothing : _extended(() -> TE.(W), T)
+    Z = _extended(() -> onto(TE.(X)), T)
+    settled = falses(size(X, 2))
+    left = findall(.!exact.mayVanish(Z, W))
+    rounds = products = 0
+    while !isempty(left) && rounds < _TOGETHER_ROUNDS
+        start = Z[:, left]
+        E = exact.errors(start, of(wide, left))
+        products += length(left)
+        Δ = solved(_roundedTo(T, E))
+        Δ === nothing && break
+        rounds += 1
+        now = _extended(T) do
+            next = Z[:, left] = onto(start .+ TE.(Δ))
+            arrived = 16 .* _columnNorms(next .- start) .<=
+                      ε .* _columnNorms(next)
+            any(arrived) || return arrived
+            shares = exact.shares(start, of(W, left))
+            return arrived .& (eps(real(TE)) .* shares .<= ε) .&
+                   (4 * eps(real(T)) .* _columnNorms(E) .<=
+                    d * ε .* _columnNorms(start))
+        end
+        settled[left[now]] .= true
+        left = left[.!now]
+    end
+    return (; X = Z, rounds, products, settled)
+end
+
 # One solution x (n × 1, on the host) of a quadratic, or of it and the field
 # w, refined to the relative `accuracy` with its errors in twice the working
 # precision (`exact`, `_extendedErrors`), and carried there: x + A⁻¹e by
@@ -434,7 +493,7 @@ _isOpen(setup)::Bool =
 # to it as well, which moves the solution by nothing and may be below what
 # twice the precision resolves.) And the errors have to show what is asked,
 # all else being a chance: the rounding of what they are the sum of
-# (`exact.share`) must be below it. A solution along stiff columns alone is
+# (`exact.shares`) must be below it. A solution along stiff columns alone is
 # as much smaller than its right-hand side as they are stiff, and beside
 # columns stiffer than 1/ε its other parts are lost there. A solution that
 # is zero, the equalities taking all of its right-hand side, is returned as
@@ -458,7 +517,7 @@ function _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real,
     wide = w === nothing ? nothing : _extended(() -> TE.(w), T)
     small(z, e, bound = ε)::Bool =
         _extended(() -> 4 * norm(e) <= d * bound * norm(z), T) &&
-        _extended(() -> eps(real(TE)) * exact.share(z, w) <= ε, T)
+        _extended(() -> eps(real(TE)) * only(exact.shares(z, w)) <= ε, T)
     shown = seesAll ? _extended(() -> ε / eps(real(T)), T) : ε
     z = best = _extended(() -> onto(TE.(x)), T)
     exact.vanishes(z, w, wide) &&
@@ -535,11 +594,12 @@ end
 # them: their errors, for the field `wide` in that type or nothing, on the
 # directions of the equalities; the map `onto` the equalities; the products
 # of A with vectors on those directions, in the working precision
-# (`inWorking`) and in TE (`times`); for the field w in the working type or
-# nothing, the `share` of what the errors are the sum of (`_cancellation`);
-# and whether the solution `vanishes`, asked of one that is small against its
-# right-hand side: where nothing is left of the errors at zero on the
-# directions of the equalities, these without offsets (`_vanishesOnto`). The
+# (`inWorking`) and in TE (`times`); for the fields W in the working type or
+# nothing, the `shares` of what the errors are the sum of (`_cancellation`);
+# and whether one solution `vanishes`, asked of those that are small against
+# their right-hand sides (`mayVanish`): where nothing is left of the errors
+# at zero on the directions of the equalities, these without offsets
+# (`_vanishesOnto`). The
 # terms of a core far heavier than the rest are taken apart in the errors
 # where, cancelling by `ratio`, their rounding would reach the `accuracy`
 # asked for even so (`_heavyBlocks`).
@@ -565,21 +625,21 @@ function _extendedErrors(host::Quadratic, ::Type{T}, ::Type{TE},
         _ontoEqualities!(applyA!(similar(V), plain, V), along, false)
     end
     linear = offsets ? _linearColumn(plain) : nothing
-    function share(z, w)::Real
-        found = _cancellation(plain, _roundedTo(T, z), something(w, linear),
+    function shares(Z, W)::Vector
+        found = _cancellation(plain, _roundedTo(T, Z), something(W, linear),
                               offsets, true)
-        return found === nothing ? zero(real(T)) : only(found.shares)
+        return found === nothing ? zeros(real(T), size(Z, 2)) : found.shares
     end
     through = along === nothing || !offsets ||
               all(iszero, _equalityOffsets(along))
-    function vanishes(z, w, wide)::Bool
-        parts = share(z, w) * sqrt(eps(real(T)))      # (zero under the range)
-        return through && !(0 < parts < 1) && _extended(T) do
-            _vanishesOnto(first(_refinedErrors(plain, heavy, zero(z), wide)),
-                          along)
-        end
+    # (A share is zero under the type's range.)
+    mayVanish(Z, W)::BitVector =
+        through .& .!(0 .< sqrt(eps(real(T))) .* shares(Z, W) .< 1)
+    vanishes(z, w, wide)::Bool = only(mayVanish(z, w)) && _extended(T) do
+        _vanishesOnto(first(_refinedErrors(plain, heavy, zero(z), wide)),
+                      along)
     end
-    return (; TE, errors, onto, inWorking, times, share, vanishes)
+    return (; TE, errors, onto, inWorking, times, shares, mayVanish, vanishes)
 end
 
 # The errors of solve(q) at X (n × 1), where the arguments of q's stiff
