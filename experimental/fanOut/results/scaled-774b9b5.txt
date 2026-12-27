@@ -1,0 +1,79 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=16 experimental/fanOut/measureLevers.jl scaled
+# machine sheet, 2026-12-27 15:24:43 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 16 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.00 2.30 2.34; no other Julia process running
+# Quadratics at 3bddfaa (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 16 Julia threads
+
+## scaled, strong: one block of 24 columns over W workers of the host (a thread each, faer's products), its rows in W runs, each taken in pieces of 1024 rows
+  1000000 rows, 1 workers, 0 round(s)    42.413 ms | Gram   31.678 rows   10.405 correct    0.000 | cores   0.201 system   0.051 solves   0.008 | over the rows  99.2% host   0.6% else  0.2% | to host      0.00 MiB in    1, to device     0.00 MiB in    1,  4887 calls | rounds 0, wide 0, converged, apart 1.1e-16
+                                 speed-up 1.00; the rows' stages 1.00; the host's share 0.6%
+  1000000 rows, 2 workers, 0 round(s)    22.983 ms | Gram   16.613 rows    5.987 correct    0.000 | cores   0.231 system   0.062 solves   0.009 | over the rows  98.3% host   1.3% else  0.3% | to host      0.01 MiB in    2, to device     0.00 MiB in    2,  4894 calls | rounds 0, wide 0, converged, apart 1.1e-16
+                                 speed-up 1.85; the rows' stages 1.86; the host's share 1.3%
+  1000000 rows, 4 workers, 0 round(s)    13.880 ms | Gram    9.027 rows    4.486 correct    0.000 | cores   0.228 system   0.056 solves   0.009 | over the rows  97.4% host   2.1% else  0.5% | to host      0.02 MiB in    4, to device     0.00 MiB in    4,  4908 calls | rounds 0, wide 0, converged, apart 1.1e-16
+                                 speed-up 3.06; the rows' stages 3.11; the host's share 2.1%
+  1000000 rows, 8 workers, 0 round(s)    11.887 ms | Gram    7.813 rows    3.670 correct    0.000 | cores   0.245 system   0.057 solves   0.009 | over the rows  96.6% host   2.6% else  0.8% | to host      0.04 MiB in    8, to device     0.00 MiB in    8,  4936 calls | rounds 0, wide 0, converged, apart 1.1e-16
+                                 speed-up 3.57; the rows' stages 3.66; the host's share 2.6%
+  1000000 rows, 16 workers, 0 round(s)     9.788 ms | Gram    5.667 rows    3.721 correct    0.000 | cores   0.246 system   0.048 solves   0.010 | over the rows  95.9% host   3.1% else  1.0% | to host      0.07 MiB in   16, to device     0.00 MiB in   16,  4992 calls | rounds 0, wide 0, converged, apart 1.1e-16
+                                 speed-up 4.33; the rows' stages 4.48; the host's share 3.1%
+  1000000 rows, 1 workers, 1 round(s)    59.352 ms | Gram   31.692 rows   15.346 correct   11.965 | cores   0.204 system   0.048 solves   0.028 | over the rows  99.4% host   0.5% else  0.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2, 14657 calls | rounds 1, wide 0, converged, apart 8.5e-17
+                                 speed-up 1.00; the rows' stages 1.00; the host's share 0.5%
+  1000000 rows, 2 workers, 1 round(s)    32.183 ms | Gram   16.467 rows    8.533 correct    6.734 | cores   0.265 system   0.056 solves   0.039 | over the rows  98.6% host   1.1% else  0.3% | to host      0.01 MiB in    8, to device     0.00 MiB in    4, 14674 calls | rounds 1, wide 0, converged, apart 8.5e-17
+                                 speed-up 1.84; the rows' stages 1.86; the host's share 1.1%
+  1000000 rows, 4 workers, 1 round(s)    19.973 ms | Gram    8.902 rows    5.570 correct    5.069 | cores   0.239 system   0.061 solves   0.040 | over the rows  97.8% host   1.7% else  0.5% | to host      0.02 MiB in   16, to device     0.00 MiB in    8, 14708 calls | rounds 1, wide 0, converged, apart 8.5e-17
+                                 speed-up 2.97; the rows' stages 3.02; the host's share 1.7%
+  1000000 rows, 8 workers, 1 round(s)    17.620 ms | Gram    7.961 rows    4.409 correct    4.811 | cores   0.239 system   0.057 solves   0.040 | over the rows  97.5% host   1.9% else  0.6% | to host      0.04 MiB in   32, to device     0.00 MiB in   16, 14776 calls | rounds 1, wide 0, converged, apart 8.5e-17
+                                 speed-up 3.37; the rows' stages 3.43; the host's share 1.9%
+  1000000 rows, 16 workers, 1 round(s)    15.032 ms | Gram    5.494 rows    4.817 correct    4.292 | cores   0.239 system   0.052 solves   0.039 | over the rows  97.1% host   2.2% else  0.7% | to host      0.08 MiB in   64, to device     0.01 MiB in   32, 14912 calls | rounds 1, wide 0, converged, apart 8.5e-17
+                                 speed-up 3.95; the rows' stages 4.04; the host's share 2.2%
+  10000000 rows, 1 workers, 0 round(s)   422.667 ms | Gram  316.593 rows  105.291 correct    0.000 | cores   0.628 system   0.064 solves   0.010 | over the rows  99.8% host   0.2% else  0.0% | to host      0.00 MiB in    1, to device     0.00 MiB in    1, 48832 calls | rounds 0, wide 1, converged, apart 3.6e-16
+                                 speed-up 1.00; the rows' stages 1.00; the host's share 0.2%
+  10000000 rows, 2 workers, 0 round(s)   226.041 ms | Gram  165.284 rows   60.052 correct    0.000 | cores   0.550 system   0.058 solves   0.010 | over the rows  99.7% host   0.3% else  0.0% | to host      0.01 MiB in    2, to device     0.00 MiB in    2, 48834 calls | rounds 0, wide 1, converged, apart 1.6e-16
+                                 speed-up 1.87; the rows' stages 1.87; the host's share 0.3%
+  10000000 rows, 4 workers, 0 round(s)   135.767 ms | Gram   88.839 rows   46.225 correct    0.000 | cores   0.545 system   0.058 solves   0.009 | over the rows  99.5% host   0.5% else  0.1% | to host      0.02 MiB in    4, to device     0.00 MiB in    4, 48848 calls | rounds 0, wide 1, converged, apart 9.6e-17
+                                 speed-up 3.11; the rows' stages 3.12; the host's share 0.5%
+  10000000 rows, 8 workers, 0 round(s)    96.115 ms | Gram   56.031 rows   39.423 correct    0.000 | cores   0.510 system   0.056 solves   0.010 | over the rows  99.3% host   0.6% else  0.1% | to host      0.04 MiB in    8, to device     0.00 MiB in    8, 48856 calls | rounds 0, wide 1, converged, apart 9.5e-17
+                                 speed-up 4.40; the rows' stages 4.42; the host's share 0.6%
+  10000000 rows, 16 workers, 0 round(s)    93.927 ms | Gram   53.379 rows   39.842 correct    0.000 | cores   0.537 system   0.060 solves   0.010 | over the rows  99.2% host   0.6% else  0.1% | to host      0.07 MiB in   16, to device     0.00 MiB in   16, 48912 calls | rounds 0, wide 1, converged, apart 9.6e-17
+                                 speed-up 4.50; the rows' stages 4.53; the host's share 0.6%
+  10000000 rows, 1 workers, 1 round(s)   595.672 ms | Gram  317.203 rows  155.919 correct  121.836 | cores   0.538 system   0.057 solves   0.034 | over the rows  99.9% host   0.1% else  0.0% | to host      0.00 MiB in    4, to device     0.00 MiB in    2, 146492 calls | rounds 1, wide 1, converged, apart 6.5e-17
+                                 speed-up 1.00; the rows' stages 1.00; the host's share 0.1%
+  10000000 rows, 2 workers, 1 round(s)   322.328 ms | Gram  165.525 rows   85.466 correct   70.271 | cores   0.629 system   0.058 solves   0.044 | over the rows  99.7% host   0.2% else  0.1% | to host      0.01 MiB in    8, to device     0.00 MiB in    4, 146494 calls | rounds 1, wide 1, converged, apart 4.0e-17
+                                 speed-up 1.85; the rows' stages 1.85; the host's share 0.2%
+  10000000 rows, 4 workers, 1 round(s)   198.613 ms | Gram   88.205 rows   56.188 correct   53.216 | cores   0.595 system   0.056 solves   0.044 | over the rows  99.5% host   0.4% else  0.2% | to host      0.02 MiB in   16, to device     0.00 MiB in    8, 146528 calls | rounds 1, wide 1, converged, apart 5.9e-17
+                                 speed-up 3.00; the rows' stages 3.01; the host's share 0.4%
+  10000000 rows, 8 workers, 1 round(s)   153.109 ms | Gram   55.827 rows   46.230 correct   50.298 | cores   0.539 system   0.067 solves   0.047 | over the rows  99.5% host   0.4% else  0.1% | to host      0.04 MiB in   32, to device     0.00 MiB in   16, 146536 calls | rounds 1, wide 1, converged, apart 5.5e-17
+                                 speed-up 3.89; the rows' stages 3.91; the host's share 0.4%
+  10000000 rows, 16 workers, 1 round(s)   148.700 ms | Gram   53.265 rows   48.608 correct   46.054 | cores   0.539 system   0.062 solves   0.054 | over the rows  99.5% host   0.4% else  0.1% | to host      0.08 MiB in   64, to device     0.01 MiB in   32, 146672 calls | rounds 1, wide 1, converged, apart 5.3e-17
+                                 speed-up 4.01; the rows' stages 4.02; the host's share 0.4%
+
+## scaled, weak: W workers of the host, each with a run of rows of its own, in pieces of 1024 rows
+  1 × 1000000 rows, 0 round(s)      41.319 ms | Gram   31.011 rows    9.983 correct    0.000 | cores   0.214 system   0.044 solves   0.008 | over the rows  99.2% host   0.6% else  0.1% | to host      0.00 MiB in    1, to device     0.00 MiB in    1,  4887 calls | rounds 0, wide 0, converged, apart NaN
+                                 efficiency 1.00 (the time of one worker's rows over this one)
+  1 × 1000000 rows, 1 round(s)      58.390 ms | Gram   31.354 rows   14.990 correct   11.680 | cores   0.220 system   0.048 solves   0.028 | over the rows  99.4% host   0.5% else  0.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2, 14657 calls | rounds 1, wide 0, converged, apart NaN
+                                 efficiency 1.00 (the time of one worker's rows over this one)
+  2 × 1000000 rows, 0 round(s)      44.948 ms | Gram   32.587 rows   11.971 correct    0.000 | cores   0.238 system   0.060 solves   0.009 | over the rows  99.1% host   0.7% else  0.2% | to host      0.01 MiB in    2, to device     0.00 MiB in    2,  9774 calls | rounds 0, wide 0, converged, apart NaN
+                                 efficiency 0.92 (the time of one worker's rows over this one)
+  2 × 1000000 rows, 1 round(s)      64.647 ms | Gram   33.179 rows   17.338 correct   13.697 | cores   0.237 system   0.060 solves   0.042 | over the rows  99.3% host   0.5% else  0.1% | to host      0.01 MiB in    8, to device     0.00 MiB in    4, 29314 calls | rounds 1, wide 0, converged, apart NaN
+                                 efficiency 0.90 (the time of one worker's rows over this one)
+  4 × 1000000 rows, 0 round(s)      53.842 ms | Gram   35.032 rows   18.406 correct    0.000 | cores   0.242 system   0.064 solves   0.010 | over the rows  99.2% host   0.6% else  0.2% | to host      0.02 MiB in    4, to device     0.00 MiB in    4, 19548 calls | rounds 0, wide 0, converged, apart NaN
+                                 efficiency 0.77 (the time of one worker's rows over this one)
+  4 × 1000000 rows, 1 round(s)      78.993 ms | Gram   34.952 rows   22.493 correct   21.097 | cores   0.242 system   0.067 solves   0.045 | over the rows  99.4% host   0.4% else  0.1% | to host      0.02 MiB in   16, to device     0.00 MiB in    8, 58628 calls | rounds 1, wide 0, converged, apart NaN
+                                 efficiency 0.74 (the time of one worker's rows over this one)
+  8 × 1000000 rows, 0 round(s)      85.040 ms | Gram   52.204 rows   32.410 correct    0.000 | cores   0.257 system   0.073 solves   0.010 | over the rows  99.5% host   0.4% else  0.1% | to host      0.04 MiB in    8, to device     0.00 MiB in    8, 39096 calls | rounds 0, wide 0, converged, apart NaN
+                                 efficiency 0.49 (the time of one worker's rows over this one)
+  8 × 1000000 rows, 1 round(s)     130.594 ms | Gram   53.907 rows   38.177 correct   37.874 | cores   0.220 system   0.066 solves   0.052 | over the rows  99.5% host   0.3% else  0.2% | to host      0.04 MiB in   32, to device     0.00 MiB in   16, 117256 calls | rounds 1, wide 0, converged, apart NaN
+                                 efficiency 0.45 (the time of one worker's rows over this one)
+  16 × 1000000 rows, 0 round(s)    148.335 ms | Gram   84.401 rows   63.489 correct    0.000 | cores   0.266 system   0.059 solves   0.010 | over the rows  99.7% host   0.2% else  0.1% | to host      0.07 MiB in   16, to device     0.00 MiB in   16, 78192 calls | rounds 0, wide 0, converged, apart NaN
+                                 efficiency 0.28 (the time of one worker's rows over this one)
+  16 × 1000000 rows, 1 round(s)    238.427 ms | Gram   85.303 rows   78.538 correct   74.131 | cores   0.235 system   0.057 solves   0.054 | over the rows  99.8% host   0.1% else  0.0% | to host      0.08 MiB in   64, to device     0.01 MiB in   32, 234512 calls | rounds 1, wide 0, converged, apart NaN
+                                 efficiency 0.24 (the time of one worker's rows over this one)
+# ended with exit 0 at 15:33:42
