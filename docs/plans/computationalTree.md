@@ -4,6 +4,8 @@
 It was drawn for the restructuring planned in `restructure.md`, and is meant to become, once the code is simplified and the map drawn again, the students' guide to the mechanics of the two repositories.
 File and line references are those of the two commits; "the playground" is subSetSum-playground, and a path without a repository is under Quadratics' `src/`.*
 
+*Since then (2026-12-27) the first removals of `restructure.md` are built (its RS34), and four things on this map are gone or changed: `filteredCertificate` with `certificate.jl`; the barrier model's `_aggregateSplit`, with the Rayleigh–Ritz of its memory outside the sources' span; the two arguments of `_hMul!` that `traceInner` passed; and three fields of the certificates, which are made on request. The references below are not moved for them: the map is drawn again when the restructuring ends (§7).*
+
 The map is read in two directions.
 
 - **Backward from what the dual solve asks** (§3 and §4): each step of the solve, the operation of Quadratics that it calls, and that operation's stages down to the dense linear algebra of the backends.
