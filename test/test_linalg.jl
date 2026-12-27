@@ -166,22 +166,38 @@ DEBUGGING &&
     @test_throws DimensionMismatch innerProduct(backend, A, B)
 end
 
-DEBUGGING &&
 @testset "a Float64 factor times columns in twice its precision" begin
-    # By a kernel of its own, which the errors of a refinement take.
+    # By a kernel of its own, whose sums round once, at their end. Sums of
+    # two words round at every step: they were off by a unit or two in what
+    # a projection leaves of columns near its span, and by two to nine in
+    # columns near its complement, which take many small corrections. No
+    # test above this one shows that, so it runs in every tier.
     rng = Xoshiro(22)
+    unit = big(2.0)^-106
+    wide(M) = Double64.(M) .+ Double64(1e-17) .* randn(rng, size(M))
+    off(got, exact, terms) = maximum(abs.(big.(got) .- exact) ./ terms) / unit
     A = randn(rng, 9, 5)
     for M in (A, view(A, 2:2:8, :), A')
-        X = randn(rng, size(M, 2), 3) .+
-            Double64(1e-17) .* randn(rng, size(M, 2), 3)
-        C = Double64.(randn(rng, size(M, 1), 3))
-        terms = abs.(M) * abs.(X) .+ abs.(C)
+        X, C = wide(randn(rng, size(M, 2), 3)), wide(randn(rng, size(M, 1), 3))
         for (α, β) in ((1, 0), (1, 1), (-1, 1), (-0.5, 0.25))
             exact = α .* (big.(M) * big.(X)) .+ β .* big.(C)
+            terms = abs.(M) * abs.(X) .+ abs.(C)
             into = iszero(β) ? fill(Double64(NaN), size(C)) : copy(C)
             got = multiply!(JuliaBackend(), into, M, X, α, β)
             @test got === into
-            @test all(abs.(big.(got) .- exact) .<= 16 * eps(Double64) .* terms)
+            @test off(got, exact, terms) <= 1
+        end
+    end
+    for (n, k) in ((11, 10), (200, 24)), t in (1e-8, 1e-16)
+        V, W = Matrix(qr(randn(rng, n, k)).Q), wide(randn(rng, n, 10))
+        within, beside = V * wide(randn(rng, k, 10)), W .- V * (V' * W)
+        for (X, limit) in ((within .+ t .* W, 1e-6), (beside .+ t .* within, 1))
+            onto = zeros(Double64, k, 10)
+            multiply!(JuliaBackend(), onto, V', X, 1, 0)
+            exact = big.(X) .- big.(V) * big.(onto)
+            terms = abs.(V) * abs.(onto) .+ abs.(X)
+            left = multiply!(JuliaBackend(), copy(X), V, onto, -1, 1)
+            @test off(left, exact, terms) <= limit
         end
     end
     @test_throws DimensionMismatch multiply!(
