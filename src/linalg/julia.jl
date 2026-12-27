@@ -20,7 +20,8 @@ function multiply!(::JuliaBackend, C::AbstractVecOrMat, A::AbstractVecOrMat,
 end
 
 # Of a real factor in double precision and columns in twice it, as the
-# errors of a refinement take them, by the sums' own kernel.
+# errors of a refinement and the projections beside a wall's span take them,
+# by the sums' own kernel.
 function multiply!(::JuliaBackend, C::AbstractMatrix{Double64},
                    A::AbstractMatrix{Float64}, B::AbstractMatrix{Double64},
                    α::Real, β::Real)::AbstractMatrix{Double64}
@@ -30,31 +31,41 @@ function multiply!(::JuliaBackend, C::AbstractMatrix{Double64},
     return _addTwiceTimes!(C, Matrix(A), B)
 end
 
-# Y += MX for real M in the working precision and Y and X in twice it: the
-# double-word product and sum of `Double64` written out on the numbers' two
-# parts, the innermost loop over the sums, which are independent, so that it
-# is compiled to vector instructions (developer notes §6, "The revision: B
+# Y += MX for real M in the working precision and Y and X in twice it. The
+# sums are of three words, what every operation on the first two rounds off
+# kept in the third, so that a sum rounds once, at its end. One of two words
+# rounds at every step at the size of its terms, which a dual solve at the
+# arithmetic's floor shows in the projections beside its wall's span. The
+# innermost loop is over the sums, which are independent, so that it is
+# compiled to vector instructions (developer notes §6, "The revision: B
 # formed again").
 function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
                          X::Matrix{Double64})::AbstractMatrix{Double64}
     size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
     high, low = [y.hi for y in Y], [y.lo for y in Y]
+    rest = zeros(size(Y))
     @inbounds for c in axes(X, 2), l in axes(X, 1)
         t, tₗ = X[l, c].hi, X[l, c].lo
         @simd ivdep for k in axes(M, 1)
-            u, h = M[k, l], high[k, c]
-            q = u * t
-            qₗ = muladd(u, tₗ, fma(u, t, -q))
-            s = h + q
-            e = s - h
-            w = low[k, c] + (qₗ + ((h - (s - e)) + (q - e)))
-            high[k, c] = s + w
-            low[k, c] = w - ((s + w) - s)
+            u = M[k, l]
+            q, qₗ = u * t, u * tₗ
+            high[k, c], e = _twoSum(high[k, c], q)
+            s, e₁ = _twoSum(low[k, c], fma(u, t, -q))
+            s, e₂ = _twoSum(s, qₗ)
+            low[k, c], e₃ = _twoSum(s, e)
+            rest[k, c] += (e₁ + e₂) + (e₃ + fma(u, tₗ, -qₗ))
         end
     end
-    Y .= Double64.(high) .+ low
+    Y .= Double64.(high) .+ low .+ rest
     return Y
+end
+
+# a + b as it rounds, and what that leaves of it, exactly.
+@inline function _twoSum(a::Float64, b::Float64)::Tuple{Float64, Float64}
+    s = a + b
+    t = s - a
+    return s, (a - (s - t)) + (b - t)
 end
 
 function innerProduct(::JuliaBackend, a::AbstractArray,

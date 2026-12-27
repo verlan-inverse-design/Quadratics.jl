@@ -724,9 +724,11 @@ DEBUGGING &&
     @test Quadratics._heavyBlocks(light, 32) === nothing
     @test Quadratics._coreComponents(C) == [[1], [2, 3], [4]]
     # The residual b − Ax̃ in the extended type: with the block apart its
-    # error is the rounding of the rest's terms, where Float64's extended
-    # type leaves the whole residual's 10⁸ times above it. (BigFloat's sums
-    # of Double64's products are exact, and nothing shows there.)
+    # error is the rounding of the rest's terms, where the whole residual's
+    # is 10⁸ times above it in Double64's own arithmetic, which a complex
+    # factor's products take. A real one's sums keep what cancels
+    # (`_addTwiceTimes!`), and the whole residual is as right as the parts.
+    # (So do BigFloat's sums of Double64's products, which are exact.)
     TE = Quadratics._extendedType(T)
     xE = reshape(TE.(x), :, 1)
     plain, apart, εE = Quadratics._extended(T) do
@@ -742,7 +744,8 @@ DEBUGGING &&
             εE * heavy.normA * norm(big.(x)), real(dot(r, z)), norm(z)
         end
     @test apartError <= 32 * restScale
-    real(TE) === Double64 && @test plainError > 1e6 * apartError
+    T === ComplexF64 && @test plainError > 1e6 * apartError
+    T === Float64 && @test plainError <= 32 * restScale
     # The refined bounds, by a direct solve and by conjugate gradients with
     # its rounds: bounds, to the rounding of their own sums, and the
     # correction tight, which an allowance with the stiff pair's norm,
