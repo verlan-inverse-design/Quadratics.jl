@@ -72,7 +72,8 @@ function report(name::String, make; seeds = 1:200)::Nothing
     return nothing
 end
 
-function oneBlock()::Nothing
+# The tables' lines, each given to `report` with what makes its quadratics.
+function oneBlock(report = report)::Nothing
     println("one block of 8 rows, families on three directions")
     three(rng) = directions(rng, 8, 3)
     for w in (1e8, 1e15)
@@ -118,7 +119,7 @@ function oneBlock()::Nothing
     return nothing
 end
 
-function acrossBlocks()::Nothing
+function acrossBlocks(report = report)::Nothing
     println("across blocks")
     for w in (1e4, 1e8, 1e12)
         report("three blocks of 8, one in the span of two others, $w",
@@ -159,36 +160,45 @@ function milliseconds(f)::Float64
     return 1000 * minimum(_ -> @elapsed(f()), 1:7)
 end
 
+# The quadratic that is timed: `families` families of three columns at 10⁸
+# on at most two of the blocks, and two more in the directions of the first.
+function timed(blocks::Int, rows::Int, families::Int)::Quadratic
+    rng = Xoshiro(1)
+    made = map(1:families) do _
+        on = sort(randperm(rng, blocks)[1:min(blocks, 2)])
+        heavy(rng, randn(rng, rows * length(on), 3), 1e8, on)
+    end
+    U, _, _, on = made[1]
+    for _ in 1:2
+        push!(made, heavy(rng, U * randn(rng, 3, 3), 1e8, on))
+    end
+    return quadratic(rng, fill(rows, blocks), made)
+end
+
+const TIMED = ((1, 100, 6), (1, 1000, 6), (4, 200, 10), (4, 1000, 10),
+               (12, 400, 15))
+
 function times()::Nothing
     println("times in ms: solve | the independent factors and solve | ",
             "the whole method; blocks × rows, families of three columns")
-    for (blocks, rows, families) in ((1, 100, 6), (1, 1000, 6), (4, 200, 10),
-                                     (4, 1000, 10), (12, 400, 15))
-        rng = Xoshiro(1)
-        sizes = fill(rows, blocks)
-        made = map(1:families) do _
-            on = sort(randperm(rng, blocks)[1:min(blocks, 2)])
-            heavy(rng, randn(rng, rows * length(on), 3), 1e8, on)
-        end
-        # Two more in the directions of the first.
-        U, _, _, on = made[1]
-        for _ in 1:2
-            push!(made, heavy(rng, U * randn(rng, 3, 3), 1e8, on))
-        end
-        q = quadratic(rng, sizes, made)
+    for (blocks, rows, families) in TIMED
+        q = timed(blocks, rows, families)
         @printf("%2d × %4d, %2d families: %8.2f | %8.2f | %8.2f\n", blocks,
-                rows, length(made), milliseconds(() -> solve(q)),
+                rows, families + 2, milliseconds(() -> solve(q)),
                 milliseconds(() -> solve(independentForms(q))),
                 milliseconds(() -> solveForms(q)))
     end
     return nothing
 end
 
-if "times" in ARGS
-    times()
-else
-    println("errors of x in ε, median and worst: solve | on independent ",
-            "factors | the whole method | marked by the package")
-    oneBlock()
-    acrossBlocks()
+# (measureFast.jl includes this file for what makes the quadratics.)
+if abspath(PROGRAM_FILE) == @__FILE__
+    if "times" in ARGS
+        times()
+    else
+        println("errors of x in ε, median and worst: solve | on independent ",
+                "factors | the whole method | marked by the package")
+        oneBlock()
+        acrossBlocks()
+    end
 end

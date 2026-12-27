@@ -11,6 +11,8 @@ A prototype. Nothing in the package loads this folder, and CI does not run its t
 | `familyForms.jl` | the module `FamilyForms`: `formBasis`, `independentFactors`, `independentForms`, `solveForms` |
 | `tests.jl` | its tests, run by hand |
 | `measure.jl` | the table below; with `times`, the times |
+| `fastForms.jl` | the module `FastForms`: the same method at speed, `formsSetup` and `solveFast` (*The fast form*, below) |
+| `testsFast.jl`, `measureFast.jl` | its tests, run by hand, and its tables, stress test, times and scaling |
 
 From the repository's root:
 
@@ -18,6 +20,8 @@ From the repository's root:
 julia --project=. experimental/familyForms/tests.jl
 julia --project=. --threads=4 experimental/familyForms/measure.jl
 julia --project=. --threads=4 experimental/familyForms/measure.jl times
+julia --project=. experimental/familyForms/testsFast.jl
+julia --project=. --threads=4 experimental/familyForms/measureFast.jl tables stress times scaling
 ```
 
 ## What it does
@@ -89,6 +93,89 @@ All counts of `solveForms` were right, and its estimate held every error. The pa
 | 12 × 400, 17 | 1.3 | 8.5 | 231 |
 
 Nothing here is written for speed. Most of the time goes to products in twice the precision, one column at a time, and in the second step over the rows of all blocks. The package has a kernel for such products (`_addTwiceTimes!`), and with the columns of each block compressed first the steps would work on as many rows a block as it has columns. Neither is tried.
+
+## The fast form
+
+Sean's questions of 2026-12-27: whether twice the precision is needed at all, since it was there to prove the principle; whether the sizes of the terms that cancel can say where it is; and how the method scales, a long setup being no objection. `fastForms.jl` is the prototype written again for them. What is of the columns alone is made once (`formsSetup`) and held. A point after that is solved in the working precision (`solveFast`), and only small matrices whose terms cancel are formed again in twice the precision.
+
+**Where twice the precision is needed.** With every number in the working precision the method loses about $\varepsilon$ times the weight of the families, as the package does without its refinement (the tables' last column). What is lost is of two kinds, and neither is a product over the rows at a point.
+
+1. *What a column leaves outside the columns that hold it.* A heavy column that lies in the span of others to its rounding has $\varepsilon$ of its length outside them, and a solution answers to that part times the column's weight. Formed in the working precision it is the rounding of a product. It is of the columns alone, so it is formed once, in twice the precision, when the basis is made, and is a column of the basis from then on. The coefficients of a column on the basis need no more than the working precision where they are used: their rounding moves the column inside the span of the columns that hold it, where the heavy families hold $\mathbf{x}$ themselves.
+2. *The core on the basis and its factors, where their terms cancel*: cores that cancel each other, a core of low rank to its rounding beside a light family, a heavy column on lighter ones, offsets that disagree. These are small matrices. They are formed and factored in the working precision, with the sizes of the terms of every entry carried through the elimination, and again in twice the precision where a pivot's terms are more than 16 times what is left of it and what $\mathbf{D}$ holds along its column, or a force's terms more than 16 times the force and what the arguments bring against it (`_factored!`, `_factors`). Times $\varepsilon$, the same ratio is what the rounding may have taken, and it goes into the solution's uncertainty.
+
+**What else is different from `solveForms`.**
+
+- *One basis for the columns of all supports*, in the place of the forces combined at every point: which column lies in the span of which is of the columns alone as well. The columns are taken by the weights of the point that the setup is made at. At other weights the same basis serves, and the terms say where the order no longer fits: 1000 of the stress test's quadratics are solved on a setup made for other cores.
+- *The factors' columns are never formed.* A factor is $`\mathbf{R}\mathbf{l}`$ for a column of $\mathbf{L}$, and the small system has $`\mathbf{L}^{\dagger}\mathbf{G}\mathbf{L}`$ with $`\mathbf{G} = \mathbf{R}^{\dagger}\mathbf{D}^{-1}\mathbf{R}`$ of the columns held. So nothing is rounded outside the span of the basis (the first lesson below), and a family across many blocks costs its own columns on each block, not a dense group.
+- *Families that share no column of the basis keep cores of their own* (clusters), and blocks that no support joins are solved apart, each with a small system of its own (parts).
+- A coefficient of pure rounding is dropped when the basis is made, so that far blocks are not joined by it.
+
+What a point costs over the rows is $\mathbf{G}$, block by block, and a few products with $\mathbf{R}$, in the working precision and on columns that do not change. Each block's part is independent of the others'.
+
+**Against the prototype** (`measureFast.jl tables`, 100 quadratics a line; errors of $\mathbf{x}$ in $\varepsilon$: the medians of the lines of each kind, and the worst of all their quadratics):
+
+| | the package | `solveForms` | `solveFast` | never twice the precision | cores done in twice the precision |
+|---|---|---|---|---|---|
+| one block, a family in another's directions (7 lines) | 0.7 to 1.4, 350 | 0.5 to 0.6, 3.5 | 0.6 to 0.8, 6.3 | 0.6 to 1.1, $`1.7\times 10^{3}`$ | 0 to 58 % |
+| one block, cores that cancel, or of rank two beside a light family (7 lines) | 1.0 to no digit | 0.5, 3.8 | 0.5 to 0.6, 1.4 | 0.7 to no digit | all |
+| across blocks (12 lines) | 0.2 to 0.6, 7.3 | 0.3 to 1.1, 6.2 | 0.3 to 1.0, 4.0 | 0.3 to 1.2, 30 | 0 to 84 % |
+
+Across blocks the working precision alone is nearly enough once the columns are on one basis: what the lines of the first kind lose without twice the precision is in the cores.
+
+**Under stress** (`measureFast.jl stress`): 2000 random quadratics with the hard features at once (one to three blocks, two to six families whose columns are random, in the span of an earlier family's or $10^{-4}$ to $10^{-12}$ off it, weights from $10^{-2}$ to $10^{16}$, cores positive, of rank one, indefinite or the opposite of another's, a light row of $\mathbf{D}$), half of them on a setup made for other cores. Solutions given without a mark, by their relative error:
+
+| | off by more than $10^{-3}$ | $10^{-6}$ | $10^{-10}$ | $10^{-13}$ | marked | median, in $\varepsilon$ |
+|---|---|---|---|---|---|---|
+| the package's `solve` | 40 | 135 | 232 | 301 | 963 | 0.9 |
+| `solveForms` | 0 | 0 | 0 | 0 | 0 | 0.5 |
+| `solveFast` | 0 | 0 | 0 | 1 | 0 | 0.5 |
+| the same, always in twice the precision | 0 | 0 | 0 | 1 | 0 | 0.5 |
+| the same, never | 0 | 52 | 223 | 369 | 281 | 2.5 |
+
+The working precision alone is off by 100 times what twice the precision leaves at 595 of them. `solveFast` forms 1576 of 3738 cores again, and is as the wide type at all 595. Where it is not allowed to, its uncertainty marks every solution that is off by more than $10^{-3}$.
+
+**At the points of dual solves**: 962 quadratics, one from every outer step of 63 dual solves of the playground's `dependentConstraints.jl` with 12 variables in two blocks, a form on each block and their sum, each held in a box of width $10^{-4}$ to $10^{-6}$. Condition numbers reach $`4\times 10^{15}`$, and a family is up to $`2\times 10^{15}`$ times as heavy as $\mathbf{D}$. Errors of $\mathbf{x}$ in $\varepsilon$, median and worst, and the solutions off by more than $`10^{5}\varepsilon`$ without a mark:
+
+| | the package's `solve` | `solveForms` | `solveFast` | never twice the precision |
+|---|---|---|---|---|
+| the families on their own blocks, 475 points | 1.0, $`5\times 10^{6}`$; 4 | 0.8, 230; none | 0.9, 270; none | 26, $`1\times 10^{8}`$; 37 |
+| all of them in one group, 487 points | 2.5, $`1\times 10^{11}`$; 26 | 0.8, 77; none | 0.9, 220; none | 21, $`9\times 10^{7}`$; 58 |
+
+Four cores in five are formed in twice the precision there (771 of 962): a dual solve's cores are of low rank and far heavier than $\mathbf{D}$, which is what the rule looks for. They are of 8 to 22 columns. From one outer step to the next 72 to 75 % of the columns are the same entry for entry, and every column at one step in ten: a dual solve writes some of its families' columns at every step, so that there the setup is part of the point (*What is open in it*).
+
+**Times** (ms, four threads, a quiet machine; `measureFast.jl times scaling`). The setup is not written for speed; a point is.
+
+| blocks × rows, families | the package's `solve` | `solveForms` | the setup | `solveFast` | with one refinement and no estimate |
+|---|---|---|---|---|---|
+| 1 × 100, 8 | 0.8 | 7.8 | under 10 | 1.7 | 1.2 |
+| 1 × 1000, 8 | 1.4 | 57 | 20 | 0.8 | 0.7 |
+| 4 × 200, 12 | 1.3 | 43 | 10 | 0.9 | 0.8 |
+| 4 × 1000, 12 | 3.5 | 226 | 90 | 1.5 | 1.1 |
+| 12 × 400, 17 | 2.8 | 431 | 180 | 1.3 | 0.9 |
+
+| | the package's `solve` | the setup | `solveFast` | with one refinement and no estimate |
+|---|---|---|---|---|
+| one block of $10^{3}$ rows, 24 columns | 1.4 | 0.02 s | 0.8 | 0.7 |
+| $10^{4}$ | 7.2 | 0.13 s | 4.3 | 2.7 |
+| $10^{5}$ | 77 | 2.1 s | 47 | 31 |
+| $10^{6}$ | 1420 | 24 s | 615 | 426 |
+| 8 blocks of 200 rows in pairs, 60 columns | 2.3 | 0.03 s | 1.1 | 0.9 |
+| 32 | 6.9 | 0.10 s | 4.8 | 3.9 |
+| 128 | 22 | 0.22 s | 20 | 17 |
+| 512, 3840 columns | 103 | 1.1 s | 105 | 87 |
+| 8 blocks of 200 rows in a chain, 27 columns | 0.9 | 0.04 s | 0.6 | 0.4 |
+| 16 | 2.2 | 0.31 s | 1.4 | 1.1 |
+| 32 | 4.3 | 2.2 s | 2.1 | 1.6 |
+| 64, 237 columns | 12 | 18 s | 4.9 | 3.5 |
+
+A point takes 0.4 to 1.0 times the package's solve, but for the smallest quadratic, of 100 rows, whose rows all stand in the small system (2.1 times), and it grows as the package's does: with the rows, and with the parts. `solveForms` takes 5 to 320 times as long. The solutions agree with the package's to $`4\times 10^{-16}`$ of their size on these quadratics.
+
+**What is open in it.**
+
+- *The setup.* It is dense over the rows of a part and slow (the chain of 64 blocks, 18 s). In the package it would be made from the groups' Gram matrix, which is kept already, with the products in twice the precision for the columns that are covered alone. And it has to be made in parts: a dual solve writes some of its columns at every outer step, and only their part of the basis should be made again, as the columns' basis is held now (`_HeldBasis`).
+- *The small system* of a part is dense: a chain of thousands of blocks needs the block plan's order.
+- *Equalities*, which `solveForms` has, rows without a diagonal, the certified count, and the rest of *What is open* below.
+- *Fanning a solve out* (Sean, 2026-12-27): the products over the rows are independent block by block, and the parts' small systems of each other. Nothing here uses that yet.
 
 ## What was learnt on the way
 
