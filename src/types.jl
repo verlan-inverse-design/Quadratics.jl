@@ -2879,9 +2879,7 @@ The state of a [`BarrierModel`](@ref) and its diagnostics
   A diagnostic, never a cap.
 - `packSizes`: pₖ per source (1 unpacked); `slack`: the majorizer's slack at
   the last re-centring (NaN unless computed, `slack = true`);
-  `addedSinceConsolidation`: the sources added since the last consolidation;
-  `outsideRitz`: the bottom Ritz values of the memory outside the sources at
-  the last memory consolidation.
+  `addedSinceConsolidation`: the sources added since the last consolidation.
 - `growths`, `replacements`: what the model did when a wall direction found
   it full after its compaction try ([`updateBarrier!`](@ref)), since it was
   built: the times it grew, and the sources it replaced, each an unsafe
@@ -2904,7 +2902,6 @@ struct BarrierReport
     packSizes::Vector{Int}
     slack::Float64
     addedSinceConsolidation::Int
-    outsideRitz::Vector{Float64}
     growths::Int
     replacements::Int
 end
@@ -2933,7 +2930,6 @@ struct BarrierOptions
     packTolerance::Union{Nothing, Real}
     tapiaThreshold::Float64
     memoryType::Union{Nothing, Type}
-    panelColumns::Int
     onFull::Symbol
     slack::Bool
     memoryTolerance::Union{Nothing, Real}
@@ -2954,7 +2950,6 @@ struct _BarrierOptions{R<:Real}
     gapTolerance::R
     packTolerance::R
     tapiaThreshold::Float64
-    panelColumns::Int
     onFull::Symbol
     slack::Bool
     memoryTolerance::Float64
@@ -2967,9 +2962,9 @@ end
 
 # The barrier model of a Lagrangian's wall sources, which the Lagrangian
 # holds (its option `barrier`): the memory E of wall directions on the host
-# (n × capacity, the first `columns` orthonormal), with per column its origin
-# and its last Ritz value; the coordinates C of the unit sources, Ŵ = EC
-# (capacity × K, zero beyond the memory's columns); the per-source states;
+# (n × capacity, the first `columns` orthonormal); the coordinates C of the
+# unit sources, Ŵ = EC (capacity × K, zero beyond the memory's columns);
+# the per-source states;
 # the budget R⋆; what the indicators, the report and the alert keep; and
 # the options as given. The memory's arrays and the options
 # are replaced when the model grows (`growWalls!`). Built by `setBarrier!`
@@ -2977,8 +2972,6 @@ end
 mutable struct BarrierModel{MT<:Number, RealT<:Real}
     memory::Matrix{MT}
     columns::Int                         # n_E
-    origins::Vector{Symbol}              # :source, :crash or :ritz
-    ritzValues::Vector{Float64}
     coordinates::Matrix{MT}              # C, capacity × K
     states::Vector{_WallState{Matrix{MT}}}
     budget::RealT                        # R⋆
@@ -2991,7 +2984,6 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
     faceCount::Int
     slack::Float64
     addedSinceConsolidation::Int
-    outsideRitz::Vector{Float64}
     changes::Int                         # L.wallChanges after the last sync
     # The alert that the model is full was given, and not yet withdrawn (K
     # below the capacity again); what the model did when full, so far.

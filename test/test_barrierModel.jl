@@ -1314,14 +1314,16 @@ DEBUGGING &&
     @test barrierReport(L).packSizes == [3, 1]
     # The next crash: the aggregate alone fills the memory, so the pack
     # forgets its constituents, keeps its share, and the memory keeps the
-    # sources exactly.
+    # sources exactly: the pack, the source beside it and the new one (the
+    # constituents' directions are let go with them).
     out = @test_logs (:warn, r"packs' constituents") match_mode = :any (
         Quadratics._observeWall!(L, 1, B.to(crashes[2])))
     @test out.frozen == 1 && out.appended && out.dissolved == 0
-    @test bm.columns == 4 && size(bm.states[1].constituents, 2) == 0
+    @test bm.columns == 3 && size(bm.states[1].constituents, 2) == 0
     @test barrierReport(L).packSizes == [3, 1, 1]
     Ŵ = Array(wallSources(L)[1])
-    @test bm.memory[:, 1:4] * bm.coordinates[1:4, :] ≈ Ŵ atol = 1e-12
+    @test bm.memory[:, 1:3] * bm.coordinates[1:3, :] ≈ Ŵ atol = 1e-12
+    @test all(iszero, bm.memory[:, 4]) && all(iszero, bm.coordinates[4, :])
     solve!(L, 1)
     recentreWalls!(L, 1; only = :new)
     G, _, _ = wallGrams(L, 1)
@@ -1660,45 +1662,32 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
-@testset "the memory's consolidation keeps the sources and ranks the rest \
-          by Ritz values ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+@testset "the memory's consolidation keeps the sources' span and lets the \
+          rest go ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(509)
     RealT = real(T)
     tol = 1e3 * eps(RealT)
     n = 10
     L, _, _ = wallInstance(rng, T, B.to; n, K = 2, capacity = 3)
-    bm = attach!(L; budget = 1e-2, memoryCapacity = 7, reserve = 2,
-                      panelColumns = 2)
+    bm = attach!(L; budget = 1e-2, memoryCapacity = 7, reserve = 2)
     recentreWalls!(L, 1)
     # Crash directions fill the memory beyond the sources.
-    for _ in 1:4
-        Quadratics._absorb!(bm, Quadratics._hostUnit(bm, L, rnd(rng, T, n)),
-                            :crash)
-    end
+    crashes = [Quadratics._hostUnit(bm, L, rnd(rng, T, n)) for _ in 1:4]
+    foreach(v -> Quadratics._absorb!(bm, v), crashes)
     @test bm.columns == 6
-    E₀ = bm.memory[:, 1:bm.columns]
-    report = Quadratics._consolidateMemory!(L, 1)
-    @test report.kept == 2 && report.products == 4
-    @test bm.columns == 5 && length(report.ritz) == 3
+    report = Quadratics._consolidateMemory!(bm, L)
+    @test report == (; kept = 2) && bm.columns == 2
     E = bm.memory[:, 1:bm.columns]
     @test E' * E ≈ I atol = 1e2 * tol
     @test E * bm.coordinates[1:bm.columns, :] ≈
           Array(wallSources(L)[1]) atol = 1e2 * tol
-    # The Ritz values: dense Rayleigh–Ritz of A_λ on the memory's part
-    # orthogonal to the sources.
-    A = denseA(L, 1)
-    Ŵ = Array(wallSources(L)[1])
-    Pw = Matrix(qr(Ŵ).Q)[:, 1:2]
-    Eperp = E₀ - Pw * (Pw' * E₀)                 # rank 4: its range by SVD
-    basis = svd(Eperp).U[:, 1:4]
-    θ = eigvals(Hermitian(basis' * A * basis))
-    @test report.ritz ≈ θ[1:3] rtol = 1e-8
-    @test issorted(report.ritz) && barrierReport(L).outsideRitz ==
-                                   report.ritz
-    @test all(==(:ritz), bm.origins[3:5]) && all(==(:source), bm.origins[1:2])
-    # The kept span contains the bottom Ritz directions.
-    bottom = basis * eigen(Hermitian(basis' * A * basis)).vectors[:, 1:3]
-    @test norm(bottom - E * (E' * bottom)) < 1e2 * tol
+    @test all(iszero, bm.memory[:, bm.columns+1:end]) &&
+          all(iszero, bm.coordinates[bm.columns+1:end, :])
+    # A direction that was let go takes a column again, and one of the
+    # sources' span takes none.
+    @test last(Quadratics._absorb!(bm, crashes[1])) && bm.columns == 3
+    source = Quadratics._hostUnit(bm, L, wallSources(L)[1][:, 1])
+    @test !last(Quadratics._absorb!(bm, source)) && bm.columns == 3
 end
 
 DEBUGGING &&
@@ -1887,22 +1876,13 @@ DEBUGGING &&
     report = Quadratics._packingReport(L, 1)
     @test size(report.pairings) == (3, 3)
     for _ in 1:2
-        Quadratics._absorb!(bm, Quadratics._hostUnit(bm, L, randn(rng, n)),
-                            :crash)
+        Quadratics._absorb!(bm, Quadratics._hostUnit(bm, L, randn(rng, n)))
     end
-    E₀ = bm.memory[:, 1:bm.columns]
-    memory = Quadratics._consolidateMemory!(L, 1)
-    @test memory.kept == 3 && memory.products == 2 &&
-          length(memory.ritz) == 1                  # room for one: 6 − 2 − 3
+    memory = Quadratics._consolidateMemory!(bm, L)
+    @test memory.kept == 3 && bm.columns == 3
     E = bm.memory[:, 1:bm.columns]
     @test E * bm.coordinates[1:bm.columns, :] ≈
           Array(wallSources(L)[1]) atol = 1e-12
-    # Dense Rayleigh–Ritz on the memory's part orthogonal to the sources,
-    # before the consolidation (rank 2).
-    Ŵ = Array(wallSources(L)[1])
-    Pw = Matrix(qr(Ŵ).Q)[:, 1:3]
-    span = svd(E₀ - Pw * (Pw' * E₀)).U[:, 1:2]
-    @test memory.ritz ≈ eigvals(Hermitian(span' * A * span))[1:1] rtol = 1e-8
 end
 
 @testset "the default loop on a Max-Cut SDP: certified against a dense \
