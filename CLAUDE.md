@@ -58,6 +58,10 @@ before changing any solver, and keep both documents in step with the code.
 - Layout: `src/` (the module, `src/Quadratics.jl`), `test/`, `docs/`,
   `deps/build.jl` and `rust/` (the faer bridge), and the CI in
   `.github/workflows/ci.yml`.
+- `experimental/` holds prototypes, each in a folder of its own with a README
+  that says what it shows and what is open. The package does not load them and
+  CI does not run their tests; one that goes into the package leaves the
+  folder.
 - The Lagrangian (`src/qcqp/`) builds on the quadratics, their solves and
   checks, and belongs with them.
 - Nothing is exported. The module declares its interface with `@compat public`
