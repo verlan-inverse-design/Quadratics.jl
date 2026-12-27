@@ -16,13 +16,13 @@ Read *In short*, then whichever of the sections it points to. Every number has i
 
    | | a point |
    |---|---|
-   | the package's `solve`, host | 11.1 s |
+   | the package's `solve`, host | 11.1 s (7.4 s by its neighbours' scaling: at this size the instance has it form its core twice) |
    | `solveFast`, one round, host | 2.3 s |
    | the package's `solve`, device | 442 ms |
    | the fast form in three stages, host's eight threads, rows in pieces that stay in the cache | 148 ms with one round, 93 ms with none |
    | the fast form in three stages, device | 54 ms with one round, 46 ms with none, 33 ms with its Gram matrix in Float32 |
 
-   A hundred times on the host and ten times on the device with the hardware unchanged. Three things give it: the basis across groups (the fast form itself, the plan's §5.10); a point asked as three sums over runs of rows with only small matrices between host and worker (22 launches and 7 transfers a point in place of 222 and 89, and nothing of the columns' size written); and, on the host, every stage taking its rows a piece at a time that stays in a core's cache, so that the columns are read from memory once a stage and not five times (2.2 times by itself). *The prototype*, *A point, by every way of solving it*, *Columns on the host*.
+   Fifty to a hundred times on the host and ten times on the device with the hardware unchanged. Three things give it: the basis across groups (the fast form itself, the plan's §5.10); a point asked as three sums over runs of rows with only small matrices between host and worker (22 launches and 7 transfers a point in place of 222 and 89, and nothing of the columns' size written); and, on the host, every stage taking its rows a piece at a time that stays in a core's cache, so that the columns are read from memory once a stage and not five times (2.2 times by itself). *The prototype*, *A point, by every way of solving it*, *Columns on the host*.
 
 3. **Where the columns live decides the rest, and a toggle by size is built and measured.** Three rates: 890 GB/s within the device, 50 GB/s in the host's memory, 12.4 GB/s over the link. So the same point takes 46 ms with its columns on the device, 93 ms on the host's threads, and 333 ms with its columns streamed from page-locked host memory. `footprint(setup)` against `CUDA.free_memory()` decides before anything is moved; the vectors go first, then as many runs' columns as fit; a point's time with a share streamed is its time resident plus the bytes that cross over 12.4 GB/s, to 2% in every case measured; the point's bits do not depend on where its columns live. *Columns on the host*.
 
@@ -62,7 +62,7 @@ What follows from it, for everything below:
 
 - **One device.** Nothing here is a measurement of more than one GPU. Strong and weak scaling are measured on the host's threads, where the workers are real but share one memory, and as tasks on the one device, where the work is shared and only the orchestration is tested. What several devices would do is argued from those and from the stages' times on one device (question 2), and is marked as such.
 - **A consumer card.** Its Float64 arithmetic is a small fraction of its Float32 (measured below: up to 34 times slower on a Gram matrix), where a data-centre card's is half. Every Float64 time of a product on this device is bound by that and would not be on a Blackwell; the passes, which are bound by memory traffic, are not affected. NVIDIA gives 2 880 TFLOPS in Float64 and 5 760 in Float32 for the 72 GPUs of a GB200 NVL72, 40 and 80 a GPU, and 576 TB/s of memory bandwidth, 8 a GPU ([nvidia.com/en-us/data-center/gb200-nvl72](https://www.nvidia.com/en-us/data-center/gb200-nvl72/)); this card does 0.2 to 0.56 Tflop/s in Float64 and 2 to 18.8 in Float32 on a Gram matrix, with 0.89 TB/s of memory traffic: an eightieth of that Float64, a quarter of that Float32 and a ninth of that memory. In Float64 it has the arithmetic of this host's eight performance cores, which reach 0.5 Tflop/s on the same product (*Columns on the host*).
-- **A hybrid processor.** Eight performance cores with two threads each and eight efficiency cores. The timings ran pinned to the performance cores' sixteen logical processors (`taskset -c 0-15`), at four Julia and four BLAS threads unless a sweep is over threads; "8 workers" are eight threads on those eight cores, placed by the scheduler, not pinned one to a core.
+- **A hybrid processor.** Eight performance cores with two threads each and eight efficiency cores. The timings ran pinned to the performance cores' sixteen logical processors (`taskset -c 0-15`). Part 1's ran at four Julia and four BLAS threads, as the house rules ask; the prototype's sets ran at eight Julia threads, since its workers on the host are threads (sixteen for the scaling sets, nine for `shared`), with four BLAS threads, and each file's sheet says what it had. "8 workers" are eight threads on those eight cores, placed by the scheduler, not pinned one to a core.
 - **Alone on the machine.** The timing runs went one at a time through a queue, each under a cap on its memory (50 GB), and the sheet in each file says whether another Julia process was running when it started. Where a number is from a busy machine the text says so. The desktop's own programs (its shell, Dropbox, this session's client) ran throughout.
 
 ## Part 1: what the code does today on this machine
@@ -272,13 +272,13 @@ $4\times 10^{6}$ rows at 96 columns, $3\times 10^{7}$ at 768. On a device whose 
 - **In twice the precision the factorization costs 3 to 12 $\text{ns}\cdot m^{3}$ where a plain LU in the same arithmetic costs 1.9**, and written as broadcasts of two words its steps are eleven times faster on the host (0.26 ms for 2.8 at order 384) and a hundred and forty times on the device (0.020 ms), with the same bits: 20 ms for a whole factorization of order 384 where `_factored!` takes 298, and 81 ms for 1 420 at 768.
 - **In the working precision LAPACK is fifty times faster than `_factored!`** (5 ms against 234 at 768): what carrying the terms costs as it is written.
 
-So the serial share that is of the method is small: the fixed quarter of a millisecond a part and a factorization of the cluster's order. The share that was measured is mostly the fast form's `_factored!` as it stands, and it is the first thing to rewrite once the rows are fanned out. It is also where a low-end card and a Blackwell agree: the cores belong on the host, in extended precision, and what matters is that the host's code for them is good.
+So the serial share that is of the method is small: the fixed quarter of a millisecond a part and a factorization of the cluster's order. The share that was measured is the fast form's cores as they stand, their formation in Double64 and `_factored!`, and they are the first thing to rewrite once the rows are fanned out. It is also where a low-end card and a Blackwell agree: the cores belong on the host, in extended precision, and what matters is that the host's code for them is good.
 
 ### 2. The unit that is fanned out
 
 **A run of rows**, neither a block nor a part (*The prototype*, above): a part is what the host solves, a block is what the layout names, and a device is given what fits on it. What crosses at a point is $m(m+k)$ numbers a unit up and $mk$ down a stage, in 22 launches and 7 transfers for a point with one round on one block, and none of it grows with the rows.
 
-**One GPU against the CPU's threads** is the table of *A point, by every way of solving it*: at $10^{7}$ rows of 24 columns the device takes 54.1 ms where eight threads of the host take 338 ms and one takes 1 067 ms.
+**One GPU against the CPU's threads** is the table of *A point, by every way of solving it*: at $10^{7}$ rows of 24 columns, with one round, the device takes 54.1 ms where eight threads of the host take 338 ms and one takes 1 067 ms with their runs whole, and 148 ms and 596 ms with their rows in pieces that stay in the cache.
 
 **Several GPUs: not measured. This machine has one.** What was measured instead is each thing that several devices would add or share, separately (`results/scaling-774b9b5.txt`, 16 Julia threads on the eight performance cores; one block of 24 columns, one round; ms).
 
@@ -349,6 +349,8 @@ and at fixed rows a device (weak scaling) the time does not grow with the device
 | 200 | 349 | 11 761 | 34 | 67 | 134 | 226 | 386 |
 | 600 | 494 | 16 307 | 33 | 72 | 147 | 262 | 493 |
 | 2 000 | 545 | 17 558 | 32 | 69 | 143 | 282 | 581 |
+
+(The host's columns here are whole-array products, on one thread of faer or four of OpenBLAS. Eight threads on pieces of rows that stay in the cache reach 250 to 500 Gflop/s in Float64 and 510 to 1 040 in Float32: *Columns on the host*. The device's 349 at 200 columns is one of cuBLAS's slow shapes: *Found on the way*, 3.)
 
 The passes are bound by memory traffic and go at the same bytes a second in both types, 600 to 950 GB/s on the device and 12 to 50 GB/s on the host, so Float32 doubles their rows a second and no more. The products are bound by arithmetic from 24 columns on, and there this card's Float64 is its own limit: about 0.5 Tflop/s where its Float32 reaches 17. **The ratio is this card's, not a device's in general.** A consumer card runs Float64 at a small fraction of Float32; NVIDIA's figures for Blackwell are 40 and 80 Tflop/s a GPU, a ratio of two. What carries over is the other half: in Float32 the same device holds twice the rows.
 
@@ -679,7 +681,7 @@ A kernel on one entry, waited for, costs 4.4 µs at least and 5 µs in the media
 
 (Panels from 32 kB to 134 MB were run. The best is within a fifth of its rate from 33 kB to 520 kB, but for panels of ten rows of 384 columns, which lose a third; from 2 MB up the rate falls to the second column's.)
 
-- **A panel that stays in a core's cache is read from memory once; a larger one about five times** (the columns for the broadcast, the weighted panel written and read back, both again for the product). At 24 columns that is 40 GB/s against 13: three times. Every host line of this README before this table took its units whole or in panels of megabytes, and is that much too slow: with pieces of 256 to 1 024 rows the prototype's point on the host's eight workers at $10^{7}\times 24$ takes **93 ms with no round and 148 ms with one, where the tables above have 203 and 341** (9.0 and 14.4 ms at $10^{6}$ rows for 19.3 and 29.8).
+- **A panel that stays in a core's cache is read from memory once; a larger one about five times** (the columns for the broadcast, the weighted panel written and read back, both again for the product). At 24 columns that is 40 GB/s against 13: three times. The host's lines of the earlier sections, and those of the next two tables that do not say otherwise, took their units whole or in panels of megabytes, and are that much too slow: with pieces of 256 to 1 024 rows the prototype's point on the host's eight workers at $10^{7}\times 24$ takes **93 ms with no round and 148 ms with one, where taken whole it takes 203 and 341** (9.0 and 14.4 ms at $10^{6}$ rows for 19.3 and 29.8).
 - **In Float64 this card has no more arithmetic than the host's eight cores**: 500 Gflop/s on the host at 384 columns against 245 to 560 on the device by the product's shape (*Found on the way*, 3), and 250 against 270 to 330 at 24 columns, where the host is bound by its memory. What the device has over the host is its memory's rate, 890 GB/s against 50, and its Float32, 17 000 Gflop/s against 1 040.
 - **So the link is slower than the host's own threads for every stage in Float64**: 12.4 GB/s of columns against 40 (24 columns), 19 (96) and 5.2 (384, where the device's own arithmetic holds a streamed stage A to 4.2) for the Gram matrix, and against 50 for the rows. Only a Gram matrix in Float32 of more than about 150 columns crosses faster than the host forms it: 12.4 GB/s of Float32 columns against 5.4 at 384.
 
@@ -692,7 +694,7 @@ In `fanOut.jl`:
 - **A budget decides** (`budget`, with `footprint(setup; ...)`): what a fan needs is known from the setup before anything is moved, as bytes of vectors, of panel buffers and of columns; the caller reads what the device has free (`CUDA.free_memory()`) and passes a share of it. The vectors and buffers are counted first, then as many runs' columns as fit stay on the device, the largest first, and the others are streamed. A run is a run of rows, so a block that does not fit is part resident. The point's bits do not depend on the budget (test).
 - **The next panel copied ahead** (`ahead = true`): a task of its own copies panel $p + 1$ while the stage works on panel $p$, with two places to land in.
 - **The Gram matrix in Float32** (`gram = Float32`): stage A reads a Float32 copy of the columns and returns $\mathbf{G}$ and $\mathbf{h}$ to that rounding; the rounds, whose residuals are of the columns as given, in Float64, bring the point back. `predict = true` spares the round that only confirms.
-- **The host's own units** (`overflow = :host`): the runs that the budget does not hold stay on the host with their vectors, as units of host workers, beside the device's.
+- **The host's own units** (`overflow = :host`): the runs that the budget does not hold stay on the host with their vectors, as units of host workers, beside the device's, and are taken `hostPanel` rows at a time, a size of their own.
 
 ### What a point costs by where its columns live
 
@@ -706,10 +708,12 @@ In `fanOut.jl`:
 | columns from the host, no round | 36.9 | 367 | 81.7 | 31.6 | 1 061 |
 | one round | 53.9 | 534 | 118 | 40.6 | 1 068 |
 | Gram matrix in Float32 | 60.3 | 596 | 128 | 38.0 | 1 031 |
-| the host's eight workers, no round | 19.3 | 203 | 42.3 | 25.8 | 1 018 |
+| the host's eight workers, units whole, no round | 19.3 | 203 | 42.3 | 25.8 | 1 018 |
 | one round | 29.8 | 341 | 70.1 | 28.3 | 1 032 |
+| the host's eight workers, in pieces of 1 024 rows, no round | 9.4 | 95 | 21.9 | | |
+| one round | 14.5 | 148 | | | |
 
-(The last two columns carry 13 ms and 920 to 960 ms of the host's cores in every line: question 1.) The stages at $10^{7}\times 24$, in ms:
+(The last two columns carry 13 ms and 920 to 960 ms of the host's cores in every line: question 1. The lines in pieces are from `results/hostPanels-774b9b5.txt` and `results/shared-774b9b5.txt`; the empty places were not run.) The stages at $10^{7}\times 24$, in ms:
 
 | | Gram matrix | rows | rows with the round's products | a round |
 |---|---|---|---|---|
