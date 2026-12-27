@@ -4,7 +4,7 @@
 It was drawn for the restructuring planned in `restructure.md`, and is meant to become, once the code is simplified and the map drawn again, the students' guide to the mechanics of the two repositories.
 File and line references are those of the two commits; "the playground" is subSetSum-playground, and a path without a repository is under Quadratics' `src/`.*
 
-*Since then (2026-12-27) the first removals of `restructure.md` are built (its RS34), and four things on this map are gone or changed: `filteredCertificate` with `certificate.jl`; the barrier model's `_aggregateSplit`, with the Rayleigh–Ritz of its memory outside the sources' span; the two arguments of `_hMul!` that `traceInner` passed; and three fields of the certificates, which are made on request. The references below are not moved for them: the map is drawn again when the restructuring ends (§7).*
+*Since then (2026-12-27) the first removals of `restructure.md` are built (its RS34), and four things on this map are gone or changed: `filteredCertificate` with `certificate.jl`; the barrier model's `_aggregateSplit`, with the Rayleigh–Ritz of its memory outside the sources' span; the two arguments of `_hMul!` that `traceInner` passed; and three fields of the certificates, which are made on request. And Quadratics' #36 (`ce535c5`) refines a slot's further columns together (`_refinedTogether`, beside `_refinedColumn`) and has moved `_addTwiceTimes!` to `linalg/julia.jl`, behind the reference backend's `multiply!` for real matrices. The references below are not moved for any of these: the map is drawn again when the restructuring ends (§7).*
 
 The map is read in two directions.
 
