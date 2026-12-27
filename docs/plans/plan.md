@@ -595,6 +595,8 @@ Sean's direction of 2026-12-27 (§3): the medium-term goal for photonics is a bi
 
 **To find out.** (1) The share of a solve that is serial at that size, and what bounds it: the small system's order against the rows of a block. (2) The unit that is fanned out, a block or a part, and what a device holds: the columns of its blocks, in which precision, and whether the Gram matrix is formed where they are. (3) The small system by the block plan's order, its fronts fanned out too. (4) The setup at that size: the per-block Gram matrices are the same products, and the products in twice the precision have a kernel for the host alone. (5) What the hierarchy already saturates, so that the two do not ask for the same devices.
 
+**Handed to a session of its own** (Sean, 2026-12-27), on a machine with GPUs, together with the benchmarks of the code as it is on that machine: its brief, with what is to be measured for each of these questions and what it hands back, is `experimental/fanOut/README.md`. It changes nothing under `src/`; what it finds comes back to this section.
+
 ## 6. Carried from the earlier plans, off the path
 
 ### 6.1 Rules (**Q**; from `rules.md`)
