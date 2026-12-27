@@ -7,7 +7,9 @@
 #
 # A fanned-out point is held against `solveFast` on the same setup, which
 # makes the same small systems from the same sums in another order, and
-# against the exact solution in BigFloat where the quadratic is small.
+# against the exact solution in BigFloat where the quadratic is small; a
+# point on several workers, and one whose columns stay on the host, against
+# the same point on one worker and with its columns there, bit for bit.
 using LinearAlgebra, Random, Test
 using JLArrays
 include(joinpath(@__DIR__, "..", "familyForms", "measureFast.jl"))
@@ -66,6 +68,87 @@ const QUADRATICS = [
             @test result.status == fields.status
             @test apartFrom(Y, fields.x) <= 64 * eps()
         end
+    end
+end
+
+@testset "the same bits on any number of workers" begin
+    # With the runs of rows fixed, which worker has a unit changes nothing
+    # of what it computes, and the host adds the units' parts in the units'
+    # order: the point is the same to the last bit on one worker and on
+    # five, with the parts' small systems in tasks or not.
+    for (name, q) in QUADRATICS
+        setup = formsSetup(q)
+        result, x = fanned(setup, q; chunk = 137)
+        for options in ((; workers = 2), (; workers = 5),
+                        (; workers = 3, hostTasks = true))
+            again, y = fanned(setup, q; chunk = 137, options...)
+            @test y == x
+            @test again.uncertainty == result.uncertainty
+            @test again.rounds == result.rounds
+        end
+        _, onJL = fanned(setup, q; chunk = 137, to = JLArray)
+        _, onJL3 = fanned(setup, q; chunk = 137, to = JLArray, workers = 3)
+        @test onJL3 == onJL
+    end
+end
+
+@testset "where the columns live changes no bit" begin
+    # Columns that stay on the host and pass through the worker a panel at
+    # a time give the point of columns that live there, taken by the same
+    # panels: every stage does the same operations on the same rows.
+    for (name, q) in QUADRATICS
+        setup = formsSetup(q)
+        fast = solveFast(setup, q; estimate = false)
+        for to in (identity, JLArray), more in ((;), (; chunk = 137,
+                                                      workers = 3))
+            result, x = fanned(setup, q; to, panel = 50, more...)
+            again, y = fanned(setup, q; to, panel = 50, streamed = true,
+                              more...)
+            @test y == x
+            @test again.uncertainty == result.uncertainty
+            @test again.rounds == result.rounds
+            @test apartFrom(y, fast.x) <= 64 * eps()
+        end
+        # Each stage takes each panel once: with one round the columns
+        # cross three times, and what crosses beside them is as it was.
+        fan = fanOut(setup; panel = 50, streamed = true)
+        once = solvePoint!(fan, loadPoint(fan, q); rounds = 1)
+        columns = sum(length(unit.rows) * length(unit.touching)
+                      for unit in fan.units)
+        @test once.crossed.streamed == 3 * 8 * columns
+        @test once.crossed.panels == 3 * sum(length(unit.held)
+                                             for unit in fan.units)
+        resident = fanOut(setup; panel = 50)
+        beside = solvePoint!(resident, loadPoint(resident, q); rounds = 1)
+        @test beside.crossed.streamed == 0
+        @test once.crossed.toHost == beside.crossed.toHost
+        @test once.crossed.toDevice == beside.crossed.toDevice
+    end
+    @test_throws ArgumentError fanOut(formsSetup(timed(1, 1000, 6));
+                                      streamed = true)
+end
+
+@testset "the Gram matrix in Float32, the rounds in Float64" begin
+    for (name, q) in QUADRATICS
+        setup = formsSetup(q)
+        fast = solveFast(setup, q; estimate = false)
+        plain, _ = fanned(setup, q)
+        for options in ((;), (; streamed = true, panel = 100, chunk = 301),
+                        (; to = JLArray, panel = 128))
+            result, x = fanned(setup, q; gram = Float32, options...)
+            @test result.status == fast.status
+            @test result.negativeCount == fast.negativeCount
+            @test apartFrom(x, fast.x) <= 64 * eps()
+            # (A Gram matrix to 1e-7 costs rounds, and no more than a few.)
+            @test plain.rounds <= result.rounds <= 4
+        end
+        # With the last, confirming round predicted and not made.
+        fan = fanOut(setup; gram = Float32)
+        point = loadPoint(fan, q)
+        sooner = solvePoint!(fan, point; predict = true)
+        @test apartFrom(vec(gather(fan, point)), fast.x) <= 64 * eps()
+        @test sooner.rounds == 2
+        @test sooner.uncertainty <= 64 * eps()
     end
 end
 
@@ -140,6 +223,23 @@ CUDA_TOO && @testset "on a device's arrays: CuArray" begin
             @test result.status == fast.status
             @test result.negativeCount == fast.negativeCount
             @test apartFrom(x, fast.x) <= 64 * eps()
+        end
+        # The columns on the host, page-locked, a panel at a time through
+        # the device: the bits of columns that live there.
+        there = (; to = CuArray, synchronize = CUDA.synchronize)
+        _, resident = fanned(setup, q; panel = 128, chunk = 301, there...)
+        _, streamed = fanned(setup, q; panel = 128, chunk = 301,
+                             streamed = true, lock = CUDA.pin, there...)
+        @test streamed == resident
+        @test apartFrom(streamed, fast.x) <= 64 * eps()
+        # The Gram matrix in Float32 on the device, resident and streamed.
+        for options in ((;), (; panel = 128, streamed = true,
+                              lock = CUDA.pin))
+            result, x = fanned(setup, q; gram = Float32, there...,
+                               options...)
+            @test result.status == fast.status
+            @test apartFrom(x, fast.x) <= 64 * eps()
+            @test result.rounds <= 4
         end
     end
 end

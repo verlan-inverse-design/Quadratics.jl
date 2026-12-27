@@ -28,6 +28,22 @@
 # Everything over the rows is a broadcast, a reduction or a product
 # through the package's `multiply!`, so that a unit runs on any array that
 # the package does: `Array`, `JLArray`, `CuArray`.
+#
+# Where the columns live. A unit's vectors (the diagonal, the right-hand
+# sides, the solution's rows) are always where its worker is. Its columns
+# are there too (`fanOut`'s default), or they stay on the host and pass
+# through the worker a panel of rows at a time (`streamed = true`): every
+# stage then takes each panel once, so a point with one round is three
+# crossings of the columns, and nothing of the rows' size comes back. A
+# stage does the same operations on the same runs of rows either way, so
+# the two give the same bits.
+#
+# In which type. The Gram matrix is where the arithmetic is (2nm² flops on
+# 8nm bytes); the other passes are bound by the memory they read. With
+# `gram = Float32` stage A reads a copy of the columns in that type and
+# returns G and h to its rounding, and the rounds, whose residuals are of
+# the columns as they were given, in the working precision, bring the point
+# back to that precision where the small system allows it.
 module FanOut
 
 using LinearAlgebra
@@ -37,26 +53,35 @@ using ..FastForms: FastForms, FormsSetup, KAPPA
 
 # What crossed between the host and a unit's device, in bytes and in
 # transfers, and the operations over the rows that the device was asked
-# for.
+# for; and, of columns that the host holds, the bytes that passed through
+# the device (`streamed`) and the panels they came in.
 mutable struct Tally
     toDevice::Int
     toHost::Int
     sends::Int
     reads::Int
     calls::Int
+    streamed::Int
+    panels::Int
 end
-Tally() = Tally(0, 0, 0, 0, 0)
+Tally() = Tally(0, 0, 0, 0, 0, 0, 0)
 
 # A run of rows of one block of a part, on a worker: the rows among the
 # quadratic's, the columns of the part's basis that meet the block
-# (`touching`, among the part's `m`), and those columns on these rows, `R`,
-# where the worker has them.
-struct Unit{TM <: AbstractMatrix}
+# (`touching`, among the part's `m`), and those columns on these rows: `R`,
+# where the worker has them, and `Rg`, the same in the Gram matrix's type
+# (`R` itself where that is the working type). Columns that are streamed
+# stay on the host, in panels of rows (`held`, and `heldg` in the Gram
+# matrix's type), and `R` and `Rg` have no rows.
+struct Unit{TM <: AbstractMatrix, TG <: AbstractMatrix}
     part::Int
     worker::Int
     rows::Vector{Int}
     touching::Vector{Int}
     R::TM
+    Rg::TG
+    held::Vector
+    heldg::Vector
     tally::Tally
 end
 
@@ -67,30 +92,43 @@ A `FormsSetup` with its columns on workers: the `units`, by part
 (`byPart`) and by worker (`byWorker`); `to`, which takes a host array to
 where a worker's arrays live, and `synchronize`, which waits for the work
 asked of a device (for a `CuArray`, `CUDA.synchronize`); `panel`, the rows
-whose weighted columns are formed at a time (0: all of a unit's).
+that a stage takes at a time (0: all of a unit's); `streamed`, whether the
+columns stay on the host; and `gram`, the type of the Gram matrix's
+arithmetic.
 """
-struct Fan{T, TE, RT, TM <: AbstractMatrix}
+struct Fan{T, TE, RT, TM <: AbstractMatrix, TG <: AbstractMatrix}
     setup::FormsSetup{T, TE, RT}
-    units::Vector{Unit{TM}}
+    units::Vector{Unit{TM, TG}}
     byPart::Vector{Vector{Int}}
     byWorker::Vector{Vector{Int}}
     to::Any
     synchronize::Any
     panel::Int
+    streamed::Bool
+    gram::Type
 end
 
 """
     fanOut(setup; to = identity, synchronize = () -> nothing, workers = 1,
-           chunk = typemax(Int), panel = 0) -> Fan
+           chunk = typemax(Int), panel = 0, streamed = false,
+           lock = identity, gram = T) -> Fan
 
 The columns that `formsSetup` holds, put on `workers` workers: each block
 of each part in runs of at most `chunk` rows, the largest units first, each
-to the worker with the least on it so far (by rows times columns).
+to the worker with the least on it so far (by rows times columns). With
+`streamed` the columns stay on the host, in panels of `panel` rows that
+`lock` has seen (for a `CuArray`, `CUDA.pin`, which page-locks them), and
+only the vectors are moved. `gram` is the type in which the Gram matrix is
+formed, from a copy of the columns in that type where it is not the working
+one.
 """
 function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
                 synchronize = () -> nothing, workers::Int = 1,
-                chunk::Int = typemax(Int),
-                panel::Int = 0)::Fan{T, TE, RT} where {T, TE, RT}
+                chunk::Int = typemax(Int), panel::Int = 0,
+                streamed::Bool = false, lock = identity,
+                gram::Type = T)::Fan{T, TE, RT} where {T, TE, RT}
+    streamed && panel <= 0 &&
+        throw(ArgumentError("streamed columns come in panels: set `panel`"))
     pieces = NamedTuple[]
     for (p, part) in enumerate(setup.parts)
         for (rows, R, touching) in zip(part.rows, part.R, part.touching)
@@ -107,26 +145,43 @@ function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
         placed[i] = argmin(load)
         load[placed[i]] += length(pieces[i].R)
     end
-    moved = [to(piece.R) for piece in pieces]
+    narrow = gram !== T
+    locked(panel_) = (lock(panel_); panel_)
+    inPanels(R) = [locked(R[first_:min(first_ + panel - 1, size(R, 1)), :])
+                   for first_ in 1:panel:size(R, 1)]
+    # (Streamed columns leave an array without rows where the worker is,
+    # which says of what kind its arrays are.)
+    there(R) = to(streamed ? R[1:0, :] : R)
+    moved = [there(piece.R) for piece in pieces]
+    movedg = narrow ? [there(gram.(piece.R)) for piece in pieces] : moved
+    held = streamed ? [inPanels(piece.R) for piece in pieces] :
+           [Matrix{T}[] for _ in pieces]
+    heldg = !streamed ? held :
+            narrow ? [inPanels(gram.(piece.R)) for piece in pieces] : held
     TM = isempty(moved) ? Matrix{T} : typeof(first(moved))
-    units = Unit{TM}[Unit{TM}(piece.part, placed[i], piece.rows,
-                              piece.touching, moved[i], Tally())
-                     for (i, piece) in enumerate(pieces)]
-    return Fan{T, TE, RT, TM}(
+    TG = isempty(movedg) ? Matrix{gram} : typeof(first(movedg))
+    units = Unit{TM, TG}[Unit{TM, TG}(piece.part, placed[i], piece.rows,
+                                      piece.touching, moved[i], movedg[i],
+                                      held[i], heldg[i], Tally())
+                         for (i, piece) in enumerate(pieces)]
+    return Fan{T, TE, RT, TM, TG}(
         setup, units,
         [findall(unit -> unit.part == p, units)
          for p in eachindex(setup.parts)],
         [findall(unit -> unit.worker == w, units) for w in 1:workers],
-        to, synchronize, panel)
+        to, synchronize, panel, streamed, gram)
 end
-
 # A unit's arrays at a point, where the worker has them: the diagonal `d`
 # and its inverse `w`, the right-hand sides `b`, and what the stages write:
 # the solution's rows `y`, the product `t` = Rγ, the residual `r`, two
 # buffers of that size (`s`, `e`), the weighted columns `S` (of `panel`
-# rows, or all), and the small results before they cross: `out`, of
-# m × (m + k), and `pair`, of m × 2k, and the coefficients `γ`, of m × k.
-struct UnitPoint{TV <: AbstractVector, TM <: AbstractMatrix}
+# rows, or all) and the small result `out`, of m × (m + k), both in the
+# Gram matrix's type, `pair`, of m × 2k, and the coefficients `γ`, of
+# m × k. `P` and `Pg` are where a panel of the columns lands, by its number
+# of rows (the last panel may be shorter): one that the host sends, or a
+# run of rows of columns that live here.
+struct UnitPoint{TV <: AbstractVector, TM <: AbstractMatrix,
+                 TG <: AbstractMatrix}
     d::TV
     w::TV
     b::TM
@@ -135,10 +190,34 @@ struct UnitPoint{TV <: AbstractVector, TM <: AbstractMatrix}
     r::TM
     s::TM
     e::TM
-    S::TM
-    out::TM
+    S::TG
+    out::TG
     pair::TM
     γ::TM
+    P::Dict{Int, TM}
+    Pg::Dict{Int, TG}
+end
+
+# A unit's arrays for a point with the diagonal `d` and the right-hand
+# sides `b` on its rows (host arrays).
+function unitPoint(fan::Fan{T}, unit::Unit{TM, TG}, d::AbstractVector,
+                   b::AbstractMatrix)::UnitPoint where {T, TM, TG}
+    n, m, k = length(unit.rows), length(unit.touching), size(b, 2)
+    like(dims...) = similar(unit.R, T, dims...)
+    likeG(dims...) = similar(unit.Rg, fan.gram, dims...)
+    du = fan.to(d)
+    # The sizes of the pieces that a stage takes, where they are not the
+    # whole unit: full panels, and a shorter last one.
+    sizes = 0 < fan.panel < n ?
+            unique([fan.panel; [n % fan.panel for _ in 1:(n % fan.panel > 0)]]) :
+            fan.streamed ? [n] : Int[]
+    P = Dict{Int, TM}(rows => like(rows, m) for rows in sizes)
+    Pg = fan.gram === T ? P :
+         Dict{Int, TG}(rows => likeG(rows, m) for rows in sizes)
+    return UnitPoint(du, similar(du), fan.to(b), like(n, k), like(n, k),
+                     like(n, k), like(n, k), like(n, k),
+                     likeG(fan.panel > 0 ? min(fan.panel, n) : n, m + k),
+                     likeG(m, m + k), like(m, 2k), like(m, k), P, Pg)
 end
 
 """
@@ -196,76 +275,120 @@ function loadPoint(fan::Fan{T, TE, RT}, q::Quadratic{T},
          length(rows) <= 8 * part.m) &&
             throw(ArgumentError("a part with rows for its small system"))
     end
-    k = size(b, 2)
-    units = map(fan.units) do unit
-        n, m = size(unit.R)
-        like(dims...) = similar(unit.R, T, dims...)
-        du = fan.to(d[unit.rows])
-        UnitPoint(du, similar(du), fan.to(b[unit.rows, :]), like(n, k),
-                  like(n, k), like(n, k), like(n, k), like(n, k),
-                  like(fan.panel > 0 ? min(fan.panel, n) : n, m + k),
-                  like(m, m + k), like(m, 2k), like(m, k))
-    end
-    return Point{T, RT}(k, B === nothing, units, q, d, b)
+    units = UnitPoint[unitPoint(fan, unit, d[unit.rows], b[unit.rows, :])
+                      for unit in fan.units]
+    return Point{T, RT}(size(b, 2), B === nothing, units, q, d, b)
 end
 
 # =============================================================================
 # The stages on a unit
 # =============================================================================
 
+# f(R, rows) for each piece of a unit's rows, R being the columns on them
+# where the worker is: all of them, or runs of `panel` rows; and for columns
+# that the host holds, its panels, each copied into its place first and
+# counted. `narrow` takes the columns in the Gram matrix's type.
+function eachPiece(f, fan::Fan, unit::Unit, at::UnitPoint,
+                   narrow::Bool)::Nothing
+    n = length(unit.rows)
+    if fan.streamed
+        first_ = 1
+        for host in (narrow ? unit.heldg : unit.held)
+            rows = first_:first_ + size(host, 1) - 1
+            place = (narrow ? at.Pg : at.P)[length(rows)]
+            copyto!(place, host)
+            unit.tally.streamed += sizeof(host)
+            unit.tally.panels += 1
+            f(place, rows)
+            first_ = last(rows) + 1
+        end
+    else
+        R = narrow ? unit.Rg : unit.R
+        step = fan.panel > 0 ? fan.panel : n
+        for first_ in 1:step:n
+            rows = first_:min(first_ + step - 1, n)
+            if length(rows) == n
+                f(R, rows)
+            else
+                # (Into the place where a streamed panel lands: a device's
+                # product of a run of rows inside a larger array need not
+                # round as that of the same rows in an array of their own.)
+                place = (narrow ? at.Pg : at.P)[length(rows)]
+                place .= view(R, rows, :)
+                f(place, rows)
+            end
+        end
+    end
+    return nothing
+end
+
+# x on the rows of a piece: x itself for all of a unit's rows.
+onRows(x::AbstractVector, rows::UnitRange{Int}) =
+    length(rows) == length(x) ? x : view(x, rows)
+onRows(x::AbstractMatrix, rows::UnitRange{Int}) =
+    length(rows) == size(x, 1) ? x : view(x, rows, :)
+
 # Stage A. The unit's part of Rᴴ D⁻¹ [R b], into `at.out`, and the number
 # of its rows with a negative diagonal: five operations for a unit taken
-# whole and two transfers to the host (three with a negative row).
+# whole and two transfers to the host (three with a negative row). In the
+# Gram matrix's type where that is not the working one.
 function gramStage!(fan::Fan{T}, unit::Unit, at::UnitPoint,
                     k::Int)::Tuple where {T}
-    n, m = size(unit.R)
+    m = length(unit.touching)
     at.w .= inv.(at.d)
-    panel = size(at.S, 1)
-    for first_ in 1:panel:n
-        rows = first_:min(first_ + panel - 1, n)
-        whole = length(rows) == n
-        R = whole ? unit.R : view(unit.R, rows, :)
-        S = length(rows) == panel ? at.S : view(at.S, 1:length(rows), :)
-        w = whole ? at.w : view(at.w, rows)
-        view(S, :, 1:m) .= R .* w
-        view(S, :, m+1:m+k) .= (whole ? at.b : view(at.b, rows, :)) .* w
-        multiply!(at.out, R', S, true, first_ > 1)
-        unit.tally.calls += 3
-    end
     negatives = count(<(0), at.d)
     unit.tally.calls += 2
     # What D holds along each column, Σ|r|²/|d|, is the Gram matrix's
     # diagonal where D is positive, and a sum of its own where it is not.
-    along = negatives == 0 ? nothing :
-            vec(received!(unit, fan,
-                          sum(abs2.(unit.R) .* abs.(at.w); dims = 1)))
-    return received!(unit, fan, at.out), negatives, along
+    along = Ref{Any}(nothing)
+    eachPiece(fan, unit, at, true) do R, rows
+        first_ = first(rows) == 1
+        S = size(at.S, 1) == length(rows) ? at.S :
+            view(at.S, 1:length(rows), :)
+        w = onRows(at.w, rows)
+        view(S, :, 1:m) .= R .* w
+        view(S, :, m+1:m+k) .= onRows(at.b, rows) .* w
+        multiply!(at.out, R', S, true, !first_)
+        unit.tally.calls += 3
+        if negatives > 0
+            part = sum(abs2.(R) .* abs.(w); dims = 1)
+            first_ ? (along[] = part) : (along[] .+= part)
+        end
+    end
+    held = negatives == 0 ? nothing : vec(received!(unit, fan, along[]))
+    return received!(unit, fan, at.out), negatives, held
 end
 
 # Stage B. The rows of the solution for the coefficients γ on the unit's
 # columns, y = D⁻¹(b − Rγ), with t = Rγ kept; and with `refine` the
 # residual r = b − D y − t and the products Rᴴy and RᴴD⁻¹r, side by side in
-# `at.pair`.
+# `at.pair`. Each piece of the rows is taken once.
 function rowsStage!(fan::Fan{T}, unit::Unit, at::UnitPoint, γ::Matrix{T},
                     refine::Bool)::Union{Nothing, Matrix{T}} where {T}
     sent!(unit, at.γ, γ)
-    multiply!(at.t, unit.R, at.γ)
-    at.y .= at.w .* (at.b .- at.t)
-    unit.tally.calls += 2
+    eachPiece(fan, unit, at, false) do R, rows
+        t, y = onRows(at.t, rows), onRows(at.y, rows)
+        multiply!(t, R, at.γ)
+        y .= onRows(at.w, rows) .* (onRows(at.b, rows) .- t)
+        unit.tally.calls += 2
+        refine && residualProducts!(unit, at, R, rows)
+    end
     refine || (fan.synchronize(); return nothing)
-    return residualProducts!(fan, unit, at)
+    return received!(unit, fan, at.pair)
 end
 
-# The residual of the rows and its two products, for the next round.
-function residualProducts!(fan::Fan{T}, unit::Unit,
-                           at::UnitPoint)::Matrix{T} where {T}
+# The residual of a piece's rows and its two products, added to those of
+# the pieces before it, for the next round.
+function residualProducts!(unit::Unit, at::UnitPoint, R::AbstractMatrix,
+                           rows::UnitRange{Int})::Nothing
     k = size(at.y, 2)
-    at.r .= at.b .- at.d .* at.y .- at.t
-    at.e .= at.w .* at.r
-    multiply!(view(at.pair, :, 1:k), unit.R', at.y)
-    multiply!(view(at.pair, :, k+1:2k), unit.R', at.e)
+    y, r, e = onRows(at.y, rows), onRows(at.r, rows), onRows(at.e, rows)
+    r .= onRows(at.b, rows) .- onRows(at.d, rows) .* y .- onRows(at.t, rows)
+    e .= onRows(at.w, rows) .* r
+    multiply!(view(at.pair, :, 1:k), R', y, true, first(rows) > 1)
+    multiply!(view(at.pair, :, k+1:2k), R', e, true, first(rows) > 1)
     unit.tally.calls += 4
-    return received!(unit, fan, at.pair)
+    return nothing
 end
 
 # Stage C. The correction of y for the coefficients δγ, Δy = D⁻¹(r − Rδγ),
@@ -274,15 +397,26 @@ end
 function correctStage!(fan::Fan{T}, unit::Unit, at::UnitPoint, δγ::Matrix{T},
                        refine::Bool)::NamedTuple where {T}
     sent!(unit, at.γ, δγ)
-    multiply!(at.s, unit.R, at.γ)
-    at.e .= at.w .* (at.r .- at.s)
-    at.y .+= at.e
-    at.t .+= at.s
-    step = received!(unit, fan, sum(abs2, at.e; dims = 1))
-    whole = received!(unit, fan, sum(abs2, at.y; dims = 1))
-    unit.tally.calls += 6
-    return (; step = vec(step), whole = vec(whole),
-            products = refine ? residualProducts!(fan, unit, at) : nothing)
+    step, whole = Ref{Any}(nothing), Ref{Any}(nothing)
+    eachPiece(fan, unit, at, false) do R, rows
+        s, e, y = onRows(at.s, rows), onRows(at.e, rows), onRows(at.y, rows)
+        t = onRows(at.t, rows)
+        multiply!(s, R, at.γ)
+        e .= onRows(at.w, rows) .* (onRows(at.r, rows) .- s)
+        y .+= e
+        t .+= s
+        if first(rows) == 1
+            step[], whole[] = sum(abs2, e; dims = 1), sum(abs2, y; dims = 1)
+        else
+            step[] .+= sum(abs2, e; dims = 1)
+            whole[] .+= sum(abs2, y; dims = 1)
+        end
+        unit.tally.calls += 6
+        refine && residualProducts!(unit, at, R, rows)
+    end
+    return (; step = vec(received!(unit, fan, step[])),
+            whole = vec(received!(unit, fan, whole[])),
+            products = refine ? received!(unit, fan, at.pair) : nothing)
 end
 
 # A small array to the host, counted, after the device has finished.
@@ -342,12 +476,16 @@ the last step: the estimate of `solveFast` from random errors is not made
 here. `seconds` has the stages' times and the whole call's (`:all`),
 `crossed` what crossed during the call (a `Tally`, the units' summed),
 `systems` the parts' small systems as they were formed, and `hostTasks`
-solves them in tasks of their own.
+solves them in tasks of their own. With `predict` a part also stops at a
+step that, shrinking again as it did from the step before, would leave at
+most 4ε (what a Gram matrix in a narrower type asks for: its rounds shrink
+the error by a constant factor, and the last of them only confirms); the
+uncertainty then has that prediction in the step's place.
 """
 function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
                      κ::Real = KAPPA, wide::Symbol = :detect,
-                     rounds::Int = 6,
-                     hostTasks::Bool = false)::NamedTuple where {T, TE, RT}
+                     rounds::Int = 6, hostTasks::Bool = false,
+                     predict::Bool = false)::NamedTuple where {T, TE, RT}
     started = time_ns()
     q, setup, k = point.q, fan.setup, point.k
     parts = eachindex(setup.parts)
@@ -383,6 +521,7 @@ function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
     end
     # C. The rounds: each a correction on the host and on the rows.
     done, moves = zeros(Int, length(parts)), fill(RT(Inf), length(parts))
+    earlier = fill(RT(Inf), length(parts))
     rounds == 0 && (moves .= 0)
     steps = Vector{Any}(undef, length(fan.units))
     for round in 1:rounds
@@ -406,9 +545,15 @@ function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
             mine = fan.byPart[p]
             step = sum(steps[u].step for u in mine)
             whole = sum(steps[u].whole for u in mine)
+            earlier[p] = moves[p]
             moves[p] = sqrt(maximum(step ./ max.(whole, floatmin(RT))))
             done[p] = round
             moves[p] <= 4 * eps(RT) && (live[p] = false)
+            if predict && live[p] && isfinite(earlier[p]) &&
+               moves[p] < earlier[p] &&
+               moves[p]^2 / earlier[p] <= 4 * eps(RT)
+                live[p], moves[p] = false, moves[p]^2 / earlier[p]
+            end
         end
     end
     for stage in (:cores, :system, :solves)
