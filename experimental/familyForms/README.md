@@ -13,6 +13,7 @@ A prototype. Nothing in the package loads this folder, and CI does not run its t
 | `measure.jl` | the table below; with `times`, the times |
 | `fastForms.jl` | the module `FastForms`: the same method at speed, `formsSetup` and `solveFast` (*The fast form*, below) |
 | `testsFast.jl`, `measureFast.jl` | its tests, run by hand, and its tables, stress test, times and scaling |
+| `basisConditioning.jl` | what the skew of a group's basis costs the package's solve, and what a second pass in the working precision takes back (*In the package*, below) |
 
 From the repository's root:
 
@@ -22,6 +23,7 @@ julia --project=. --threads=4 experimental/familyForms/measure.jl
 julia --project=. --threads=4 experimental/familyForms/measure.jl times
 julia --project=. experimental/familyForms/testsFast.jl
 julia --project=. --threads=4 experimental/familyForms/measureFast.jl tables stress times scaling
+julia --project=. --threads=4 experimental/familyForms/basisConditioning.jl
 ```
 
 ## What it does
@@ -183,11 +185,13 @@ The first step of the plan's §5.10 is built (2026-12-27; developer notes §6, "
 
 | one block of 8 rows | the package before | now | `solveFast` |
 |---|---|---|---|
-| two nearly opposite, $10^{15}$, that leave 1 | $`2\times 10^{14}`$, $`2\times 10^{16}`$ | 0.8, 2.0 | 0.5, 1.0 |
-| five that cancel, $10^{15}$, and leave 1 | $`1\times 10^{16}`$, $`2\times 10^{18}`$ | 0.8, 1.7 | 0.5, 1.2 |
-| two directions of $2^{30}$, $2^{40}$ and $2^{52}$, and a light family in their span | $`3\times 10^{7}`$ to $`8\times 10^{14}`$, $`1\times 10^{16}`$ | 0.7 to 0.8, 6.1 | 0.5, 3.8 |
-| one in another's directions, or $10^{-8}$ outside them, both $10^{8}$ or $10^{15}$ (4 lines) | 0.9 to 1.0, 130 | 0.9 to 1.0, 79 | 0.5, 1.4 |
-| one of $10^{15}$ in the directions of a family of $10^{8}$, of $10^{4}$ | 1.3 and 1.4, 350 | 1.3 and 1.4, 350 | 0.6, 3.5 |
+| two nearly opposite, $10^{15}$, that leave 1 | $`2\times 10^{14}`$, $`2\times 10^{16}`$ | 0.8, 2.0 | 0.5, 0.9 |
+| five that cancel, $10^{15}$, and leave 1 | $`1\times 10^{16}`$, $`2\times 10^{18}`$ | 0.8, 1.7 | 0.6, 1.4 |
+| two directions of $2^{30}$, $2^{40}$ and $2^{52}$, and a light family in their span | $`3\times 10^{7}`$ to $`8\times 10^{14}`$, $`1\times 10^{16}`$ | 0.7 to 0.8, 6.1 | 0.5, 1.3 |
+| one in another's directions, or $10^{-8}$ outside them, both $10^{8}$ or $10^{15}$ (4 lines) | 0.9 to 1.0, 130 | 0.9 to 1.0, 79 | 0.6 to 0.7, 4.7 |
+| one of $10^{15}$ in the directions of a family of $10^{8}$, of $10^{4}$ | 1.3 and 1.4, 350 | 1.3 and 1.4, 350 | 0.8 and 0.7, 6.3 |
+
+The last line is not about weights (2026-12-27; `basisConditioning.jl`; developer notes §6, *What the basis's skew costs*). The same errors come at any weights and with every core in twice the precision. They follow the condition number of the factors' columns, whose Gram matrix the small system is, and grow with the family's size: a median of 1.2, 3.0, 6.6 and $8.7\varepsilon$ at 3, 8, 16 and 24 directions, and 350, 850, 670 and 290 at the worst. A second pass of the bordered solve in the working precision, which the package has for its refinement's corrections, leaves 0.8, 1.2, 2.3 and 2.5 at the median and 90, 73, 610 and 220 at the worst; a basis whose rule keeps a column as given only with half of its length outside those before it, where the rule is an eighth, leaves 7.6, 33 and 100 at the worst of the first three, and both together 4.5, 14 and 30. `solveFast` has the first of these levers in its six rounds of refinement, and is at 4.5 and 6.3 on the two lines for that.
 
 Of the stress test's 2000 quadratics the package had 52, 162, 280 and 383 solutions off by more than $10^{-3}$, $10^{-6}$, $10^{-10}$ and $10^{-13}$ of their size, marked or not, and has 0, 0, 0 and 5, the worst by $`9\times 10^{-13}`$. At the points of dual solves no solution of its `solve` is off by more than $`10^{5}\varepsilon`$ without a mark, where 30 were. The last two lines of the table are as they were: the terms there stay under the threshold, and what the working precision loses of them, some tens of $\varepsilon$, is left to it. At the fast form's threshold of 16 the fourth line's worst is 5.9 and the last line's 140. The lines across blocks are as they were too: there the package refines, and the fast form's one basis for all supports is the plan's third step.
 
