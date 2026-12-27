@@ -426,59 +426,53 @@ end
 # partial: the setup of a quarter of the groups
 # =============================================================================
 
-# q with its first `keep` groups alone.
-function firstGroups(q::Quadratic, keep::Int)::Quadratic
-    return Quadratic{Float64}(q.n; b = q.b, D = q.D,
-                              blockSizes = q.layout.sizes,
-                              lowRank = q.lowRank[1:keep])
-end
-
-# The setup of all of q's groups and of all but its last quarter, which are
-# lighter than the others and so taken after them: the difference is what
-# the last quarter adds to a basis that is kept.
-function partialLine(name::String, q::Quadratic)::Nothing
-    groups = length(q.lowRank)
-    keep = groups - groups ÷ 4
-    sub = firstGroups(q, keep)
-    formsSetup(firstGroups(q, min(2, groups)))            # (compiled)
+# The setup of all of a quadratic's families and of all but its last
+# quarter, which are lighter than the others and so taken after them: the
+# difference is what the last quarter adds to a basis that is kept.
+function partialLine(name::String, q::Quadratic, sub::Quadratic)::Nothing
+    formsSetup(sub)                                       # (compiled)
     all_ = minimum(@elapsed(formsSetup(q)) for _ in 1:2)
     first_ = minimum(@elapsed(formsSetup(sub)) for _ in 1:2)
     whole, part = formsSetup(q), formsSetup(sub)
     columns(setup) = sum(p -> p.m, setup.parts)
-    # (The first groups' part of the basis is the same in both.)
+    given(x) = sum(group -> size(group.U, 2), x.lowRank)
+    # (The first families' part of the basis is the same in both.)
     same = all(all(a.R[i][:, 1:size(b.R[i], 2)] == b.R[i]
                    for i in eachindex(b.R))
                for (a, b) in zip(whole.parts, part.parts))
-    @printf("  %-44s %7d rows, %3d groups, %4d columns on the basis | all %8.3f s | the first %3d groups %8.3f s (%4d columns) | the last quarter %8.3f s, %4.1f%% of all | the first groups' basis kept as it is: %s\n",
-            name, q.n, groups, columns(whole), all_, keep, first_,
-            columns(part), all_ - first_, 100 * (all_ - first_) / all_, same)
+    @printf("  %-48s %7d rows | all %4d columns (%4d on the basis) %8.3f s | the first %4d columns (%4d on the basis) %8.3f s | the last quarter %8.3f s, %5.1f%% of all | the first families' basis kept as it is: %s\n",
+            name, q.n, given(q), columns(whole), all_, given(sub),
+            columns(part), first_, all_ - first_,
+            100 * (all_ - first_) / all_, same)
     flush(stdout)
     return nothing
 end
 
 # One block of `rows` rows: families of three columns of weight 10⁸, and a
-# last quarter of weight 10⁶: in the directions of the first ones'
-# (`dependent`), or random.
-function quartered(rows::Int, families::Int, dependent::Bool)::Quadratic
+# last quarter of weight 10⁶, in the directions of the first ones'
+# (`dependent`) or random; and the same without that last quarter.
+function quartered(rows::Int, families::Int,
+                   dependent::Bool)::NTuple{2, Quadratic}
     rng = Xoshiro(16)
-    made = [heavy(rng, randn(rng, rows, 3), 1e8, [1])
-            for _ in 1:families - families ÷ 4]
+    keep = families - families ÷ 4
+    made = [heavy(rng, randn(rng, rows, 3), 1e8, [1]) for _ in 1:keep]
     for k in 1:families ÷ 4
         push!(made, heavy(rng, dependent ? made[k][1] * randn(rng, 3, 3) :
                                randn(rng, rows, 3), 1e6, [1]))
     end
-    return quadratic(rng, [rows], made)
+    return (quadratic(Xoshiro(17), [rows], made),
+            quadratic(Xoshiro(17), [rows], made[1:keep]))
 end
 
 function partial_()::Nothing
     println("\n## partial: the setup with and without the last quarter of ",
-            "the groups")
+            "the families")
     for families in (QUICK ? (16,) : (16, 32, 64))
         rows = QUICK ? 5000 : 20_000
         partialLine("one block, the last quarter random",
-                    quartered(rows, families, false))
+                    quartered(rows, families, false)...)
         partialLine("one block, the last quarter in the first's span",
-                    quartered(rows, families, true))
+                    quartered(rows, families, true)...)
     end
     return nothing
 end
