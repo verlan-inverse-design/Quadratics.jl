@@ -1,0 +1,27 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl triangle
+# machine sheet, 2026-12-27 15:41:19 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 43, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.68 1.75 1.94; no other Julia process running
+# Quadratics at aa5a878 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## triangle: the weighted Gram matrix on the device, whole and by the blocks of its upper triangle
+  Float64  10000000 × 24    | whole    35.935 ms | 2 blocks   111.635 ms (0.32 times, flops 0.75; apart 3e-15) | 4 blocks   371.885 ms (0.10 times, flops 0.62; apart 3e-15) | 8 blocks  1337.602 ms (0.03 times, flops 0.56; apart 3e-15) |
+  Float32  10000000 × 24    | whole     2.358 ms | 2 blocks     4.319 ms (0.55 times, flops 0.75; apart 0e+00) | 4 blocks    13.737 ms (0.17 times, flops 0.62; apart 0e+00) | 8 blocks    48.596 ms (0.05 times, flops 0.56; apart 0e+00) |
+  Float64   3750000 × 64    | whole    53.200 ms | 2 blocks    82.737 ms (0.64 times, flops 0.75; apart 2e-15) | 4 blocks   132.971 ms (0.40 times, flops 0.62; apart 0e+00) | 8 blocks   496.496 ms (0.11 times, flops 0.56; apart 2e-15) |
+  Float32   3750000 × 64    | whole     2.540 ms | 2 blocks     3.536 ms (0.72 times, flops 0.75; apart 1e-06) | 4 blocks     6.288 ms (0.40 times, flops 0.62; apart 1e-06) | 8 blocks    19.037 ms (0.13 times, flops 0.56; apart 1e-06) |
+  Float64   1200000 × 200   | whole   271.674 ms | 2 blocks   237.907 ms (1.14 times, flops 0.75; apart 4e-15) | 4 blocks   170.131 ms (1.60 times, flops 0.62; apart 4e-15) | 8 blocks   153.739 ms (1.77 times, flops 0.56; apart 4e-15) |
+  Float32   1200000 × 200   | whole     8.216 ms | 2 blocks     7.396 ms (1.11 times, flops 0.75; apart 8e-07) | 4 blocks     7.004 ms (1.17 times, flops 0.62; apart 1e-06) | 8 blocks    10.871 ms (0.76 times, flops 0.56; apart 2e-06) |
+  Float64    400000 × 600   | whole   576.367 ms | 2 blocks   445.209 ms (1.29 times, flops 0.75; apart 5e-15) | 4 blocks   528.929 ms (1.09 times, flops 0.62; apart 4e-15) | 8 blocks   633.700 ms (0.91 times, flops 0.56; apart 4e-15) |
+  Float32    400000 × 600   | whole    17.468 ms | 2 blocks    14.109 ms (1.24 times, flops 0.75; apart 6e-07) | 4 blocks    14.791 ms (1.18 times, flops 0.62; apart 6e-07) | 8 blocks    21.680 ms (0.81 times, flops 0.56; apart 8e-07) |
+  Float64    120000 × 2000  | whole  1739.901 ms | 2 blocks  1308.957 ms (1.33 times, flops 0.75; apart 2e-15) | 4 blocks  1108.443 ms (1.57 times, flops 0.62; apart 4e-15) | 8 blocks  1027.553 ms (1.69 times, flops 0.56; apart 3e-15) |
+  Float32    120000 × 2000  | whole    54.834 ms | 2 blocks    41.791 ms (1.31 times, flops 0.75; apart 3e-06) | 4 blocks    36.838 ms (1.49 times, flops 0.62; apart 3e-06) | 8 blocks    39.232 ms (1.40 times, flops 0.56; apart 3e-06) |
+# ended with exit 0 at 15:42:53

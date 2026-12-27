@@ -1,0 +1,29 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl batched
+# machine sheet, 2026-12-27 15:39:39 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.75 1.73 1.95; no other Julia process running
+# Quadratics at aa5a878 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## batched: P units of one shape, their stage A and the first half of stage B; 8 threads on the host's threaded loops
+  Float64   256 units of     400 × 15  | Gram: host     1.713 ms, threaded     0.239 | device, each read    36.845, read after    34.537, one batch    0.652 ms ( 56.5 times; apart 0e+00) | rows: host     0.246, threaded     0.040 | device, each     3.908, one batch    0.034 ms (114.5 times)
+  Float32   256 units of     400 × 15  | Gram: host     0.745 ms, threaded     0.152 | device, each read     5.472, read after     3.994, one batch    0.139 ms ( 39.4 times; apart 1e-06) | rows: host     0.110, threaded     0.034 | device, each     3.835, one batch    0.025 ms (152.6 times)
+  Float64  4096 units of     400 × 15  | Gram: host    36.467 ms, threaded     8.177 | device, each read   594.621, read after   553.773, one batch    7.458 ms ( 79.7 times; apart 0e+00) | rows: host    11.531, threaded     4.166 | device, each    66.204, one batch    0.336 ms (197.0 times)
+  Float32  4096 units of     400 × 15  | Gram: host    17.434 ms, threaded     3.883 | device, each read    87.416, read after    64.516, one batch    1.103 ms ( 79.3 times; apart 1e-06) | rows: host     5.761, threaded     1.982 | device, each    64.393, one batch    0.178 ms (360.8 times)
+  Float64   256 units of    4000 × 15  | Gram: host    23.863 ms, threaded     5.813 | device, each read    69.374, read after    67.357, one batch    5.246 ms ( 13.2 times; apart 5e-15) | rows: host     6.957, threaded     2.369 | device, each     4.220, one batch    0.200 ms ( 21.1 times)
+  Float32   256 units of    4000 × 15  | Gram: host    10.919 ms, threaded     2.357 | device, each read    10.260, read after     9.025, one batch    0.473 ms ( 21.7 times; apart 5e-07) | rows: host     3.252, threaded     1.005 | device, each     4.706, one batch    0.107 ms ( 43.8 times)
+  Float64  2048 units of     400 × 60  | Gram: host   122.632 ms, threaded    23.658 | device, each read   124.075, read after   114.584, one batch   19.084 ms (  6.5 times; apart 0e+00) | rows: host    19.063, threaded     7.059 | device, each    32.388, one batch    0.626 ms ( 51.7 times)
+  Float32  2048 units of     400 × 60  | Gram: host    64.777 ms, threaded    10.153 | device, each read    59.227, read after    48.753, one batch    4.812 ms ( 12.3 times; apart 0e+00) | rows: host     9.424, threaded     3.435 | device, each    36.376, one batch    0.313 ms (116.3 times)
+  Float64    64 units of  100000 × 24  | Gram: host   271.832 ms, threaded    92.496 | device, each read    28.136, read after    27.770, one batch   32.867 ms (  0.9 times; apart 4e-14) | rows: host    73.362, threaded    25.141 | device, each     2.705, one batch    1.688 ms (  1.6 times)
+  Float32    64 units of  100000 × 24  | Gram: host   130.595 ms, threaded    44.655 | device, each read     4.843, read after     4.667, one batch   12.148 ms (  0.4 times; apart 3e-05) | rows: host    33.010, threaded    11.978 | device, each     1.786, one batch    0.819 ms (  2.2 times)
+  Float64     8 units of 1000000 × 24  | Gram: host   343.535 ms, threaded   138.543 | device, each read    34.383, read after    33.894, one batch  302.178 ms (  0.1 times; apart 8e-14) | rows: host    97.014, threaded    64.901 | device, each     2.143, one batch    2.085 ms (  1.0 times)
+  Float32     8 units of 1000000 × 24  | Gram: host   165.616 ms, threaded    67.066 | device, each read     4.761, read after     4.714, one batch  107.050 ms (  0.0 times; apart 5e-04) | rows: host    48.435, threaded    21.500 | device, each     1.149, one batch    1.040 ms (  1.1 times)
+# ended with exit 0 at 15:40:43

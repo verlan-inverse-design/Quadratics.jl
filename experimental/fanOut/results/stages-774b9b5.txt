@@ -1,0 +1,29 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=16 experimental/fanOut/measureLevers.jl stages
+# machine sheet, 2026-12-27 16:03:43 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 49.8 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 2139 MiB, 580.196.07, 4, 16, 46, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 16 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.29 2.27 2.11; 1 OTHER JULIA PROCESS(ES) RUNNING: the times below are not the machine's own
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 16 Julia threads
+
+## stages: stage A on W of the host's threads at once, each with rows of its own (in brackets: one worker's time over this one, 1.00 where the workers share nothing)
+  Float64  1000000 × 24   a worker (183.1 MiB of columns,   3.0 flops a byte) |  1 at once    41.590 ms (1.00) |  2 at once    52.153 ms (0.80) |  4 at once    79.030 ms (0.53) |  8 at once   153.398 ms (0.27) | 16 at once   273.125 ms (0.15) |
+  Float32  1000000 × 24   a worker ( 91.6 MiB of columns,   6.0 flops a byte) |  1 at once    20.042 ms (1.00) |  2 at once    24.457 ms (0.82) |  4 at once    48.729 ms (0.41) |  8 at once    77.767 ms (0.26) | 16 at once   135.377 ms (0.15) |
+  Float64   250000 × 96   a worker (183.1 MiB of columns,  12.0 flops a byte) |  1 at once    93.304 ms (1.00) |  2 at once    99.797 ms (0.93) |  4 at once   112.268 ms (0.83) |  8 at once   215.363 ms (0.43) | 16 at once   325.447 ms (0.29) |
+  Float32   250000 × 96   a worker ( 91.6 MiB of columns,  24.0 flops a byte) |  1 at once    42.714 ms (1.00) |  2 at once    46.349 ms (0.92) |  4 at once    87.114 ms (0.49) |  8 at once   102.467 ms (0.42) | 16 at once   142.103 ms (0.30) |
+  Float64    93750 × 256  a worker (183.1 MiB of columns,  32.0 flops a byte) |  1 at once   201.337 ms (1.00) |  2 at once   207.633 ms (0.97) |  4 at once   221.674 ms (0.91) |  8 at once   427.755 ms (0.47) | 16 at once   626.520 ms (0.32) |
+  Float32    93750 × 256  a worker ( 91.6 MiB of columns,  64.0 flops a byte) |  1 at once    98.052 ms (1.00) |  2 at once   102.627 ms (0.96) |  4 at once   187.227 ms (0.52) |  8 at once   205.209 ms (0.48) | 16 at once   256.372 ms (0.38) |
+  Float64    46875 × 512  a worker (183.1 MiB of columns,  64.0 flops a byte) |  1 at once   362.567 ms (1.00) |  2 at once   388.894 ms (0.93) |  4 at once   430.248 ms (0.84) |  8 at once   802.818 ms (0.45) | 16 at once  1178.787 ms (0.31) |
+  Float32    46875 × 512  a worker ( 91.6 MiB of columns, 128.0 flops a byte) |  1 at once   181.095 ms (1.00) |  2 at once   185.258 ms (0.98) |  4 at once   201.869 ms (0.90) |  8 at once   386.245 ms (0.47) | 16 at once   489.766 ms (0.37) |
+  Float64     2000 × 24   a worker (  0.4 MiB of columns,   3.0 flops a byte) |  1 at once     0.059 ms (1.00) |  2 at once     0.060 ms (0.99) |  4 at once     0.067 ms (0.88) |  8 at once     0.116 ms (0.51) | 16 at once     0.115 ms (0.52) |
+  Float32     2000 × 24   a worker (  0.2 MiB of columns,   6.0 flops a byte) |  1 at once     0.027 ms (1.00) |  2 at once     0.031 ms (0.85) |  4 at once     0.042 ms (0.63) |  8 at once     0.041 ms (0.65) | 16 at once     0.063 ms (0.43) |
+  Float64      500 × 96   a worker (  0.4 MiB of columns,  12.0 flops a byte) |  1 at once     0.152 ms (1.00) |  2 at once     0.151 ms (1.00) |  4 at once     0.282 ms (0.54) |  8 at once     0.288 ms (0.53) | 16 at once     0.333 ms (0.45) |
+  Float32      500 × 96   a worker (  0.2 MiB of columns,  24.0 flops a byte) |  1 at once     0.073 ms (1.00) |  2 at once     0.079 ms (0.92) |  4 at once     0.089 ms (0.82) |  8 at once     0.093 ms (0.78) | 16 at once     0.150 ms (0.48) |
+# ended with exit 0 at 16:05:15

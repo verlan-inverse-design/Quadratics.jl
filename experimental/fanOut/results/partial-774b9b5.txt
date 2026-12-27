@@ -1,0 +1,23 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl partial
+# machine sheet, 2026-12-27 16:05:50 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 5.41 3.91 2.76; no other Julia process running
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## partial: the setup with and without the last quarter of the families
+  one block, the last quarter random                 20000 rows | all   48 columns (  48 on the basis)    0.100 s | the first   36 columns (  36 on the basis)    0.056 s | the last quarter    0.044 s,  44.2% of all | the first families' basis kept as it is: true
+  one block, the last quarter in the first's span    20000 rows | all   48 columns (  48 on the basis)    0.979 s | the first   36 columns (  36 on the basis)    0.060 s | the last quarter    0.919 s,  93.9% of all | the first families' basis kept as it is: true
+  one block, the last quarter random                 20000 rows | all   96 columns (  96 on the basis)    0.373 s | the first   72 columns (  72 on the basis)    0.154 s | the last quarter    0.219 s,  58.7% of all | the first families' basis kept as it is: true
+  one block, the last quarter in the first's span    20000 rows | all   96 columns (  96 on the basis)    3.775 s | the first   72 columns (  72 on the basis)    0.157 s | the last quarter    3.618 s,  95.8% of all | the first families' basis kept as it is: true
+  one block, the last quarter random                 20000 rows | all  192 columns ( 192 on the basis)    1.011 s | the first  144 columns ( 144 on the basis)    0.631 s | the last quarter    0.380 s,  37.5% of all | the first families' basis kept as it is: true
+  one block, the last quarter in the first's span    20000 rows | all  192 columns ( 192 on the basis)   15.012 s | the first  144 columns ( 144 on the basis)    0.517 s | the last quarter   14.494 s,  96.6% of all | the first families' basis kept as it is: true
+# ended with exit 0 at 16:07:10

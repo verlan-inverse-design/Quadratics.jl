@@ -1,0 +1,89 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl spread
+# machine sheet, 2026-12-27 15:49:23 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 43, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.69 2.25 2.11; no other Julia process running
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## spread: the least, the median and the worst of up to 30 warm calls of a point (one round of refinement where it is fanned out)
+  one block, 24 columns: 10000 rows, 1 parts
+    the package's solve, host              least      3.886 ms, median      4.519 ms, worst     26.881 ms (worst over least 6.92)
+    solveFast, one round, no estimate      least      1.682 ms, median      2.085 ms, worst     26.812 ms (worst over least 15.94)
+    the package's solve, device            least      2.527 ms, median      2.599 ms, worst      3.535 ms (worst over least 1.40)
+    fanned out, host, 1 worker             least      0.608 ms, median      0.618 ms, worst      1.173 ms (worst over least 1.93)
+    fanned out, host, 8 workers            least      0.344 ms, median      0.376 ms, worst      0.765 ms (worst over least 2.22)
+    fanned out, device                     least      0.510 ms, median      0.547 ms, worst      0.984 ms (worst over least 1.93)
+    Float32: the package's solve, host     least      2.211 ms, median      2.770 ms, worst     27.952 ms (worst over least 12.64)
+    Float32: the package's solve, device   least      2.196 ms, median      2.243 ms, worst      3.041 ms (worst over least 1.38)
+    Float32: fanned out, host, 1 worker    least      0.487 ms, median      0.514 ms, worst      0.962 ms (worst over least 1.97)
+    Float32: fanned out, device            least      0.474 ms, median      0.497 ms, worst      0.872 ms (worst over least 1.84)
+    the columns checked on the host        least      0.155 ms, median      0.155 ms, worst      0.277 ms
+  one block, 24 columns: 100000 rows, 1 parts
+    the package's solve, host              least     55.232 ms, median     56.258 ms, worst     57.973 ms (worst over least 1.05)
+    solveFast, one round, no estimate      least     14.932 ms, median     18.533 ms, worst     35.820 ms (worst over least 2.40)
+    the package's solve, device            least      5.961 ms, median      6.021 ms, worst      6.692 ms (worst over least 1.12)
+    fanned out, host, 1 worker             least      6.961 ms, median      7.021 ms, worst      7.298 ms (worst over least 1.05)
+    fanned out, host, 8 workers            least      1.518 ms, median      1.619 ms, worst      1.824 ms (worst over least 1.20)
+    fanned out, device                     least      0.888 ms, median      0.912 ms, worst      1.087 ms (worst over least 1.22)
+    Float32: the package's solve, host     least     24.355 ms, median     29.294 ms, worst     42.149 ms (worst over least 1.73)
+    Float32: the package's solve, device   least      3.396 ms, median      3.573 ms, worst      4.307 ms (worst over least 1.27)
+    Float32: fanned out, host, 1 worker    least      2.644 ms, median      2.670 ms, worst      2.799 ms (worst over least 1.06)
+    Float32: fanned out, device            least      0.543 ms, median      0.561 ms, worst      0.726 ms (worst over least 1.34)
+    the columns checked on the host        least      2.256 ms, median      2.285 ms, worst      2.640 ms
+  one block, 24 columns: 1000000 rows, 1 parts
+    the package's solve, host              least    639.517 ms, median    674.941 ms, worst    820.716 ms (worst over least 1.28)
+    solveFast, one round, no estimate      least    197.125 ms, median    211.852 ms, worst    245.882 ms (worst over least 1.25)
+    the package's solve, device            least     42.624 ms, median     44.013 ms, worst     60.847 ms (worst over least 1.43)
+    fanned out, host, 1 worker             least     92.565 ms, median     93.314 ms, worst     94.339 ms (worst over least 1.02)
+    fanned out, host, 8 workers            least     29.636 ms, median     29.864 ms, worst     34.217 ms (worst over least 1.15)
+    fanned out, device                     least      5.857 ms, median      6.084 ms, worst      6.178 ms (worst over least 1.05)
+    Float32: the package's solve, host     least    572.299 ms, median    631.696 ms, worst    819.485 ms (worst over least 1.43)
+    Float32: the package's solve, device   least    189.028 ms, median    208.885 ms, worst    439.618 ms (worst over least 2.33)
+    Float32: fanned out, host, 1 worker    least     44.933 ms, median     45.220 ms, worst     46.659 ms (worst over least 1.04)
+    Float32: fanned out, device            least      1.598 ms, median      1.612 ms, worst      1.831 ms (worst over least 1.15)
+    the columns checked on the host        least     29.254 ms, median     29.414 ms, worst     30.122 ms
+  one block, 24 columns: 10000000 rows, 1 parts
+    the package's solve, host              least  10832.718 ms, median  10880.428 ms, worst  10928.139 ms (worst over least 1.01)
+    solveFast, one round, no estimate      least   2342.769 ms, median   2350.418 ms, worst   2519.786 ms (worst over least 1.08)
+    the package's solve, device            least    444.266 ms, median    447.985 ms, worst    957.308 ms (worst over least 2.15)
+    fanned out, host, 1 worker             least   1067.275 ms, median   1068.939 ms, worst   1085.057 ms (worst over least 1.02)
+    fanned out, host, 8 workers            least    340.420 ms, median    343.916 ms, worst    354.562 ms (worst over least 1.04)
+    fanned out, device                     least     54.274 ms, median     54.519 ms, worst     54.721 ms (worst over least 1.01)
+    Float32: the package's solve, host     least   7221.123 ms, median   7296.611 ms, worst   7330.904 ms (worst over least 1.02)
+    Float32: the package's solve, device   least   2146.798 ms, median   2184.537 ms, worst   2232.463 ms (worst over least 1.04)
+    Float32: fanned out, host, 1 worker    least    518.435 ms, median    519.565 ms, worst    529.892 ms (worst over least 1.02)
+    Float32: fanned out, device            least     11.753 ms, median     11.834 ms, worst     11.965 ms (worst over least 1.02)
+    the columns checked on the host        least    287.881 ms, median    288.414 ms, worst    291.030 ms
+  pairs of 512 blocks of 200 rows: 102400 rows, 256 parts
+    the package's solve, host              least     38.700 ms, median     55.261 ms, worst    208.670 ms (worst over least 5.39)
+    solveFast, one round, no estimate      least     38.875 ms, median     52.490 ms, worst     75.858 ms (worst over least 1.95)
+    the package's solve, device            least    289.894 ms, median    325.523 ms, worst   1039.912 ms (worst over least 3.59)
+    fanned out, host, 1 worker             least     30.336 ms, median     41.615 ms, worst    103.923 ms (worst over least 3.43)
+    fanned out, host, 8 workers            least     26.504 ms, median     36.848 ms, worst    108.181 ms (worst over least 4.08)
+    fanned out, device                     least    157.829 ms, median    169.085 ms, worst    296.346 ms (worst over least 1.88)
+    Float32: the package's solve, host     least     27.927 ms, median     48.537 ms, worst    100.935 ms (worst over least 3.61)
+    Float32: the package's solve, device   least    293.525 ms, median    316.260 ms, worst   1734.997 ms (worst over least 5.91)
+    Float32: fanned out, host, 1 worker    least     33.012 ms, median     46.818 ms, worst    131.490 ms (worst over least 3.98)
+    Float32: fanned out, device            least    130.723 ms, median    143.067 ms, worst    274.999 ms (worst over least 2.10)
+    the columns checked on the host        least      1.379 ms, median      1.539 ms, worst      4.238 ms
+  a chain of 64 blocks of 200 rows: 12800 rows, 1 parts
+    the package's solve, host              least      6.633 ms, median      6.775 ms, worst     38.118 ms (worst over least 5.75)
+    solveFast, one round, no estimate      least      2.074 ms, median      2.122 ms, worst      2.380 ms (worst over least 1.15)
+    the package's solve, device            least     72.536 ms, median     72.828 ms, worst     76.346 ms (worst over least 1.05)
+    fanned out, host, 1 worker             least      1.551 ms, median      1.600 ms, worst      1.880 ms (worst over least 1.21)
+    fanned out, host, 8 workers            least      1.366 ms, median      1.417 ms, worst      1.594 ms (worst over least 1.17)
+    fanned out, device                     least     20.188 ms, median     20.277 ms, worst     22.021 ms (worst over least 1.09)
+    Float32: the package's solve, host     least     13.653 ms, median     13.832 ms, worst     72.945 ms (worst over least 5.34)
+    Float32: the package's solve, device   least     81.462 ms, median    150.694 ms, worst    442.399 ms (worst over least 5.43)
+    Float32: fanned out, host, 1 worker    least      1.623 ms, median      1.676 ms, worst      1.927 ms (worst over least 1.19)
+    Float32: fanned out, device            least     17.868 ms, median     17.989 ms, worst     18.210 ms (worst over least 1.02)
+    the columns checked on the host        least      0.072 ms, median      0.074 ms, worst      0.256 ms
+# ended with exit 0 at 16:01:22

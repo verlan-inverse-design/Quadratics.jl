@@ -1,0 +1,23 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl widened
+# machine sheet, 2026-12-27 16:02:56 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 50.0 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 2139 MiB, 580.196.07, 4, 16, 46, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.35 2.28 2.11; 1 OTHER JULIA PROCESS(ES) RUNNING: the times below are not the machine's own
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## widened: one step of a core's factorization in twice the precision, and the search for its pivot, by the core's order
+  order    24 | a step as the fast form writes it      0.007 ms, its search for a pivot     0.001 ms | the step as a broadcast of two words: host     0.001 ms, device    0.008 ms (the device's bits are the host's: true; apart from Double64's 1e-32) | the search on the device   0.023 ms | m such steps and searches:        0.2 ms as written,       0.7 ms on the device
+  order    96 | a step as the fast form writes it      0.139 ms, its search for a pivot     0.021 ms | the step as a broadcast of two words: host     0.015 ms, device    0.010 ms (the device's bits are the host's: true; apart from Double64's 1e-32) | the search on the device   0.028 ms | m such steps and searches:       15.3 ms as written,       3.7 ms on the device
+  order   192 | a step as the fast form writes it      0.705 ms, its search for a pivot     0.101 ms | the step as a broadcast of two words: host     0.063 ms, device    0.011 ms (the device's bits are the host's: true; apart from Double64's 1e-32) | the search on the device   0.028 ms | m such steps and searches:      154.6 ms as written,       7.5 ms on the device
+  order   384 | a step as the fast form writes it      2.805 ms, its search for a pivot     0.402 ms | the step as a broadcast of two words: host     0.256 ms, device    0.020 ms (the device's bits are the host's: true; apart from Double64's 3e-32) | the search on the device   0.033 ms | m such steps and searches:     1231.6 ms as written,      20.3 ms on the device
+  order   768 | a step as the fast form writes it     11.150 ms, its search for a pivot     1.561 ms | the step as a broadcast of two words: host     1.015 ms, device    0.053 ms (the device's bits are the host's: true; apart from Double64's 2e-32) | the search on the device   0.053 ms | m such steps and searches:     9762.6 ms as written,      81.1 ms on the device
+  order  1536 | a step as the fast form writes it     45.527 ms, its search for a pivot     6.482 ms | the step as a broadcast of two words: host     4.561 ms, device    0.183 ms (the device's bits are the host's: true; apart from Double64's 3e-32) | the search on the device   0.114 ms | m such steps and searches:    79884.8 ms as written,     456.0 ms on the device
+# ended with exit 0 at 16:03:05

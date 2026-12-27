@@ -1,0 +1,25 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl tasks
+# machine sheet, 2026-12-27 15:47:57 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.70 2.51 2.17; no other Julia process running
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## tasks: the parts' small systems one after another and in tasks (one round; the units stay one after another)
+  pairs of 32 blocks of 200 rows     host     16 parts | in turn     1.507 ms: rows    0.218, the host's small algebra    1.174 (cores   0.989, system   0.114, solves   0.070) | in 8 tasks     0.660 ms: rows    0.232, the rest    0.428 | 2.28 times
+  pairs of 32 blocks of 200 rows     device   16 parts | in turn     7.643 ms: rows    6.171, the host's small algebra    1.329 (cores   1.107, system   0.140, solves   0.082) | in 8 tasks     7.002 ms: rows    6.395, the rest    0.608 | 1.09 times
+  pairs of 128 blocks of 200 rows    host     64 parts | in turn     6.816 ms: rows    1.004, the host's small algebra    5.352 (cores   4.572, system   0.488, solves   0.292) | in 8 tasks     2.413 ms: rows    1.162, the rest    1.251 | 2.82 times
+  pairs of 128 blocks of 200 rows    device   64 parts | in turn    31.243 ms: rows   24.764, the host's small algebra    5.959 (cores   5.108, system   0.512, solves   0.339) | in 8 tasks    25.843 ms: rows   24.345, the rest    1.497 | 1.21 times
+  pairs of 512 blocks of 200 rows    host    256 parts | in turn    29.963 ms: rows    5.771, the host's small algebra   22.216 (cores  18.918, system   2.023, solves   1.275) | in 8 tasks    21.561 ms: rows    5.964, the rest   15.597 | 1.39 times
+  pairs of 512 blocks of 200 rows    device  256 parts | in turn   121.648 ms: rows   97.429, the host's small algebra   22.222 (cores  18.919, system   2.009, solves   1.294) | in 8 tasks   102.864 ms: rows   97.569, the rest    5.295 | 1.18 times
+  pairs of 2048 blocks of 200 rows   host   1024 parts | in turn   154.649 ms: rows   25.117, the host's small algebra  120.677 (cores 106.153, system   9.148, solves   5.376) | in 8 tasks    72.339 ms: rows   24.967, the rest   47.371 | 2.14 times
+  pairs of 2048 blocks of 200 rows   device 1024 parts | in turn   558.959 ms: rows  412.458, the host's small algebra  137.192 (cores 123.541, system   8.262, solves   5.389) | in 8 tasks   465.515 ms: rows  403.841, the rest   61.674 | 1.20 times
+# ended with exit 0 at 15:48:48

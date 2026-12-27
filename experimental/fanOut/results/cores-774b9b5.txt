@@ -1,0 +1,24 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl cores
+# machine sheet, 2026-12-27 16:01:59 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 50.0 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 635 MiB, 580.196.07, 4, 16, 46, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.68 2.30 2.11; 1 OTHER JULIA PROCESS(ES) RUNNING: the times below are not the machine's own
+# Quadratics at 4244cb1 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## cores: a cluster's core factored on the host, by its order (4 BLAS threads)
+  order   12 | the fast form's factors: working precision      0.021 ms (  12.4 ns an m³), twice the precision      0.044 ms (  25.4 ns an m³) | LAPACK's Bunch–Kaufman    0.001 ms | a plain LU in twice the precision      0.003 ms (  2.0 ns an m³)
+  order   24 | the fast form's factors: working precision      0.088 ms (   6.4 ns an m³), twice the precision      0.204 ms (  14.7 ns an m³) | LAPACK's Bunch–Kaufman    0.002 ms | a plain LU in twice the precision      0.026 ms (  1.9 ns an m³)
+  order   48 | the fast form's factors: working precision      0.538 ms (   4.9 ns an m³), twice the precision      1.433 ms (  13.0 ns an m³) | LAPACK's Bunch–Kaufman    0.014 ms | a plain LU in twice the precision      0.206 ms (  1.9 ns an m³)
+  order   96 | the fast form's factors: working precision      1.962 ms (   2.2 ns an m³), twice the precision     10.295 ms (  11.6 ns an m³) | LAPACK's Bunch–Kaufman    0.032 ms | a plain LU in twice the precision      1.646 ms (  1.9 ns an m³)
+  order  192 | the fast form's factors: working precision     11.765 ms (   1.7 ns an m³), twice the precision     62.620 ms (   8.8 ns an m³) | LAPACK's Bunch–Kaufman    0.158 ms | a plain LU in twice the precision     13.124 ms (  1.9 ns an m³)
+  order  384 | the fast form's factors: working precision     53.403 ms (   0.9 ns an m³), twice the precision    297.768 ms (   5.3 ns an m³) | LAPACK's Bunch–Kaufman    0.958 ms | a plain LU in twice the precision    106.339 ms (  1.9 ns an m³)
+  order  768 | the fast form's factors: working precision    234.455 ms (   0.5 ns an m³), twice the precision   1420.137 ms (   3.1 ns an m³) | LAPACK's Bunch–Kaufman    4.976 ms | a plain LU in twice the precision    850.702 ms (  1.9 ns an m³)
+# ended with exit 0 at 16:02:18

@@ -1,0 +1,27 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl streamed
+# machine sheet, 2026-12-27 15:43:28 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 41, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.20 1.56 1.85; no other Julia process running
+# Quadratics at aa5a878 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## streamed: the Gram matrix of columns that live on the host (page-locked), a panel of rows at a time
+  Float64  15000000 × 8    panels of 1048576 rows | streamed from the host (page-locked)    148.53 ms,   6.46 GB/s of columns | held on the device     58.40 ms,   16.44 GB/s | the host's own product (OpenBLAS)    451.91 ms | apart 0e+00
+  Float32  15000000 × 8    panels of 1048576 rows | streamed from the host (page-locked)     49.41 ms,   9.71 GB/s of columns | held on the device      3.49 ms,  137.51 GB/s | the host's own product (OpenBLAS)    243.93 ms | apart 0e+00
+  Float64   5000000 × 24   panels of  349525 rows | streamed from the host (page-locked)    104.14 ms,   9.22 GB/s of columns | held on the device     20.47 ms,   46.90 GB/s | the host's own product (OpenBLAS)    435.75 ms | apart 0e+00
+  Float32   5000000 × 24   panels of  349525 rows | streamed from the host (page-locked)     45.76 ms,  10.49 GB/s of columns | held on the device      2.54 ms,  189.04 GB/s | the host's own product (OpenBLAS)    278.95 ms | apart 0e+00
+  Float64   1875000 × 64   panels of  131072 rows | streamed from the host (page-locked)    111.24 ms,   8.63 GB/s of columns | held on the device     29.55 ms,   32.49 GB/s | the host's own product (OpenBLAS)    436.86 ms | apart 0e+00
+  Float32   1875000 × 64   panels of  131072 rows | streamed from the host (page-locked)     43.30 ms,  11.09 GB/s of columns | held on the device      2.50 ms,  192.27 GB/s | the host's own product (OpenBLAS)    213.80 ms | apart 0e+00
+  Float64    600000 × 200  panels of   41943 rows | streamed from the host (page-locked)    202.66 ms,   4.74 GB/s of columns | held on the device    122.82 ms,    7.82 GB/s | the host's own product (OpenBLAS)    533.71 ms | apart 0e+00
+  Float32    600000 × 200  panels of   41943 rows | streamed from the host (page-locked)     47.67 ms,  10.07 GB/s of columns | held on the device      6.68 ms,   71.81 GB/s | the host's own product (OpenBLAS)    281.46 ms | apart 0e+00
+  Float64    200000 × 600  panels of   13981 rows | streamed from the host (page-locked)    348.56 ms,   2.75 GB/s of columns | held on the device    268.87 ms,    3.57 GB/s | the host's own product (OpenBLAS)    864.65 ms | apart 0e+00
+  Float32    200000 × 600  panels of   13981 rows | streamed from the host (page-locked)     48.10 ms,   9.98 GB/s of columns | held on the device      7.79 ms,   61.63 GB/s | the host's own product (OpenBLAS)    441.84 ms | apart 0e+00
+# ended with exit 0 at 15:44:07
