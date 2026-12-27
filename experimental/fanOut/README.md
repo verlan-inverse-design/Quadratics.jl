@@ -40,7 +40,7 @@ Read *In short*, then whichever of the sections it points to. Every number has i
 
 10. **Many small parts are launches**, not rows: 256 parts of 400 rows take 165 ms a point on the device where the host takes 29 to 41. Their stages as one batched product are 57 to 80 times faster than a launch a part, which brings the device level with the host's eight threads in Float64 and 3.5 times ahead in Float32; the same holds for the hierarchy's many small programs on one device. *Question 4*, *Question 7*.
 
-11. **Found on the way** (nothing fixed): in Float32 the direct methods' small set takes 42% of a graded diagonal's rows, cubic time and no bound; cuBLAS's Float64 product runs at half its rate for some shapes (384 by 384 columns, 96 by 97); its rank-k update is a hundred times slower than its product on tall thin columns; a solve that forms its core a second time does not say so in its result. *Found on the way*.
+11. **Found on the way** (nothing fixed): in Float32 the direct methods' small set takes 42% of a graded diagonal's rows, cubic time and no bound; cuBLAS's Float64 product runs at half its rate for some shapes (384 by 384 columns, 96 by 97); its rank-k update is a hundred times slower than its product on tall thin columns; a solve that forms its core a second time does not say so in its result; and on a device a bordered system that is formed again is formed on the host from columns copied down, which makes the package's solve on the device four to five times slower in Float32 than in Float64 from $10^{6}$ rows. *Found on the way*.
 
 **Not settled**: several devices; the rates of a Blackwell node; the block plan's fronts; everything the prototype refuses (couplings, rules, equalities, the small set, the shift). *What is open* has what each would take.
 
@@ -116,6 +116,22 @@ Conjugate gradients hold 21 to 34 times the quadratic at their peak (13.8 GB for
 - **Its memory is three to six times the quadratic.** That, and not time, is what ends the sweep on this machine.
 - **$10^{7}$ rows stands out**: 11.1 s where the sizes on either side give 7.4 s, and 1 650 bytes allocated a row where $10^{6}$, $3\times 10^{6}$ and $3\times 10^{7}$ rows allocate 1 020. It is an event of this instance and not of the size: at $10^{7}$ rows its cluster's terms cancel past the fast form's threshold (`solveFast` forms that core in twice the precision there, and not at $3\times 10^{6}$), which is consistent with the package's compression forming its core in twice the precision there too (plan §5.10, the step that is built). Nothing in the result says so: `reformations`, which counts bordered systems formed again, is 0, and `details` is empty at every size (`deviceTests/logs/session-2026-12-27/logs/tenMillion.txt`).
 - **The fast form is 2 to 5 times faster on the host** with one round, from $10^{4}$ rows, and its time is passes, not products: 58% to 67% from $10^{5}$ rows.
+
+**Rows, one block of 24 columns, on the device** (`results/pointGrowth-39a37a6-Q774b9b5-rows-gpu.txt` in the playground: the package's `solve` on a `CuArray`; ms, least / median / worst):
+
+| rows | direct solve | without its status counts | conjugate gradients | peak on the device, × the quadratic: direct | conjugate gradients |
+|---|---|---|---|---|---|
+| $10^{3}$ | 2.45 / 2.87 / 4.16 | 2.55 / 2.62 / 55.8 | 5.87 / 5.98 / 7.34 | 9.0 | 45 |
+| $10^{4}$ | 2.78 / 3.00 / 3.90 | 2.48 / 2.63 / 3.04 | 8.22 / 8.37 / 9.43 | 7.9 | 43 |
+| $10^{5}$ | 6.03 / 6.72 / 97.0 | 5.39 / 5.47 / 6.22 | 25.2 / 25.3 / 25.5 | 7.9 | 43 |
+| $10^{6}$ | 43.4 / 43.8 / 44.0 | 38.1 / 38.2 / 53.8 | 208 / 209 / 209 | 7.9 | 43 |
+| $3\times 10^{6}$ | 118 / 120 / 164 | 103 / 103 / 109 | not run: 25 GiB | 7.9 | |
+| $10^{7}$ | 447 / 453 / 996 | 392 / 394 / 986 | not run: 83 GiB | 5.3 | |
+| $3\times 10^{7}$ | not run: 31 GiB beyond the quadratic | | not run | | |
+
+- **On the device the direct solve is 15 to 25 times its time on the host from $10^{6}$ rows**, linear at 40 to 45 ns a row of 24 columns; below $10^{5}$ rows it is 2.5 to 3 ms whatever the rows, which is its launches.
+- **87% to 97% of it is in device calls**, which the profile does not divide; the host's small algebra is 3% from $10^{6}$ rows and the collector 2% to 13%. What the device calls are is counted in *The prototype*: 222 launches and 89 transfers a point.
+- **It holds 5.3 to 9 times the quadratic on the device**, more than on the host, so the largest point of this shape that fits this card is about $1.5\times 10^{7}$ rows; conjugate gradients hold 43 times the quadratic and end at $10^{6}$ rows.
 
 PENDING-GROWTHREST
 
@@ -200,7 +216,7 @@ Here $m$ is the number of the part's columns that meet the unit's block and $k$ 
 
 Three regimes, and a different thing binds in each:
 
-- **Rows dominate** ($10^{6}$ rows and more: the lines in bold on the right). The fanned-out point on the device is 4.5 to 8 times faster than the package's solve on the same device and 36 to 205 times faster than its solve on the host. Most of that is not arithmetic. The package's device solve at $10^{6}$ rows takes 43.6 ms for a quadratic of 208 MB, 5 GB/s on a device that streams 900: it is not the rows' traffic that binds it but its 222 launches and 89 transfers and what it writes again at every point (PENDING-GPUSHARES). The three stages do the same solve with 22 launches and 7 transfers, and write nothing of the columns' size but the weighted columns.
+- **Rows dominate** ($10^{6}$ rows and more: the lines in bold on the right). The fanned-out point on the device is 4.5 to 8 times faster than the package's solve on the same device and 36 to 205 times faster than its solve on the host. Most of that is not arithmetic. The package's device solve at $10^{6}$ rows takes 43.6 ms for a quadratic of 208 MB, 5 GB/s on a device that streams 900: it is not the rows' traffic that binds it but its 222 launches and 89 transfers and what it writes again at every point (87% to 97% of its time is in device calls: Part 1). The three stages do the same solve with 22 launches and 7 transfers, and write nothing of the columns' size but the weighted columns.
 - **Columns dominate** (384 and 768 columns in one cluster whose terms cancel). The device's part is 79 and 261 ms; the host's cores take 904 and 8 355 ms. The package's device solve, which does not carry the terms through its factorization, is the fastest there. Question 1.
 - **Launches dominate** (blocks of 200 rows). A device point is 4 to 14 times slower than the host's, and the package's device solve slower again: 8 704 requests of a few hundred rows each. Question 4 has the batch that this needs.
 
@@ -513,7 +529,8 @@ A table of budgets, not a design. The devices' figures are NVIDIA's own for a DG
 | | peak, in vectors of $n$ | at $m = 24$ |
 |---|---|---|
 | the package's direct solve, host | 3.0 to 6.0 times the quadratic: $3(m+2)$ to $6(m+2)$ | 78 to 156 |
-| the package's direct solve, device | PENDING-MEMGPU | |
+| the package's direct solve, device | 5.3 to 9 times the quadratic, on the device | 138 to 234 |
+| the package's conjugate gradients, device | 43 to 45 times the quadratic, on the device | 1 120 to 1 170 |
 | the package's conjugate gradients, host | 21 to 34 times the quadratic | 560 to 890 |
 | `solveFast`, one round, no estimate | 1.3 to 1.7 times the quadratic, beside a setup of 1.9 times | 34 to 44, and 49 |
 | the prototype's unit, weighted columns whole | $2m + 2 + 7k$ | 57 |
@@ -903,6 +920,8 @@ A device holds runs of rows. For each run it holds, from one point to the next, 
 5. **For the certified count** (`_formation`, `_absWeightedGramTimes`): the same Gram matrix of the columns' magnitudes, $`\lvert\mathbf{R}\rvert^{\dagger}\lvert\mathbf{W}\rvert\lvert\mathbf{R}\rvert`$, or its product with a few vectors: one more product of the same shape, on $\lvert\mathbf{R}\rvert$ formed a panel at a time.
 6. **For the pivot test** (`smallPivot`, off by default): $`a_{i} = \sum_{j}\lvert\Delta_{j}\rvert\,\lvert(\mathbf{R}\mathbf{L})_{ij}\rvert^{2}`$ a row. This is the one request that forms a factor over the rows, $\mathbf{R}\mathbf{L}$ a panel at a time, and it should stay off the default path.
 
+7. **A bordered system formed again** in the extended type, where a count's certificate is left open (`_formedAgain`): the Gram matrix of the same resident columns with its sums in twice the precision, a request of the kind of the setup's kernel in three words (below). Today it is formed on the host from columns copied down, which on a device is most of a solve where it happens (*Found on the way*, 6).
+
 What comes back is $m(m+k)$ numbers a run at a point and $2mk$ a round; what is sent is $mk$ a stage. In the prototype that is 22 launches, 5 reads and 2 sends for a point with one round on one block, against the package's 222, 43 and 46 (`results/counts-774b9b5.txt`).
 
 **What makes it easy.**
@@ -912,6 +931,8 @@ What comes back is $m(m+k)$ numbers a run at a point and $2mk$ a round; what is 
 - *The same bits on any number of devices*, once the run length is fixed (the prototype's test). The house rule, certificates to rounding, costs nothing extra here.
 - *The stages are the ones the package has.* `_weightedGram` is stage A's product; the small system's right-hand side (`_smallRightHandSide`: a pass $`\mathbf{X} = \mathbf{W}\mathbf{b}`$ and the groups' measurements of it) comes with that product when the right-hand side's column stands beside the columns in it; `_fromSmallSolution!` is stage B. The requests above are these functions with "over the pairs of groups" replaced by "over the runs of rows".
 
+**Where a run's columns live is not the requests' business, and they have to allow for it.** The same three requests serve columns that are resident, columns that pass through the device from page-locked panels on the host, and runs that the host keeps as its own (*Columns on the host*). What that asks of the interface: a request takes each piece of a run's rows once and does all of its work on it; nothing of the rows' size comes back; and what a run needs of the device's memory is known from the setup alone (`footprint`), so that the placement is decided before anything is moved.
+
 **On the host the same requests want pieces.** A request is a sum over a run of rows, and on a device a run is taken whole. On the host a stage should take a run a piece at a time, a few hundred to a few thousand rows whose columns and weighted columns stay in a core's cache, and do all of its work on a piece before the next: the columns are then read from memory once a stage, where a whole-array broadcast followed by a product reads them five times (the Gram matrix of 9.2 GB of columns at 24 columns in 0.23 s against 0.70 s; a point of $10^{7}$ rows on eight workers in 93 ms against 206 ms; *Columns on the host*). The package's passes over the rows are whole-array broadcasts today (`_weightedGram`'s weighted copy, then its product). This asks nothing of the interface but that a unit's work be written piece by piece; it is the largest gain measured for the host's path, and it holds without any device.
 
 **What makes it hard.**
@@ -919,6 +940,7 @@ What comes back is $m(m+k)$ numbers a run at a point and $2mk$ a round; what is 
 - *Columns are held by group, and a run needs them by block.* `_weightedGram` makes a product for every pair of groups on every run of rows they share: the launches grow with the pairs of groups (654 for 8 blocks in pairs, 765 for a chain of 8). A group that spans blocks is one array over all of them, which ties those blocks to one device. Held by block, all the columns that meet a block side by side (the fast form's `Part.R[i]` with `touching[i]`), the Gram matrix is one product a run whatever the groups, and a run goes to any device. This is the change that the fan-out needs of step 2, and the basis across groups (step 3) brings it anyway.
 - *The small set.* It depends on the point and on the shift, and its rows come to the host. A device can serve it (a mask, a count, a gather), but only while it is small: $\lvert S\rvert\times m$ numbers cross, and $\lvert S\rvert$ is the order of a dense system. In Float32 the default threshold, $\sqrt{\varepsilon}$, takes 42% of the rows of a diagonal graded over six orders (*Found on the way*). A fanned-out solve needs a bound on $\lvert S\rvert$ that it checks before it gathers, and a way out when the bound is passed (the iterative methods, or a threshold in the working type's own terms).
 - *Many small runs.* A kernel waited for costs 5 µs and a small array read back as much (`results/crossing-774b9b5.txt`), and as the stages make them a call costs 16 µs (8 704 calls in 136 ms for 256 parts), so 256 parts of 400 rows are bound by launches, not by rows. The stages have to be batched there: the runs of one shape as slices of one array, one batched product a stage: 57 to 80 times faster than a launch a unit for units of 400 rows (question 4), and no gain from $10^{5}$ rows a unit.
+- *A device's product has shapes it does badly.* On this card cuBLAS's Float64 product runs at half its rate for some numbers of columns (*Found on the way*, 3), and whether the right-hand side's column stands beside the columns decides which side of that a Gram matrix falls on. The request should not fix the shape of the product behind it.
 - *Rows that are not a diagonal.* Couplings make the rows' elimination pointwise instead of diagonal (the factor basis of §5), and a rule block's "weight" is a solve with the rule: $`\mathbf{R}^{\dagger}(\mathbf{R}(\boldsymbol{\vartheta}_{\text{eff}}) - \sigma)^{-1}\mathbf{R}`$ is $m$ solves with the rule, not a product. Both keep the shape of the requests (sums over rows, small matrices back) but not their cost; the prototype has neither.
 - *The host's small algebra is the serial share*, and for wide clusters it is the whole point (question 1). What the device is asked for is settled; what the host does between the stages is where the time is once the rows are fanned out.
 
@@ -951,20 +973,21 @@ Nothing under `src/` was changed. These are for Sean and for the session on the 
 
 In the order in which I would take them.
 
-1. **The cores' code.** The fast form's `_factored!` is the serial share of every wide cluster (question 1). Until it is rewritten no fan-out pays where a cluster has more than a hundred columns on few rows.
+1. **The cores' code.** A cluster's core formed and factored in twice the precision (the fast form's `_core` and `_factored!`) is the serial share of every wide cluster (question 1). Until it is rewritten no fan-out pays where a cluster has more than a hundred columns on few rows.
 2. **The package's passes in pieces, on the host.** Not a prototype's finding only: the package's own passes over the rows are whole-array broadcasts followed by products, as the prototype's first stages were. Measured here: 2.2 times on a point of the fast form. Not measured: what it gives the package's solve as it is.
-3. **A Blackwell node's four rates**, which decide the toggle there and take minutes each with the sets here: the link's rate a device, alone and all at once, from page-locked memory (`crossing`); the host's Gram matrix and passes by the piece (`hostPanels`); cuBLAS's Float64 product by shape (`shapes`); the kernel in three words (`setup`). And the toggle's own table (`toggle`, `shared`, `beyond`).
-4. **Several devices.** The prototype needs `to` and `synchronize` by worker and each worker's task bound to its device, a few lines; then `scaling`'s strong and weak tables on real devices, and `beside` with a device a program. What to look for is in question 2.
-5. **A split by stage on a low-end card**: the Gram matrix shared between the device and the host's cores from columns that both hold, the passes on the device. 33 ms for 49 by the stages measured apart (*Columns on the host*); not built.
-6. **Storage in Float32**, for columns whose data are single precision: twice the rows a device, half of every crossing. Not built; the stages would not change.
-7. **Batched stages** for many small parts, and for the hierarchy's many small programs on one device (question 4, question 7). Measured as kernels; the prototype's stages are still a launch a unit.
-8. **Cells.** Where multipliers are constant on regions, a point's Gram matrix without a pass, and the dual's value and gradient with none either. Measured for the Gram matrix as a kernel; it needs the hierarchy's regions to say how many rows a cell has.
-9. **The setup on workers**: the kernel in three words is measured on the device and on the host's threads; the setup itself still runs on one thread.
-10. **What the prototype refuses**: couplings, rules, equalities, the small set, the shift, and the fast form's estimate of its error. Each keeps the shape of the requests (sums over rows, small matrices back) by the argument of *The steps in the package*, and none was run.
-11. **The block plan's fronts**, on a pattern that has them (question 4).
-12. **The link at 40% of its nominal rate.** Generation 4 with 16 lanes carries 12.4 GB/s here from page-locked memory, registered or the driver's own. I did not find why, and it is the number on which every streamed line of this README rests.
-13. **Whether a point's bits should depend on the device's memory.** They need not (the prototype's resident columns are taken by the panels that streamed ones come in), at a quarter of a resident point's time. Sean's to decide.
-14. **Part 1's gaps**: PENDING-GAPS
+3. **The direct solve in Float32 on a device.** Two things stand in its way as the package is (*Found on the way*, 1 and 6): the small set's threshold, which takes two rows in five of a graded diagonal, and the bordered system formed again on the host from columns copied down. Neither is in the fast form's stages; both are in what the package would keep around them.
+4. **A Blackwell node's four rates**, which decide the toggle there and take minutes each with the sets here: the link's rate a device, alone and all at once, from page-locked memory (`crossing`); the host's Gram matrix and passes by the piece (`hostPanels`); cuBLAS's Float64 product by shape (`shapes`); the kernel in three words (`setup`). And the toggle's own table (`toggle`, `shared`, `beyond`).
+5. **Several devices.** The prototype needs `to` and `synchronize` by worker and each worker's task bound to its device, a few lines; then `scaling`'s strong and weak tables on real devices, and `beside` with a device a program. What to look for is in question 2.
+6. **A split by stage on a low-end card**: the Gram matrix shared between the device and the host's cores from columns that both hold, the passes on the device. 33 ms for 49 by the stages measured apart (*Columns on the host*); not built.
+7. **Storage in Float32**, for columns whose data are single precision: twice the rows a device, half of every crossing. Not built; the stages would not change.
+8. **Batched stages** for many small parts, and for the hierarchy's many small programs on one device (question 4, question 7). Measured as kernels; the prototype's stages are still a launch a unit.
+9. **Cells.** Where multipliers are constant on regions, a point's Gram matrix without a pass, and the dual's value and gradient with none either. Measured for the Gram matrix as a kernel; it needs the hierarchy's regions to say how many rows a cell has.
+10. **The setup on workers**: the kernel in three words is measured on the device and on the host's threads; the setup itself still runs on one thread.
+11. **What the prototype refuses**: couplings, rules, equalities, the small set, the shift, and the fast form's estimate of its error. Each keeps the shape of the requests (sums over rows, small matrices back) by the argument of *The steps in the package*, and none was run.
+12. **The block plan's fronts**, on a pattern that has them (question 4).
+13. **The link at 40% of its nominal rate.** Generation 4 with 16 lanes carries 12.4 GB/s here from page-locked memory, registered or the driver's own. I did not find why, and it is the number on which every streamed line of this README rests.
+14. **Whether a point's bits should depend on the device's memory.** They need not (the prototype's resident columns are taken by the panels that streamed ones come in), at a quarter of a resident point's time. Sean's to decide.
+15. **Part 1's gaps**: PENDING-GAPS
 
 ## Files, and how each was run
 
