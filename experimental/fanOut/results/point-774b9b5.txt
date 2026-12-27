@@ -1,0 +1,167 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureFanOut.jl point
+# machine sheet, 2026-12-27 12:05:29 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.3 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 40, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.70 1.72 2.13; no other Julia process running
+# Quadratics at 20bd40d (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## point: one round of refinement; times in ms, the stages as the host waits for them; "apart" from the package's x
+
+one block, 24 columns: 10000 rows, 1 blocks, 24 columns; 1 parts, the largest of 24 columns and 1 clusters; the setup 1.70 s
+  the package's solve, host          4.056 ms | converged
+  solveFast, host                    1.724 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host           3.325 ms | six rounds at most, with its estimate
+  the package's solve, device        2.639 ms
+  fanned out, host, 1 worker         0.635 ms | Gram    0.286 rows    0.112 correct    0.049 | cores   0.131 system   0.019 solves   0.009 | over the rows  70.5% host  25.1% else  4.4% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 1.2e-16
+  fanned out, host, 8 workers        0.393 ms | Gram    0.091 rows    0.042 correct    0.034 | cores   0.150 system   0.019 solves   0.018 | over the rows  42.5% host  47.4% else 10.0% | to host      0.05 MiB in   40, to device     0.00 MiB in   20,   170 calls | rounds 1, wide 0, converged, apart 1.1e-16
+  fanned out, device                 0.630 ms | Gram    0.228 rows    0.089 correct    0.076 | cores   0.171 system   0.025 solves   0.011 | over the rows  62.5% host  32.9% else  4.7% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 1.0e-16
+  fanned out, device, panels         0.503 ms | Gram    0.135 rows    0.077 correct    0.073 | cores   0.166 system   0.020 solves   0.009 | over the rows  56.5% host  38.8% else  4.7% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 1.0e-16
+
+one block, 24 columns: 100000 rows, 1 blocks, 24 columns; 1 parts, the largest of 24 columns and 1 clusters; the setup 0.85 s
+  the package's solve, host         51.685 ms | converged
+  solveFast, host                   15.292 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host          25.111 ms | six rounds at most, with its estimate
+  the package's solve, device        6.037 ms
+  fanned out, host, 1 worker         6.926 ms | Gram    3.671 rows    2.083 correct    0.850 | cores   0.208 system   0.038 solves   0.021 | over the rows  95.4% host   3.9% else  0.8% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 1.4e-16
+  fanned out, host, 8 workers        1.657 ms | Gram    0.698 rows    0.332 correct    0.160 | cores   0.242 system   0.052 solves   0.042 | over the rows  71.8% host  20.2% else  8.0% | to host      0.16 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 0, converged, apart 1.1e-16
+  fanned out, device                 1.007 ms | Gram    0.527 rows    0.146 correct    0.086 | cores   0.181 system   0.025 solves   0.010 | over the rows  75.4% host  21.5% else  3.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 9.9e-17
+  fanned out, device, panels         0.998 ms | Gram    0.527 rows    0.146 correct    0.086 | cores   0.175 system   0.025 solves   0.010 | over the rows  76.1% host  21.1% else  2.9% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 9.9e-17
+
+one block, 24 columns: 1000000 rows, 1 blocks, 24 columns; 1 parts, the largest of 24 columns and 1 clusters; the setup 12.82 s
+  the package's solve, host        640.017 ms | converged
+  solveFast, host                  199.919 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host         340.899 ms | six rounds at most, with its estimate
+  the package's solve, device       43.584 ms
+  fanned out, host, 1 worker        91.899 ms | Gram   44.268 rows   33.472 correct   13.763 | cores   0.242 system   0.045 solves   0.029 | over the rows  99.6% host   0.3% else  0.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 1.1e-16
+  fanned out, host, 8 workers       29.766 ms | Gram   14.606 rows   10.656 correct    4.006 | cores   0.246 system   0.058 solves   0.059 | over the rows  98.3% host   1.2% else  0.5% | to host      0.16 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 0, converged, apart 1.1e-16
+  fanned out, device                 5.865 ms | Gram    4.329 rows    0.865 correct    0.398 | cores   0.205 system   0.025 solves   0.012 | over the rows  95.3% host   4.1% else  0.5% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 0, converged, apart 9.9e-17
+  fanned out, device, panels         5.904 ms | Gram    4.384 rows    0.867 correct    0.397 | cores   0.195 system   0.022 solves   0.011 | over the rows  95.7% host   3.9% else  0.5% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    26 calls | rounds 1, wide 0, converged, apart 9.9e-17
+
+one block, 24 columns: 10000000 rows, 1 blocks, 24 columns; 1 parts, the largest of 24 columns and 1 clusters; the setup 109.95 s
+  the package's solve, host      11079.787 ms | converged
+  solveFast, host                 2327.951 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host        3981.872 ms | six rounds at most, with its estimate
+  the package's solve, device      442.147 ms
+  fanned out, host, 1 worker      1066.978 ms | Gram  457.790 rows  425.378 correct  183.051 | cores   0.583 system   0.056 solves   0.034 | over the rows  99.9% host   0.1% else  0.0% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 3.0e-16
+  fanned out, host, 8 workers      337.716 ms | Gram  157.786 rows  127.797 correct   51.295 | cores   0.560 system   0.060 solves   0.071 | over the rows  99.8% host   0.2% else  0.0% | to host      0.16 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 1, converged, apart 1.2e-16
+  fanned out, device                54.057 ms | Gram   42.437 rows    7.811 correct    3.278 | cores   0.461 system   0.027 solves   0.014 | over the rows  99.0% host   0.9% else  0.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 1.1e-16
+  fanned out, device, panels        55.207 ms | Gram   43.418 rows    7.841 correct    3.405 | cores   0.470 system   0.029 solves   0.015 | over the rows  99.0% host   0.9% else  0.1% | to host      0.00 MiB in    4, to device     0.00 MiB in    2,   131 calls | rounds 1, wide 1, converged, apart 1.1e-16
+
+one block of 10⁵ rows: 100000 rows, 1 blocks, 96 columns; 1 parts, the largest of 96 columns and 1 clusters; the setup 15.88 s
+  the package's solve, host        481.467 ms | converged
+  solveFast, host                   66.261 ms | one round, no estimate; apart 1.5e-16
+  solveFast as it is, host          87.076 ms | six rounds at most, with its estimate
+  the package's solve, device       41.481 ms
+  fanned out, host, 1 worker        68.408 ms | Gram   38.400 rows   12.189 correct    4.236 | cores  13.265 system   0.145 solves   0.049 | over the rows  80.1% host  19.7% else  0.2% | to host      0.07 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 1.8e-16
+  fanned out, host, 8 workers       29.074 ms | Gram    9.988 rows    3.401 correct    1.350 | cores  13.654 system   0.151 solves   0.087 | over the rows  50.7% host  47.8% else  1.5% | to host      2.32 MiB in  128, to device     0.05 MiB in   64,   544 calls | rounds 1, wide 1, converged, apart 1.5e-16
+  fanned out, device                20.610 ms | Gram    7.023 rows    0.454 correct    0.186 | cores  12.686 system   0.129 solves   0.041 | over the rows  37.2% host  62.4% else  0.4% | to host      0.07 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 1.4e-16
+  fanned out, device, panels        21.029 ms | Gram    7.021 rows    0.454 correct    0.187 | cores  13.112 system   0.129 solves   0.044 | over the rows  36.4% host  63.2% else  0.4% | to host      0.07 MiB in    4, to device     0.00 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 1.4e-16
+
+one block of 10⁵ rows: 100000 rows, 1 blocks, 384 columns; 1 parts, the largest of 389 columns and 1 clusters; the setup 276.50 s
+  the package's solve, host       6813.837 ms | converged
+  solveFast, host                 1281.879 ms | one round, no estimate; apart 2.1e-16
+  solveFast as it is, host        1429.058 ms | six rounds at most, with its estimate
+  the package's solve, device      472.108 ms
+  fanned out, host, 1 worker      1438.073 ms | Gram  465.269 rows   49.817 correct   17.361 | cores 903.278 system   1.546 solves   0.320 | over the rows  37.0% host  62.9% else  0.0% | to host      1.16 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 3.2e-16
+  fanned out, host, 8 workers     1043.783 ms | Gram  105.076 rows   17.696 correct    6.028 | cores 908.675 system   1.587 solves   0.432 | over the rows  12.3% host  87.2% else  0.4% | to host     37.23 MiB in  128, to device     0.19 MiB in   64,   544 calls | rounds 1, wide 1, converged, apart 2.1e-16
+  fanned out, device               985.787 ms | Gram   77.420 rows    1.394 correct    0.573 | cores 904.019 system   1.569 solves   0.280 | over the rows   8.1% host  91.9% else  0.1% | to host      1.16 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 2.0e-16
+  fanned out, device, panels       980.735 ms | Gram   77.414 rows    1.393 correct    0.610 | cores 898.885 system   1.597 solves   0.300 | over the rows   8.1% host  91.8% else  0.1% | to host      1.16 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 2.0e-16
+
+one block of 10⁵ rows: 100000 rows, 1 blocks, 768 columns; 1 parts, the largest of 778 columns and 1 clusters; the setup 1060.17 s
+  the package's solve, host      24540.939 ms | converged
+  solveFast, host                 9297.004 ms | one round, no estimate; apart 3.0e-16
+  solveFast as it is, host        9608.349 ms | six rounds at most, with its estimate
+  the package's solve, device     1941.410 ms
+  fanned out, host, 1 worker     10370.348 ms | Gram 1741.875 rows   97.753 correct   33.775 | cores 8409.181 system  84.841 solves   1.124 | over the rows  18.1% host  81.9% else  0.0% | to host      4.64 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 4.8e-16
+  fanned out, host, 8 workers     8896.571 ms | Gram  350.604 rows   34.200 correct   12.106 | cores 8392.926 system  84.831 solves   1.375 | over the rows   4.5% host  95.3% else  0.2% | to host    148.34 MiB in  128, to device     0.38 MiB in   64,   544 calls | rounds 1, wide 1, converged, apart 3.2e-16
+  fanned out, device              8704.432 ms | Gram  257.635 rows    2.574 correct    0.962 | cores 8354.972 system  85.223 solves   1.062 | over the rows   3.0% host  97.0% else  0.0% | to host      4.64 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 3.0e-16
+  fanned out, device, panels      8666.576 ms | Gram  254.569 rows    2.557 correct    0.961 | cores 8320.725 system  84.988 solves   0.959 | over the rows   3.0% host  97.0% else  0.0% | to host      4.64 MiB in    4, to device     0.01 MiB in    2,    17 calls | rounds 1, wide 1, converged, apart 3.0e-16
+
+pairs of blocks of 200 rows: 1600 rows, 8 blocks, 60 columns; 4 parts, the largest of 15 columns and 1 clusters; the setup 0.01 s
+  the package's solve, host          1.115 ms | converged
+  solveFast, host                    0.500 ms | one round, no estimate; apart 1.9e-16
+  solveFast as it is, host           0.613 ms | six rounds at most, with its estimate
+  the package's solve, device        8.646 ms
+  fanned out, host, 1 worker         0.374 ms | Gram    0.034 rows    0.024 correct    0.016 | cores   0.205 system   0.035 solves   0.020 | over the rows  19.9% host  69.6% else 10.5% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 0, converged, apart 1.8e-16
+  fanned out, host, 8 workers        0.378 ms | Gram    0.018 rows    0.023 correct    0.011 | cores   0.220 system   0.037 solves   0.025 | over the rows  13.5% host  74.7% else 11.7% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 0, converged, apart 1.8e-16
+  fanned out, device                 1.965 ms | Gram    0.779 rows    0.408 correct    0.458 | cores   0.212 system   0.039 solves   0.023 | over the rows  83.7% host  14.0% else  2.3% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 0, converged, apart 1.7e-16
+  fanned out, device, panels         1.946 ms | Gram    0.771 rows    0.400 correct    0.454 | cores   0.207 system   0.041 solves   0.023 | over the rows  83.6% host  14.0% else  2.5% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 0, converged, apart 1.7e-16
+
+pairs of blocks of 200 rows: 25600 rows, 128 blocks, 960 columns; 64 parts, the largest of 16 columns and 1 clusters; the setup 0.10 s
+  the package's solve, host          9.610 ms | converged
+  solveFast, host                   11.787 ms | one round, no estimate; apart 2.1e-16
+  solveFast as it is, host          11.815 ms | six rounds at most, with its estimate
+  the package's solve, device       76.418 ms
+  fanned out, host, 1 worker         7.178 ms | Gram    0.547 rows    0.341 correct    0.260 | cores   4.698 system   0.507 solves   0.309 | over the rows  16.0% host  76.8% else  7.2% | to host      0.27 MiB in  512, to device     0.03 MiB in  256,  2176 calls | rounds 1, wide 12, converged, apart 1.9e-16
+  fanned out, host, 8 workers        8.894 ms | Gram    0.249 rows    0.172 correct    0.145 | cores   6.702 system   0.616 solves   0.344 | over the rows   6.4% host  86.2% else  7.5% | to host      0.27 MiB in  512, to device     0.03 MiB in  256,  2176 calls | rounds 1, wide 12, converged, apart 1.9e-16
+  fanned out, device                37.275 ms | Gram   12.654 rows    7.688 correct    8.043 | cores   7.169 system   0.634 solves   0.398 | over the rows  76.2% host  22.0% else  1.8% | to host      0.27 MiB in  512, to device     0.03 MiB in  256,  2176 calls | rounds 1, wide 12, converged, apart 1.9e-16
+  fanned out, device, panels        37.288 ms | Gram   12.615 rows    7.659 correct    8.030 | cores   7.278 system   0.637 solves   0.376 | over the rows  75.9% host  22.2% else  1.9% | to host      0.27 MiB in  512, to device     0.03 MiB in  256,  2176 calls | rounds 1, wide 12, converged, apart 1.9e-16
+
+pairs of blocks of 200 rows: 102400 rows, 512 blocks, 3840 columns; 256 parts, the largest of 16 columns and 1 clusters; the setup 0.39 s
+  the package's solve, host         39.668 ms | converged
+  solveFast, host                   53.437 ms | one round, no estimate; apart 2.1e-16
+  solveFast as it is, host          63.296 ms | six rounds at most, with its estimate
+  the package's solve, device      305.066 ms
+  fanned out, host, 1 worker        41.143 ms | Gram    2.639 rows    1.800 correct    1.591 | cores  28.448 system   2.320 solves   1.477 | over the rows  14.7% host  78.4% else  7.0% | to host      1.08 MiB in 2048, to device     0.12 MiB in 1024,  8704 calls | rounds 1, wide 49, converged, apart 2.0e-16
+  fanned out, host, 8 workers       28.690 ms | Gram    0.836 rows    0.588 correct    0.514 | cores  21.016 system   2.099 solves   1.414 | over the rows   6.8% host  85.5% else  7.7% | to host      1.08 MiB in 2048, to device     0.12 MiB in 1024,  8704 calls | rounds 1, wide 49, converged, apart 2.0e-16
+  fanned out, device               164.679 ms | Gram   54.755 rows   41.223 correct   39.509 | cores  23.367 system   2.104 solves   1.364 | over the rows  82.3% host  16.3% else  1.4% | to host      1.08 MiB in 2048, to device     0.12 MiB in 1024,  8704 calls | rounds 1, wide 49, converged, apart 1.9e-16
+  fanned out, device, panels       159.833 ms | Gram   54.121 rows   41.197 correct   39.690 | cores  19.139 system   2.130 solves   1.387 | over the rows  84.5% host  14.2% else  1.4% | to host      1.08 MiB in 2048, to device     0.12 MiB in 1024,  8704 calls | rounds 1, wide 49, converged, apart 1.9e-16
+
+a chain of blocks of 200 rows: 1600 rows, 8 blocks, 27 columns; 1 parts, the largest of 27 columns and 7 clusters; the setup 0.02 s
+  the package's solve, host          0.458 ms | converged
+  solveFast, host                    0.238 ms | one round, no estimate; apart 1.9e-16
+  solveFast as it is, host           0.313 ms | six rounds at most, with its estimate
+  the package's solve, device        8.946 ms
+  fanned out, host, 1 worker         0.207 ms | Gram    0.014 rows    0.019 correct    0.014 | cores   0.099 system   0.021 solves   0.014 | over the rows  22.5% host  64.8% else 12.7% | to host      0.00 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 1.9e-16
+  fanned out, host, 8 workers        0.232 ms | Gram    0.011 rows    0.018 correct    0.010 | cores   0.127 system   0.021 solves   0.018 | over the rows  16.7% host  71.7% else 11.6% | to host      0.00 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 1.9e-16
+  fanned out, device                 2.582 ms | Gram    1.102 rows    0.660 correct    0.638 | cores   0.105 system   0.024 solves   0.019 | over the rows  93.0% host   5.8% else  1.3% | to host      0.00 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 2.0e-16
+  fanned out, device, panels         2.564 ms | Gram    1.087 rows    0.657 correct    0.629 | cores   0.116 system   0.025 solves   0.018 | over the rows  92.6% host   6.2% else  1.2% | to host      0.00 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 2.0e-16
+
+a chain of blocks of 200 rows: 6400 rows, 32 blocks, 117 columns; 1 parts, the largest of 117 columns and 31 clusters; the setup 1.15 s
+  the package's solve, host          2.277 ms | converged
+  solveFast, host                    0.948 ms | one round, no estimate; apart 1.6e-16
+  solveFast as it is, host           1.231 ms | six rounds at most, with its estimate
+  the package's solve, device       35.307 ms
+  fanned out, host, 1 worker         0.728 ms | Gram    0.057 rows    0.059 correct    0.056 | cores   0.314 system   0.113 solves   0.054 | over the rows  23.6% host  66.0% else 10.3% | to host      0.02 MiB in  128, to device     0.00 MiB in   64,   544 calls | rounds 1, wide 4, converged, apart 1.4e-16
+  fanned out, host, 8 workers        0.681 ms | Gram    0.020 rows    0.052 correct    0.028 | cores   0.320 system   0.129 solves   0.054 | over the rows  14.6% host  74.0% else 11.4% | to host      0.02 MiB in  128, to device     0.00 MiB in   64,   544 calls | rounds 1, wide 4, converged, apart 1.4e-16
+  fanned out, device                 9.962 ms | Gram    4.314 rows    2.540 correct    2.449 | cores   0.362 system   0.144 solves   0.063 | over the rows  93.4% host   5.7% else  0.9% | to host      0.02 MiB in  128, to device     0.00 MiB in   64,   544 calls | rounds 1, wide 4, converged, apart 1.5e-16
+  fanned out, device, panels         9.885 ms | Gram    4.285 rows    2.538 correct    2.439 | cores   0.348 system   0.132 solves   0.061 | over the rows  93.7% host   5.5% else  0.8% | to host      0.02 MiB in  128, to device     0.00 MiB in   64,   544 calls | rounds 1, wide 4, converged, apart 1.5e-16
+
+a chain of blocks of 200 rows: 12800 rows, 64 blocks, 237 columns; 1 parts, the largest of 238 columns and 63 clusters; the setup 9.61 s
+  the package's solve, host          6.559 ms | converged
+  solveFast, host                    2.209 ms | one round, no estimate; apart 2.4e-16
+  solveFast as it is, host           3.068 ms | six rounds at most, with its estimate
+  the package's solve, device       39.784 ms
+  fanned out, host, 1 worker         1.694 ms | Gram    0.125 rows    0.117 correct    0.110 | cores   0.672 system   0.351 solves   0.139 | over the rows  20.8% host  68.6% else 10.5% | to host      0.04 MiB in  256, to device     0.01 MiB in  128,  1088 calls | rounds 1, wide 8, converged, apart 1.4e-16
+  fanned out, host, 8 workers        1.503 ms | Gram    0.037 rows    0.081 correct    0.060 | cores   0.630 system   0.345 solves   0.160 | over the rows  11.9% host  75.5% else 12.6% | to host      0.04 MiB in  256, to device     0.01 MiB in  128,  1088 calls | rounds 1, wide 8, converged, apart 1.4e-16
+  fanned out, device                19.861 ms | Gram    8.543 rows    5.063 correct    4.915 | cores   0.670 system   0.343 solves   0.143 | over the rows  93.2% host   5.8% else  0.9% | to host      0.04 MiB in  256, to device     0.01 MiB in  128,  1088 calls | rounds 1, wide 8, converged, apart 1.4e-16
+  fanned out, device, panels        19.832 ms | Gram    8.527 rows    5.046 correct    4.901 | cores   0.659 system   0.356 solves   0.146 | over the rows  93.2% host   5.9% else  1.0% | to host      0.04 MiB in  256, to device     0.01 MiB in  128,  1088 calls | rounds 1, wide 8, converged, apart 1.4e-16
+
+pairs of blocks of 10⁵ rows: 800000 rows, 8 blocks, 60 columns; 4 parts, the largest of 16 columns and 1 clusters; the setup 4.02 s
+  the package's solve, host        210.985 ms | converged
+  solveFast, host                   91.706 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host         154.142 ms | six rounds at most, with its estimate
+  the package's solve, device       29.991 ms
+  fanned out, host, 1 worker        45.845 ms | Gram   22.010 rows   15.397 correct    7.520 | cores   0.599 system   0.095 solves   0.055 | over the rows  98.0% host   1.6% else  0.4% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 1.1e-16
+  fanned out, host, 8 workers       15.404 ms | Gram    7.445 rows    4.748 correct    2.158 | cores   0.657 system   0.104 solves   0.085 | over the rows  93.2% host   5.5% else  1.3% | to host      0.07 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 2, converged, apart 1.1e-16
+  fanned out, device                 5.926 ms | Gram    3.553 rows    0.887 correct    0.798 | cores   0.534 system   0.051 solves   0.033 | over the rows  88.4% host  10.4% else  1.2% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 9.8e-17
+  fanned out, device, panels         5.948 ms | Gram    3.554 rows    0.884 correct    0.784 | cores   0.570 system   0.052 solves   0.032 | over the rows  87.8% host  11.0% else  1.2% | to host      0.02 MiB in   32, to device     0.00 MiB in   16,   136 calls | rounds 1, wide 2, converged, apart 9.8e-17
+
+pairs of blocks of 10⁵ rows: 3200000 rows, 32 blocks, 240 columns; 16 parts, the largest of 16 columns and 1 clusters; the setup 13.90 s
+  the package's solve, host        916.760 ms | converged
+  solveFast, host                  409.065 ms | one round, no estimate; apart 1.2e-16
+  solveFast as it is, host         617.984 ms | six rounds at most, with its estimate
+  the package's solve, device      103.588 ms
+  fanned out, host, 1 worker       177.605 ms | Gram   84.749 rows   59.895 correct   30.292 | cores   1.962 system   0.239 solves   0.136 | over the rows  98.5% host   1.3% else  0.2% | to host      0.07 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 8, converged, apart 1.2e-16
+  fanned out, host, 8 workers       72.580 ms | Gram   31.390 rows   25.194 correct   13.165 | cores   2.080 system   0.224 solves   0.187 | over the rows  96.1% host   3.4% else  0.5% | to host      0.07 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 8, converged, apart 1.2e-16
+  fanned out, device                23.209 ms | Gram   14.225 rows    3.434 correct    3.158 | cores   1.931 system   0.159 solves   0.110 | over the rows  89.7% host   9.5% else  0.8% | to host      0.07 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 8, converged, apart 9.9e-17
+  fanned out, device, panels        23.119 ms | Gram   14.224 rows    3.444 correct    3.149 | cores   1.845 system   0.163 solves   0.107 | over the rows  90.0% host   9.1% else  0.8% | to host      0.07 MiB in  128, to device     0.01 MiB in   64,   544 calls | rounds 1, wide 8, converged, apart 9.9e-17
+# ended with exit 0 at 12:39:51
