@@ -270,7 +270,7 @@ for its $m_{c}$ columns (12.7 ms at 96, 904 ms at 389, 8.4 s at 778: the cube, a
 n \gtrsim 43\,000 \cdot m_{c} ,
 ```
 
-$4\times 10^{6}$ rows at 96 columns, $3\times 10^{7}$ at 768. On a device whose Float64 is not held back as this card's is, the same bound is that many times higher: the faster the device, the sooner the host's cores are the point.
+$4\times 10^{6}$ rows at 96 columns, $6\times 10^{6}$ at the 150 or so that 50 families make (the bound that the refactoring's plan set on the evening of the measurements: *The steps in the package*, at its end), $3\times 10^{7}$ at 768. On a device whose Float64 is not held back as this card's is, the same bound is that many times higher: the faster the device, the sooner the host's cores are the point.
 
 **The cores are slow because they are a prototype's, not because they must be.** `results/cores-774b9b5.txt` has the fast form's factorization alone (`_factored!`: the largest pivot first, the sizes of every entry's terms carried through) on a random Hermitian matrix, and `results/widened-774b9b5.txt` one of its steps written as a broadcast of two words (ms):
 
@@ -954,6 +954,15 @@ The setup is of the columns alone. From the device's side it is three requests o
 4. **In parts.** A dual solve writes about a quarter of its columns at every outer step. Written columns are sent (rows × columns numbers: the one large transfer, and the reason to keep them few), their Gram blocks against the columns held are item 1 again, and item 2 runs for those of them that are covered. The columns that were not written keep their part of the basis, to the last bit, if they come first in its order (measured: question 6), and the cost of the step is then the written columns' own, most of it item 2 where they are covered.
 
 Nothing in the setup needs more of a device than a point does, but for the kernel in three words.
+
+### Beside the decisions of the evening of 2026-12-27
+
+The refactoring branch's plan moved while this was measured (`e5b80e8`: §3, *The shape of the solve*, and §5.10, *The shape*; no change under `src/`). Three of its decisions meet numbers here.
+
+- **Some 50 families at most, however large the program.** Then a part has of the order of 150 columns, not the 384 and 768 of question 1's worst lines. At 150 columns the cores cost about 54 ms as they stand ($16\ \text{ns}\cdot m_{c}^{3}$) and the device's stages 0.17 µs a row, so the host's share is a half at $3\times 10^{5}$ rows and 5% at $6\times 10^{6}$: the cores still decide every solve below ten million rows, and their rewrite stays first. And 50 families of dense columns over all the rows fit a node at $10^{9}$ variables and not at $10^{10}$ (question 5).
+- **A refinement in two levels**: a pass in the working precision, and behind it one against the families as given in twice the precision. The first is stage C: 3.3 ms a round at $10^{7}$ rows of 24 columns with the columns resident, and one more crossing of them where they are streamed. The second asks a device for products with the columns in twice the precision over all the rows. One of the two has a kernel here with the host's bits, columns times coefficients row by row (the kernel in three words: 27 ms at $10^{7}\times 24$ on this card, ten to fifteen times a plain product). The other, $`\mathbf{R}^{\dagger}\mathbf{x}`$ to twice the precision, is a sum over the rows for every column, whose order on a device is not the host's: accurate by the same error-free steps, but not its bits. It was not written or measured.
+- **The Gram matrix in Float32 with the rounds in Float64 is that refinement one precision down** (the factorization in the lower precision, the residuals in the working one), and it returned every one of 300 hard quadratics to Float64's rounding in two rounds: evidence, from the device's side, that the second level can lean on a cheap first solve.
+- **The basis's order by distance within a class of stiffness**, a QR with column pivoting, asks a device for nothing new: the distances of columns to a span are of their Gram matrix (item 1), and where they cancel there the leftover is item 2.
 
 ## Found on the way
 
