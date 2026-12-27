@@ -1214,12 +1214,6 @@ end
         search = definiteCheck(q; method = TwoPathDavidson(T))
         @test check.details.searchProducts == search.products
         @test abs(check.λ - λmin) <= 1e-6 * normA
-        # The filtered certificate as the stage instead: (λ/4, λ) except
-        # with its failure probability, where the split's lower end is
-        # deterministic (δ = 0).
-        filtered = definiteCheck(q; method = CertifiedDavidson(
-            T; certificate = FilteredCertificate(T)))
-        @test filtered.λ == search.λ
         if λmin > 0
             # Certified definite: the lower end is the certificate's.
             certificate = check.details.certificate
@@ -1227,31 +1221,15 @@ end
             @test check.products == search.products + certificate.products
             @test 0 < check.bracket[1] <= λmin + 1e-8 * normA
             @test check.bracket[2] == check.λ
-            @test check.details.failureProbability === 0.0
-            report = filtered.details.certificate
-            @test report isa CertificateReport && report.certified
-            @test filtered.products == search.products + report.products
-            # The level certified is the filter's, in Float64 (λ/4 there).
-            @test filtered.bracket[1] == report.below > 0
-            @test report.below ≈ Float64(filtered.λ) / 4
-            @test filtered.details.failureProbability == 1e-10
         else
             # A negative Rayleigh quotient: the search's result stands.
-            for result in (check, filtered)
-                @test result.details.certificate === nothing
-                @test result.details.failureProbability === 0.0
-                @test result.λ == search.λ &&
-                      result.products == search.products
-                @test result.bracket == (-Inf, result.λ) && result.λ < 0
-            end
+            @test check.details.certificate === nothing
+            @test check.λ == search.λ && check.products == search.products
+            @test check.bracket == (-Inf, check.λ) && check.λ < 0
         end
     end
     # Explicit stages, and the methods' own checks.
     @test CertifiedDavidson(T).certificate isa SplitLanczos
-    @test FilteredCertificate(T).failureProbability == 1e-10 ==
-          FilteredCertificate().failureProbability
-    @test_throws ArgumentError FilteredCertificate(T; fraction = 0)
-    @test_throws ArgumentError FilteredCertificate(T; belowFraction = 1)
     method = CertifiedDavidson(TwoPathDavidson(T), PreconditionedLanczos(T))
     @test method.search isa TwoPathDavidson &&
           method.certificate isa PreconditionedLanczos

@@ -1,9 +1,9 @@
 # The definite check certified both ways from products (developer notes §11,
 # "Defaults by structure"): a search for λ_min from above, whose negative
 # Rayleigh quotient stands, then a certificate of the lower bound, by
-# default the split certificate from its own start, or the filtered one from
-# the search's λ; and the default definite check, chosen by the structure.
-# The types (CertifiedDavidson, FilteredCertificate) are in src/types.jl.
+# default the split certificate from its own start; and the default definite
+# check, chosen by the structure. The type (CertifiedDavidson) is in
+# src/types.jl.
 
 """
     CertifiedDavidson(T = Float64; search = TwoPathDavidson(T),
@@ -25,27 +25,20 @@ Otherwise `certificate` bounds λ_min below: by default
 [`SplitLanczos`](@ref) from its own start, whose lower end is certified
 outright (the split certificate seeds its cluster with a warm start's
 directions, which the search's vector would only duplicate: on the photonic
-toy's graded instances up to 11 times the products; developer notes §11);
-or the filtered certificate from the search's λ,
-`certificate = FilteredCertificate(T)` ([`FilteredCertificate`](@ref)),
-which certifies the bracket (λ/4, λ) except with its failure probability.
-`details.failureProbability` is that probability where the filter
-certified, and 0 wherever a deterministic certificate or the search's λ
-decides. With an eigenvalue method as the certificate the result takes the
-lower of the two stages' λ, with its vector, residual and status, as the
-bracket's upper end, and the better of their lower ends. A definite A is
-certified (`:verified`), a negative eigenvalue the search missed is found,
-and a lower end at or below zero under a positive λ certifies neither sign
-(`:unverified`, as the search alone). `iterations` and `products` are both
-stages', and `details` holds the search's own (a `TwoPathDavidson`'s
-`verificationSteps`, `ruleMargin` and `ruleVector`, which a program hands
-to its next check as a start, `definiteCheck!`'s `ruleVector`),
-`searchProducts`, the certificate's
-result or report as `certificate` (`nothing` where the search's λ stood), a
-split certificate's `split`, by which [`certificates`](@ref) bounds the
-dual's correction, and `failureProbability`. Either stage may be another
-eigenvalue method: the search takes the caller's `warmStart`, the
-certificate its own start.
+toy's graded instances up to 11 times the products; developer notes §11).
+The result takes the lower of the two stages' λ, with its vector, residual
+and status, as the bracket's upper end, and the better of their lower
+ends. A definite A is certified (`:verified`), a negative eigenvalue the
+search missed is found, and a lower end at or below zero under a positive
+λ certifies neither sign (`:unverified`, as the search alone). `iterations`
+and `products` are both stages', and `details` holds the search's own (a
+`TwoPathDavidson`'s `verificationSteps`, `ruleMargin` and `ruleVector`,
+which a program hands to its next check as a start, `definiteCheck!`'s
+`ruleVector`), `searchProducts`, the certificate's result as `certificate`
+(`nothing` where the search's λ stood), and a split certificate's `split`,
+by which [`certificates`](@ref) bounds the dual's correction. Either stage
+may be another eigenvalue method: the search takes the caller's
+`warmStart`, the certificate its own start.
 """
 CertifiedDavidson(T::Type{<:Number} = Float64;
                   search = TwoPathDavidson(T),
@@ -76,97 +69,16 @@ function _certified(stage::EigenMethod, ::CertifiedDavidson, q::Quadratic,
     return _withStages(lower ? certificate : search, search, certificate)
 end
 
-"""
-    FilteredCertificate(T = Float64; fraction = 0.5, belowFraction = 0.5,
-                        failureProbability = 1e-10, growth = 2)
-
-The filtered one-sided certificate ([`filteredCertificate`](@ref)) as the
-certifying stage of [`CertifiedDavidson`](@ref), the alternative to its
-default, `SplitLanczos`: `CertifiedDavidson(T; certificate =
-FilteredCertificate(T))` (T, as for the other methods, sets nothing here).
-After the search's λ > 0 the filter runs on [ℓ, u], ℓ = `fraction`·λ and
-u = `normBound(q)`, and certifies that A has no eigenvalue at or below
-`below` = `belowFraction`·ℓ (λ/4 by default), except with probability at
-most `failureProbability` over its random start, at about
-√(ℓ/(ℓ − below)) times the products of a certificate at zero (1.41 by
-default; developer notes §11). Certified, the bracket is (below, λ), the
-search's λ, vector, residual and status stand, and
-`details.failureProbability` is that probability: on a Lagrangian's
-evaluation slot the label `:verified` with
-[`definitenessFailureProbability`](@ref), and a dual bound that holds except
-with that probability. A Rayleigh quotient of the filter's vector below zero
-certifies a negative eigenvalue the search missed, and the search runs again
-from that vector; otherwise the check certifies nothing below (`(−Inf, λ)`,
-`:unverified`), as where ℓ − below lies below what products resolve,
-100ε·u, and the filter is not run.
-"""
-FilteredCertificate(T::Type{<:Number} = Float64; fraction::Real = 0.5,
-                    belowFraction::Real = 0.5,
-                    failureProbability::Real = 1e-10,
-                    growth::Real = 2)::FilteredCertificate =
-    FilteredCertificate(fraction, belowFraction, failureProbability, growth)
-
-function _certified(stage::FilteredCertificate, method::CertifiedDavidson,
-                    q::Quadratic{T}, search::EigenResult, rng,
-                    workspace::Workspace)::EigenResult where {T}
-    RealT = real(T)
-    lower = stage.fraction * Float64(search.λ)
-    below = stage.belowFraction * lower
-    upper = Float64(normBound(q))
-    (lower < upper &&
-     lower - below > _dependenceThreshold(RealT) * upper) ||
-        return _withStages(search, search, nothing)
-    report = filteredCertificate(q; lower, upper, below,
-                                 failureProbability = stage.failureProbability,
-                                 growth = stage.growth, rng)
-    if !report.certified && report.quotient < 0
-        again = _checkedDefiniteCheck(q, method.search,
-                                      reshape(report.vector, :, 1), rng,
-                                      workspace, nothing)
-        return _withFilter(again.λ < search.λ ? again : search, search,
-                           report, again)
-    end
-    return _withFilter(search, search, report, nothing)
-end
-
-# The composite's result with the filtered certificate: λ, the vector, its
-# residual and status from `best` (the search's, or the search's again from
-# the filter's vector where that found a lower Rayleigh quotient), the
-# bracket's lower end the certified `below` (the search's own otherwise),
-# every stage's counts, and the probability that the lower end is wrong.
-function _withFilter(best::EigenResult, search::EigenResult,
-                     report::CertificateReport,
-                     again::Union{Nothing, EigenResult})::EigenResult
-    lower = report.certified ? max(search.bracket[1],
-                                   oftype(best.λ, report.below)) :
-                               search.bracket[1]
-    extra(f) = again === nothing ? 0 : f(again)
-    details = (; search.details..., searchProducts = search.products,
-               certificate = report,
-               failureProbability = report.certified ?
-                                    report.failureProbability : 0.0)
-    return EigenResult(best.λ, best.w, best.residual, best.status,
-                       search.iterations + report.steps +
-                       extra(r -> r.iterations),
-                       search.products + report.products +
-                       extra(r -> r.products),
-                       best.negativeCount,
-                       max(search.factorizationError,
-                           extra(r -> r.factorizationError)),
-                       best.coreRank, (lower, best.λ), details)
-end
-
 # The composite's result: λ, the vector, its residual and status from
 # `best`, the bracket's lower end the better of the stages' (the search's
 # alone without a certificate), both stages' counts, and the search's
-# details with the certificate's; a deterministic lower end, so the
-# probability that it is wrong is 0.
+# details with the certificate's.
 function _withStages(best::EigenResult, search::EigenResult,
                      certificate::Union{Nothing, EigenResult})::EigenResult
     lower = certificate === nothing ? search.bracket[1] :
             max(search.bracket[1], certificate.bracket[1])
     details = (; search.details..., searchProducts = search.products,
-               certificate, failureProbability = 0.0)
+               certificate)
     if certificate !== nothing && haskey(certificate.details, :split)
         details = (; details..., split = certificate.details.split)
     end

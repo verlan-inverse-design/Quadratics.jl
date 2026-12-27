@@ -76,7 +76,6 @@ include("rules/davidson.jl")        # the two-path Davidson method,
 include("rules/shiftInvert.jl")     # shift-and-invert Davidson,
 include("rules/certified.jl")       # the check certified both ways,
 include("rules/conformance.jl")     # and the conformance kit
-include("certificate.jl")            # the filtered one-sided certificate
 include("qcqp/families.jl")          # the Lagrangian: constraint families,
 include("qcqp/lagrangian.jl")        # the type and its shared state,
 include("qcqp/evalSlots.jl")         # the operations on an evaluation slot,
@@ -135,8 +134,6 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                RuleUnsupportedError
 #   checkRule, RuleReport (the conformance kit)         src/rules/conformance.jl
 @compat public checkRule, RuleReport
-#   filteredCertificate, CertificateReport              src/certificate.jl
-@compat public filteredCertificate, CertificateReport
 
 # The blocks of the variable, their fields (mixed real and complex
 # quadratics), and an array over them as coordinates or realified rows.
@@ -172,7 +169,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   CertifiedDavidson (with rule parts, the default by structure)
 #                                                       src/rules/certified.jl
 @compat public SplitLanczos, CarriedSplit, WallComplement, TwoPathDavidson,
-               ShiftInvertDavidson, CertifiedDavidson, FilteredCertificate
+               ShiftInvertDavidson, CertifiedDavidson
 @compat public SolveResult, EigenResult, Workspace, workspaceArray
 
 # The Lagrangian L(λ, ν) = q₀ + Σ_f (Σᵢ λ_{f,i} R_{f,i} + Σⱼ ν_{f,j} Q_{f,j})
@@ -193,7 +190,6 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public Lagrangian, StaleEvalSlotError, SolveSetup
 @compat public currentEvalSlot, quadratic, moments, multipliers,
                multiplierIndices, activeMultipliers, labels, definiteness,
-               definitenessFailureProbability,
                wallDirection, wallSources, wallCapacity
 @compat public updateRepresentative!, compress!, addWallSource!,
                removeWallSource!, growWalls!, setWallMagnitudes!, accept!

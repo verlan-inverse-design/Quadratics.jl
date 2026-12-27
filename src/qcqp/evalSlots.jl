@@ -353,9 +353,7 @@ developer notes §11) bounds λ_min only above: a negative λ labels the slot
 within `ruleSchurLimit`; or there are no rule parts), when a closing count
 bounds λ_min below and the slot is labelled as by `DirectEigen`'s bracket.
 `CertifiedDavidson`, the default where a rule is known only by its
-products, bounds it below by its certificate (the split's, or with
-[`FilteredCertificate`](@ref) the filtered one's, which holds except with
-the probability that [`definitenessFailureProbability`](@ref) returns), and
+products, bounds it below by its certificate (the split's by default), and
 a lower end that does not reach above zero under a positive λ leaves the
 slot `:unverified`, as for `TwoPathDavidson`, never `:singular`.
 
@@ -419,8 +417,6 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     s.hasWall = result.w !== nothing
     s.check = result
     s.definiteness = _definitenessLabel(result, method)
-    s.definitenessFailureProbability = s.definiteness === :verified ?
-        Float64(get(result.details, :failureProbability, 0.0)) : 0.0
     return result
 end
 
@@ -554,8 +550,7 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
                             penalized, shor, gap, pointErrors, defect,
                             bounds.displacement, bounds.fieldDisplacement,
                             bounds.gradientError, energyError,
-                            s.definiteness,
-                            _definitenessFailureProbability(s), inCone,
+                            s.definiteness, inCone,
                             s.definiteness === :verified && inCone, status,
                             residual, factorizationError, stationary.coreRank,
                             stationary, fields, bounds.refinement, s.check)
@@ -786,13 +781,6 @@ function _definitenessLabel(result::EigenResult,
         upper > 0 && return :unverified
     return _definitenessLabel(result)
 end
-
-# The probability that the slot's label is wrong
-# (definitenessFailureProbability): the one stored with a :verified label,
-# the only label a probabilistic certificate gives; a solve that then finds
-# the slot past the wall relabels it :violated, which is deterministic.
-_definitenessFailureProbability(s::_EvalSlot)::Float64 =
-    s.definiteness === :verified ? s.definitenessFailureProbability : 0.0
 
 function _definitenessLabel(result::EigenResult)::Symbol
     result.status === :definite && return :verified

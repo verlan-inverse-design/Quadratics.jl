@@ -568,7 +568,6 @@ using Quadratics: Lagrangian, ConstraintFamily, DiagonalFamily, ProductFamily,
     updateRepresentative!, compress!, addWallSource!, removeWallSource!,
     setWallMagnitudes!, accept!, currentEvalSlot, quadratic, moments,
     multipliers, multiplierIndices, activeMultipliers, labels, definiteness,
-    definitenessFailureProbability,
     wallDirection, wallSources, SolveResult, EigenResult
 
 # The binary constraints xᵢ(1 − xᵢ) = 0 as a family with vector r.
@@ -915,8 +914,7 @@ using Quadratics: RuleTerm, DiagonalParameter, PortParameter, DenseRule,
     RuleUnsupportedError, applyRule!, ruleFactorization, ruleInertia,
     hasRuleFactorization, rulePreconditioner, ruleNormBound, absorb!,
     combineParameters!, parameterSize, absorbsPorts, portCount,
-    TwoPathDavidson, ShiftInvertDavidson, CertifiedDavidson,
-    FilteredCertificate, CertificateReport
+    TwoPathDavidson, ShiftInvertDavidson, CertifiedDavidson
 
 using Quadratics: checkRule, RuleReport
 

@@ -13,7 +13,7 @@
 
 using Quadratics: ImproperParameter, hasImproperFactorization, isMixed,
     realified, coordinates, ShiftInvertDavidson, CertifiedDavidson,
-    TwoPathDavidson, RuleUnsupportedError, filteredCertificate
+    TwoPathDavidson, RuleUnsupportedError
 
 # The photonic shape on m pixels: a complex field p (block 1) with its port
 # rule (ports I and G, per-pixel blocks Θ with Θ₁₁ about `shift`, and an
@@ -197,14 +197,11 @@ DEBUGGING &&
         split = definiteCheck(q; method = SplitLanczos(T))
         @test split.bracket[1] <= λmin + 1e-9 * width
         # The default check (CertifiedDavidson where the rule gives only its
-        # products) and the filtered certificate, from products alone.
+        # products), from products alone.
         default = definiteCheck(q)
         @test within(default.λ, λmin; atol = 1e-7 * width)
         @test default.bracket[1] <= λmin + 1e-9 * width
         λmin > 0 && @test default.bracket[1] > 0
-        filtered = filteredCertificate(q; lower = Float64(abs(λmin)) / 2,
-                                       upper = 2 * width)
-        @test filtered.certified == (λmin > 0)
         cg = solve(q; method = ConjugateGradient(T))
         λmin > 0 && @test norm(BigFloat.(Array(cg.x)) - stationary) <=
                           1e3 * eps(T)^(2 / 3) * norm(stationary) *

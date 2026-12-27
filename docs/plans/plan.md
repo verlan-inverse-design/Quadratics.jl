@@ -556,7 +556,7 @@ The third line is the weak one, a heavy direction inside a lighter family of thr
 
 **Certificates without a factorization.** `TwoPathDavidson` certifies a negative eigenvalue only; Lanczos's confirming run and the split certificate verify a slot whose rules are known by their products, on their premise of a Krylov space carried to invariance from random directions (notes §7, §11). The routes that certify otherwise, with a stated probability or from bounds:
 
-- **A preconditioned filter** for `filteredCertificate` (built without one, notes §11). On $\mathbf A\mathbf M^{-1}$, self-adjoint in the $\mathbf M^{-1}$ inner product, the filter's degree would follow $\sqrt{\kappa}$ of the preconditioned spectrum; but Kuczyński and Woźniakowski's bound needs a start uniform in that inner product, $\mathbf M^{1/2}\mathbf g$, which `ldiv!` alone cannot give, and a Gaussian start in the plain inner product weakens the bound by a factor tied to $\mathrm{cond}(\mathbf M)$.
+- **A preconditioned filter** for the filtered certificate (built without one and retired on 2026-12-27, notes §11: this item would bring it back). On $\mathbf A\mathbf M^{-1}$, self-adjoint in the $\mathbf M^{-1}$ inner product, the filter's degree would follow $\sqrt{\kappa}$ of the preconditioned spectrum; but Kuczyński and Woźniakowski's bound needs a start uniform in that inner product, $\mathbf M^{1/2}\mathbf g$, which `ldiv!` alone cannot give, and a Gaussian start in the plain inner product weakens the bound by a factor tied to $\mathrm{cond}(\mathbf M)$.
 - **The capped count**, the **Frobenius budget** and **propagation** of a certificate from one multiplier point to nearby ones (Weyl, with the change of $`\mathbf A_{\boldsymbol\lambda}`$ bounded through the rules' norm bounds). They trust `portNormBound` and `operatorNormBound`, which an estimate must never replace; the filtered certificate needs no trusted norm (a wrong `upper` makes it inconclusive, never false).
 
 **Preconditioners and their policies.**
@@ -573,7 +573,7 @@ The third line is the weak one, a heavy direction inside a lighter family of thr
 **Solvers.**
 
 - **The energy split of the coupled bordered system** for the Lagrangian's Hessian: with rule parts a direct method's `solve!(Z, L, k, G)` is the plain solve of the slot's quadratic (`hessian!`'s solve-based form, `:solve`, until its retirement on 2026-12-21), which can lose digits along dominant factored directions; the split needs the rule block's energy from the rule's solves.
-- **Counts from factorizations that perturb pivots**: today they solve but give no count; a recount with a stricter pivot threshold, or the filtered certificate, would give one.
+- **Counts from factorizations that perturb pivots**: today they solve but give no count; a recount with a stricter pivot threshold would give one (or the filtered certificate, retired on 2026-12-27, notes §11).
 - **A rule block singular at the solve's shift** (notes §11): `DirectSolve` reports the elimination's breakdown as `:singular`, though $\mathbf A$ may be positive definite. A setup at a shift moved by $\sqrt{\varepsilon}$ of the scale with refinement on the true residual, as a factorization that perturbs its pivots gives, or the block's null vectors moved into the border, would solve it.
 - **Lanczos's rule rows** are scaled by a constant, $1/\sqrt{\lVert\mathbf R\rVert}$, rather than by the rule's preconditioner: a congruence by the preconditioner would speed `PreconditionedLanczos` and `SplitLanczos` on rules known by their products.
 
