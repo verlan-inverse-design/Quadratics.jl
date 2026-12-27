@@ -26,7 +26,7 @@ function fanned(setup, q, B = nothing; rounds = 6, hostTasks = false,
                 options...)::Tuple
     fan = fanOut(setup; options...)
     point = loadPoint(fan, q, B)
-    result = solvePoint!(fan, point, q; rounds, hostTasks)
+    result = solvePoint!(fan, point; rounds, hostTasks)
     x = gather(fan, point)
     return result, B === nothing ? vec(x) : x
 end
@@ -74,7 +74,7 @@ end
     setup = formsSetup(q)
     fan = fanOut(setup; chunk = 1000)
     point = loadPoint(fan, q)
-    result = solvePoint!(fan, point, q; rounds = 1)
+    result = solvePoint!(fan, point; rounds = 1)
     m = only(setup.parts).m
     # Four units of m columns: m(m + 1) numbers a unit for the Gram
     # matrix and h, 2m for the round's products, 2 for its sizes; and m

@@ -144,14 +144,17 @@ end
 """
     Point
 
-The point's data on the workers, unit by unit, for `k` right-hand sides
-(one, the linear part, for the stationary point), with the host's copies of
-the diagonal and of the right-hand sides on the rows that no group meets.
+The point's data: on the workers, unit by unit, the diagonal and `k`
+right-hand sides (one, the linear part, for the stationary point); on the
+host, the quadratic with its columns even (`q`: a point reads its groups'
+cores and offsets, small matrices, and never its columns), and the diagonal
+and the right-hand sides, for the rows that no group meets.
 """
 struct Point{T, RT}
     k::Int
     offsets::Bool
     units::Vector{UnitPoint}
+    q::Quadratic{T}
     d::Vector{RT}
     b::Matrix{T}
 end
@@ -162,7 +165,13 @@ end
 The diagonal of `q` and its linear part, or the columns `B`, on the
 workers, with the arrays that the stages write. (In the package they would
 be there already: a quadratic lives on its device. What this moves is not
-counted among a point's crossings.) Throws where the fast form would put
+counted among a point's crossings.) It also does here, once, what
+`solveFast` does at every point over all of the columns' entries on the
+host: bringing them to even lengths (`_evenColumns`) and holding them
+against the setup's. With a setup that knows its columns' scales and by
+what they are told apart, a point would need neither; the cores and the
+offsets are all that it reads of the groups. Throws where the fast form
+would put
 rows of a part into its small system, which the prototype does not do:
 rows that a coupling meets, rows whose diagonal is a hundredth of the
 part's largest or less, and parts of at most eight rows a column.
@@ -197,7 +206,7 @@ function loadPoint(fan::Fan{T, TE, RT}, q::Quadratic{T},
                   like(fan.panel > 0 ? min(fan.panel, n) : n, m + k),
                   like(m, m + k), like(m, 2k), like(m, k))
     end
-    return Point{T, RT}(k, B === nothing, units, d, b)
+    return Point{T, RT}(k, B === nothing, units, q, d, b)
 end
 
 # =============================================================================
@@ -319,27 +328,27 @@ end
 const STAGES = (:gram, :rows, :correct, :cores, :system, :solves)
 
 """
-    solvePoint!(fan, point, q; κ, wide = :detect, rounds = 6,
+    solvePoint!(fan, point; κ, wide = :detect, rounds = 6,
                 hostTasks = false)
         -> (; status, negativeCount, uncertainty, wide, rounds, seconds,
             crossed)
 
 One point of `solveFast` with the work over the rows on the workers: the
-stationary point of `q`, or the fields of the point's right-hand sides,
-left where the units are (`gather` brings them to the host). `rounds` is the
-most refinements; a part stops at a step of at most 4ε of its solution. The
-uncertainty is what the cores' terms may have lost and the last step: the
-estimate of `solveFast` from random errors is not made here. `seconds` has
-the stages' times, `crossed` what crossed during the call (a `Tally`, the
-units' summed), and `hostTasks` solves the parts' small systems in tasks of
-their own.
+stationary point of the point's quadratic, or the fields of its right-hand
+sides, left where the units are (`gather` brings them to the host).
+`rounds` is the most refinements; a part stops at a step of at most 4ε of
+its solution. The uncertainty is what the cores' terms may have lost and
+the last step: the estimate of `solveFast` from random errors is not made
+here. `seconds` has the stages' times and the whole call's (`:all`),
+`crossed` what crossed during the call (a `Tally`, the units' summed), and
+`hostTasks` solves the parts' small systems in tasks of their own.
 """
-function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT},
-                     q::Quadratic{T}; κ::Real = KAPPA,
-                     wide::Symbol = :detect, rounds::Int = 6,
+function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
+                     κ::Real = KAPPA, wide::Symbol = :detect,
+                     rounds::Int = 6,
                      hostTasks::Bool = false)::NamedTuple where {T, TE, RT}
-    q = Quadratics._evenColumns(q)
-    setup, k = fan.setup, point.k
+    started = time_ns()
+    q, setup, k = point.q, fan.setup, point.k
     parts = eachindex(setup.parts)
     seconds = Dict{Symbol, Float64}(stage => 0.0 for stage in STAGES)
     before = total(fan)
@@ -422,6 +431,7 @@ function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT},
         negatives += state.negatives + sum(negative[fan.byPart[p]])
     end
     status === :converged && negatives > 0 && (status = :notConcave)
+    seconds[:all] = (time_ns() - started) / 1e9
     return (; status,
             negativeCount = status === :singular ? nothing : negatives,
             uncertainty, wide = widened, rounds = maximum(done; init = 0),
