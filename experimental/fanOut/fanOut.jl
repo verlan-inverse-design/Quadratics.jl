@@ -331,7 +331,7 @@ const STAGES = (:gram, :rows, :correct, :cores, :system, :solves)
     solvePoint!(fan, point; κ, wide = :detect, rounds = 6,
                 hostTasks = false)
         -> (; status, negativeCount, uncertainty, wide, rounds, seconds,
-            crossed)
+            crossed, systems)
 
 One point of `solveFast` with the work over the rows on the workers: the
 stationary point of the point's quadratic, or the fields of its right-hand
@@ -340,8 +340,9 @@ sides, left where the units are (`gather` brings them to the host).
 its solution. The uncertainty is what the cores' terms may have lost and
 the last step: the estimate of `solveFast` from random errors is not made
 here. `seconds` has the stages' times and the whole call's (`:all`),
-`crossed` what crossed during the call (a `Tally`, the units' summed), and
-`hostTasks` solves the parts' small systems in tasks of their own.
+`crossed` what crossed during the call (a `Tally`, the units' summed),
+`systems` the parts' small systems as they were formed, and `hostTasks`
+solves them in tasks of their own.
 """
 function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
                      κ::Real = KAPPA, wide::Symbol = :detect,
@@ -435,7 +436,8 @@ function solvePoint!(fan::Fan{T, TE, RT}, point::Point{T, RT};
     return (; status,
             negativeCount = status === :singular ? nothing : negatives,
             uncertainty, wide = widened, rounds = maximum(done; init = 0),
-            seconds, crossed = total(fan) - before)
+            seconds, crossed = total(fan) - before,
+            systems = [state.K for state in states])
 end
 
 # A part's small algebra after stage A: G and h from its units' blocks,
@@ -506,7 +508,7 @@ function partSystem(fan::Fan{T, TE, RT}, point::Point{T, RT},
     # (A part none of whose factors holds anything has no small system.)
     solved(right) = ρ == 0 ? right :
                     scaling .* (factors \ (scaling .* right))
-    singular && return (; status = :singular, wide = widened, lost)
+    singular && return (; status = :singular, wide = widened, lost, K)
     local f, γ
     βs = point.offsets ? reshape(β, :, 1) : zeros(T, ρ, k)
     clock[:solves] += @elapsed begin
@@ -516,8 +518,8 @@ function partSystem(fan::Fan{T, TE, RT}, point::Point{T, RT},
         γ = onto(f)
         point.offsets && (γ .+= g₀)
     end
-    return (; status = :converged, wide = widened, lost, Δ, βs, onto, back,
-            solved, f, γ, δγ = zeros(T, m, k),
+    return (; status = :converged, wide = widened, lost, K, Δ, βs, onto,
+            back, solved, f, γ, δγ = zeros(T, m, k),
             negatives = (ρ == 0 ? 0 : FastForms._negatives(factors.D)) -
                         count(>(0), Δ))
 end
