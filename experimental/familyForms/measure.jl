@@ -43,6 +43,47 @@ function quadratic(rng, sizes, families)::Quadratic
                                          for (U, C, β, support) in families])
 end
 
+# The single direction V a of weight `one` inside the family of weight w on
+# the columns V, n rows and r directions (the tables' line, at any size).
+inside(w, one; n = 8, r = 3) = rng -> begin
+    V = directions(rng, n, r)
+    quadratic(rng, [n], [heavy(rng, V, w),
+                         single(rng, V * randn(rng, r), one)])
+end
+
+# F families on n rows: a family of three random directions; or, two in five
+# from the second on, a family in the directions of an earlier one's
+# columns; or, one in five, a single direction there. Weights 10⁰ to 10¹⁵.
+# With `whole` the columns are whole multiples of a power of two near
+# 1/(16√n) and the combinations have whole coefficients up to 2, so that
+# every product is exact and the columns depend on each other exactly as
+# they are stored.
+grown(F; n, whole = false) = rng -> begin
+    made = Family[]
+    unit = 2.0^-(4 + round(Int, log2(sqrt(n))))
+    fresh() = whole ? unit .* round.(16 .* randn(rng, n, 3)) :
+                      directions(rng, n, 3)
+    function mixed(r, k)
+        whole || return randn(rng, r, k)
+        while true
+            M = Float64.(rand(rng, -2:2, r, k))
+            all(!iszero, eachcol(M)) && return M
+        end
+    end
+    for f in 1:F
+        w, kind = 10.0^(15 * rand(rng)), rand(rng)
+        if f == 1 || kind < 0.4
+            push!(made, heavy(rng, fresh(), w))
+        else
+            V = made[rand(rng, 1:f-1)][1]
+            r = size(V, 2)
+            push!(made, kind < 0.8 ? heavy(rng, V * mixed(r, 3), w) :
+                                     single(rng, vec(V * mixed(r, 1)), w))
+        end
+    end
+    quadratic(rng, [n], made)
+end
+
 # The solution of A x = b − Σ U C β in BigFloat.
 function exact(q::Quadratic)::Vector{BigFloat}
     A, h = Matrix{BigFloat}(Diagonal(big.(q.D.diag))), big.(q.b)
@@ -119,9 +160,10 @@ function oneBlock(report = report)::Nothing
     return nothing
 end
 
-function acrossBlocks(report = report)::Nothing
+function acrossBlocks(report = report;
+                      weights = (1e4, 1e8, 1e12))::Nothing
     println("across blocks")
-    for w in (1e4, 1e8, 1e12)
+    for w in weights
         report("three blocks of 8, one in the span of two others, $w",
                rng -> begin
             V, W = randn(rng, 16, 2), randn(rng, 16, 2)

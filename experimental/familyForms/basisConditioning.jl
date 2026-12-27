@@ -29,14 +29,6 @@ using Quadratics: _borderedSystem, _compress, _factorTimes!,
 
 const SEEDS = parse(Int, get(ENV, "SEEDS", "300"))
 
-# The single direction V a of weight `one` inside the family of weight w on
-# the columns V, n rows and r directions (measure.jl's line).
-inside(w, one; n = 8, r = 3) = rng -> begin
-    V = directions(rng, n, r)
-    quadratic(rng, [n], [heavy(rng, V, w),
-                         single(rng, V * randn(rng, r), one)])
-end
-
 # The solution of q by the bordered solve with a second pass in the working
 # precision, from the package's own pieces: the first pass is solve(q)'s
 # (`_smallSolution!`, `_fromSmallSolution!`); the second takes its forces η
