@@ -1,29 +1,33 @@
 # run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl beyond
-# machine sheet, 2026-12-27 13:29:13 -0500
+# machine sheet, 2026-12-27 14:24:02 -0500
 # CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
 # caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
-# memory: 61.3 GiB, 52.2 GiB available; this process is capped at 50.0 GiB; governor powersave
-# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 43, 480.00 W
 # CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
 #   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
 #   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
 # Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
 # BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
 # environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
-# load average 2.20 2.47 1.93; no other Julia process running
-# Quadratics at 006e174 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+# load average 2.28 2.31 2.04; no other Julia process running
+# Quadratics at a8f81d0 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
 
 ## beyond: one unit whose columns do not fit on the device (its vectors do), streamed from the host a panel at a time
-  120000000 × 24   ( 23.0 GB of columns on the host,  7.6 GiB in use on the device), Gram in Float64 | stage A   2.382 s ( 9.67 GB/s crossing) | stage B   1.967 s (11.71 GB/s) | stage C   1.912 s (12.05 GB/s) | a point with one round   6.260 s
-                   several points' Gram matrices a crossing, in Float64 | 1 points   2.375 s,   2.375 s a point | 2 points   2.880 s,   1.440 s a point | 4 points   3.904 s,   0.976 s a point |
-                   the host alone, 8 threads (Float64) | stage A   2.122 s | the rows of stage B   1.045 s
-  120000000 × 24   ( 23.0 GB of columns on the host,  7.7 GiB in use on the device), Gram in Float32 | stage A   1.018 s (11.32 GB/s crossing) | stage B   1.965 s (11.72 GB/s) | stage C   1.907 s (12.08 GB/s) | a point with one round   4.890 s
-                   several points' Gram matrices a crossing, in Float32 | 1 points   0.999 s,   0.999 s a point | 2 points   1.067 s,   0.534 s a point | 4 points   1.202 s,   0.300 s a point |
-                   the host alone, 8 threads (Float64) | stage A   2.116 s | the rows of stage B   1.040 s
-    7500000 × 384  ( 23.0 GB of columns on the host,  0.9 GiB in use on the device), Gram in Float64 | stage A   6.453 s ( 3.57 GB/s crossing) | stage B   1.947 s (11.84 GB/s) | stage C   1.895 s (12.16 GB/s) | a point with one round  10.295 s
-                   several points' Gram matrices a crossing, in Float64 | 1 points  10.946 s,  10.946 s a point | 2 points  20.149 s,  10.074 s a point | 4 points  38.435 s,   9.609 s a point |
-                   the host alone, 8 threads (Float64) | stage A   6.994 s | the rows of stage B   0.396 s
-    7500000 × 384  ( 23.0 GB of columns on the host,  0.9 GiB in use on the device), Gram in Float32 | stage A   1.100 s (10.47 GB/s crossing) | stage B   1.945 s (11.84 GB/s) | stage C   1.893 s (12.17 GB/s) | a point with one round   4.939 s
-                   several points' Gram matrices a crossing, in Float32 | 1 points   1.080 s,   1.080 s a point | 2 points   1.227 s,   0.614 s a point | 4 points   1.522 s,   0.380 s a point |
-                   the host alone, 8 threads (Float64) | stage A   6.579 s | the rows of stage B   0.396 s
-# ended with exit 0 at 13:34:58
+  120000000 × 24   ( 23.0 GB of columns on the host,  7.6 GiB in use on the device), Gram in Float64 | stage A   2.377 s ( 9.69 GB/s crossing) | stage B   1.962 s (11.75 GB/s) | stage C   1.905 s (12.10 GB/s) | a point with one round   6.244 s, with none   4.339 s
+                   several points' Gram matrices a crossing, in Float64 | 1 points   2.370 s,   2.370 s a point | 2 points   2.878 s,   1.439 s a point | 4 points   3.895 s,   0.974 s a point |
+                   the host alone, 8 threads (Float64) | stage A   2.127 s | the rows of stage B   1.043 s
+  120000000 × 24   ( 23.0 GB of columns on the host,  7.9 GiB in use on the device), Gram in Float64, the next panel copied ahead | stage A   1.863 s (12.37 GB/s crossing) | stage B   1.864 s (12.36 GB/s) | stage C   1.863 s (12.37 GB/s) | a point with one round   5.590 s, with none   3.727 s
+  120000000 × 24   ( 23.0 GB of columns on the host,  7.7 GiB in use on the device), Gram in Float32 | stage A   1.018 s (11.31 GB/s crossing) | stage B   1.962 s (11.74 GB/s) | stage C   1.906 s (12.09 GB/s) | a point with one round   4.887 s, with none   2.981 s
+                   several points' Gram matrices a crossing, in Float32 | 1 points   1.000 s,   1.000 s a point | 2 points   1.067 s,   0.533 s a point | 4 points   1.202 s,   0.300 s a point |
+                   the host alone, 8 threads (Float64) | stage A   2.149 s | the rows of stage B   1.042 s
+  120000000 × 24   ( 23.0 GB of columns on the host,  8.1 GiB in use on the device), Gram in Float32, the next panel copied ahead | stage A   0.932 s (12.36 GB/s crossing) | stage B   1.857 s (12.41 GB/s) | stage C   1.860 s (12.38 GB/s) | a point with one round   4.650 s, with none   2.789 s
+    7500000 × 384  ( 23.0 GB of columns on the host,  0.9 GiB in use on the device), Gram in Float64 | stage A   6.450 s ( 3.57 GB/s crossing) | stage B   1.944 s (11.85 GB/s) | stage C   1.890 s (12.19 GB/s) | a point with one round  10.283 s, with none   8.394 s
+                   several points' Gram matrices a crossing, in Float64 | 1 points  10.943 s,  10.943 s a point | 2 points  20.025 s,  10.012 s a point | 4 points  38.188 s,   9.547 s a point |
+                   the host alone, 8 threads (Float64) | stage A   6.894 s | the rows of stage B   0.396 s
+    7500000 × 384  ( 23.0 GB of columns on the host,  1.2 GiB in use on the device), Gram in Float64, the next panel copied ahead | stage A   5.458 s ( 4.22 GB/s crossing) | stage B   1.860 s (12.39 GB/s) | stage C   1.862 s (12.37 GB/s) | a point with one round   9.180 s, with none   7.318 s
+    7500000 × 384  ( 23.0 GB of columns on the host,  0.9 GiB in use on the device), Gram in Float32 | stage A   1.098 s (10.49 GB/s crossing) | stage B   1.943 s (11.86 GB/s) | stage C   1.892 s (12.18 GB/s) | a point with one round   4.933 s, with none   3.041 s
+                   several points' Gram matrices a crossing, in Float32 | 1 points   1.079 s,   1.079 s a point | 2 points   1.223 s,   0.611 s a point | 4 points   1.514 s,   0.379 s a point |
+                   the host alone, 8 threads (Float64) | stage A   7.639 s | the rows of stage B   0.396 s
+    7500000 × 384  ( 23.0 GB of columns on the host,  1.4 GiB in use on the device), Gram in Float32, the next panel copied ahead | stage A   0.935 s (12.32 GB/s crossing) | stage B   1.863 s (12.37 GB/s) | stage C   1.857 s (12.41 GB/s) | a point with one round   4.654 s, with none   2.798 s
+# ended with exit 0 at 14:31:32

@@ -1,0 +1,22 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl cells
+# machine sheet, 2026-12-27 14:32:07 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 40, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.98 1.98 1.92; no other Julia process running
+# Quadratics at a8f81d0 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## cells: a diagonal that is constant on K cells of rows; a point's Gram matrix from the cells' own, against stage A over the rows
+   10000000 × 24  in     100 cells of  100000 rows | the cells' matrices:     0.5 MiB, formed in    60.29 ms | a point's G and h from them: host    0.004 ms, device   0.018 ms | stage A over the rows, device   42.476 ms |   10285 and   2335 times | apart 3e-15
+   10000000 × 24  in   10000 cells of    1000 rows | the cells' matrices:    45.8 MiB, formed in    36.51 ms | a point's G and h from them: host    0.826 ms, device   0.081 ms | stage A over the rows, device   42.457 ms |      51 and    525 times | apart 3e-15
+   10000000 × 24  in  100000 cells of     100 rows | the cells' matrices:   457.8 MiB, formed in    40.96 ms | a point's G and h from them: host   11.150 ms, device   0.571 ms | stage A over the rows, device   42.404 ms |       4 and     74 times | apart 8e-15
+    1000000 × 96  in     100 cells of   10000 rows | the cells' matrices:     7.1 MiB, formed in    60.16 ms | a point's G and h from them: host    0.054 ms, device   0.033 ms | stage A over the rows, device   69.378 ms |    1274 and   2109 times | apart 1e-15
+    1000000 × 96  in    1000 cells of    1000 rows | the cells' matrices:    71.0 MiB, formed in    58.06 ms | a point's G and h from them: host    1.124 ms, device   0.111 ms | stage A over the rows, device   69.322 ms |      62 and    623 times | apart 2e-15
+# ended with exit 0 at 14:32:29

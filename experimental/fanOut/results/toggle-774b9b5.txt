@@ -1,0 +1,97 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl toggle
+# machine sheet, 2026-12-27 14:04:42 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 41, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.65 1.31 1.37; no other Julia process running
+# Quadratics at a8f81d0 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## toggle: a fan placed by a budget of the device's memory: the vectors and the buffers first, then as many runs' columns as fit, the others page-locked on the host and streamed; no round with the Gram matrix in Float64, rounds as needed with it in Float32
+
+one block, 24 columns: 10000000 rows, 1 parts, runs of 1048576 rows, panels of 262144, Gram in Float64 | the fan needs 0.640 GB of vectors, 1.632 GB of buffers and 1.920 GB of columns; the device has 22.3 GB to give
+  what the device has free           100.0% of the columns on the device, the others streamed, copied ahead       |     57.296 ms | Gram    48.992 rows     7.753 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.5e-17
+  a budget for 100% of the columns   100.0% of the columns on the device, the others streamed                     |     57.511 ms | Gram    49.237 rows     7.739 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.5e-17
+  a budget for  75% of the columns    73.4% of the columns on the device, the others streamed                     |    140.212 ms | Gram    90.497 rows    49.183 correct     0.000 | rounds 0 | crossed   1.021 GB | apart 9.5e-17
+  a budget for  75% of the columns    73.4% of the columns on the device, the others streamed, copied ahead       |    130.864 ms | Gram    81.707 rows    48.618 correct     0.000 | rounds 0 | crossed   1.021 GB | apart 9.5e-17
+  a budget for  50% of the columns    47.6% of the columns on the device, the others streamed                     |    218.326 ms | Gram   128.876 rows    88.828 correct     0.000 | rounds 0 | crossed   2.013 GB | apart 9.5e-17
+  a budget for  50% of the columns    47.6% of the columns on the device, the others streamed, copied ahead       |    201.716 ms | Gram   113.558 rows    87.622 correct     0.000 | rounds 0 | crossed   2.013 GB | apart 9.5e-17
+  a budget for  25% of the columns    21.0% of the columns on the device, the others streamed                     |    302.868 ms | Gram   171.715 rows   130.635 correct     0.000 | rounds 0 | crossed   3.035 GB | apart 9.5e-17
+  a budget for  25% of the columns    21.0% of the columns on the device, the others streamed, copied ahead       |    275.493 ms | Gram   146.446 rows   128.477 correct     0.000 | rounds 0 | crossed   3.035 GB | apart 9.5e-17
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed                     |    364.714 ms | Gram   203.738 rows   160.400 correct     0.000 | rounds 0 | crossed   3.840 GB | apart 9.5e-17
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed, copied ahead       |    333.266 ms | Gram   172.041 rows   160.686 correct     0.000 | rounds 0 | crossed   3.840 GB | apart 9.5e-17
+  a budget for  75% of the fan        83.9% of the columns on the device, the others the host's own (8 workers)   |     67.523 ms | Gram    53.477 rows    13.346 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.5e-17
+  a budget for  50% of the fan        52.4% of the columns on the device, the others the host's own (8 workers)   |    105.284 ms | Gram    82.517 rows    22.074 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.5e-17
+  a budget for  25% of the fan        26.6% of the columns on the device, the others the host's own (8 workers)   |    146.012 ms | Gram   115.335 rows    29.949 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.5e-17
+  a budget for   0% of the fan         0.0% of the columns on the device, the others the host's own (8 workers)   |    227.568 ms | Gram   179.481 rows    47.390 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 9.8e-17
+
+one block, 24 columns: 10000000 rows, 1 parts, runs of 1048576 rows, panels of 262144, Gram in Float32 | the fan needs 0.640 GB of vectors, 1.923 GB of buffers and 2.880 GB of columns; the device has 22.2 GB to give
+  what the device has free           100.0% of the columns on the device, the others streamed, copied ahead       |     51.730 ms | Gram     9.132 rows    13.062 correct    28.953 | rounds 2 | crossed   0.000 GB | apart 8.0e-17
+  a budget for 100% of the columns   100.0% of the columns on the device, the others streamed                     |     51.623 ms | Gram     8.995 rows    13.073 correct    28.976 | rounds 2 | crossed   0.000 GB | apart 8.0e-17
+  a budget for  75% of the columns    73.4% of the columns on the device, the others streamed                     |    199.901 ms | Gram    30.373 rows    55.226 correct   113.702 | rounds 2 | crossed   1.787 GB | apart 8.0e-17
+  a budget for  75% of the columns    73.4% of the columns on the device, the others streamed, copied ahead       |    191.969 ms | Gram    29.467 rows    52.432 correct   109.298 | rounds 2 | crossed   1.787 GB | apart 8.0e-17
+  a budget for  50% of the columns    47.6% of the columns on the device, the others streamed                     |    338.348 ms | Gram    50.828 rows    94.619 correct   192.164 | rounds 2 | crossed   3.523 GB | apart 8.0e-17
+  a budget for  50% of the columns    47.6% of the columns on the device, the others streamed, copied ahead       |    326.097 ms | Gram    48.276 rows    91.728 correct   185.488 | rounds 2 | crossed   3.523 GB | apart 8.0e-17
+  a budget for  25% of the columns    21.0% of the columns on the device, the others streamed                     |    485.466 ms | Gram    71.486 rows   136.811 correct   276.584 | rounds 2 | crossed   5.311 GB | apart 8.0e-17
+  a budget for  25% of the columns    21.0% of the columns on the device, the others streamed, copied ahead       |    463.860 ms | Gram    68.072 rows   130.987 correct   264.160 | rounds 2 | crossed   5.311 GB | apart 8.0e-17
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed                     |    596.661 ms | Gram    86.847 rows   168.685 correct   340.548 | rounds 2 | crossed   6.720 GB | apart 8.0e-17
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed, copied ahead       |    568.005 ms | Gram    82.920 rows   161.089 correct   323.442 | rounds 2 | crossed   6.720 GB | apart 8.0e-17
+  a budget for  75% of the fan        83.9% of the columns on the device, the others the host's own (8 workers)   |    143.804 ms | Gram    27.819 rows    36.775 correct    78.343 | rounds 2 | crossed   0.000 GB | apart 8.2e-17
+  a budget for  50% of the fan        52.4% of the columns on the device, the others the host's own (8 workers)   |    250.040 ms | Gram    43.446 rows    66.169 correct   139.618 | rounds 2 | crossed   0.000 GB | apart 8.3e-17
+  a budget for  25% of the fan        26.6% of the columns on the device, the others the host's own (8 workers)   |    348.207 ms | Gram    59.124 rows    92.129 correct   196.159 | rounds 2 | crossed   0.000 GB | apart 9.0e-17
+  a budget for   0% of the fan         0.0% of the columns on the device, the others the host's own (8 workers)   |    528.048 ms | Gram    93.630 rows   136.391 correct   297.194 | rounds 2 | crossed   0.000 GB | apart 9.4e-17
+
+pairs of blocks of 10⁵ rows: 3200000 rows, 16 parts, runs of 131072 rows, panels of 131072, Gram in Float64 | the fan needs 0.205 GB of vectors, 1.192 GB of buffers and 0.389 GB of columns; the device has 22.2 GB to give
+  what the device has free           100.0% of the columns on the device, the others streamed, copied ahead       |     17.881 ms | Gram    14.503 rows     1.191 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+  a budget for 100% of the columns   100.0% of the columns on the device, the others streamed                     |     17.650 ms | Gram    14.278 rows     1.184 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+  a budget for  75% of the columns    72.2% of the columns on the device, the others streamed                     |     35.425 ms | Gram    23.126 rows    10.056 correct     0.000 | rounds 0 | crossed   0.216 GB | apart 1.2e-16
+  a budget for  75% of the columns    72.2% of the columns on the device, the others streamed, copied ahead       |     35.397 ms | Gram    23.174 rows    10.091 correct     0.000 | rounds 0 | crossed   0.216 GB | apart 1.2e-16
+  a budget for  50% of the columns    47.5% of the columns on the device, the others streamed                     |     51.250 ms | Gram    31.060 rows    17.993 correct     0.000 | rounds 0 | crossed   0.408 GB | apart 1.2e-16
+  a budget for  50% of the columns    47.5% of the columns on the device, the others streamed, copied ahead       |     51.100 ms | Gram    31.062 rows    17.937 correct     0.000 | rounds 0 | crossed   0.408 GB | apart 1.2e-16
+  a budget for  25% of the columns    22.8% of the columns on the device, the others streamed                     |     66.957 ms | Gram    38.938 rows    25.842 correct     0.000 | rounds 0 | crossed   0.600 GB | apart 1.2e-16
+  a budget for  25% of the columns    22.8% of the columns on the device, the others streamed, copied ahead       |     67.073 ms | Gram    38.993 rows    25.915 correct     0.000 | rounds 0 | crossed   0.600 GB | apart 1.2e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed                     |     81.723 ms | Gram    46.316 rows    33.237 correct     0.000 | rounds 0 | crossed   0.778 GB | apart 1.2e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed, copied ahead       |     81.657 ms | Gram    46.247 rows    33.188 correct     0.000 | rounds 0 | crossed   0.778 GB | apart 1.2e-16
+  a budget for  75% of the fan        93.8% of the columns on the device, the others the host's own (8 workers)   |     17.388 ms | Gram    13.604 rows     1.371 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+  a budget for  50% of the fan        63.0% of the columns on the device, the others the host's own (8 workers)   |     22.592 ms | Gram    16.785 rows     3.368 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+  a budget for  25% of the fan        29.0% of the columns on the device, the others the host's own (8 workers)   |     31.352 ms | Gram    22.578 rows     6.265 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+  a budget for   0% of the fan         0.0% of the columns on the device, the others the host's own (8 workers)   |     42.421 ms | Gram    31.462 rows     8.588 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.2e-16
+
+one block of 10⁵ rows, 384 columns: 100000 rows, 1 parts, runs of 16384 rows, panels of 16384, Gram in Float64 | the fan needs 0.015 GB of vectors, 0.934 GB of buffers and 0.311 GB of columns; the device has 22.2 GB to give
+  what the device has free           100.0% of the columns on the device, the others streamed, copied ahead       |   1037.146 ms | Gram    67.363 rows     0.680 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 2.1e-16
+  a budget for 100% of the columns   100.0% of the columns on the device, the others streamed                     |   1034.340 ms | Gram    67.533 rows     0.670 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 2.1e-16
+  a budget for  75% of the columns    67.2% of the columns on the device, the others streamed                     |   1047.851 ms | Gram    75.438 rows     9.181 correct     0.000 | rounds 0 | crossed   0.204 GB | apart 2.1e-16
+  a budget for  75% of the columns    67.2% of the columns on the device, the others streamed, copied ahead       |   1042.692 ms | Gram    76.004 rows     9.257 correct     0.000 | rounds 0 | crossed   0.204 GB | apart 2.1e-16
+  a budget for  50% of the columns    49.2% of the columns on the device, the others streamed                     |   1048.393 ms | Gram    81.330 rows    13.682 correct     0.000 | rounds 0 | crossed   0.316 GB | apart 2.1e-16
+  a budget for  50% of the columns    49.2% of the columns on the device, the others streamed, copied ahead       |   1046.470 ms | Gram    80.329 rows    13.982 correct     0.000 | rounds 0 | crossed   0.316 GB | apart 2.1e-16
+  a budget for  25% of the columns    18.1% of the columns on the device, the others streamed                     |   1056.583 ms | Gram    88.630 rows    21.992 correct     0.000 | rounds 0 | crossed   0.510 GB | apart 2.1e-16
+  a budget for  25% of the columns    18.1% of the columns on the device, the others streamed, copied ahead       |   1044.118 ms | Gram    89.898 rows    21.934 correct     0.000 | rounds 0 | crossed   0.510 GB | apart 2.1e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed                     |   1051.843 ms | Gram    93.386 rows    26.161 correct     0.000 | rounds 0 | crossed   0.622 GB | apart 2.1e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed, copied ahead       |   1056.038 ms | Gram    94.663 rows    26.580 correct     0.000 | rounds 0 | crossed   0.622 GB | apart 2.1e-16
+  a budget for  75% of the fan        98.3% of the columns on the device, the others the host's own (8 workers)   |   1020.895 ms | Gram    67.962 rows     0.765 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 2.0e-16
+  a budget for  50% of the fan        65.5% of the columns on the device, the others the host's own (8 workers)   |   1045.953 ms | Gram    84.388 rows     3.490 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.8e-16
+  a budget for  25% of the fan        32.8% of the columns on the device, the others the host's own (8 workers)   |   1045.692 ms | Gram    93.431 rows     5.161 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.9e-16
+  a budget for   0% of the fan         0.0% of the columns on the device, the others the host's own (8 workers)   |   1043.813 ms | Gram   102.781 rows     6.326 correct     0.000 | rounds 0 | crossed   0.000 GB | apart 1.8e-16
+
+one block of 10⁵ rows, 384 columns: 100000 rows, 1 parts, runs of 16384 rows, panels of 16384, Gram in Float32 | the fan needs 0.011 GB of vectors, 1.090 GB of buffers and 0.467 GB of columns; the device has 22.2 GB to give
+  what the device has free           100.0% of the columns on the device, the others streamed, copied ahead       |    979.380 ms | Gram     4.617 rows     2.336 correct     3.217 | rounds 2 | crossed   0.000 GB | apart 1.2e-16
+  a budget for 100% of the columns   100.0% of the columns on the device, the others streamed                     |    979.044 ms | Gram     9.576 rows     2.107 correct     3.223 | rounds 2 | crossed   0.000 GB | apart 1.2e-16
+  a budget for  75% of the columns    67.2% of the columns on the device, the others streamed                     |    995.962 ms | Gram     9.044 rows    10.617 correct    21.194 | rounds 2 | crossed   0.357 GB | apart 1.2e-16
+  a budget for  75% of the columns    67.2% of the columns on the device, the others streamed, copied ahead       |    990.400 ms | Gram     8.537 rows    10.209 correct    20.070 | rounds 2 | crossed   0.357 GB | apart 1.2e-16
+  a budget for  50% of the columns    49.2% of the columns on the device, the others streamed                     |   1000.682 ms | Gram    11.577 rows    15.361 correct    30.406 | rounds 2 | crossed   0.554 GB | apart 1.2e-16
+  a budget for  50% of the columns    49.2% of the columns on the device, the others streamed, copied ahead       |   1005.813 ms | Gram    11.561 rows    15.481 correct    30.444 | rounds 2 | crossed   0.554 GB | apart 1.2e-16
+  a budget for  25% of the columns    18.1% of the columns on the device, the others streamed                     |   1016.165 ms | Gram    14.807 rows    22.757 correct    45.174 | rounds 2 | crossed   0.892 GB | apart 1.2e-16
+  a budget for  25% of the columns    18.1% of the columns on the device, the others streamed, copied ahead       |   1015.297 ms | Gram    14.836 rows    22.733 correct    45.294 | rounds 2 | crossed   0.892 GB | apart 1.2e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed                     |   1026.324 ms | Gram    18.008 rows    27.363 correct    55.899 | rounds 2 | crossed   1.089 GB | apart 1.2e-16
+  a budget for   0% of the columns     0.0% of the columns on the device, the others streamed, copied ahead       |   1033.601 ms | Gram    18.078 rows    27.694 correct    55.960 | rounds 2 | crossed   1.089 GB | apart 1.2e-16
+  a budget for  75% of the fan       100.0% of the columns on the device, the others the host's own (8 workers)   |    945.804 ms | Gram     4.731 rows     2.338 correct     3.812 | rounds 2 | crossed   0.000 GB | apart 1.2e-16
+  a budget for  50% of the fan        67.2% of the columns on the device, the others the host's own (8 workers)   |   1026.733 ms | Gram    42.513 rows     9.357 correct    16.004 | rounds 2 | crossed   0.000 GB | apart 1.5e-16
+  a budget for  25% of the fan        34.5% of the columns on the device, the others the host's own (8 workers)   |   1034.208 ms | Gram    44.882 rows    12.851 correct    26.159 | rounds 2 | crossed   0.000 GB | apart 1.5e-16
+  a budget for   0% of the fan         0.0% of the columns on the device, the others the host's own (8 workers)   |   1053.803 ms | Gram    56.164 rows    19.944 correct    37.830 | rounds 2 | crossed   0.000 GB | apart 1.4e-16
+# ended with exit 0 at 14:23:27
