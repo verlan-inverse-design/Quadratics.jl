@@ -3256,6 +3256,9 @@ The certificates of a solved evaluation slot of a [`Lagrangian`](@ref)
   from the stationary point of the slot's quadratic as assembled, not of the
   exact sum of its terms (developer notes §1, "Rounding"); `Inf` as for
   `dual`.
+- The next three are computed on request, `certificates(…; errorBounds =
+  true)`, and are `nothing` otherwise: they take the fields' residuals and
+  a norm bound of every constraint, and no other certificate reads them.
 - `fieldDisplacement`: maxₖ μₖ‖rₖ‖/λ_lower ≥ maxₖ ‖yₖ − ỹₖ‖, the same for
   the fields Y = Ŷ diag(μ), with rₖ = ŵₖ − A_λŷₖ (0 without wall sources).
 - `gradientError`: a bound on the error of every entry of the gradient
@@ -3311,9 +3314,9 @@ struct DualCertificates{R<:Real}
     pointErrors::R
     defect::R
     displacement::R
-    fieldDisplacement::R
-    gradientError::R
-    energyError::R
+    fieldDisplacement::Union{Nothing, R}
+    gradientError::Union{Nothing, R}
+    energyError::Union{Nothing, R}
     definiteness::Symbol
     definitenessFailureProbability::Float64
     inCone::Bool

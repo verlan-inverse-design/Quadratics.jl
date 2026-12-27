@@ -427,16 +427,22 @@ end
 """
     certificates(L, evalSlot; workspace = 1, roundingUnits = 32,
                  refine = false, refineMethod = L.solveMethod,
-                 refineRounds = 3, setup = nothing, wall = <setup's span>)
+                 refineRounds = 3, errorBounds = false, setup = nothing,
+                 wall = <setup's span>)
 
 The [`DualCertificates`](@ref) of a solved evaluation slot: the bound D(λ)
 certifies, the raw dual q_λ(x̃) and the correction for the solve's residual
 between them, the scale of the dual's terms, the wall-source energy R and the
 penalized dual D̆ = q_λ(x̃) + R, the Shor value P̆, the gap term λᵀe, the point
 errors ‖e‖∞, the defect of the identity D̆ − P̆ = λᵀe + 2R (developer notes
-§1), bounds on the distance of x̃ and of the fields from the exact ones and on
-the errors of the gradient and of R, the label and whether the multipliers
-are in the cone, and the solve's and the last definite check's certificates.
+§1), a bound on the distance of x̃ from the exact point, the label and whether
+the multipliers are in the cone, and the solve's and the last definite
+check's certificates. With `errorBounds = true`, also the bounds on the
+distance of the fields from the exact ones and on the errors of the gradient
+and of R (`fieldDisplacement`, `gradientError`, `energyError`), which are
+`nothing` otherwise: they take the fields' residuals, K products with A_λ,
+and a norm bound of every representative and fold, and no other certificate
+reads them.
 The correction and the bounds divide by the lower end of the last definite
 check's bracket of λ_min, so they are finite only after a check whose bracket
 has a positive lower end (`definiteCheck!`). D(λ) is a certified bound only
@@ -492,6 +498,7 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
                       refine::Bool = false,
                       refineMethod::SolveMethod = L.solveMethod,
                       refineRounds::Integer = 3,
+                      errorBounds::Bool = false,
                       setup::Union{Nothing, SolveSetup} = nothing,
                       wall::Union{Nothing, AbstractVecOrMat} =
                           _setupSpan(setup)
@@ -512,12 +519,14 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
     Y = _scaledFields(L, s, ws)
     rawDual = RealT(evaluate(s.quadratic, s.x))
     bounds = _residualBounds(L, s, Y, ws, refine ? refineMethod : nothing,
-                             refineRounds, span; roundingUnits, setup)
+                             refineRounds, span; roundingUnits, setup,
+                             errorBounds)
     energy, energyError = refine && K > 0 && s.check !== nothing &&
                           s.check.bracket[1] > 0 ?
                           _refinedEnergy(L, s, s.check.bracket[1];
                                          roundingUnits, setup) :
                           (_energy(L, s), bounds.energyError)
+    errorBounds || (energyError = nothing)       # (the refined energy's too)
     shor = RealT(pair(L.objective, s.x, K == 0 ? nothing : Y))
     g = _gradient!(zeros(RealT, _layoutLength(L)), L, s, Y, ws)
     # Inactive multipliers are zero, and so is their g.
@@ -1173,7 +1182,10 @@ _startBlockSize(method::ShiftInvertDavidson)::Int =
 # dual (or the split's bound of it after a split certificate, `SplitLanczos`
 # or `CarriedSplit`, where that is smaller), and the first-order bounds on
 # the gradient and on R that follow. Each is Inf without a positive
-# λ_lower, and 0 for a zero residual.
+# λ_lower, and 0 for a zero residual. The fields' residuals and the pass
+# over the families' constraints, K products and a norm bound for each
+# constraint, serve the fields' displacement and those two bounds alone,
+# and are made with `errorBounds` (the three are `nothing` without).
 #
 # With equalities (`Equalities`) the bounds are those of the program on S,
 # with λ_lower that of A on S's directions: the residuals are projected
@@ -1187,17 +1199,20 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
                          refineMethod, refineRounds::Integer,
                          wall::Union{Nothing, AbstractMatrix} = nothing;
                          roundingUnits::Real = 32,
-                         setup::Union{Nothing, SolveSetup} = nothing
+                         setup::Union{Nothing, SolveSetup} = nothing,
+                         errorBounds::Bool = true
                          )::NamedTuple where {T, RealT}
     F, K = length(L.families), length(L.μ)
     lower = s.check === nothing ? RealT(NaN) : RealT(s.check.bracket[1])
     # e/λ_lower, an exact zero staying zero (no 0·Inf below).
     over(e) = iszero(e) ? zero(RealT) : lower > 0 ? e / lower : RealT(Inf)
+    # The point's errors, and with `errorBounds` the fields'.
     E = workspaceArray(workspace, (:lagrangian, :certificateErrors), s.x, T,
-                       L.objective.n, 1 + K)
+                       L.objective.n, errorBounds ? 1 + K : 1)
     _solveErrors!(view(E, :, 1:1), s.quadratic, reshape(s.x, :, 1), nothing)
-    K > 0 && _solveErrors!(view(E, :, 2:1+K), s.quadratic,
-                           view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
+    errorBounds && K > 0 &&
+        _solveErrors!(view(E, :, 2:1+K), s.quadratic, view(s.Ŷ, :, 1:K),
+                      view(L.Ŵ, :, 1:K))
     projector = L.projector
     off = projector === nothing ? nothing :
           _offEqualities!(E, L, s, projector, setup)
@@ -1242,6 +1257,10 @@ function _residualBounds(L::Lagrangian{T, RealT}, s::_EvalSlot,
                        off.correction : RealT(Inf))
         dualCorrection = min(dualCorrection, bySplit)
     end
+    errorBounds ||
+        return (; dualCorrection, displacement, refined, refinement,
+                fieldDisplacement = nothing, gradientError = nothing,
+                energyError = nothing)
     # A field's distance from the exact one (and with ‖ŵₖ‖ = 1 its
     # energy's first-order error): its residual's part, and its own
     # distance from S's directions.
@@ -1285,8 +1304,9 @@ end
 # η̂ the least-squares multipliers: the gradient's part along F is not small,
 # so a point off S by e misses the value on S by about 2Re(η̂ᴴe). Returns
 # the bound 2|Re(η̂ᴴe)| + ‖A‖‖Ne‖² on that difference (`correction`), the
-# distances ‖Ne‖ of the point and of each field from S and its directions
-# (`distances`, 1 + K), and the bound on ‖A‖ used (`normA`).
+# distances ‖Ne‖ of the point and of each field whose errors E holds (its
+# columns after the first) from S and its directions (`distances`), and
+# the bound on ‖A‖ used (`normA`).
 function _offEqualities!(E::AbstractMatrix, L::Lagrangian{T, RealT},
                          s::_EvalSlot, projector::EqualityProjector,
                          setup::Union{Nothing, SolveSetup} = nothing

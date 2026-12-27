@@ -561,9 +561,19 @@ end
         @test !unchecked.certified && isinf(unchecked.dual) &&
               isinf(unchecked.displacement) && isfinite(unchecked.rawDual)
         definiteCheck!(L, 1; method = check)
-        c = certificates(L, 1)
+        c = certificates(L, 1; errorBounds = true)
         @test c.certified
         @test c.dual == c.rawDual + c.dualCorrection + c.dualRounding
+        # The bounds on the fields, the gradient and R are made on request:
+        # without it they are absent, and every other certificate is the
+        # same.
+        plain = certificates(L, 1)
+        @test plain.fieldDisplacement === plain.gradientError ===
+              plain.energyError === nothing
+        @test all(fieldnames(DualCertificates)) do name
+            name in (:fieldDisplacement, :gradientError, :energyError) ||
+                isequal(getfield(plain, name), getfield(c, name))
+        end
         @test certificates(L, 1; roundingUnits = 0).dual ==
               c.rawDual + c.dualCorrection
         # The exact D(λ), x⊛, the field and R from the stored parts, far
@@ -609,7 +619,7 @@ end
         gap > 1e-6 * abs(D) && @test c.dualCorrection <= 4 * gap
         # Refined (the residual in twice the working precision and one more
         # solve): never looser, and still a bound.
-        r = certificates(L, 1; refine = true)
+        r = certificates(L, 1; refine = true, errorBounds = true)
         @test r.refined && !c.refined
         @test r.refinement isa SolveResult && c.refinement === nothing
         @test r.dualCorrection <= c.dualCorrection &&
@@ -1972,7 +1982,8 @@ end
         # point to a part in a hundred before the allowance for the
         # extended residual's own rounding, which makes it a bound
         # (developer notes §1, "The extended residual's own rounding").
-        c = certificates(L, 1; refine = true, setup = r.setup)
+        c = certificates(L, 1; refine = true, setup = r.setup,
+                         errorBounds = true)
         tight = certificates(L, 1; refine = true, wall, roundingUnits = 0)
         D, correction, distance, energy = exactly(T) do
             Q, _ = denseHomogeneous(quadratic(L, 1))

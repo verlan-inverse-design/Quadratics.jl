@@ -265,7 +265,7 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
     # The certificates: D lies within the correction and the rounding of
     # the raw dual (a point off S by rounding may lie above D by its part of
     # the correction), the certified dual above it, and the bounds hold.
-    c = certificates(L, 1)
+    c = certificates(L, 1; errorBounds = true)
     D = ref.D
     @test c.certified && c.dual == c.rawDual + c.dualCorrection +
                                    c.dualRounding
@@ -300,7 +300,7 @@ gramCondition(F) = cond(ComplexF64.(F' * F))
 
     # Refined, in twice the working precision with the projector formed
     # there: never looser, and still bounds.
-    r = certificates(L, 1; refine = true)
+    r = certificates(L, 1; refine = true, errorBounds = true)
     @test r.refined && r.refinement isa SolveResult && r.rawDual == c.rawDual
     @test r.dualCorrection <= c.dualCorrection &&
           r.displacement <= c.displacement
@@ -594,7 +594,8 @@ DEBUGGING &&
             # inside the wall the dual within its bounds, and the
             # displacement a bound on the distance to the slot's own
             # maximizer on S.
-            c = certificates(L, 1; refine = true, wall)
+            c = certificates(L, 1; refine = true, wall,
+                             errorBounds = true)
             @test c.certified == (sign > 0)
             @test abs(c.energy - r.ref.R) <=
                   c.energyError + tol * abs(r.ref.R)
@@ -682,7 +683,7 @@ DEBUGGING &&
     C = rnd(rng, T, 3, 3) + 2I
     recombineWallSources!(L, C)
     @test offDirections(F, wallSources(L)[1]) <= 1e3 * conditionF * ε(T)
-    after = certificates(L, 1)
+    after = certificates(L, 1; errorBounds = true)
     ref = exactly(() -> slotReference(L, 1), T)
     @test abs(after.energy - ref.R) <=
           after.energyError + 1e3 * ref.condition * ε(T) * ref.R
@@ -762,7 +763,7 @@ DEBUGGING &&
     G, _, _ = wallGrams(L, 1)
     @test wallSources(L)[2] .^ 2 .* real.(diag(G)) ≈
           fill(RealT(1e-2) / 3, 3) rtol = 1e2 * tol
-    c = certificates(L, 1)
+    c = certificates(L, 1; errorBounds = true)
     ref = exactly(() -> slotReference(L, 1), T)
     @test within(c.energy, 1e-2; rtol = 1e2 * tol) &&
           abs(c.energy - ref.R) <=
@@ -858,7 +859,7 @@ end
     # with the soft differences beside the identities on their support.
     c = solved!(E, 1)
     check = definiteCheck!(E, 1)
-    c = certificates(E, 1)
+    c = certificates(E, 1; errorBounds = true)
     ref = exactly(() -> slotReference(E, 1), T)
     @test sort([group.support for group in quadratic(E, 1).lowRank
                 if isEquality(group)]) == [[1], [1, 2], [2]]
@@ -1054,7 +1055,7 @@ end
 
     # The certificates bound, the correction now that of conjugate
     # gradients' residual (by the split, with what a point off S leaves).
-    c = certificates(L, 1)
+    c = certificates(L, 1; errorBounds = true)
     D = ref.D
     @test c.certified && D <= c.dual &&
           c.rawDual - D <= c.dualRounding + c.dualCorrection
