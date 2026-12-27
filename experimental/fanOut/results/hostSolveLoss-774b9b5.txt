@@ -1,9 +1,73 @@
+# on four efficiency cores beside a timing run of the queue (the columns sweep), started 18:20:14: its seconds are indications
 # run on logical CPUs 16-23, memory capped at 30G: julia --project=SCRATCH/work/deviceTests --threads=4 experimental/fanOut/hostSolveLoss.jl cuda
-  100000 rows | solve(q)      0.003 s,      6.1 MiB allocated, not refined,  error   0.36 ε | refinementSteps = 0: residual      0.0 ε, error     0.4 ε | device:   0.0022 s, not refined,  error  0.35 ε
-  200000 rows | solve(q)      0.010 s,     12.3 MiB allocated, not refined,  error   0.18 ε | refinementSteps = 0: residual      0.0 ε, error     0.2 ε | device:   0.0017 s, not refined,  error  0.18 ε
-  262144 rows | solve(q)      0.015 s,     22.1 MiB allocated, not refined,  error   0.85 ε | refinementSteps = 0: residual      2.3 ε, error     0.8 ε | device:   0.0015 s, not refined,  error  0.85 ε
-  262145 rows | solve(q)      0.016 s,     22.1 MiB allocated, not refined,  error   1.88 ε | refinementSteps = 0: residual      3.7 ε, error     1.9 ε | device:   0.0015 s, not refined,  error  0.17 ε
-  270000 rows | solve(q)      3.354 s,   2921.2 MiB allocated, refined,      error   0.14 ε | refinementSteps = 0: residual     56.3 ε, error    14.6 ε | device:   0.0015 s, not refined,  error  0.44 ε
-  300000 rows | solve(q)      9.294 s,   7347.6 MiB allocated, refined,      error   0.14 ε | refinementSteps = 0: residual    241.0 ε, error    53.8 ε | device:   0.0015 s, not refined,  error  0.33 ε
- 1000000 rows | solve(q)     29.840 s,  21904.6 MiB allocated, refined,      error   0.23 ε | refinementSteps = 0: residual   1409.1 ε, error   347.1 ε | device:   0.0060 s, not refined,  error  0.33 ε
-# ended with exit 0 at 17:54:57
+  100000 rows | X under one half on 12478 rows (12.5%), over it on 0
+    uᴴX − exact (of 2.748e+16, last place 4): the package's product      -2.1 | 4096 rows at a time    5.9 | BLAS    1.9 | sum(u .* X)   -2.1
+    the solution by hand from each, error in ε:                     0.4 |                        0.9 |         0.3 |                0.4
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time     8.0 | exact     2.1
+    that solve: error     0.4 ε, residual     0.0 ε | solve(q)    0.003 s,      6.1 MiB allocated, not refined, error  0.36 ε | device:  0.0021 s, not refined, error  0.35 ε
+  100000 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 2.748e+16, last place 4): the package's product      -2.5 | 4096 rows at a time    5.5 | BLAS    5.5 | sum(u .* X)   -2.5
+    the solution by hand from each, error in ε:                     0.4 |                        0.8 |         0.8 |                0.4
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time     8.0 | exact     2.5
+    that solve: error     0.4 ε, residual     0.0 ε | solve(q)    0.005 s,      6.1 MiB allocated, not refined, error  0.37 ε | device:  0.0015 s, not refined, error  0.26 ε
+  200000 rows | X under one half on 24829 rows (12.4%), over it on 0
+    uᴴX − exact (of 5.505e+16, last place 8): the package's product      -0.7 | 4096 rows at a time   -8.7 | BLAS   -0.7 | sum(u .* X)   -0.7
+    the solution by hand from each, error in ε:                     0.2 |                        0.7 |         0.2 |                0.2
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time    -8.0 | exact     0.7
+    that solve: error     0.2 ε, residual     0.0 ε | solve(q)    0.008 s,     12.3 MiB allocated, not refined, error  0.18 ε | device:  0.0017 s, not refined, error  0.18 ε
+  200000 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 5.505e+16, last place 8): the package's product      -1.5 | 4096 rows at a time   -9.5 | BLAS   -1.5 | sum(u .* X)   -1.5
+    the solution by hand from each, error in ε:                     0.1 |                        0.8 |         0.1 |                0.1
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time    -8.0 | exact     1.5
+    that solve: error     0.1 ε, residual     0.0 ε | solve(q)    0.010 s,     12.3 MiB allocated, not refined, error  0.11 ε | device:  0.0015 s, not refined, error  0.11 ε
+  262144 rows | X under one half on 32642 rows (12.5%), over it on 0
+    uᴴX − exact (of 7.216e+16, last place 16): the package's product     -13.5 | 4096 rows at a time  -13.5 | BLAS    2.5 | sum(u .* X)    2.5
+    the solution by hand from each, error in ε:                     0.8 |                        0.8 |         0.2 |                0.2
+    uᴴx − v of the solve with refinementSteps = 0: the package's product      80.0 | 4096 rows at a time   -16.0 | exact    13.7
+    that solve: error     0.8 ε, residual     2.3 ε | solve(q)    0.013 s,     22.1 MiB allocated, not refined, error  0.85 ε | device:  0.0015 s, not refined, error  0.85 ε
+  262144 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 7.216e+16, last place 16): the package's product       1.5 | 4096 rows at a time  -14.5 | BLAS    1.5 | sum(u .* X)    1.5
+    the solution by hand from each, error in ε:                     0.1 |                        0.9 |         0.1 |                0.1
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time   -16.0 | exact    -1.5
+    that solve: error     0.1 ε, residual     0.0 ε | solve(q)    0.009 s,     16.1 MiB allocated, not refined, error  0.09 ε | device:  0.0014 s, not refined, error  0.88 ε
+  262145 rows | X under one half on 32702 rows (12.5%), over it on 0
+    uᴴX − exact (of 7.216e+16, last place 16): the package's product     -32.5 | 4096 rows at a time  -16.5 | BLAS   -0.5 | sum(u .* X)   -0.5
+    the solution by hand from each, error in ε:                     1.9 |                        1.0 |         0.2 |                0.2
+    uᴴx − v of the solve with refinementSteps = 0: the package's product     128.0 | 4096 rows at a time     0.0 | exact    32.5
+    that solve: error     1.9 ε, residual     3.7 ε | solve(q)    0.016 s,     22.1 MiB allocated, not refined, error  1.88 ε | device:  0.0015 s, not refined, error  0.17 ε
+  262145 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 7.216e+16, last place 16): the package's product      -1.5 | 4096 rows at a time  -17.5 | BLAS   -1.5 | sum(u .* X)   -1.5
+    the solution by hand from each, error in ε:                     0.1 |                        1.0 |         0.1 |                0.1
+    uᴴx − v of the solve with refinementSteps = 0: the package's product       0.0 | 4096 rows at a time   -16.0 | exact     1.5
+    that solve: error     0.1 ε, residual     0.0 ε | solve(q)    0.012 s,     16.1 MiB allocated, not refined, error  0.09 ε | device:  0.0015 s, not refined, error  0.09 ε
+  270000 rows | X under one half on 33616 rows (12.5%), over it on 0
+    uᴴX − exact (of 7.431e+16, last place 16): the package's product    -265.0 | 4096 rows at a time  -25.0 | BLAS    7.0 | sum(u .* X)   -9.0
+    the solution by hand from each, error in ε:                    14.6 |                        1.4 |         0.4 |                0.5
+    uᴴx − v of the solve with refinementSteps = 0: the package's product    2000.0 | 4096 rows at a time   112.0 | exact   265.0
+    that solve: error    14.6 ε, residual    56.3 ε | solve(q)    3.448 s,   2921.2 MiB allocated, refined, error  0.14 ε | device:  0.0015 s, not refined, error  0.44 ε
+  270000 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 7.431e+16, last place 16): the package's product      22.0 | 4096 rows at a time  -26.0 | BLAS    6.0 | sum(u .* X)  -10.0
+    the solution by hand from each, error in ε:                     1.2 |                        1.5 |         0.4 |                0.6
+    uᴴx − v of the solve with refinementSteps = 0: the package's product   -1840.0 | 4096 rows at a time   -32.0 | exact   -22.0
+    that solve: error     1.2 ε, residual    51.8 ε | solve(q)    3.505 s,   2921.2 MiB allocated, refined, error  0.14 ε | device:  0.0015 s, not refined, error  0.36 ε
+  300000 rows | X under one half on 37111 rows (12.4%), over it on 0
+    uᴴX − exact (of 8.256e+16, last place 16): the package's product   -1082.9 | 4096 rows at a time    5.1 | BLAS   21.1 | sum(u .* X)  -10.9
+    the solution by hand from each, error in ε:                    53.8 |                        0.3 |         1.1 |                0.6
+    uᴴx − v of the solve with refinementSteps = 0: the package's product    9520.0 | 4096 rows at a time  1024.0 | exact  1082.8
+    that solve: error    53.8 ε, residual   241.0 ε | solve(q)    9.400 s,   7347.6 MiB allocated, refined, error  0.14 ε | device:  0.0015 s, not refined, error  0.33 ε
+  300000 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 8.256e+16, last place 16): the package's product      52.0 | 4096 rows at a time    4.0 | BLAS   20.0 | sum(u .* X)  -12.0
+    the solution by hand from each, error in ε:                     2.6 |                        0.2 |         1.0 |                0.6
+    uᴴx − v of the solve with refinementSteps = 0: the package's product   -9024.0 | 4096 rows at a time     0.0 | exact   -52.0
+    that solve: error     2.6 ε, residual   228.5 ε | solve(q)    6.685 s,   5525.6 MiB allocated, refined, error  0.14 ε | device:  0.0015 s, not refined, error  0.25 ε
+ 1000000 rows | X under one half on 123828 rows (12.4%), over it on 0
+    uᴴX − exact (of 2.749e+17, last place 32): the package's product  -23276.2 | 4096 rows at a time  -12.2 | BLAS   19.8 | sum(u .* X)   19.8
+    the solution by hand from each, error in ε:                   347.1 |                        0.4 |         0.3 |                0.3
+    uᴴx − v of the solve with refinementSteps = 0: the package's product  185344.0 | 4096 rows at a time 23168.0 | exact 23276.2
+    that solve: error   347.1 ε, residual  1409.1 ε | solve(q)   28.789 s,  21904.6 MiB allocated, refined, error  0.23 ε | device:  0.0020 s, not refined, error  0.33 ε
+ 1000000 rows, multipliers drawn again | X under one half on 0 rows (0.0%), over it on 0
+    uᴴX − exact (of 2.749e+17, last place 32): the package's product    -368.0 | 4096 rows at a time  -16.0 | BLAS   16.0 | sum(u .* X)   16.0
+    the solution by hand from each, error in ε:                     5.5 |                        0.4 |         0.2 |                0.2
+    uᴴx − v of the solve with refinementSteps = 0: the package's product  173632.0 | 4096 rows at a time   128.0 | exact   368.0
+    that solve: error     5.5 ε, residual  1320.1 ε | solve(q)   22.237 s,  16800.5 MiB allocated, refined, error  0.23 ε | device:  0.0018 s, not refined, error  0.24 ε
+# ended with exit 0 at 18:27:17
