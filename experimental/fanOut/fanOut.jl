@@ -97,7 +97,9 @@ A `FormsSetup` with its columns on workers: the `units`, by part
 (`byPart`) and by worker (`byWorker`); `to`, which takes a host array to
 where a worker's arrays live, and `synchronize`, which waits for the work
 asked of a device (for a `CuArray`, `CUDA.synchronize`); `panel`, the rows
-that a stage takes at a time (0: all of a unit's); `ahead`, whether a
+that a stage takes at a time (0: all of a unit's), and `hostPanel`, the
+same for the units that the host holds as its own (a piece that stays in a
+core's cache is read from memory once a stage); `ahead`, whether a
 streamed panel is copied while the one before it is worked on; and `gram`,
 the type of the Gram matrix's arithmetic. A unit's columns are streamed
 where it holds them in panels on the host (`isStreamed`). The units need
@@ -112,6 +114,7 @@ struct Fan{T, TE, RT}
     to::Any
     synchronize::Any
     panel::Int
+    hostPanel::Int
     ahead::Bool
     gram::Type
 end
@@ -120,6 +123,9 @@ isStreamed(unit::Unit)::Bool = !isempty(unit.held)
 # (A unit whose columns stay on the host as its own, not as panels to send:
 # an overflow unit under `overflow = :host` on a fan of a device.)
 onHost(unit::Unit)::Bool = unit.R isa Array && isempty(unit.held)
+# The rows that a stage takes of a unit at a time (0: all of them).
+atATime(fan::Fan, unit::Unit)::Int =
+    onHost(unit) ? fan.hostPanel : fan.panel
 
 """
     residentShare(fan) -> Float64
@@ -198,7 +204,8 @@ end
     fanOut(setup; to = identity, synchronize = () -> nothing, workers = 1,
            chunk = typemax(Int), panel = 0, streamed = false,
            budget = nothing, sides = 1, ahead = false, lock = identity,
-           gram = T, overflow = :streamed, hostWorkers = 1) -> Fan
+           gram = T, overflow = :streamed, hostWorkers = 1,
+           hostPanel = panel) -> Fan
 
 The columns that `formsSetup` holds, put on `workers` workers: each block
 of each part in runs of at most `chunk` rows, the largest units first, each
@@ -216,7 +223,9 @@ the type in which the Gram matrix is formed, from a copy of the columns in
 that type where it is not the working one. With `overflow = :host` the
 units that the budget does not hold are not streamed: they stay on the
 host with their vectors, as the units of `hostWorkers` more workers, which
-are tasks of the host.
+are tasks of the host. The host's own units, those and every unit of a fan
+whose `to` leaves its arrays on the host, are taken `hostPanel` rows at a
+time.
 """
 function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
                 synchronize = () -> nothing, workers::Int = 1,
@@ -224,11 +233,13 @@ function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
                 streamed::Bool = false, budget::Union{Nothing, Real} = nothing,
                 sides::Int = 1, ahead::Bool = false, lock = identity,
                 gram::Type = T, overflow::Symbol = :streamed,
-                hostWorkers::Int = 1)::Fan{T, TE, RT} where {T, TE, RT}
-    (streamed || budget !== nothing) && panel <= 0 &&
-        throw(ArgumentError("streamed columns come in panels: set `panel`"))
+                hostWorkers::Int = 1,
+                hostPanel::Int = panel)::Fan{T, TE, RT} where {T, TE, RT}
     overflow in (:streamed, :host) ||
         throw(ArgumentError("overflow is :streamed or :host"))
+    (streamed || (budget !== nothing && overflow === :streamed)) &&
+        panel <= 0 &&
+        throw(ArgumentError("streamed columns come in panels: set `panel`"))
     pieces = runsOf(setup, chunk)
     sizes = [length(piece.range) * length(piece.touching)
              for piece in pieces]
@@ -316,7 +327,7 @@ function fanOut(setup::FormsSetup{T, TE, RT}; to = identity,
         [findall(unit -> unit.part == p, units)
          for p in eachindex(setup.parts)],
         [findall(unit -> unit.worker == w, units) for w in 1:workers],
-        to, synchronize, panel, ahead, gram)
+        to, synchronize, panel, hostPanel, ahead, gram)
 end
 
 # A unit's arrays at a point, where the worker has them: the diagonal `d`
@@ -359,10 +370,10 @@ function unitPoint(fan::Fan{T}, unit::Unit{TM, TG}, d::AbstractVector,
     du = here(d)
     # The sizes of the pieces that a stage takes, where they are not the
     # whole unit: full panels, and a shorter last one.
-    short = n % max(fan.panel, 1)
+    rows_ = atATime(fan, unit)
+    short = n % max(rows_, 1)
     sizes = !isStreamed(unit) && unit.R isa Array ? Int[] :
-            0 < fan.panel < n ?
-            (short > 0 ? [fan.panel, short] : [fan.panel]) :
+            0 < rows_ < n ? (short > 0 ? [rows_, short] : [rows_]) :
             isStreamed(unit) ? [n] : Int[]
     # (Two places a size where the next panel is copied ahead.)
     places = fan.ahead && isStreamed(unit) ? 2 : 1
@@ -373,7 +384,7 @@ function unitPoint(fan::Fan{T}, unit::Unit{TM, TG}, d::AbstractVector,
                                for rows in sizes)
     return UnitPoint(du, similar(du), here(b), like(n, k), like(n, k),
                      like(n, k), like(n, k), like(n, k),
-                     likeG(fan.panel > 0 ? min(fan.panel, n) : n, m + k),
+                     likeG(rows_ > 0 ? min(rows_, n) : n, m + k),
                      likeG(m, m + k), like(m, 2k), like(m, k), P, Pg)
 end
 
@@ -465,7 +476,7 @@ function eachPiece(f, fan::Fan, unit::Unit, at::UnitPoint,
         end
     else
         R = narrow ? unit.Rg : unit.R
-        step = fan.panel > 0 ? fan.panel : n
+        step = atATime(fan, unit) > 0 ? atATime(fan, unit) : n
         for first_ in 1:step:n
             rows = first_:min(first_ + step - 1, n)
             if length(rows) == n

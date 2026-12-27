@@ -1,0 +1,47 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl shapes
+# machine sheet, 2026-12-27 14:49:18 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.6 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 2.18 2.87 2.44; no other Julia process running
+# Quadratics at 84f4570 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## shapes: the product AᴴB on the device, A of 2¹⁶ rows and a columns, B of b: its time and rate by the two
+  Float64 a =   24 | b =   23:    0.273 ms,    265.1 Gflop/s | b =   24:    0.273 ms,    276.8 Gflop/s | b =   25:    0.272 ms,    288.7 Gflop/s | b =   32:    0.400 ms,    251.6 Gflop/s | b =   48:    0.513 ms,    294.1 Gflop/s |
+  Float64 a =   48 | b =   47:    0.995 ms,    297.3 Gflop/s | b =   48:    0.994 ms,    303.9 Gflop/s | b =   49:    0.995 ms,    310.0 Gflop/s | b =   56:    1.142 ms,    308.4 Gflop/s | b =   96:    1.486 ms,    406.5 Gflop/s |
+  Float64 a =   64 | b =   63:    0.981 ms,    539.0 Gflop/s | b =   64:    0.981 ms,    547.5 Gflop/s | b =   65:    1.495 ms,    364.7 Gflop/s | b =   72:    1.497 ms,    403.4 Gflop/s | b =  128:    2.292 ms,    468.6 Gflop/s |
+  Float64 a =   96 | b =   95:    3.030 ms,    394.5 Gflop/s | b =   96:    3.030 ms,    398.7 Gflop/s | b =   97:    6.180 ms,    197.5 Gflop/s | b =  104:    3.868 ms,    338.3 Gflop/s | b =  192:    5.957 ms,    405.6 Gflop/s |
+  Float64 a =  128 | b =  127:    3.873 ms,    550.1 Gflop/s | b =  128:    3.867 ms,    555.4 Gflop/s | b =  129:    5.953 ms,    363.5 Gflop/s | b =  136:    5.955 ms,    383.2 Gflop/s | b =  256:    8.028 ms,    535.0 Gflop/s |
+  Float64 a =  192 | b =  191:    8.914 ms,    539.2 Gflop/s | b =  192:    8.917 ms,    541.9 Gflop/s | b =  193:   11.232 ms,    432.4 Gflop/s | b =  200:   11.232 ms,    448.1 Gflop/s | b =  384:   19.836 ms,    487.2 Gflop/s |
+  Float64 a =  200 | b =  199:   15.223 ms,    342.7 Gflop/s | b =  200:   15.228 ms,    344.3 Gflop/s | b =  201:   15.228 ms,    346.0 Gflop/s | b =  208:   15.228 ms,    358.1 Gflop/s | b =  400:   29.699 ms,    353.1 Gflop/s |
+  Float64 a =  256 | b =  255:   15.913 ms,    537.7 Gflop/s | b =  256:   15.950 ms,    538.6 Gflop/s | b =  257:   19.835 ms,    434.8 Gflop/s | b =  264:   19.838 ms,    446.5 Gflop/s | b =  512:   31.698 ms,    542.0 Gflop/s |
+  Float64 a =  383 | b =  382:   79.002 ms,    242.7 Gflop/s | b =  383:   79.003 ms,    243.4 Gflop/s | b =  384:   39.566 ms,    487.2 Gflop/s | b =  391:   39.568 ms,    496.1 Gflop/s | b =  766:   69.175 ms,    555.9 Gflop/s |
+  Float64 a =  384 | b =  383:   79.002 ms,    244.0 Gflop/s | b =  384:   79.004 ms,    244.6 Gflop/s | b =  385:   39.565 ms,    489.8 Gflop/s | b =  392:   39.569 ms,    498.6 Gflop/s | b =  768:   69.173 ms,    558.8 Gflop/s |
+  Float64 a =  385 | b =  384:   79.005 ms,    245.3 Gflop/s | b =  385:   49.435 ms,    393.0 Gflop/s | b =  386:   49.424 ms,    394.1 Gflop/s | b =  393:   49.435 ms,    401.2 Gflop/s | b =  770:   88.909 ms,    437.0 Gflop/s |
+  Float64 a =  512 | b =  511:   63.301 ms,    541.7 Gflop/s | b =  512:   63.302 ms,    542.8 Gflop/s | b =  513:   69.169 ms,    497.7 Gflop/s | b =  520:   69.173 ms,    504.5 Gflop/s | b = 1024:  128.387 ms,    535.3 Gflop/s |
+  Float64 a =  600 | b =  599:   94.828 ms,    496.8 Gflop/s | b =  600:   94.831 ms,    497.6 Gflop/s | b =  601:   94.809 ms,    498.5 Gflop/s | b =  608:   94.830 ms,    504.2 Gflop/s | b = 1200:  184.276 ms,    512.1 Gflop/s |
+  Float64 a =  768 | b =  767:  138.229 ms,    558.6 Gflop/s | b =  768:  138.260 ms,    559.2 Gflop/s | b =  769:  148.126 ms,    522.6 Gflop/s | b =  776:  148.126 ms,    527.4 Gflop/s | b = 1536:  276.424 ms,    559.4 Gflop/s |
+  Float64 a = 1024 | b = 1023:  246.812 ms,    556.3 Gflop/s | b = 1024:  246.815 ms,    556.9 Gflop/s | b = 1025:  256.701 ms,    535.9 Gflop/s | b = 1032:  256.697 ms,    539.6 Gflop/s | b = 2048:  483.674 ms,    568.3 Gflop/s |
+  Float32 a =   24 | b =   23:    0.036 ms,   1993.2 Gflop/s | b =   24:    0.035 ms,   2138.1 Gflop/s | b =   25:    0.036 ms,   2201.3 Gflop/s | b =   32:    0.040 ms,   2509.8 Gflop/s | b =   48:    0.044 ms,   3411.3 Gflop/s |
+  Float32 a =   48 | b =   47:    0.053 ms,   5542.4 Gflop/s | b =   48:    0.054 ms,   5637.9 Gflop/s | b =   49:    0.053 ms,   5778.0 Gflop/s | b =   56:    0.054 ms,   6490.1 Gflop/s | b =   96:    0.070 ms,   8664.4 Gflop/s |
+  Float32 a =   64 | b =   63:    0.059 ms,   8909.2 Gflop/s | b =   64:    0.060 ms,   8949.5 Gflop/s | b =   65:    0.079 ms,   6915.5 Gflop/s | b =   72:    0.081 ms,   7497.5 Gflop/s | b =  128:    0.091 ms,  11771.3 Gflop/s |
+  Float32 a =   96 | b =   95:    0.117 ms,  10236.3 Gflop/s | b =   96:    0.117 ms,  10291.5 Gflop/s | b =   97:    0.149 ms,   8192.4 Gflop/s | b =  104:    0.150 ms,   8718.5 Gflop/s | b =  192:    0.213 ms,  11334.9 Gflop/s |
+  Float32 a =  128 | b =  127:    0.155 ms,  13769.3 Gflop/s | b =  128:    0.155 ms,  13890.4 Gflop/s | b =  129:    0.181 ms,  11940.9 Gflop/s | b =  136:    0.182 ms,  12520.2 Gflop/s | b =  256:    0.274 ms,  15691.1 Gflop/s |
+  Float32 a =  192 | b =  191:    0.337 ms,  14274.0 Gflop/s | b =  192:    0.341 ms,  14179.8 Gflop/s | b =  193:    0.372 ms,  13045.8 Gflop/s | b =  200:    0.376 ms,  13386.4 Gflop/s | b =  384:    0.656 ms,  14727.5 Gflop/s |
+  Float32 a =  200 | b =  199:    0.442 ms,  11811.3 Gflop/s | b =  200:    0.441 ms,  11892.5 Gflop/s | b =  201:    0.410 ms,  12854.6 Gflop/s | b =  208:    0.545 ms,  10010.4 Gflop/s | b =  400:    0.828 ms,  12663.9 Gflop/s |
+  Float32 a =  256 | b =  255:    0.612 ms,  13970.2 Gflop/s | b =  256:    0.612 ms,  14039.6 Gflop/s | b =  257:    0.599 ms,  14395.3 Gflop/s | b =  264:    0.601 ms,  14733.9 Gflop/s | b =  512:    1.025 ms,  16758.7 Gflop/s |
+  Float32 a =  383 | b =  382:    1.208 ms,  15868.6 Gflop/s | b =  383:    1.198 ms,  16043.6 Gflop/s | b =  384:    1.264 ms,  15250.4 Gflop/s | b =  391:    1.226 ms,  16008.5 Gflop/s | b =  766:    2.229 ms,  17249.4 Gflop/s |
+  Float32 a =  384 | b =  383:    1.057 ms,  18230.4 Gflop/s | b =  384:    1.054 ms,  18333.8 Gflop/s | b =  385:    1.237 ms,  15663.7 Gflop/s | b =  392:    1.235 ms,  15974.6 Gflop/s | b =  768:    2.230 ms,  17332.4 Gflop/s |
+  Float32 a =  385 | b =  384:    1.375 ms,  14094.0 Gflop/s | b =  385:    1.649 ms,  11783.4 Gflop/s | b =  386:    1.410 ms,  13814.0 Gflop/s | b =  393:    1.425 ms,  13920.5 Gflop/s | b =  770:    2.555 ms,  15207.8 Gflop/s |
+  Float32 a =  512 | b =  511:    1.850 ms,  18532.1 Gflop/s | b =  512:    1.866 ms,  18413.8 Gflop/s | b =  513:    2.106 ms,  16343.9 Gflop/s | b =  520:    2.175 ms,  16046.9 Gflop/s | b = 1024:    3.712 ms,  18514.1 Gflop/s |
+  Float32 a =  600 | b =  599:    2.905 ms,  16218.7 Gflop/s | b =  600:    2.972 ms,  15874.2 Gflop/s | b =  601:    2.974 ms,  15894.9 Gflop/s | b =  608:    2.989 ms,  15995.5 Gflop/s | b = 1200:    5.765 ms,  16370.8 Gflop/s |
+  Float32 a =  768 | b =  767:    4.281 ms,  18033.8 Gflop/s | b =  768:    4.443 ms,  17400.0 Gflop/s | b =  769:    4.711 ms,  16431.9 Gflop/s | b =  776:    4.686 ms,  16671.0 Gflop/s | b = 1536:    8.717 ms,  17737.2 Gflop/s |
+  Float32 a = 1024 | b = 1023:    7.528 ms,  18239.2 Gflop/s | b = 1024:    7.826 ms,  17562.0 Gflop/s | b = 1025:    8.467 ms,  16248.9 Gflop/s | b = 1032:    8.397 ms,  16496.3 Gflop/s | b = 2048:   14.583 ms,  18849.1 Gflop/s |
+# ended with exit 0 at 14:50:22

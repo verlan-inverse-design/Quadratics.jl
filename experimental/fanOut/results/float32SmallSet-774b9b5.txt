@@ -1,0 +1,26 @@
+# run on logical CPUs 0-15, memory capped at 30G: julia --project=SCRATCH/work/deviceTests --threads=4 experimental/fanOut/float32SmallSet.jl
+
+2000 rows: the small set has 0 of them in Float64 and 823 (41%) in Float32
+    Float64, solve(q)                                0.000 s        0.1 MiB above what it had | converged  | x apart 0.0e+00
+    Float32, solve(q)                                0.038 s       33.5 MiB above what it had | singular   | x apart 2.1e-05
+    Float32, smallDiagonal = ε                       0.000 s        0.0 MiB above what it had | singular   | x apart 2.2e-08
+    Float32, conjugate gradients                     0.000 s        0.0 MiB above what it had | converged  | x apart 1.6e-02
+
+4000 rows: the small set has 0 of them in Float64 and 1661 (42%) in Float32
+    Float64, solve(q)                                0.000 s        0.0 MiB above what it had | converged  | x apart 0.0e+00
+    Float32, solve(q)                                0.196 s      126.3 MiB above what it had | singular   | x apart 3.6e-05
+    Float32, smallDiagonal = ε                       0.000 s        0.0 MiB above what it had | singular   | x apart 1.6e-07
+    Float32, conjugate gradients                     0.000 s        0.0 MiB above what it had | converged  | x apart 3.5e-02
+
+8000 rows: the small set has 0 of them in Float64 and 3349 (42%) in Float32
+    Float64, solve(q)                                0.000 s        0.0 MiB above what it had | converged  | x apart 0.0e+00
+    Float32, solve(q)                                1.196 s      259.3 MiB above what it had | singular   | x apart 3.1e-05
+    Float32, smallDiagonal = ε                       0.000 s        0.0 MiB above what it had | singular   | x apart 1.5e-07
+    Float32, conjugate gradients                     0.000 s        0.0 MiB above what it had | converged  | x apart 6.7e-02
+
+16000 rows: the small set has 0 of them in Float64 and 6669 (42%) in Float32
+    Float64, solve(q)                                0.000 s        0.0 MiB above what it had | converged  | x apart 0.0e+00
+    Float32, solve(q)                                7.386 s     1022.9 MiB above what it had | singular   | x apart 2.9e-05
+    Float32, smallDiagonal = ε                       0.000 s        0.0 MiB above what it had | singular   | x apart 3.1e-07
+    Float32, conjugate gradients                     0.000 s        0.0 MiB above what it had | converged  | x apart 1.4e-01
+# ended with exit 0 at 14:41:50

@@ -1,0 +1,103 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl hostPanels
+# machine sheet, 2026-12-27 14:42:26 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.53 1.53 1.71; no other Julia process running
+# Quadratics at 84f4570 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## hostPanels: stage A and the rows of stage B on the host's 8 threads, for columns that the host holds, by the size of a panel of the weighted columns
+
+  48000000 × 24 in Float64: 9.22 GB of columns
+    panels of      170 rows (    0.033 MB) | stage A    0.229 s:  40.24 GB/s of columns,   251.5 Gflop/s | the rows of stage B    0.195 s:  47.18 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of      682 rows (    0.131 MB) | stage A    0.247 s:  37.34 GB/s of columns,   233.4 Gflop/s | the rows of stage B    0.187 s:  49.21 GB/s | its Gram matrix from the first line's 2.5e-15
+    panels of     2730 rows (    0.524 MB) | stage A    0.286 s:  32.27 GB/s of columns,   201.7 Gflop/s | the rows of stage B    0.187 s:  49.25 GB/s | its Gram matrix from the first line's 1.9e-15
+    panels of    10922 rows (    2.097 MB) | stage A    0.539 s:  17.11 GB/s of columns,   106.9 Gflop/s | the rows of stage B    0.186 s:  49.53 GB/s | its Gram matrix from the first line's 2.1e-15
+    panels of    43690 rows (    8.388 MB) | stage A    0.664 s:  13.88 GB/s of columns,    86.7 Gflop/s | the rows of stage B    0.186 s:  49.49 GB/s | its Gram matrix from the first line's 2.0e-15
+    panels of   174762 rows (   33.554 MB) | stage A    0.696 s:  13.24 GB/s of columns,    82.8 Gflop/s | the rows of stage B    0.189 s:  48.71 GB/s | its Gram matrix from the first line's 2.3e-15
+    panels of   699050 rows (  134.218 MB) | stage A    0.845 s:  10.91 GB/s of columns,    68.2 Gflop/s | the rows of stage B    0.350 s:  26.32 GB/s | its Gram matrix from the first line's 2.1e-15
+
+  48000000 × 24 in Float32: 4.61 GB of columns
+    panels of      341 rows (    0.033 MB) | stage A    0.112 s:  40.99 GB/s of columns,   512.4 Gflop/s | the rows of stage B    0.097 s:  47.56 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of     1365 rows (    0.131 MB) | stage A    0.120 s:  38.42 GB/s of columns,   480.2 Gflop/s | the rows of stage B    0.093 s:  49.55 GB/s | its Gram matrix from the first line's 5.6e-07
+    panels of     5461 rows (    0.524 MB) | stage A    0.139 s:  33.12 GB/s of columns,   414.0 Gflop/s | the rows of stage B    0.093 s:  49.46 GB/s | its Gram matrix from the first line's 5.7e-07
+    panels of    21845 rows (    2.097 MB) | stage A    0.247 s:  18.64 GB/s of columns,   233.0 Gflop/s | the rows of stage B    0.093 s:  49.68 GB/s | its Gram matrix from the first line's 5.2e-07
+    panels of    87381 rows (    8.389 MB) | stage A    0.324 s:  14.22 GB/s of columns,   177.8 Gflop/s | the rows of stage B    0.093 s:  49.51 GB/s | its Gram matrix from the first line's 6.9e-07
+    panels of   349525 rows (   33.554 MB) | stage A    0.344 s:  13.40 GB/s of columns,   167.5 Gflop/s | the rows of stage B    0.094 s:  48.79 GB/s | its Gram matrix from the first line's 6.1e-07
+    panels of  1398101 rows (  134.218 MB) | stage A    0.424 s:  10.87 GB/s of columns,   135.9 Gflop/s | the rows of stage B    0.166 s:  27.71 GB/s | its Gram matrix from the first line's 5.9e-07
+
+  12000000 × 96 in Float64: 9.22 GB of columns
+    panels of       42 rows (    0.032 MB) | stage A    0.519 s:  17.76 GB/s of columns,   430.8 Gflop/s | the rows of stage B    0.190 s:  48.46 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of      170 rows (    0.131 MB) | stage A    0.495 s:  18.63 GB/s of columns,   451.8 Gflop/s | the rows of stage B    0.175 s:  52.67 GB/s | its Gram matrix from the first line's 2.1e-15
+    panels of      682 rows (    0.524 MB) | stage A    0.553 s:  16.68 GB/s of columns,   404.4 Gflop/s | the rows of stage B    0.169 s:  54.65 GB/s | its Gram matrix from the first line's 1.8e-15
+    panels of     2730 rows (    2.097 MB) | stage A    0.619 s:  14.89 GB/s of columns,   361.2 Gflop/s | the rows of stage B    0.167 s:  55.13 GB/s | its Gram matrix from the first line's 1.9e-15
+    panels of    10922 rows (    8.388 MB) | stage A    0.831 s:  11.09 GB/s of columns,   268.8 Gflop/s | the rows of stage B    0.165 s:  56.00 GB/s | its Gram matrix from the first line's 1.8e-15
+    panels of    43690 rows (   33.554 MB) | stage A    0.880 s:  10.48 GB/s of columns,   254.1 Gflop/s | the rows of stage B    0.163 s:  56.38 GB/s | its Gram matrix from the first line's 1.9e-15
+    panels of   174762 rows (  134.217 MB) | stage A    0.915 s:  10.07 GB/s of columns,   244.2 Gflop/s | the rows of stage B    0.166 s:  55.66 GB/s | its Gram matrix from the first line's 1.9e-15
+
+  12000000 × 96 in Float32: 4.61 GB of columns
+    panels of       85 rows (    0.033 MB) | stage A    0.247 s:  18.69 GB/s of columns,   906.6 Gflop/s | the rows of stage B    0.095 s:  48.49 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of      341 rows (    0.131 MB) | stage A    0.240 s:  19.17 GB/s of columns,   929.6 Gflop/s | the rows of stage B    0.087 s:  52.82 GB/s | its Gram matrix from the first line's 6.3e-07
+    panels of     1365 rows (    0.524 MB) | stage A    0.255 s:  18.04 GB/s of columns,   874.8 Gflop/s | the rows of stage B    0.084 s:  54.98 GB/s | its Gram matrix from the first line's 5.6e-07
+    panels of     5461 rows (    2.097 MB) | stage A    0.296 s:  15.56 GB/s of columns,   754.5 Gflop/s | the rows of stage B    0.083 s:  55.27 GB/s | its Gram matrix from the first line's 5.6e-07
+    panels of    21845 rows (    8.388 MB) | stage A    0.411 s:  11.22 GB/s of columns,   544.3 Gflop/s | the rows of stage B    0.082 s:  56.08 GB/s | its Gram matrix from the first line's 6.0e-07
+    panels of    87381 rows (   33.554 MB) | stage A    0.420 s:  10.98 GB/s of columns,   532.6 Gflop/s | the rows of stage B    0.081 s:  56.78 GB/s | its Gram matrix from the first line's 5.2e-07
+    panels of   349525 rows (  134.218 MB) | stage A    0.462 s:   9.97 GB/s of columns,   483.4 Gflop/s | the rows of stage B    0.084 s:  54.97 GB/s | its Gram matrix from the first line's 6.4e-07
+
+  3000000 × 384 in Float64: 9.22 GB of columns
+    panels of       10 rows (    0.031 MB) | stage A    2.736 s:   3.37 GB/s of columns,   324.2 Gflop/s | the rows of stage B    0.255 s:  36.09 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of       42 rows (    0.129 MB) | stage A    1.879 s:   4.90 GB/s of columns,   472.0 Gflop/s | the rows of stage B    0.184 s:  50.13 GB/s | its Gram matrix from the first line's 1.8e-15
+    panels of      170 rows (    0.522 MB) | stage A    1.773 s:   5.20 GB/s of columns,   500.2 Gflop/s | the rows of stage B    0.171 s:  53.77 GB/s | its Gram matrix from the first line's 1.7e-15
+    panels of      682 rows (    2.095 MB) | stage A    2.028 s:   4.55 GB/s of columns,   437.5 Gflop/s | the rows of stage B    0.166 s:  55.39 GB/s | its Gram matrix from the first line's 1.7e-15
+    panels of     2730 rows (    8.387 MB) | stage A    2.211 s:   4.17 GB/s of columns,   401.1 Gflop/s | the rows of stage B    0.165 s:  55.85 GB/s | its Gram matrix from the first line's 1.6e-15
+    panels of    10922 rows (   33.552 MB) | stage A    2.279 s:   4.04 GB/s of columns,   389.2 Gflop/s | the rows of stage B    0.159 s:  58.11 GB/s | its Gram matrix from the first line's 1.6e-15
+    panels of    43690 rows (  134.216 MB) | stage A    2.386 s:   3.86 GB/s of columns,   371.8 Gflop/s | the rows of stage B    0.158 s:  58.51 GB/s | its Gram matrix from the first line's 1.6e-15
+
+  3000000 × 384 in Float32: 4.61 GB of columns
+    panels of       21 rows (    0.032 MB) | stage A    1.045 s:   4.41 GB/s of columns,   848.9 Gflop/s | the rows of stage B    0.121 s:  38.00 GB/s | its Gram matrix from the first line's 0.0e+00
+    panels of       85 rows (    0.131 MB) | stage A    0.877 s:   5.25 GB/s of columns,  1011.3 Gflop/s | the rows of stage B    0.092 s:  50.33 GB/s | its Gram matrix from the first line's 7.0e-07
+    panels of      341 rows (    0.524 MB) | stage A    0.854 s:   5.40 GB/s of columns,  1038.6 Gflop/s | the rows of stage B    0.086 s:  53.83 GB/s | its Gram matrix from the first line's 6.5e-07
+    panels of     1365 rows (    2.097 MB) | stage A    0.952 s:   4.84 GB/s of columns,   932.2 Gflop/s | the rows of stage B    0.083 s:  55.36 GB/s | its Gram matrix from the first line's 6.5e-07
+    panels of     5461 rows (    8.388 MB) | stage A    1.111 s:   4.15 GB/s of columns,   798.2 Gflop/s | the rows of stage B    0.082 s:  55.86 GB/s | its Gram matrix from the first line's 6.5e-07
+    panels of    21845 rows (   33.554 MB) | stage A    1.112 s:   4.14 GB/s of columns,   797.6 Gflop/s | the rows of stage B    0.079 s:  57.98 GB/s | its Gram matrix from the first line's 6.6e-07
+    panels of    87381 rows (  134.217 MB) | stage A    1.207 s:   3.82 GB/s of columns,   735.1 Gflop/s | the rows of stage B    0.079 s:  58.08 GB/s | its Gram matrix from the first line's 6.7e-07
+
+  a point of one block, 24 columns, 1000000 rows on the host's 8 workers, in runs of 31250 rows
+  pieces of 0 rows, 0 round(s)                   18.378 ms | Gram    14.281 rows     3.666 correct     0.000 | host    0.431 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 0 rows, 1 round(s)                   29.762 ms | Gram    14.423 rows    10.864 correct     3.984 | host    0.490 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 65536 rows, 0 round(s)               19.297 ms | Gram    14.364 rows     4.413 correct     0.000 | host    0.520 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 65536 rows, 1 round(s)               29.740 ms | Gram    14.487 rows    10.701 correct     4.067 | host    0.485 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 16384 rows, 0 round(s)               17.762 ms | Gram    13.652 rows     3.726 correct     0.000 | host    0.384 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 16384 rows, 1 round(s)               26.331 ms | Gram    13.847 rows     7.965 correct     4.025 | host    0.494 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 4096 rows, 0 round(s)                11.848 ms | Gram     7.719 rows     3.709 correct     0.000 | host    0.420 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 4096 rows, 1 round(s)                17.681 ms | Gram     7.619 rows     5.332 correct     4.261 | host    0.468 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 1024 rows, 0 round(s)                 9.354 ms | Gram     5.299 rows     3.642 correct     0.000 | host    0.414 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 1024 rows, 1 round(s)                14.466 ms | Gram     5.406 rows     4.339 correct     4.238 | host    0.483 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 256 rows, 0 round(s)                  8.989 ms | Gram     4.859 rows     3.761 correct     0.000 | host    0.369 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 1.1e-16, converged
+  pieces of 256 rows, 1 round(s)                 14.426 ms | Gram     4.925 rows     4.537 correct     4.500 | host    0.464 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 8.5e-17, converged
+  pieces of 4096 rows, Gram in Float32           21.647 ms | Gram     3.659 rows     5.424 correct    11.967 | host    0.597 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.4e-17, converged
+  pieces of 1024 rows, Gram in Float32           18.093 ms | Gram     2.930 rows     4.516 correct    10.049 | host    0.598 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.4e-17, converged
+
+  a point of one block, 24 columns, 10000000 rows on the host's 8 workers, in runs of 312500 rows
+  pieces of 0 rows, 0 round(s)                  206.036 ms | Gram   163.645 rows    41.664 correct     0.000 | host    0.728 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  pieces of 0 rows, 1 round(s)                  340.768 ms | Gram   160.576 rows   128.041 correct    51.367 | host    0.785 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 6.0e-17, converged
+  pieces of 65536 rows, 0 round(s)              186.591 ms | Gram   146.714 rows    39.146 correct     0.000 | host    0.731 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  pieces of 65536 rows, 1 round(s)              307.231 ms | Gram   147.319 rows   112.285 correct    46.825 | host    0.803 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 5.3e-17, converged
+  pieces of 16384 rows, 0 round(s)              170.413 ms | Gram   130.924 rows    38.809 correct     0.000 | host    0.681 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  pieces of 16384 rows, 1 round(s)              254.465 ms | Gram   130.804 rows    78.346 correct    44.526 | host    0.788 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 5.2e-17, converged
+  pieces of 4096 rows, 0 round(s)               107.868 ms | Gram    68.153 rows    38.990 correct     0.000 | host    0.726 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  pieces of 4096 rows, 1 round(s)               165.902 ms | Gram    67.995 rows    52.055 correct    45.015 | host    0.837 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 5.2e-17, converged
+  pieces of 1024 rows, 0 round(s)                95.274 ms | Gram    55.431 rows    39.129 correct     0.000 | host    0.714 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.8e-17, converged
+  pieces of 1024 rows, 1 round(s)               147.709 ms | Gram    55.102 rows    45.876 correct    45.923 | host    0.808 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 5.3e-17, converged
+  pieces of 256 rows, 0 round(s)                 92.687 ms | Gram    51.483 rows    40.474 correct     0.000 | host    0.729 | rounds 0 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.7e-17, converged
+  pieces of 256 rows, 1 round(s)                148.012 ms | Gram    51.670 rows    47.591 correct    47.936 | host    0.815 | rounds 1 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 5.5e-17, converged
+  pieces of 4096 rows, Gram in Float32          203.591 ms | Gram    33.761 rows    52.124 correct   116.816 | host    0.891 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.3e-17, converged
+  pieces of 1024 rows, Gram in Float32          182.395 ms | Gram    30.646 rows    45.880 correct   104.679 | host    1.191 | rounds 2 | columns crossed   0.000 GB in     0 panels,   0.00 GB/s | apart 9.3e-17, converged
+# ended with exit 0 at 14:48:42

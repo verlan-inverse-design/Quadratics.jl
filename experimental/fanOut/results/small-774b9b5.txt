@@ -1,0 +1,54 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureFanOut.jl small
+# machine sheet, 2026-12-27 14:50:57 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.53 2.45 2.33; no other Julia process running
+# Quadratics at 84f4570 (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## small: a dense symmetric system of a part, factored
+  Float64 order    64 | host: Bunch–Kaufman     0.013 ms, LU     0.012 ms, faer's inertia     0.015 ms, a solve   0.002 ms | device: Bunch–Kaufman     1.496 ms, LU     0.118 ms (less the copy's 0.005) | crossing: to the device   0.009 ms, back   0.009 ms
+  Float32 order    64 | host: Bunch–Kaufman     0.015 ms, LU     0.007 ms, faer's inertia     0.014 ms, a solve   0.002 ms | device: Bunch–Kaufman     1.246 ms, LU     0.091 ms (less the copy's 0.006) | crossing: to the device   0.006 ms, back   0.007 ms
+  Float64 order   128 | host: Bunch–Kaufman     0.042 ms, LU     0.051 ms, faer's inertia     0.087 ms, a solve   0.006 ms | device: Bunch–Kaufman     2.583 ms, LU     0.243 ms (less the copy's 0.006) | crossing: to the device   0.012 ms, back   0.018 ms
+  Float32 order   128 | host: Bunch–Kaufman     0.030 ms, LU     0.031 ms, faer's inertia     0.066 ms, a solve   0.006 ms | device: Bunch–Kaufman     2.178 ms, LU     0.169 ms (less the copy's 0.005) | crossing: to the device   0.011 ms, back   0.012 ms
+  Float64 order   256 | host: Bunch–Kaufman     0.240 ms, LU     0.231 ms, faer's inertia     0.409 ms, a solve   0.015 ms | device: Bunch–Kaufman     5.638 ms, LU     0.659 ms (less the copy's 0.006) | crossing: to the device   0.036 ms, back   0.181 ms
+  Float32 order   256 | host: Bunch–Kaufman     0.174 ms, LU     0.161 ms, faer's inertia     0.304 ms, a solve   0.014 ms | device: Bunch–Kaufman     4.357 ms, LU     0.348 ms (less the copy's 0.005) | crossing: to the device   0.020 ms, back   0.031 ms
+  Float64 order   512 | host: Bunch–Kaufman     1.421 ms, LU     1.083 ms, faer's inertia     2.496 ms, a solve   0.053 ms | device: Bunch–Kaufman    11.767 ms, LU     2.320 ms (less the copy's 0.007) | crossing: to the device   0.214 ms, back   0.686 ms
+  Float32 order   512 | host: Bunch–Kaufman     0.918 ms, LU     0.674 ms, faer's inertia     1.522 ms, a solve   0.037 ms | device: Bunch–Kaufman     8.401 ms, LU     1.011 ms (less the copy's 0.006) | crossing: to the device   0.116 ms, back   0.413 ms
+  Float64 order  1024 | host: Bunch–Kaufman     6.670 ms, LU     4.569 ms, faer's inertia    14.292 ms, a solve   0.177 ms | device: Bunch–Kaufman    25.131 ms, LU     6.369 ms (less the copy's 0.024) | crossing: to the device   0.795 ms, back   2.596 ms
+  Float32 order  1024 | host: Bunch–Kaufman     3.931 ms, LU     2.719 ms, faer's inertia    10.009 ms, a solve   0.119 ms | device: Bunch–Kaufman    17.088 ms, LU     2.155 ms (less the copy's 0.013) | crossing: to the device   0.420 ms, back   0.495 ms
+  Float64 order  2048 | host: Bunch–Kaufman    33.594 ms, LU    26.956 ms, faer's inertia    96.740 ms, a solve   0.768 ms | device: Bunch–Kaufman    55.361 ms, LU    23.374 ms (less the copy's 0.084) | crossing: to the device   3.206 ms, back   9.781 ms
+  Float32 order  2048 | host: Bunch–Kaufman    22.120 ms, LU    14.670 ms, faer's inertia    53.046 ms, a solve   0.430 ms | device: Bunch–Kaufman    34.418 ms, LU     5.290 ms (less the copy's 0.043) | crossing: to the device   1.582 ms, back   5.126 ms
+  Float64 order  4096 | host: Bunch–Kaufman   182.760 ms, LU   184.800 ms, faer's inertia   676.209 ms, a solve   7.716 ms | device: Bunch–Kaufman   143.654 ms, LU   108.668 ms (less the copy's 0.312) | crossing: to the device  13.605 ms, back  39.352 ms
+  Float32 order  4096 | host: Bunch–Kaufman   112.753 ms, LU    94.260 ms, faer's inertia   402.524 ms, a solve   3.687 ms | device: Bunch–Kaufman    71.325 ms, LU    14.182 ms (less the copy's 0.157) | crossing: to the device   6.806 ms, back  19.597 ms
+  Float64 order  8192 | host: Bunch–Kaufman  1254.748 ms, LU  1365.222 ms, faer's inertia  4905.084 ms, a solve  29.035 ms | device: Bunch–Kaufman   565.819 ms, LU   713.017 ms (less the copy's 1.196) | crossing: to the device  54.167 ms, back 175.455 ms
+  Float32 order  8192 | host: Bunch–Kaufman   724.514 ms, LU   671.480 ms, faer's inertia  2809.097 ms, a solve  15.181 ms | device: Bunch–Kaufman   163.470 ms, LU    45.118 ms (less the copy's 0.604) | crossing: to the device  26.875 ms, back  89.410 ms
+
+## small: a chain's system, whole and by its band
+  a chain of    8 blocks: order    21,    171 entries (38.8%), band   5 | dense Bunch–Kaufman     0.001 ms | banded LU    0.001 ms (less 0.000 to fill it) | sparse LU    0.016 ms
+  a chain of   16 blocks: order    45,    387 entries (19.1%), band   5 | dense Bunch–Kaufman     0.003 ms | banded LU    0.002 ms (less 0.000 to fill it) | sparse LU    0.026 ms
+  a chain of   32 blocks: order    93,    819 entries (9.5%), band   5 | dense Bunch–Kaufman     0.018 ms | banded LU    0.004 ms (less 0.001 to fill it) | sparse LU    0.049 ms
+  a chain of   64 blocks: order   189,   1683 entries (4.7%), band   5 | dense Bunch–Kaufman     0.105 ms | banded LU    0.008 ms (less 0.001 to fill it) | sparse LU    0.094 ms
+  the chain's pattern at larger orders
+  order   1000, band  12 | dense Bunch–Kaufman      5.963 ms | banded LU    0.110 ms (less 0.012 to fill it) | sparse LU    1.075 ms
+  order   4000, band  12 | dense Bunch–Kaufman    182.841 ms | banded LU    0.485 ms (less 0.094 to fill it) | sparse LU    4.402 ms
+  order  16000, band  12 | dense Bunch–Kaufman   7854.861 ms | banded LU    2.149 ms (less 0.498 to fill it) | sparse LU   18.371 ms
+  order  64000, band  12 | dense Bunch–Kaufman        NaN ms | banded LU   11.833 ms (less 5.237 to fill it) | sparse LU  107.947 ms
+
+## small: many parts' systems
+  Float64   256 systems of order  16 | one after another     0.587 ms | in 8 tasks     0.260 ms | one batch on the device (LU)     0.837 ms
+  Float32   256 systems of order  16 | one after another     0.441 ms | in 8 tasks     0.123 ms | one batch on the device (LU)     0.804 ms
+  Float64  2048 systems of order  16 | one after another     3.522 ms | in 8 tasks     2.170 ms | one batch on the device (LU)     6.116 ms
+  Float32  2048 systems of order  16 | one after another     3.806 ms | in 8 tasks     0.903 ms | one batch on the device (LU)     6.218 ms
+  Float64   256 systems of order  64 | one after another     4.294 ms | in 8 tasks     1.035 ms | one batch on the device (LU)     1.062 ms
+  Float32   256 systems of order  64 | one after another     5.022 ms | in 8 tasks     1.189 ms | one batch on the device (LU)     0.926 ms
+  Float64    64 systems of order 256 | one after another    17.948 ms | in 8 tasks     4.289 ms | one batch on the device (LU)     3.386 ms
+  Float32    64 systems of order 256 | one after another    12.499 ms | in 8 tasks     2.913 ms | one batch on the device (LU)     1.882 ms
+# ended with exit 0 at 14:53:50

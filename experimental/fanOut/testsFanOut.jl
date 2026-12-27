@@ -174,6 +174,21 @@ end
             to === identity || @test (share == 0) ==
                                      all(FanOut.onHost, fan.units)
         end
+        # The host's own units in pieces of their own, the worker's whole
+        # (no panel is asked for where nothing is streamed).
+        whole = sum(FanOut.footprint(setup; chunk = 137))
+        fan = fanOut(setup; to, chunk = 137, budget = whole / 2 + 1,
+                     overflow = :host, hostWorkers = 2, hostPanel = 16)
+        point = loadPoint(fan, q)
+        result = solvePoint!(fan, point)
+        @test result.status == fast.status
+        @test apartFrom(vec(gather(fan, point)), fast.x) <= 64 * eps()
+        @test any(FanOut.onHost, fan.units)
+        @test FanOut.atATime(fan, first(filter(FanOut.onHost, fan.units))) ==
+              16
+        to === identity ||
+            @test FanOut.atATime(fan, first(filter(!FanOut.onHost,
+                                                   fan.units))) == 0
     end
 end
 

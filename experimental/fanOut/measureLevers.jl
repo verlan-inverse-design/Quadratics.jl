@@ -54,6 +54,8 @@
 #   rows of a panel of the weighted columns: one that stays in a core's
 #   cache against one that does not.
 # - `shapes`: the device's product AᴴB by the columns of A and of B.
+# - `shared`: a point with its rows shared between the device and the
+#   host's own workers, by the share of the fan given to the device.
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -822,6 +824,80 @@ function toggle()::Nothing
 end
 
 # =============================================================================
+# shared: the rows shared between the device and the host's workers
+# =============================================================================
+
+# A fan whose units are the device's, whole, or the host's own, in pieces
+# of `hostPanel` rows that stay in a core's cache, by the share of the fan
+# that the device is given: all of it is the device alone, none the host
+# alone, and between them both work at once on rows of their own.
+function sharedLines(name::String, q::Quadratic; chunk::Int,
+                     hostPanel::Int = 2^10,
+                     gram::Type = Float64)::Nothing
+    setup = formsSetup(q)
+    reference = solveFast(setup, q; estimate = false).x
+    need = sum(FanOut.footprint(setup; chunk, gram))
+    hostWorkers = min(8, Threads.nthreads())
+    @printf("\n%s: %d rows, %d parts, runs of %d rows, the host's units on %d workers in pieces of %d rows, Gram in %s; the fan whole on the device needs %.3f GB\n",
+            name, q.n, length(setup.parts), chunk, hostWorkers, hostPanel,
+            gram, need / 1e9)
+    rounds, predict = gram === Float64 ? (0, false) : (6, true)
+    there = PLACES[:device]
+    for share in (QUICK ? (1.0, 0.5, 0.0) :
+                  (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.2, 0.0))
+        fan = fanOut(setup; to = there.to, synchronize = there.synchronize,
+                     chunk, gram, budget = share * need + 1,
+                     overflow = :host, hostWorkers, hostPanel)
+        onDevice = FanOut.residentShare(fan) - FanOut.hostShare(fan)
+        point = loadPoint(fan, q)
+        solvePoint!(fan, point; rounds, predict)
+        times, result = Float64[], nothing
+        start = time()
+        while length(times) < 15
+            now = solvePoint!(fan, point; rounds, predict)
+            (isempty(times) || now.seconds[:all] < minimum(times)) &&
+                (result = now)
+            push!(times, now.seconds[:all])
+            time() - start > (QUICK ? 1.0 : 5.0) && break
+        end
+        s_ = result.seconds
+        apart = norm(vec(gather(fan, point)) .- vec(reference)) /
+                norm(reference)
+        @printf("  %5.1f%% of the columns on the device | least %9.3f ms, median %9.3f, worst %9.3f | Gram %9.3f rows %9.3f correct %9.3f | the host's small algebra %7.3f | rounds %d | apart %.1e\n",
+                100onDevice, 1e3minimum(times), 1e3median(times),
+                1e3maximum(times), 1e3s_[:gram], 1e3s_[:rows],
+                1e3s_[:correct],
+                1e3 * (s_[:cores] + s_[:system] + s_[:solves]),
+                result.rounds, apart)
+        flush(stdout)
+        fan = point = nothing
+        release()
+    end
+    return nothing
+end
+
+function shared()::Nothing
+    println("\n## shared: a point with its rows shared between the device ",
+            "(whole units) and the host's own workers (pieces that stay in ",
+            "a core's cache), by the share of the fan given to the device; ",
+            "no round with the Gram matrix in Float64, rounds as needed ",
+            "with it in Float32")
+    if QUICK
+        sharedLines("one block, 24 columns", timed(1, 10^5, 6); chunk = 2^12)
+        return nothing
+    end
+    q = timed(1, 10^7, 6)
+    sharedLines("one block, 24 columns", q; chunk = 2^17)
+    sharedLines("one block, 24 columns", q; chunk = 2^17, gram = Float32)
+    q = nothing
+    sharedLines("pairs of blocks of 10⁵ rows", inPairs(32, 10^5, 4);
+                chunk = 2^17)
+    sharedLines("one block of 10⁶ rows, 96 columns", oneBlock(10^6, 96);
+                chunk = 2^14, hostPanel = 2^8)
+    return nothing
+end
+
+# =============================================================================
 # beyond: columns that the device cannot hold
 # =============================================================================
 
@@ -907,7 +983,7 @@ function beyondLine(n::Int, m::Int, panel::Int, gram::Type;
         FanOut.Tally())
     fan = FanOut.Fan{T, Quad._extendedType(T), T}(
         noSetup(n), FanOut.Unit[unit], [[1]], [[1]], CuArray,
-        CUDA.synchronize, panel, ahead, gram)
+        CUDA.synchronize, panel, panel, ahead, gram)
     d, b = rand(rng, n) .+ 1, randn(rng, n, 1)
     at = FanOut.unitPoint(fan, unit, d, b)
     γ = randn(rng, m, 1) ./ m
@@ -1461,7 +1537,8 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "hosted" => hosted, "beyond" => beyond,
                     "rounds" => rounds_, "cells" => cells,
                     "runs" => runs, "toggle" => toggle,
-                    "hostPanels" => hostPanels, "shapes" => shapes)
+                    "hostPanels" => hostPanels, "shapes" => shapes,
+                    "shared" => shared)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()
