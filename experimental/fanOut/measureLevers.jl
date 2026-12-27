@@ -56,6 +56,9 @@
 # - `shapes`: the device's product AᴴB by the columns of A and of B.
 # - `shared`: a point with its rows shared between the device and the
 #   host's own workers, by the share of the fan given to the device.
+# - `scaled`: the host's strong and weak scaling of `measureFanOut.jl`
+#   again, with every unit in pieces that stay in a core's cache (run it
+#   with 16 threads).
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -1294,6 +1297,57 @@ function shapes()::Nothing
 end
 
 # =============================================================================
+# scaled: the host's strong and weak scaling again, in pieces
+# =============================================================================
+
+# `measureFanOut.jl`'s scaling on the host's threads, with every unit
+# taken in pieces of 2¹⁰ rows, which stay in a core's cache, where that
+# set took its units whole: what is left of the host's scaling once each
+# stage reads its columns from memory once.
+function scaled()::Nothing
+    counts = filter(<=(Threads.nthreads()), [1, 2, 4, 8, 16])
+    pieces = 2^10
+    println("\n## scaled, strong: one block of 24 columns over W workers ",
+            "of the host (a thread each, faer's products), its rows in W ",
+            "runs, each taken in pieces of $pieces rows")
+    for rows in (QUICK ? (10^5,) : (10^6, 10^7))
+        q = timed(1, rows, 6)
+        setup = formsSetup(q)
+        reference = solveFast(setup, q; estimate = false, rounds = 1).x
+        for rounds in (0, 1)
+            first_ = nothing
+            for workers in counts
+                now = fanLine("$rows rows, $workers workers, $rounds round(s)",
+                              setup, q; reference, rounds, workers,
+                              chunk = cld(rows, workers), panel = pieces)
+                first_ === nothing && (first_ = now)
+                @printf("  %-30s speed-up %.2f; the rows' stages %.2f; the host's share %.1f%%\n",
+                        "", first_.seconds / now.seconds,
+                        first_.rows / now.rows, 100 * now.host / now.seconds)
+            end
+        end
+    end
+    println("\n## scaled, weak: W workers of the host, each with a run of ",
+            "rows of its own, in pieces of $pieces rows")
+    for each in (QUICK ? (10^5,) : (10^6,))
+        first_ = Dict{Int, Any}()
+        for workers in counts
+            q = timed(1, each * workers, 6)
+            setup = formsSetup(q)
+            for rounds in (0, 1)
+                now = fanLine("$workers × $each rows, $rounds round(s)",
+                              setup, q; rounds, workers, chunk = each,
+                              panel = pieces)
+                haskey(first_, rounds) || (first_[rounds] = now)
+                @printf("  %-30s efficiency %.2f (the time of one worker's rows over this one)\n",
+                        "", first_[rounds].seconds / now.seconds)
+            end
+        end
+    end
+    return nothing
+end
+
+# =============================================================================
 # rounds: what a point's accuracy asks of the columns
 # =============================================================================
 
@@ -1538,7 +1592,7 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "rounds" => rounds_, "cells" => cells,
                     "runs" => runs, "toggle" => toggle,
                     "hostPanels" => hostPanels, "shapes" => shapes,
-                    "shared" => shared)
+                    "shared" => shared, "scaled" => scaled)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()
