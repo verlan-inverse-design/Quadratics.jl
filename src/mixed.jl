@@ -830,17 +830,14 @@ _onCoordinates(layout::BlockLayout, group)::Bool =
 
 # U_gᴴZ for the coordinates Z of the group's support, gathered from the rows
 # X of every block: r × m, or r for a vector.
-function _measureCoordinates(layout::BlockLayout, group, X::AbstractVecOrMat,
-                             support)::AbstractVecOrMat
-    support == _allBlocks(layout) || _restrictedMixed("_measure")
-    return multiply(group.U', _gatherCoordinates(X, layout, group.support))
-end
+_measureCoordinates(layout::BlockLayout, group,
+                    X::AbstractVecOrMat)::AbstractVecOrMat =
+    multiply(group.U', _gatherCoordinates(X, layout, group.support))
 
 # out += α Π(U_g W) on the rows of every block.
 function _addCoordinateProduct!(out::AbstractVecOrMat, layout::BlockLayout,
-                                group, W::AbstractVecOrMat, α::Real,
-                                support)::AbstractVecOrMat
-    support == _allBlocks(layout) || _restrictedMixed("_addFactorProduct!")
+                                group, W::AbstractVecOrMat,
+                                α::Real)::AbstractVecOrMat
     _addRealified!(out, layout, group.support, multiply(group.U, W), α)
     return out
 end
