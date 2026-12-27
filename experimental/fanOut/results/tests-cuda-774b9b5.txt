@@ -1,0 +1,46 @@
+# Quadratics' tests with CuArrays added (QUADRATICS_CUDA=true), debugging tier, at Quadratics 774b9b5
+# (claude/epic-franklin-d2cv93), 2026-12-27 from 10:35 to 11:51 -0500, on the machine of the sheet below.
+# Three processes side by side, each pinned to four logical processors of two performance cores
+# (0-3, 4-7, 8-11), each with
+#     QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true QUADRATICS_CPU_BACKEND=faer \
+#     JULIA_CUDA_HARD_MEMORY_LIMIT=5GiB JULIA_CUDA_SOFT_MEMORY_LIMIT=4GiB \
+#     julia --project=../deviceTests --check-bounds=yes --threads=4 --heap-size-hint=6G \
+#         test/runtests.jl FILE...
+# from the repository's root, deviceTests being the machine's environment with CUDA.jl 6.6.0, JLArrays 0.5.0
+# and both packages (the README there). The times are of processes that shared the machine and its one GPU:
+# they are not timings. The session's own short checks of its scripts ran beside them at times (one of them
+# held 31 GB of host memory for a minute before it was stopped: the README's "Found on the way"), and at
+# 11:45 the third process (cuda-Z) was sent SIGUSR1 once for a backtrace (it was compiling).
+# machine sheet, 2026-12-27 11:58:50 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# Julia 1.13.5; the tests' own lines follow, then each process's summary.
+
+[ Info: Test tier: debugging (QUADRATICS_DEBUGGING=true for the debugging tier, QUADRATICS_EXTENDED=true for the extended one)
+[ Info: CuArray backend on NVIDIA GeForce RTX 3090 Ti
+[ Info: CPU: 12th Gen Intel(R) Core(TM) i9-12900K (alderlake), 24 logical processors; 4 Julia threads, 4 BLAS threads
+
+## cuda-X: test_lagrangian.jl test_blockedSolve.jl (exit 0 at 11:22:36)
+Test Summary:          | Pass  Total      Time
+Quadratics             | 7349   7349  47m26.0s
+  test_blockedSolve.jl | 1336   1336  16m43.9s
+  test_lagrangian.jl   | 6013   6013  30m42.1s
+
+## cuda-Y: test_solve.jl test_quadratic.jl (exit 0 at 11:23:18)
+Test Summary:       | Pass  Total      Time
+Quadratics          | 8962   8962  47m44.1s
+  test_quadratic.jl | 1680   1680  11m58.8s
+  test_solve.jl     | 7282   7282  35m45.3s
+
+## cuda-Z: test_stress.jl test_columnBasis.jl (exit 0 at 11:51:18)
+Test Summary:         |  Pass  Total      Time
+Quadratics            | 23532  23532  76m07.8s
+  test_columnBasis.jl | 23470  23470  56m27.2s
+  test_stress.jl      |    62     62  19m40.6s
+
+## all six files: 39843 passed of 39843; none failed, errored or was broken

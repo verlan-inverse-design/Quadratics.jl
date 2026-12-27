@@ -1,0 +1,53 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=4 experimental/fanOut/measureFanOut.jl kernels
+# machine sheet, 2026-12-27 11:58:50 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.2 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 4 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 0.54 1.56 2.35; no other Julia process running
+# Quadratics at 20bd40d (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 4 Julia threads
+
+## kernels: R of n × m and its weights; a product's flops are 2nm², a rank-k update's nm²; GB/s of R's bytes read (scale: read and written; pass: four vectors)
+  faer    Float64  30000000 × 8     | scale   205.92 ms   18.6 GB/s | Rᴴ(WR)    138.77 ms    27.7 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   123.46 ms   15.6 GB/s | Rγ   156.05 ms   12.3 GB/s | pass  30.507 ms   31.5 GB/s
+  blas    Float64  30000000 × 8     | scale   205.40 ms   18.7 GB/s | Rᴴ(WR)    179.19 ms    21.4 Gflop/s | rank-k    160.03 ms    12.0 Gflop/s | Rᴴv    50.14 ms   38.3 GB/s | Rγ    59.81 ms   32.1 GB/s | pass  30.300 ms   31.7 GB/s
+  device  Float64  30000000 × 8     | scale     6.27 ms  612.2 GB/s | Rᴴ(WR)     18.51 ms   207.4 Gflop/s | rank-k   8903.42 ms     0.2 Gflop/s | Rᴴv     2.37 ms  808.8 GB/s | Rγ     2.39 ms  803.8 GB/s | pass   1.039 ms  924.3 GB/s
+  faer    Float32  30000000 × 8     | scale   102.21 ms   18.8 GB/s | Rᴴ(WR)     82.31 ms    46.7 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    61.16 ms   15.7 GB/s | Rγ    77.69 ms   12.4 GB/s | pass  15.218 ms   31.5 GB/s
+  blas    Float32  30000000 × 8     | scale   102.22 ms   18.8 GB/s | Rᴴ(WR)    110.10 ms    34.9 Gflop/s | rank-k    102.52 ms    18.7 Gflop/s | Rᴴv    25.32 ms   37.9 GB/s | Rγ    29.21 ms   32.9 GB/s | pass  15.025 ms   31.9 GB/s
+  device  Float32  30000000 × 8     | scale     3.13 ms  613.2 GB/s | Rᴴ(WR)     11.26 ms   340.9 Gflop/s | rank-k   2089.14 ms     0.9 Gflop/s | Rᴴv     1.47 ms  652.6 GB/s | Rγ     1.19 ms  804.8 GB/s | pass   0.527 ms  910.4 GB/s
+  faer    Float64  10000000 × 24    | scale   200.91 ms   19.1 GB/s | Rᴴ(WR)    216.38 ms    53.2 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   118.11 ms   16.3 GB/s | Rγ   149.78 ms   12.8 GB/s | pass   9.923 ms   32.2 GB/s
+  blas    Float64  10000000 × 24    | scale   199.81 ms   19.2 GB/s | Rᴴ(WR)    193.86 ms    59.4 Gflop/s | rank-k    213.01 ms    27.0 Gflop/s | Rᴴv    39.19 ms   49.0 GB/s | Rγ    44.69 ms   43.0 GB/s | pass   9.905 ms   32.3 GB/s
+  device  Float64  10000000 × 24    | scale     6.34 ms  606.0 GB/s | Rᴴ(WR)     35.48 ms   324.7 Gflop/s | rank-k   2967.63 ms     1.9 Gflop/s | Rᴴv     2.35 ms  816.0 GB/s | Rγ     2.22 ms  864.0 GB/s | pass   0.350 ms  913.8 GB/s
+  faer    Float32  10000000 × 24    | scale    97.47 ms   19.7 GB/s | Rᴴ(WR)    102.94 ms   111.9 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    56.86 ms   16.9 GB/s | Rγ    69.21 ms   13.9 GB/s | pass   4.684 ms   34.2 GB/s
+  blas    Float32  10000000 × 24    | scale    96.89 ms   19.8 GB/s | Rᴴ(WR)    110.67 ms   104.1 Gflop/s | rank-k    145.46 ms    39.6 Gflop/s | Rᴴv    19.30 ms   49.8 GB/s | Rγ    21.36 ms   44.9 GB/s | pass   4.774 ms   33.5 GB/s
+  device  Float32  10000000 × 24    | scale     3.18 ms  603.2 GB/s | Rᴴ(WR)      2.35 ms  4904.3 Gflop/s | rank-k    703.81 ms     8.2 Gflop/s | Rᴴv     1.09 ms  878.9 GB/s | Rγ     1.12 ms  853.7 GB/s | pass   0.179 ms  893.2 GB/s
+  faer    Float64   3750000 × 64    | scale   189.78 ms   20.2 GB/s | Rᴴ(WR)    500.50 ms    61.4 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   110.11 ms   17.4 GB/s | Rγ   126.17 ms   15.2 GB/s | pass   3.293 ms   36.4 GB/s
+  blas    Float64   3750000 × 64    | scale   189.14 ms   20.3 GB/s | Rᴴ(WR)    211.19 ms   145.5 Gflop/s | rank-k    161.30 ms    95.2 Gflop/s | Rᴴv    37.84 ms   50.7 GB/s | Rγ    40.94 ms   46.9 GB/s | pass   3.641 ms   33.0 GB/s
+  device  Float64   3750000 × 64    | scale     6.28 ms  611.9 GB/s | Rᴴ(WR)     53.12 ms   578.3 Gflop/s | rank-k   1113.09 ms    13.8 Gflop/s | Rᴴv     2.26 ms  849.2 GB/s | Rγ     2.15 ms  891.0 GB/s | pass   0.137 ms  875.7 GB/s
+  faer    Float32   3750000 × 64    | scale    91.06 ms   21.1 GB/s | Rᴴ(WR)    234.67 ms   130.9 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    48.57 ms   19.8 GB/s | Rγ    53.33 ms   18.0 GB/s | pass   1.497 ms   40.1 GB/s
+  blas    Float32   3750000 × 64    | scale    91.02 ms   21.1 GB/s | Rᴴ(WR)    115.95 ms   264.9 Gflop/s | rank-k     94.57 ms   162.4 Gflop/s | Rᴴv    18.25 ms   52.6 GB/s | Rγ    20.03 ms   47.9 GB/s | pass   1.634 ms   36.7 GB/s
+  device  Float32   3750000 × 64    | scale     3.15 ms  610.1 GB/s | Rᴴ(WR)      2.47 ms 12437.4 Gflop/s | rank-k    292.90 ms    52.4 Gflop/s | Rᴴv     1.04 ms  919.8 GB/s | Rγ     1.06 ms  902.7 GB/s | pass   0.071 ms  845.8 GB/s
+  faer    Float64   1200000 × 200   | scale   180.13 ms   21.3 GB/s | Rᴴ(WR)   1425.38 ms    67.4 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   101.33 ms   18.9 GB/s | Rγ   107.23 ms   17.9 GB/s | pass   0.833 ms   46.1 GB/s
+  blas    Float64   1200000 × 200   | scale   180.05 ms   21.3 GB/s | Rᴴ(WR)    425.22 ms   225.8 Gflop/s | rank-k    298.88 ms   160.6 Gflop/s | Rᴴv    38.03 ms   50.5 GB/s | Rγ    39.38 ms   48.7 GB/s | pass   0.844 ms   45.5 GB/s
+  device  Float64   1200000 × 200   | scale     6.29 ms  610.0 GB/s | Rᴴ(WR)    275.35 ms   348.7 Gflop/s | rank-k    361.31 ms   132.9 Gflop/s | Rᴴv     2.15 ms  893.6 GB/s | Rγ     2.08 ms  922.8 GB/s | pass   0.047 ms  822.2 GB/s
+  faer    Float32   1200000 × 200   | scale    90.49 ms   21.2 GB/s | Rᴴ(WR)    715.15 ms   134.2 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    49.84 ms   19.3 GB/s | Rγ    54.20 ms   17.7 GB/s | pass   0.255 ms   75.2 GB/s
+  blas    Float32   1200000 × 200   | scale    90.04 ms   21.3 GB/s | Rᴴ(WR)    248.59 ms   386.2 Gflop/s | rank-k    163.20 ms   294.1 Gflop/s | Rᴴv    18.55 ms   51.7 GB/s | Rγ    19.28 ms   49.8 GB/s | pass   0.258 ms   74.5 GB/s
+  device  Float32   1200000 × 200   | scale     3.19 ms  602.2 GB/s | Rᴴ(WR)      8.16 ms 11761.0 Gflop/s | rank-k     88.32 ms   543.5 Gflop/s | Rᴴv     1.04 ms  918.8 GB/s | Rγ     1.10 ms  869.7 GB/s | pass   0.026 ms  733.1 GB/s
+  faer    Float64    400000 × 600   | scale   180.27 ms   21.3 GB/s | Rᴴ(WR)   3975.70 ms    72.4 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   101.33 ms   18.9 GB/s | Rγ   107.25 ms   17.9 GB/s | pass   0.158 ms   80.9 GB/s
+  blas    Float64    400000 × 600   | scale   179.03 ms   21.4 GB/s | Rᴴ(WR)   1097.58 ms   262.4 Gflop/s | rank-k    665.80 ms   216.3 Gflop/s | Rᴴv    38.07 ms   50.4 GB/s | Rγ    38.94 ms   49.3 GB/s | pass   0.161 ms   79.4 GB/s
+  device  Float64    400000 × 600   | scale     6.32 ms  608.0 GB/s | Rᴴ(WR)    583.57 ms   493.5 Gflop/s | rank-k    481.69 ms   298.9 Gflop/s | Rᴴv     2.17 ms  886.2 GB/s | Rγ     2.16 ms  888.2 GB/s | pass   0.018 ms  699.5 GB/s
+  faer    Float32    400000 × 600   | scale    90.53 ms   21.2 GB/s | Rᴴ(WR)   1961.01 ms   146.9 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    49.54 ms   19.4 GB/s | Rγ    54.21 ms   17.7 GB/s | pass   0.079 ms   81.2 GB/s
+  blas    Float32    400000 × 600   | scale    90.05 ms   21.3 GB/s | Rᴴ(WR)    583.75 ms   493.4 Gflop/s | rank-k    353.51 ms   407.3 Gflop/s | Rᴴv    19.10 ms   50.3 GB/s | Rγ    18.97 ms   50.6 GB/s | pass   0.080 ms   79.7 GB/s
+  device  Float32    400000 × 600   | scale     2.87 ms  669.8 GB/s | Rᴴ(WR)     17.66 ms 16307.0 Gflop/s | rank-k     29.58 ms  4868.0 Gflop/s | Rᴴv     1.05 ms  917.4 GB/s | Rγ     1.05 ms  913.4 GB/s | pass   0.009 ms  745.7 GB/s
+  faer    Float64    120000 × 2000  | scale   180.51 ms   21.3 GB/s | Rᴴ(WR)  13974.86 ms    68.7 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv   101.77 ms   18.9 GB/s | Rγ   105.69 ms   18.2 GB/s | pass   0.047 ms   81.1 GB/s
+  blas    Float64    120000 × 2000  | scale   179.75 ms   21.4 GB/s | Rᴴ(WR)   3409.18 ms   281.6 Gflop/s | rank-k   1970.11 ms   243.6 Gflop/s | Rᴴv    38.49 ms   49.9 GB/s | Rγ    39.12 ms   49.1 GB/s | pass   0.050 ms   77.4 GB/s
+  device  Float64    120000 × 2000  | scale     4.42 ms  868.2 GB/s | Rᴴ(WR)   1761.64 ms   544.9 Gflop/s | rank-k   1153.96 ms   416.0 Gflop/s | Rᴴv     2.14 ms  897.9 GB/s | Rγ     2.03 ms  947.1 GB/s | pass   0.008 ms  502.1 GB/s
+  faer    Float32    120000 × 2000  | scale    87.14 ms   22.0 GB/s | Rᴴ(WR)   6721.64 ms   142.8 Gflop/s | rank-k       NaN ms     NaN Gflop/s | Rᴴv    43.63 ms   22.0 GB/s | Rγ    45.16 ms   21.3 GB/s | pass   0.022 ms   86.9 GB/s
+  blas    Float32    120000 × 2000  | scale    87.05 ms   22.1 GB/s | Rᴴ(WR)   1652.72 ms   580.9 Gflop/s | rank-k    931.01 ms   515.6 Gflop/s | Rᴴv    19.32 ms   49.7 GB/s | Rγ    19.12 ms   50.2 GB/s | pass   0.022 ms   88.2 GB/s
+  device  Float32    120000 × 2000  | scale     2.15 ms  894.0 GB/s | Rᴴ(WR)     54.68 ms 17557.6 Gflop/s | rank-k     58.70 ms  8177.6 Gflop/s | Rᴴv     1.02 ms  937.1 GB/s | Rγ     1.04 ms  922.7 GB/s | pass   0.006 ms  304.2 GB/s
+# ended with exit 0 at 12:04:54

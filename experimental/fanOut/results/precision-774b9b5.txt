@@ -1,0 +1,40 @@
+# machine sheet, 2026-12-27 11:48:47 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 20.0 GiB, 18.0 GiB free; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 1105 MiB, 580.196.07, 1, 16, 43, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: JULIA_NUM_THREADS=24 OMP_NUM_THREADS=1 QUADRATICS_CPU_BACKEND=faer; this process may run on logical 12-23
+# load average 4.33 2.97 2.91; 1 OTHER JULIA PROCESS(ES) RUNNING: the times below are not the machine's own
+# Quadratics at 20bd40d (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## precision: a Gram matrix's entries against exact ones, the largest and the median error in ε of the entry's terms
+  Float64    10000 × 24   | faer 2.40, 0.04 | OpenBLAS 2.79, 0.03 | faer, 8 runs summed 1.17, 0.04 | device 2.79, 0.03 | device, 8 runs summed 0.93, 0.02 | device, panels of 2¹⁴ rows 2.79, 0.03 |
+  Float32    10000 × 24   | faer 2.69, 0.04 | OpenBLAS 1.78, 0.03 | faer, 8 runs summed 1.81, 0.03 | device 2.30, 0.02 | device, 8 runs summed 1.11, 0.01 | device, panels of 2¹⁴ rows 2.30, 0.02 |
+  Float64   100000 × 24   | faer 3.80, 0.01 | OpenBLAS 5.56, 0.01 | faer, 8 runs summed 1.23, 0.01 | device 3.15, 0.02 | device, 8 runs summed 1.16, 0.01 | device, panels of 2¹⁴ rows 0.78, 0.01 |
+  Float32   100000 × 24   | faer 2.68, 0.01 | OpenBLAS 4.76, 0.01 | faer, 8 runs summed 1.49, 0.01 | device 3.00, 0.01 | device, 8 runs summed 0.96, 0.01 | device, panels of 2¹⁴ rows 1.23, 0.01 |
+  Float64  1000000 × 24   | faer 13.83, 0.01 | OpenBLAS 13.68, 0.01 | faer, 8 runs summed 1.90, 0.00 | device 2.19, 0.02 | device, 8 runs summed 1.12, 0.01 | device, panels of 2¹⁴ rows 1.95, 0.00 |
+  Float32  1000000 × 24   | faer 9.67, 0.01 | OpenBLAS 10.47, 0.01 | faer, 8 runs summed 1.73, 0.00 | device 5.11, 0.01 | device, 8 runs summed 1.54, 0.00 | device, panels of 2¹⁴ rows 1.17, 0.00 |
+  Float64    10000 × 200  | faer 2.72, 0.04 | OpenBLAS 2.49, 0.03 | faer, 8 runs summed 1.90, 0.04 | device 3.67, 0.05 | device, 8 runs summed 4.41, 0.06 | device, panels of 2¹⁴ rows 3.67, 0.05 |
+  Float32    10000 × 200  | faer 2.57, 0.04 | OpenBLAS 2.17, 0.03 | faer, 8 runs summed 1.80, 0.04 | device 2.26, 0.03 | device, 8 runs summed 1.40, 0.02 | device, panels of 2¹⁴ rows 2.26, 0.03 |
+
+## precision: the errors of x where families depend on each other and cancel, relative to its size
+  Float64: 300 quadratics (0 more that the prototype refuses), weights over 18 decades; without a mark and off by more than 0.001 | 1.0e-6 | 1.0e-10 | 1.0e-13; marked; the median error in ε; the worst without a mark
+    the package's solve             0 |    0 |    0 |    0 ;  167 ;     0.38 ; 2.6e-15
+    solveFast                       0 |    0 |    0 |    0 ;    0 ;     0.34 ; 9.7e-15
+    fanned out, host                0 |    0 |    0 |    0 ;    0 ;     0.31 ; 1.2e-14
+    fanned out, device              0 |    0 |    0 |    0 ;    0 ;     0.23 ; 3.2e-14
+    fanned out, device, 4 runs      0 |    0 |    0 |    0 ;    0 ;     0.25 ; 2.3e-14
+    twice the precision for 236 of 632 clusters (on the device)
+  Float32: 300 quadratics (0 more that the prototype refuses), weights over 9 decades; without a mark and off by more than 0.01 | 0.0001 | 1.0e-6; marked; the median error in ε; the worst without a mark
+    the package's solve             0 |    0 |    0 ;  179 ;     0.36 ; 3.6e-07
+    solveFast                       0 |    0 |    0 ;    0 ;     0.35 ; 3.8e-07
+    fanned out, host                0 |    0 |    0 ;    0 ;     0.31 ; 1.4e-07
+    fanned out, device              0 |    0 |    0 ;    0 ;     0.23 ; 1.0e-07
+    fanned out, device, 4 runs      0 |    0 |    0 ;    0 ;     0.23 ; 1.4e-07
+    twice the precision for 214 of 632 clusters (on the device)
+capped.sh: exit 0 at 11:52:47
