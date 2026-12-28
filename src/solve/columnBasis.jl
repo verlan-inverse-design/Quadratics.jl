@@ -83,6 +83,13 @@ const _CANCELLING = 8
 # the coefficients are right to their own rounding.
 const _LEFT_TO = 4
 
+# The part of a coefficient's mantissa, from its last bit, that is zero in
+# one taken for exact (`_isShort`): a column that leaves the basis with
+# such coefficients alone, none with a lost part beside it, has what their
+# rounding lost from the correction as it is, and the others from their
+# remainders (`_projectedOff`).
+const _SHORT_PART = 1 // 2
+
 # How far the terms that a pivot of a group's core on its basis was summed
 # from may exceed what is left of it and what the diagonal holds along its
 # column before the core is formed and factored in the extended precision
@@ -842,23 +849,26 @@ function _lostCoefficients(basis::_ColumnBasis{T}, K::Vector{Int},
     return one(real(T)) .* T.(lost)          # (a BigFloat's, rounded here)
 end
 
-# The coefficients r (|K| × |J|) of a pass's folded columns on the columns
-# taken before each, which of them are in their span, and what the rounding
-# of r lost for those: a column that leaves is its multiples of those kept by
-# the coefficients before they are rounded, and so the core on the basis is
-# formed, where its terms cancel, from r with what it lost (`_ColumnBasis`,
-# `lowR`); a remainder that stays is formed with r as it is. The coefficients
-# are the Gram matrix's, corrected once from what they leave formed to more
-# than the working precision (`_leftOver`), and so right to their own
-# rounding: a column that leaves is then its multiples of those kept to that
-# rounding, along the columns kept, where the Gram matrix's leave a hundred
-# times as much of it in any direction. A coefficient zero to what the
-# correction rounds is zero, and a remainder has only to stay apart from the
-# span: the smallest coefficients are left out, one after another, while what
-# they take off together is no more than what is left off the span. So a
-# column that is the sum of two others stands on those two, whatever its
-# rounding has along the rest, and the core joins those columns alone, which
-# are all that a method then rotates.
+# The coefficients r (|K| × |J|) of a pass's folded columns on the columns taken
+# before each, which of them are in their span, and what the rounding of r lost
+# for those: a column that leaves is its multiples of those kept by the
+# coefficients before they are rounded, and so the core on the basis is formed,
+# where its terms cancel, from r with what it lost (`_ColumnBasis`, `lowR`); a
+# remainder that stays is formed with r as it is. What r lost is the
+# correction's part below r's rounding where every coefficient of the column is
+# exact by its bits, and otherwise the coefficients of the column's remainder on
+# r as it is rounded (`_remainders`, which forms it without rounding: developer
+# notes §6, "What a coefficient's rounding lost"). The coefficients are the Gram
+# matrix's, corrected once from what they leave formed to more than the working
+# precision (`_leftOver`), and so right to their own rounding: a column that
+# leaves is then its multiples of those kept to that rounding, along the columns
+# kept, where the Gram matrix's leave a hundred times as much of it in any
+# direction. A coefficient zero to what the correction rounds is zero, and a
+# remainder has only to stay apart from the span: the smallest coefficients are
+# left out, one after another, while what they take off together is no more than
+# what is left off the span. So a column that is the sum of two others stands on
+# those two, whatever its rounding has along the rest, and the core joins those
+# columns alone, which are all that a method then rotates.
 #
 # A column is in the span where nothing of it is left off the span to the
 # rounding of that residual, not to the working precision's: what is left at
@@ -917,9 +927,37 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
     largest = [maximum(abs(r[a, p]) * norms[k] for (a, k) in enumerate(K))
                for p in eachindex(J)]
     gone = off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
+    # A column that leaves with a coefficient that is not exact by its bits,
+    # or with one whose lost part the cut kept: what its coefficients lost
+    # is those of its remainder on them as they are rounded, formed without
+    # rounding, which the cut has no part in (an exact coefficient's
+    # remainder is exactly zero).
+    inexact(a, p)::Bool = !iszero(r[a, p]) &&
+                          (!_isShort(r[a, p]) || !iszero(lowr[a, p]))
+    needs = [gone[p] && any(a -> inexact(a, p), eachindex(K))
+             for p in eachindex(J)]
+    if any(needs)
+        high, low = _remainders(U, basis, lost, J[needs], K, r[:, needs])
+        products = zeros(T, length(K), length(J))
+        products[:, needs] .= view(_productsWith(U, own, basis.rest,
+                                                 basis.rests, high .+ low),
+                                   K, :)
+        lowr[:, needs] .= view(coefficients(products), :, needs)
+    end
     lowr[iszero.(r)] .= 0
     lowr[:, .!gone] .= 0
     return r, gone, lowr
+end
+
+# Whether a coefficient is exact by its bits: the last `_SHORT_PART` of its
+# mantissa is zero, in both parts of a complex one. A copy's 1, a sum's ±1,
+# a whole multiple and 3/4 are; a coefficient that its rounding cut is not,
+# but for one in 2^(p/2) of them at p bits.
+_isShort(x::Complex)::Bool = _isShort(real(x)) && _isShort(imag(x))
+function _isShort(x::Real)::Bool
+    iszero(x) && return true
+    kept = precision(x) - floor(Int, _SHORT_PART * precision(x))
+    return isinteger(ldexp(abs(x), kept - 1 - exponent(x)))
 end
 
 # The folded columns' offsets β′_J − rᴴβ′_K, formed in the extended
