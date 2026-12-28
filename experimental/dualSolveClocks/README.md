@@ -17,7 +17,7 @@ What I would take from it, as a reading and no more: at level zero the seconds t
 
 ## How it was measured
 
-- **Clocks on entry points** (`entryClocks.jl`). Every function of Quadratics that the playground calls and that works, 36 names and 50 methods, has each of its methods wrapped by one of the same signature that notes the call and makes it by the method that was there before; calls by keywords too. A call's seconds, the bytes it allocates and the collector's time in it are measured, not sampled. An entry point that another one calls is not counted twice. A clocked call of nothing costs 35 ns and 48 bytes.
+- **Clocks on entry points** (`entryClocks.jl`). Every function of Quadratics that the playground calls for work (its types' constructors and its accessors are left out), 36 names and 50 methods, has each of its methods wrapped by one of the same signature that notes the call and makes it by the method that was there before; calls by keywords too. A call's seconds, the bytes it allocates and the collector's time in it are measured, not sampled. An entry point that another one calls is not counted twice. A clocked call of nothing costs 35 ns and 48 bytes.
 - **The kernels inside them** (`callClocks.jl`, 163 methods): the seconds of faer's, BLAS's and LAPACK's products and factorizations within each entry point's calls. This is what a sampling profile cannot put down to a function.
 - **Probes on a group's basis**: on `_groupBasis!` and what it calls, which put every group's basis of a point in a class: made where none was held (`first`); served as it was (`served`); the held one with the columns written since joining it (`joined`); the held one made again because columns had moved (`againMoved`) or because the cores had drifted from it (`againDrift`); a basis of all the columns for this point alone, the written ones weighing too much on the held one (`own`); made with no holder (`unheld`).
 - **One call under the allocation profiler**, every allocation sampled: of `solve!`, `definiteCheck!`, `certificates`, `gradient!` and `hessianColumns!`, the call three quarters through a solve's calls of it. An array's memory is counted by the line of either package that asks for it. (A large array's buffer is filed by the profiler under no type; it is counted in words of eight bytes.)
@@ -168,7 +168,7 @@ Milliseconds a point by entry point, with the calls a point and a call's median 
 
 ## What a call allocates
 
-MiB a call at steady state (the median of the later half of a solve's calls), then the profiled call's allocations, and how much of them is in arrays of the rows' size or more:
+MiB a call at steady state (the median of the later half of a solve's calls), then the profiled call's allocations, and how much of them is in arrays of the rows' size or more. The calls are the playground's solver's own, with the `SolveSetup` that it holds for each slot wherever a call takes one:
 
 | case | rows | K | `solve!` of a point | `definiteCheck!` | `solve!` of columns | `certificates` | `gradient!` | `hessianColumns!` |
 |---|---|---|---|---|---|---|---|---|
