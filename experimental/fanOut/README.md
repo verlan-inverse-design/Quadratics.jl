@@ -2,7 +2,7 @@
 
 **Status: measured, 2026-12-27.** A study, not a design: benchmarks of the code as it is at `774b9b5` (the refactoring branch then; `main` since its merge as #39 that night, with the same `src/` and `test/`) on one desktop with one GPU, a prototype of one point of the fast form fanned out over runs of rows (`fanOut.jl`, with its tests), and what both say for the plan's §5.10 and §5.11. Nothing under `src/`, `test/` or `docs/` was changed; what looked wrong there is under *Found on the way*, with a reproducer. The brief that this answers is kept at the end.
 
-**Interim, 15:40 on 2026-12-27**: the places marked `PENDING-…` await runs that are still in the machine's queue (the roofline, the sweeps over blocks and columns, the last lever sets, the rest of the device tests).
+**Interim, 21:40 on 2026-12-27**: the four places marked `PENDING-…` await two runs that are still in the machine's queue, the playground's scripts as they are and the rest of the device tests. Everything else is as measured.
 
 Read *In short*, then whichever of the sections it points to. Every number has its result file under `results/` (or the playground's `experiments/results/`), under the machine's sheet and the command that made it.
 
@@ -40,7 +40,9 @@ Read *In short*, then whichever of the sections it points to. Every number has i
 
 10. **Many small parts are launches**, not rows: 256 parts of 400 rows take 165 ms a point on the device where the host takes 29 to 41. Their stages as one batched product are 57 to 80 times faster than a launch a part, which brings the device level with the host's eight threads in Float64 and 3.5 times ahead in Float32; the same holds for the hierarchy's many small programs on one device. *Question 4*, *Question 7*.
 
-11. **Found on the way** (nothing fixed): on the host, from $2^{18}$ rows, the direct solve of the roofline's own instance loses digits (54 ε at $3\times 10^{5}$ rows, 350 ε at $10^{6}$) and its refinement then repairs them in BigFloat over all the rows, 17 s at $10^{6}$ rows and 282 s at $10^{7}$ where the device's solve of the same quadratic takes 1.3 and 8.3 ms and is right to 0.3 ε, on `main` too. The cause is one sum: the stiff column's measurement, which the offset cancels, taken by the host's inner product in sixteen partial sums over all the rows. The residual that calls for the refinement is fooled by the same sum, and so is `evaluate`, whose value on the host is off by a hundred times itself there. The same product 4 096 rows at a time is right to its last place, and with that one measurement in pieces (a method of the reproducer's own; nothing under `src/`) the package's solve is not refined and takes 31 ms at $10^{6}$ rows and 0.35 s at $10^{7}$. In Float32 the direct methods' small set takes 42% of a graded diagonal's rows, cubic time and no bound; cuBLAS's Float64 product runs at half its rate for some shapes (384 by 384 columns, 96 by 97); its rank-k update is a hundred times slower than its product on tall thin columns; a solve that forms its core a second time does not say so in its result; and on a device a bordered system that is formed again is formed on the host from columns copied down, which makes the package's solve on the device four to five times slower in Float32 than in Float64 from $10^{6}$ rows. *Found on the way*.
+11. **How the code as it is grows** (Part 1). The direct solve is linear in the rows, 0.5 to 0.8 µs a row of 24 columns on the host and 40 to 45 ns on the device, with three to six times the quadratic held on the host and five to nine on the device, which is what ends the sweeps: $3\times 10^{7}$ rows on the host, $1.5\times 10^{7}$ on the card. It is quadratic in a group's columns, a third to a half of it the columns' basis, made again at every call, and linear in independent parts, 0.25 ms a part of 400 rows on the host and five to seven times that on the device, where a small part is launches. On a chain it grows with the cube of the length from 128 blocks, 9.9 s at 1 024 blocks of 200 rows on the host and 10.6 on the device. Conjugate gradients hold 21 to 48 times the quadratic on one block and hundreds to thousands of times on many stiff columns, and are not for those. On the host none of the package's passes over the rows is faster on four threads or twenty-four than on one. *Part 1*.
+
+12. **Found on the way** (nothing fixed): on the host, from $2^{18}$ rows, the direct solve of the roofline's own instance loses digits (54 ε at $3\times 10^{5}$ rows, 350 ε at $10^{6}$) and its refinement then repairs them in BigFloat over all the rows, 17 s at $10^{6}$ rows and 282 s at $10^{7}$ where the device's solve of the same quadratic takes 1.3 and 8.3 ms and is right to 0.3 ε, on `main` too. The cause is one sum: the stiff column's measurement, which the offset cancels, taken by the host's inner product in sixteen partial sums over all the rows. The residual that calls for the refinement is fooled by the same sum, and so is `evaluate`, whose value on the host is off by a hundred times itself there. The same product 4 096 rows at a time is right to its last place, and with that one measurement in pieces (a method of the reproducer's own; nothing under `src/`) the package's solve is not refined and takes 31 ms at $10^{6}$ rows and 0.35 s at $10^{7}$. On a long chain 70% of the direct solve is one number, the factored part's scale, taken from all the eigenvalues of a matrix of the order of the chain's columns; the rest is dense where the chain's system is a band, and the fast form's setup grows with the cube of a chain too. In Float32 the direct methods' small set takes 42% of a graded diagonal's rows, cubic time and no bound; cuBLAS's Float64 product runs at half its rate for some shapes (384 by 384 columns, 96 by 97); its rank-k update is a hundred times slower than its product on tall thin columns; a solve that forms its core a second time does not say so in its result; and on a device a bordered system that is formed again is formed on the host from columns copied down, which makes the package's solve on the device four to five times slower in Float32 than in Float64 from $10^{6}$ rows. *Found on the way*.
 
 **Not settled**: several devices; the rates of a Blackwell node; the block plan's fronts; everything the prototype refuses (couplings, rules, equalities, the small set, the shift). *What is open* has what each would take.
 
@@ -133,11 +135,208 @@ Conjugate gradients hold 21 to 34 times the quadratic at their peak (13.8 GB for
 - **87% to 97% of it is in device calls**, which the profile does not divide; the host's small algebra is 3% from $10^{6}$ rows and the collector 2% to 13%. What the device calls are is counted in *The prototype*: 222 launches and 89 transfers a point.
 - **It holds 5.3 to 9 times the quadratic on the device**, more than on the host, so the largest point of this shape that fits this card is about $1.5\times 10^{7}$ rows; conjugate gradients hold 43 times the quadratic and end at $10^{6}$ rows.
 
-PENDING-GROWTHREST
+**Columns, one block of $10^{5}$ rows, on the CPU** (`results/pointGrowth-1d00c6c-Q774b9b5-columns.txt` in the playground; one group, families of three columns at a weight of $10^{8}$, a quarter of them in the span of earlier ones; ms, least / median / worst, or the one call that the ten seconds allowed):
+
+| columns | direct solve | conjugate gradients | `solveFast` | `solveFast`, one round, no estimate | the fast form's setup, s |
+|---|---|---|---|---|---|
+| 24 | 57.5 / 64.0 / 99.0 | 225 / 365 / 388 | 21.7 / 24.9 / 46.1 | 15.2 / 15.4 / 28.6 | 1.61 |
+| 48 | 189 / 207 / 224 | 795 / 889 / 910 | 56.9 / 64.3 / 68.3 | 30.3 / 34.0 / 41.6 | 4.75 |
+| 96 | 499 / 505 / 550 | 2 380 / 2 471 / 2 472 | 136 / 139 / 238 | 99.0 / 99.4 / 100 | 16.9 |
+| 192 | 1 834 / 1 912 / 2 026 | 7 037 / 7 053 / 7 068 | 374 / 378 / 385 | 296 / 299 / 303 | 65.6 |
+| 384 | 6 944 / 6 961 / 6 977 | 23 869 | 1 501 / 1 519 / 1 528 | 1 422 / 1 423 / 1 438 | 285 |
+| 768 | 25 779 | 89 516 | not made: its setup would take 19 minutes | | |
+| 1 500 | 93 396 | not run: 341 s a call | not made | | |
+| 3 000 | not run: 374 s a call | not run | not made | | |
+| 4 000 | not run: 606 s a call | not run | not made | | |
+
+(The script does not make a call that the size before foresees beyond 120 s, nor a setup beyond 600 s. The lines from 384 columns on ran beside checks of this session's own on the efficiency cores, one to four threads for some twenty minutes in all: their times are within what that costs, and are not the machine's alone.)
+
+| columns | direct solve: products | passes | small | collector | peak, × the quadratic | `solveFast`, one round: products | passes | small | collector | peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 24 | 40% | 46% | 5% | 9% | 6.3 | 29% | 59% | 3% | 8% | 1.7 |
+| 96 | 42% | 51% | 3% | 4% | 6.5 | 21% | 47% | 20% | 10% | 2.2 |
+| 192 | 40% | 50% | 2% | 9% | 4.3 | 20% | 28% | 39% | 12% | 4.8 |
+| 384 | 42% | 53% | 1% | 4% | 3.6 | 11% | 12% | 65% | 13% | 4.3 |
+| 768 | 44% | 52% | 2% | 2% | 5.0 | | | | | |
+| 1 500 | 42% | 55% | 2% | 1% | 5.0 | | | | | |
+
+- **The direct solve is quadratic in a group's columns, at 0.4 to 1.0 ns a row and squared column** (1.0 at 24 columns, 0.5 from 96 on), with products and passes in the same shares at every width. By the flops of a Gram matrix that is 2 to 5 Gflop/s, a tenth of what one thread's product does on these shapes (53 to 72: question 3): the solve does not form one product of the group's columns but goes through them many times. A profile by function says where (`deviceTests/logs/session-2026-12-27/logs/try-solve-checks.txt`; the shares are of one thread's samples, the other three being idle throughout): at 192 and 384 columns 51% and 54% of the solve is the columns' basis (`_foldedOnce` under `_madeBasis`), made at every call, and 42% and 45% of the solve is the remainders of the columns that it folds, formed in more than the working precision (`_remainders` under `_extended`); faer's product kernels are 26% and 32%, and the bordered solve itself (`_directSolves!`) 9% and 6%. At 24 columns the basis is a third of the solve and the bordered solve another.
+- **Conjugate gradients take 3.4 to 4.8 times the direct solve and hold 23 to 27 times the quadratic**; their products double with the columns (40, 76, 148, 292, 580).
+- **The fast form is 3.8 to 6.2 times faster at a point**, 0.08 to 0.26 ns a row and squared column, until its cores take over: small dense algebra is 3% of its point at 24 columns, 39% at 192 and 65% at 384 (question 1). Its setup is 18 to 28 ns a row and squared column here (question 6), so that at 768 columns it was not made.
+
+**Columns, one block of $10^{5}$ rows, on the device** (`results/pointGrowth-1d00c6c-Q774b9b5-columns-gpu.txt`: the package's solves on a `CuArray`; ms, least / median / worst):
+
+| columns | direct solve | without its status counts | conjugate gradients | the host's time over the device's | peak on the device, × the quadratic | the host's small algebra |
+|---|---|---|---|---|---|---|
+| 24 | 6.69 / 6.80 / 7.61 | 5.75 / 5.82 / 6.47 | 25.4 / 25.5 / 28.4 | 8.6 | 8.1 | 7% |
+| 48 | 16.7 / 16.9 / 47.7 | 14.6 / 14.9 / 46.0 | 73.5 / 75.5 / 88.3 | 11 | 11.4 | 5% |
+| 96 | 41.6 / 42.2 / 73.2 | 36.5 / 36.6 / 36.9 | 205 / 207 / 221 | 12 | 8.6 | 8% |
+| 192 | 131 / 132 / 132 | 110 / 110 / 132 | 711 / 725 / 754 | 14 | 9.8 | 9% |
+| 384 | 473 / 482 / 629 | 415 / 415 / 439 | 3 175 / 3 181 / 3 183 | 15 | 12.3 | 10% |
+| 768 | 1 997 / 2 014 / 2 189 | 1 735 / 1 758 / 1 793 | not run: 25 GiB | 13 | 12.5 | 17% |
+| 1 500 | 8 689 / 8 808 / 8 927 | 7 900 / 7 933 / 7 965 | not run: 50 GiB | 11 | 6.7 | 27% |
+| 3 000 | 50 887 | 47 942 | not run | | 3.9 | 32% |
+| 4 000 | 124 129 | 118 269 | not run | | 3.9 | 28% |
+
+(The sheet of this file has another Julia process of this session's running, for the sweep's first minute. Its first three sizes, run again with the machine alone, are 6.46, 16.8 and 41.7 ms: `results/pointGrowth-33e5a88-Q774b9b5-columns-gpu-first3.txt`.)
+
+- **On the device the direct solve is 9 to 15 times the host's speed at every width**, and quadratic in the columns up to 1 500 as on the host; beyond, the host's own share of it, small dense algebra of the columns' order, is a third.
+- **It holds 8 to 12 times the quadratic on the device up to 768 columns**, 7.4 GB for a quadratic of 0.6 GB: wide groups end on this card at about 2 GB of columns as the package holds them.
+- **Conjugate gradients hold 43 to 48 times the quadratic** there, 13 GB at 384 columns, and take 3.8 to 6.7 times the direct solve.
+
+**Blocks in pairs, on the CPU** (`results/pointGrowth-1d00c6c-Q774b9b5-pairs.txt`: blocks of 200 rows, two to a part of 15 columns; the machine alone; ms, least / median / worst):
+
+| blocks | rows | columns | direct solve | conjugate gradients | `solveFast` | `solveFast`, one round, no estimate | the fast form's setup, s |
+|---|---|---|---|---|---|---|---|
+| 8 | 1 600 | 60 | 1.29 / 1.31 / 1.96 | 14.2 / 16.4 / 39.0 | 1.17 / 1.21 / 1.29 | 1.05 / 1.06 / 1.10 | |
+| 32 | 6 400 | 240 | 3.77 / 3.86 / 4.36 | 604 / 615 / 774 | 5.14 / 5.80 / 6.02 | 4.52 / 4.62 / 16.1 | 0.03 |
+| 128 | 25 600 | 960 | 13.5 / 14.0 / 28.0 | 36 549 | 21.2 / 21.9 / 34.3 | 19.5 / 19.8 / 30.8 | 0.12 |
+| 512 | 102 400 | 3 840 | 63.0 / 73.6 / 75.2 | not run: 37 minutes a call | 101 / 102 / 113 | 90.7 / 91.0 / 103 | 0.52 |
+| 2 048 | 409 600 | 15 360 | 242 / 260 / 411 | not run | 404 / 417 / 418 | 356 / 369 / 386 | 2.03 |
+| 4 096 | 819 200 | 30 720 | 512 / 601 / 643 | not run | 826 / 831 / 840 | 727 / 729 / 739 | 4.19 |
+
+- **The direct solve is linear in the parts, 0.25 ms a part**, and holds 3.6 to 8.8 times the quadratic. A third of it is neither products, passes nor small algebra: 23% to 39% is the package's own lines between them, with products at 11% to 18%, passes at 15% to 22%, small dense algebra at 17% to 20% and the collector at 12% to 21%.
+- **Conjugate gradients are not for many stiff columns**: their products are as many as 1.6 times the columns (100, 388 and 1 540), so their time grows with the square of the parts, 36.5 s at 128 blocks where the direct solve takes 13.5 ms, and they hold 136 to 1 376 times the quadratic (4.9 GB for one of 3.6 MB).
+- **The fast form is 1.4 times slower than the direct solve from 128 blocks** (1.2 at 32), 0.18 ms a block, 67% to 72% of it the parts' small dense algebra: the cores, of which one part in five is formed in twice the precision (441 of 2 048). Its setup is 2 ms a part.
+
+**Blocks in pairs, on the device** (`results/pointGrowth-33e5a88-Q774b9b5-pairs-gpu.txt`: the package's solves on a `CuArray`, the machine alone; ms, least / median / worst. This sweep and the chain's on the device ran without the shares, `--noprofile`: the first run of this one under the sampling profile stopped in its first solve, *Found on the way*, 11):
+
+| blocks | direct solve | without its status counts | conjugate gradients | the device's time over the host's | ms a part | peak on the device, × the quadratic |
+|---|---|---|---|---|---|---|
+| 8 | 8.46 / 8.53 / 10.5 | 7.53 / 7.64 / 8.21 | 20.0 / 20.6 / 21.4 | 6.6 | 2.1 | 9.6 |
+| 32 | 23.2 / 23.7 / 25.7 | 20.7 / 20.9 / 21.5 | 344 / 366 / 434 | 6.1 | 1.4 | 9.7 |
+| 128 | 83.6 / 86.0 / 87.2 | 75.0 / 80.4 / 83.2 | 18 694 (one call) | 6.2 | 1.3 | 9.5 |
+| 512 | 308 / 326 / 529 | 312 / 337 / 747 | not run: 17 minutes a call | 4.9 | 1.2 | 8.6 |
+| 2 048 | 1 774 / 1 882 / 1 903 | 1 312 / 1 928 / 2 219 | not run | 7.3 | 1.7 | 6.3 |
+| 4 096 | 3 568 / 4 068 / 4 178 | 3 411 / 3 552 / 3 781 | not run | 7.0 | 1.7 | 4.6 |
+
+- **On the device many small parts are five to seven times slower than on the host**: 1.2 to 2.1 ms a part of two blocks of 200 rows, where the host takes 0.25. It is launches, a part at a time (*A point, by every way of solving it*: 8 704 requests for 256 parts), and what it needs is one batch a stage (question 4).
+- **Conjugate gradients fare no better there**: 18.7 s at 128 blocks with 4.9 GB of the device held, 1 362 times the quadratic.
+
+**Blocks in a chain, on the CPU** (`results/pointGrowth-33e5a88-Q774b9b5-chain.txt`: blocks of 200 rows, a family of three columns on each two neighbours and one more on every fourth link; the machine alone; ms, least / median / worst):
+
+| blocks | rows | columns | direct solve | conjugate gradients | `solveFast` | `solveFast`, one round, no estimate | the fast form's setup, s |
+|---|---|---|---|---|---|---|---|
+| 8 | 1 600 | 27 | 0.61 / 0.63 / 1.20 | 3.48 / 3.56 / 23.6 | 0.68 / 0.70 / 1.07 | 0.59 / 0.61 / 0.67 | 0.46 |
+| 16 | 3 200 | 57 | 1.27 / 1.65 / 1.77 | 16.6 / 20.5 / 26.8 | 1.34 / 1.36 / 1.54 | 1.12 / 1.15 / 1.25 | 0.17 |
+| 32 | 6 400 | 117 | 2.80 / 2.83 / 15.3 | 110 / 112 / 124 | 2.69 / 2.75 / 2.91 | 2.20 / 2.24 / 2.34 | 1.19 |
+| 64 | 12 800 | 237 | 7.45 / 7.57 / 23.6 | 722 / 842 / 943 | 5.66 / 5.89 / 16.1 | 4.60 / 4.66 / 4.76 | 9.62 |
+| 128 | 25 600 | 477 | 26.4 / 35.3 / 36.7 | 6 144 / 6 155 / 6 166 | 12.4 / 12.5 / 26.0 | 10.0 / 10.2 / 21.5 | 88.9 |
+| 256 | 51 200 | 957 | 186 / 194 / 208 | 75 016 (one call) | not made: its setup would take 12 minutes | | |
+| 512 | 102 400 | 1 917 | 1 470 / 1 481 / 1 483 | not run: 15 minutes a call | not made | | |
+| 1 024 | 204 800 | 3 837 | 9 857 / 9 904 / 9 950 | not run | not made | | |
+| 2 048 | 409 600 | 7 677 | 67 378 (one call) | not run | not made | | |
+| 4 096 | 819 200 | 15 357 | not run: 9 minutes a call | not run | not made | | |
+
+(The first setup, 0.46 s at 8 blocks, compiles what a chain needs beyond the single block that the script warms up with; `measureFanOut.jl setup` has it at 0.026 s.)
+
+| blocks | direct solve: products | passes | small | collector | elsewhere | peak, × the quadratic | `solveFast`, one round: small | peak |
+|---|---|---|---|---|---|---|---|---|
+| 8 | 11% | 23% | 23% | 10% | 33% | 11.3 | 70% | 5.9 |
+| 32 | 11% | 23% | 35% | 7% | 23% | 6.0 | 67% | 3.2 |
+| 64 | 9% | 21% | 45% | 9% | 16% | 9.1 | 65% | 4.1 |
+| 128 | 6% | 18% | 58% | 7% | 11% | 15.6 | 64% | 5.5 |
+| 256 | 2% | 10% | 80% | 3% | 5% | 27.8 | | |
+| 512 | 1% | 5% | 87% | 6% | 2% | 33.6 | | |
+| 1 024 | 0% | 4% | 91% | 4% | 1% | 43.4 | | |
+| 2 048 | 0% | 3% | 96% | 1% | 0% | 46.3 | | |
+
+- **The direct solve of a chain grows with the cube of its length from 128 blocks**: a doubling multiplies it by 2.1 to 2.7 up to 64 blocks (0.08 ms a block) and by 6.7 to 7.9 from 128 on, 0.15 to 0.24 ns for every cubed column of the whole chain, to 9.9 s at 1 024 blocks and 67 s at 2 048. `:auto` takes the chain as one chunk with no group in its border at every length, the core's rank is all of the chain's columns, and small dense algebra of that order is 80% of the solve at 256 blocks and 96% at 2 048, with a peak of 28 to 46 times the quadratic. A profile by function says what that algebra is (`deviceTests/logs/session-2026-12-27/logs/try-chain-checks.txt`): at 512 and 1 024 blocks 68% and 70% of the solve is one call, `_gramNorm²` under `_factoredScale`, all the eigenvalues of a matrix of the order of the chain's columns for the largest of them (29% at 128 blocks); the inertia's count is 6% to 8% and faer's product kernels 10% to 12% (*Found on the way*, 12).
+- **A chain's small system is a band, and the package does not use it.** A family joins two neighbours, so a column meets only the columns of its own link and of the links beside it: the pattern of question 4's table, where a banded factorization of order 4 000 takes half a millisecond and the dense one 183 ms. What that table foresaw from the fast form's point, that the dense system overtakes everything else in a chain from some 250 blocks, is here in the package's own solve, sooner and larger: at 1 024 blocks the rest of the solve, if it stayed at the 0.08 ms a block of the short chains, would be 0.08 s of the 9.9.
+- **Conjugate gradients are worse on a chain than in pairs**: two products a column and each dearer with the length, 75 s at 256 blocks, with 86 to 1 807 times the quadratic held.
+- **The fast form's point is linear in the chain, 0.07 to 0.08 ms a block** up to 128 blocks, two thirds of it small dense algebra (its cores, 2 to 11 of them in twice the precision); it is 2.6 times faster than the direct solve at 128 blocks, to $2\times 10^{-16}$ of its solution.
+- **But its setup grows with the cube of the chain too**: 0.17, 1.19, 9.62 and 88.9 s at 16 to 128 blocks, 13 to 16 ns for every row of the chain times the square of all its columns, the rate of one block of as many rows and columns (question 6). At 128 blocks a setup is 8 900 points, and at 256 it was not made (12 minutes foreseen; 2 048 blocks would be four days). The chain is one part with all its columns on one basis (480 at 128 blocks), and the setup's time is that of taking every column against all the others over all the rows, whether they share a block or not. For the fast form to reach long chains its setup has to take a column against its neighbours' columns only: by the same rate that is 400 rows and some 15 columns a link, about a millisecond a link.
+
+**Blocks in a chain, on the device** (`results/pointGrowth-33e5a88-Q774b9b5-chain-gpu.txt`; ms, least / median / worst):
+
+| blocks | direct solve | without its status counts | conjugate gradients | the device's time over the host's | peak on the device, × the quadratic |
+|---|---|---|---|---|---|
+| 8 | 4.62 / 4.77 / 6.08 | 4.07 / 4.13 / 4.28 | 8.85 / 9.10 / 11.0 | 7.6 | 4.8 |
+| 16 | 9.12 / 9.26 / 10.2 | 7.91 / 7.97 / 8.00 | 19.5 / 19.9 / 21.3 | 7.2 | 4.7 |
+| 32 | 18.4 / 18.7 / 18.8 | 16.0 / 16.1 / 16.2 | 59.2 / 59.3 / 59.7 | 6.6 | 4.8 |
+| 64 | 39.6 / 40.0 / 40.3 | 34.0 / 34.2 / 34.6 | 282 / 283 / 389 | 5.3 | 5.1 |
+| 128 | 91.6 / 92.8 / 94.3 | 78.9 / 80.4 / 82.2 | 2 054 / 2 071 / 2 112 | 3.5 | 5.3 |
+| 256 | 305 / 385 / 434 | 281 / 283 / 520 | 15 157 (one call) | 1.6 | 5.9 |
+| 512 | 1 786 / 1 838 / 1 987 | 1 614 / 1 653 / 1 671 | not run: 2 minutes a call | 1.2 | 6.7 |
+| 1 024 | 10 646 (one call) | 9 655 / 9 667 / 9 679 | not run | 1.08 | 6.3 |
+| 2 048 | 68 327 (one call) | 63 147 (one call) | not run | 1.01 | 8.3 |
+| 4 096 | not run: 9 minutes a call | | not run | | |
+
+- **Short chains are launches on the device, 0.57 to 0.62 ms a block** up to 64 blocks, seven times the host's time; **long chains are the host's dense algebra on either side**, the same 10 s and 67 s at 1 024 and 2 048 blocks with 0.9 and 3.2 GB of the host's memory held. Nothing of a long chain's solve is the device's to speed up as the package solves it.
+- **Conjugate gradients are 2 to 5 times faster on the device from 32 blocks** (15 s for the host's 75 at 256 blocks) and hold 8.4 GB of it there, 1 953 times the quadratic.
+- **The package's device solve of many small blocks has two levels of time, by the state of the device's pool**: it allocates its device arrays at every call, and where the pool has been given back to the driver a call of the chain of 64 blocks takes 55 ms (four threads) or 73 ms (eight) for the 40 to 44 of this sweep (*A point, by every way of solving it*, below, where two sets disagreed by that factor). A point that is launches should allocate nothing on the device.
 
 ### The roofline
 
-PENDING-ROOFLINE
+`deviceRoofline.jl` (new, in the playground's `experiments/`) runs the rows of the playground's `roofline.jl`, its primitives and its operations on L0, on L0 with a graded diagonal and on L1pairs, on the CPU or on a `CuArray`, in Float64 or Float32, at several sizes in one process. Each row is set against the time that its compulsory memory traffic takes at the bandwidth measured where it runs: the larger of a copy's and a triad's, on the CPU one thread's, as `roofline.jl` has it, with all the threads' beside it. A time is the best of up to nine warm calls within ten seconds. The files are `results/deviceRoofline-<commit>-Q774b9b5-<where>.txt` in the playground, one a backend, type, κ and thread count.
+
+**The bandwidths** (GB/s; the host's on its performance cores):
+
+| | copy | triad | a sum's read |
+|---|---|---|---|
+| the host, one thread | 46.0 to 46.5 | 27.6 to 27.8 | 22.8 to 23.3 |
+| the host, four threads at once | 52.2 to 52.6 | 50.9 to 51.1 | 49.4 to 49.8 |
+| the host, 24 threads at once | 48.1 to 48.2 | 50.2 to 50.5 | 58.1 to 59.7 |
+| the device | 873 to 900 | 896 to 917 | 903 to 928 |
+
+The device's memory carries eighteen times what the host's does, and the host's is full at four threads (the sixteen threads more add nothing to a copy or a triad): a pass over the rows has at most a factor of 1.1 (a copy) to 2.6 (a read) to gain from threads here, and a factor of 18 from the device.
+
+**The primitives at $10^{7}$ rows** (ms, and the share of the roofline that the time is; `results/deviceRoofline-*-cpu-Float64-kappa1-t{1,4,24}.txt`, `-gpu-Float64-kappa1.txt`, and the two of Float32 at κ = 0.25; the host's Float64 columns with the machine alone):
+
+| | host, 1 thread | 4 threads | 24 threads | device | host, Float32, 4 threads | device, Float32 |
+|---|---|---|---|---|---|---|
+| `innerProduct(x, y)` | 5.11 (67%) | 5.15 (67%) | 5.11 (68%) | 0.191 (92%) | 2.52 (68%) | 0.104 (85%) |
+| `dot(x, y)`, BLAS | 5.02 (69%) | 2.94 (118%) | 2.61 (132%) | 0.189 (93%) | 2.44 (71%) | 0.100 (88%) |
+| `multiply(U3', V4)`, $3\times n$ by $n\times 4$ | 22.0 (55%) | 22.0 (55%) | 21.7 (56%) | 1.85 (33%) | 16.6 (36%) | 0.753 (41%) |
+| `multiply!(out, U3, W, 1, 1)`, $n\times 3$ by $3\times 4$ | 23.5 (81%) | 23.5 (81%) | 23.5 (81%) | 1.56 (62%) | 12.1 (78%) | 0.682 (71%) |
+| `_sumOf(d\|x\|²)` | 5.55 (62%) | 5.51 (63%) | 5.53 (62%) | 0.193 (91%) | 2.77 (62%) | 0.105 (84%) |
+| `_sumOf(d\|Y\|²)`, 4 columns | 21.5 (40%) | 21.4 (40%) | 21.4 (40%) | 0.694 (63%) | 10.6 (41%) | 0.361 (61%) |
+| `out .= d .* V`, 4 columns | 33.7 (46%) | 33.9 (46%) | 33.6 (46%) | 1.06 (75%) | 16.4 (47%) | 0.531 (74%) |
+| `multiply(U3', V16)`, $3\times n$ by $n\times 16$ | 56.3 (58%) | 56.3 (59%) | 56.2 (58%) | 37.3 (4%) | 41.7 (39%) | 1.43 (58%) |
+
+- **On the host every primitive but BLAS's `dot` takes the same time on one thread, four and twenty-four** (5.02, 2.94 and 2.61 ms for `dot`; the one-row product `multiply(U1', x)`, 5.15 ms at four threads, is 6.97 at twenty-four). The package's passes are broadcasts and faer's products run on one thread by design, at 40% to 81% of what one thread's stream carries; and all the threads' stream is no more than 1.1 to 2.6 times one thread's. So on this host threads have little to give a pass over the rows as the passes are written. What gives is reading the rows fewer times (*Columns on the host*: pieces that stay in a core's cache).
+- **On the device a single pass runs at the roofline from $10^{7}$ rows** (91% to 96%, and 99% to 104% at $10^{8}$; half of it at $10^{6}$ rows, which is the launch), passes over four columns at 63% to 76%, and thin products at 33% to 63%: twenty-seven times the host on a single pass and twelve to thirty-two on the others, but for the one below.
+- **cuBLAS's Float64 product of a $3\times n$ by an $n\times 16$ runs at 4% of its roofline**: 37 ms at $10^{7}$ rows where Float32 takes 1.4 ms, 26 Gflop/s. It is the worst of the thin shapes (*Found on the way*, 3).
+
+**The operations on L0** at κ = 1, Float64 (ms; the host at four threads):
+
+| | host, $10^{6}$ rows | host, $10^{7}$ | device, $10^{6}$ | device, $10^{7}$ | device, $10^{8}$ |
+|---|---|---|---|---|---|
+| `applyA!`, a vector | 1.09 | 19.7 | 0.099 | 0.732 | 10.5 |
+| `evaluate` | 0.849 | 15.7 | 0.121 | 0.585 | 5.10 |
+| `applyA!`, four columns | 6.58 | 82.9 | 0.321 | 2.71 | 26.3 |
+| `pair`, four fields | 4.67 | 61.0 | 0.386 | 2.01 | 19.0 |
+| `solve(q)`, direct, a reused workspace | 16 994 | 281 539 | 1.34 | 8.33 | 101 |
+| the same without its status counts | 16 980 | 285 753 | 1.05 | 6.40 | 77.3 |
+| `solve(q, W)`, four sources | 35.2 | 485 | 2.02 | 14.4 | 455 |
+| `solve(q)`, conjugate gradients | 83.6 | 1 677 | 4.98 | 30.0 | out of memory |
+| `definiteCheck`, `InertiaCount` | 6.05 | 86.0 | 0.616 | 3.38 | 37.5 |
+| `definiteCheck`, `DirectEigen` | 182 | 2 374 | 16.1 | 133 | 1 314 |
+
+(The host's column at $10^{6}$ rows is from a run with the machine alone, `…-33e5a88-…-t4.txt`. Its column at $10^{7}$ rows ran beside another process of this session's, a check on the efficiency cores and a run that had been stopped and had not gone, with 15 GiB of memory free: its sheet says so, and its times are not the machine's alone. It was not run again, at 43 minutes; the same run's $10^{6}$ rows are within 4% of the quiet ones in every line (17 018 ms for 16 994, 86.8 for 83.6, 187 for 182), and its primitives at $10^{7}$ rows within 1% of the quiet ones above. At twenty-four threads, $10^{6}$ rows, every line is the four threads' but the direct solve, 13 585 ms. At $10^{8}$ rows the host ran the primitives only, which keep their shares, 39% to 83%: its solve would be most of an hour a call. The device's `solve(q, W)` at $10^{8}$ rows is 32 times its time at $10^{7}$ and not ten; I did not look into it.)
+
+- **On the device every operation at $10^{7}$ rows is 18 to 56 times faster than on the host**: 27 for a product with $\mathbf{A}$, 34 for a solve for four sources, 25 for the inertia's count, 18 for `DirectEigen`, 56 for conjugate gradients.
+- **The host's direct solve of this instance is not a solve's time but its refinement's**: 17 s at $10^{6}$ rows and 282 s at $10^{7}$, where the device takes 1.3 and 8.3 ms (and 10.5 s and 134 s with a graded diagonal, below, which I did not take apart). One sum is the cause (*Found on the way*, 10). With weights of ten bits (κ = 0.25), where that sum is exact, the host's solve takes 26.1 ms at $10^{6}$ rows, 19 times the device's 1.35.
+- **On the device the direct solve is 20 to 30 passes' worth of traffic** (3% to 5% of its roofline), 0.83 to 1.0 ns a row; a quarter less without the status counts; the inertia's count is 8 passes' worth.
+- **`DirectEigen` is the host's on either side**: on L0 with a graded diagonal it takes 320 ms at $10^{6}$ rows and 144 s at $10^{7}$ on the device, and 445 ms and 148 s on the host.
+
+**The other instances and Float32** (the same files, and `-kappa0.25`):
+
+| `solve(q)`, direct, ms | host, $10^{6}$ | host, $10^{7}$ | device, $10^{6}$ | device, $10^{7}$ | device, $10^{8}$ |
+|---|---|---|---|---|---|
+| L0, graded diagonal, κ = 1 | 10 463 | 133 620 | 1.34 | 8.34 | |
+| L1pairs, κ = 1 | 44.8 | 67 947 | 2.13 | 14.9 | |
+| L0, κ = 0.25 | 26.1 | | 1.35 | 8.34 | 101 |
+| L1pairs, κ = 0.25 | 46.1 | | 2.13 | 14.9 | |
+| L0, κ = 0.25, Float32 | 9.60 | | 1.05 | 325 | 54.9 |
+| L1pairs, κ = 0.25, Float32 | 77.9 | | 1.38 | 323 | |
+
+- **The host's direct solve of the paired instance at $10^{7}$ coordinates is its refinement too** (68 s where $10^{6}$ take 45 ms): checked by itself it is 71 s and 75 GB of allocations, refined, where its plain solve takes 0.74 s with a residual of 62 ε, and at $4\times 10^{6}$ coordinates it is 0.29 s and not refined (*Found on the way*, 10).
+- **In Float32 on the device the direct solve is 1.0 ms at $10^{6}$ rows and 55 ms at $10^{8}$, and 325 ms at $10^{7}$**, on both instances: there a count's certificate is left open and the bordered system is formed again on the host from columns copied down, twice a solve (*Found on the way*, 6). On the host the Float32 solve of the paired instance is slower than the Float64 one (78 ms for 46). With a graded diagonal the direct methods were not run in Float32: their small set would have 42% of the rows (*Found on the way*, 1).
+- **`DirectEigen` in Float32 at $10^{7}$ rows takes 100 s on the device** (9.8 s on the paired instance), and at $10^{8}$ rows it was stopped by hand after 23 minutes; the rows after it in that file were not run.
+- **Conjugate gradients on the paired instance** take 39.9 and 704 ms on the device and 144 and 2 978 ms on the host: hundreds of products, at 0% of a roofline that counts one.
+
+PENDING-ASIS
 
 ## Part 2: one solve fanned out
 
@@ -231,7 +430,7 @@ Three regimes, and a different thing binds in each:
 | 512 blocks of 200 rows in pairs | 38.7, 55.3, 209 | 38.9, 52.5, 75.9 | 290, 326, 1 040 | 30.3, 41.6, 104 | 26.5, 36.8, 108 | 158, 169, 296 |
 | a chain of 64 blocks of 200 rows | 6.63, 6.78, 38.1 | 2.07, 2.12, 2.38 | 72.5, 72.8, 76.3 | 1.55, 1.60, 1.88 | 1.37, 1.42, 1.59 | 20.2, 20.3, 22.0 |
 
-Where the rows dominate, the fanned-out point's worst call is within 2% to 20% of its least, on the host and on the device; the package's and `solveFast`'s worst calls are up to seven and sixteen times their least at $10^{4}$ rows, which is the collector. The many small parts are noisy by every way, two to five times between the least and the worst. (The package's solve on the device for the chain of 64 blocks is 72.5 ms here and 39.8 ms in the table above, both runs with the machine alone; the chain's 8 and 32 blocks there, 8.95 and 35.3 ms, say that 39.8 is the odd one, and I did not find why.)
+Where the rows dominate, the fanned-out point's worst call is within 2% to 20% of its least, on the host and on the device; the package's and `solveFast`'s worst calls are up to seven and sixteen times their least at $10^{4}$ rows, which is the collector. The many small parts are noisy by every way, two to five times between the least and the worst. (The package's solve on the device for the chain of 64 blocks is 72.5 ms here and 39.8 ms in the table above, both runs with the machine alone. It has two levels, and the device's pool decides between them: the solve allocates its device arrays at every call, and after a full collection with the pool given back to the driver, which these sets do between two ways, thirty calls in a row take 72.8 ms at the median on eight threads and 55.2 on four, where they take 43 to 44 with the pool as the calls before left it, and 37 to 40 at the least either way (`deviceTests/logs/session-2026-12-27/logs/try-chain-checks.txt`). Part 1's sweep, which gives nothing back, has the lower level at every length: 4.62, 18.4 and 39.6 ms at 8, 32 and 64 blocks for the 8.95, 35.3 and 39.8 of the table above. The fanned-out point allocates nothing on the device at a point, and has one level: 19.9 and 20.2 ms.)
 
 ## The seven questions
 
@@ -462,7 +661,7 @@ Every way is at the rounding of its terms. The device's sums are no worse than t
 | the pattern at order 1 000 | 1 000 | 12 | 5.96 | 0.110 | 1.08 |
 | at order 4 000 | 4 000 | 12 | 183 | 0.485 | 4.40 |
 
-At 64 blocks the system by its band would save 0.1 ms of a point of 1.7 ms. But the dense system grows with the cube of the chain and everything else in the point with its length, 26 µs a block: from a few hundred blocks (about 250 by these numbers) the dense system is the larger part of a chain's point, and at order 4 000 it is 183 ms where the band takes half a millisecond. So the order is worth having for long chains and nothing before; with it the small system of a chain never matters. **Whether its fronts fan out: not settled**, because a band of 5 to 12 leaves nothing to fan out (the banded factorization is 0.5 ms at order 4 000), and the patterns that would have wide fronts, the photonic program's joins, are not in any instance here.
+At 64 blocks the system by its band would save 0.1 ms of a point of 1.7 ms. But the dense system grows with the cube of the chain and everything else in the point with its length, 26 µs a block: from a few hundred blocks (about 250 by these numbers) the dense system is the larger part of a chain's point, and at order 4 000 it is 183 ms where the band takes half a millisecond. So the order is worth having for long chains and nothing before; with it the small system of a chain never matters. (Part 1's sweep has the package's own solve of the chain, and it is there already: cubic from 128 blocks, 9.9 s at 1 024 blocks and 67 s at 2 048, 80% to 96% of it dense algebra of the order of all the chain's columns, and 70% of it one norm: *Blocks in a chain*, and *Found on the way*, 12.) **Whether its fronts fan out: not settled**, because a band of 5 to 12 leaves nothing to fan out (the banded factorization is 0.5 ms at order 4 000), and the patterns that would have wide fronts, the photonic program's joins, are not in any instance here.
 
 **The parts' small systems do fan out**: they are independent, and the host's tasks take them (`results/tasks-774b9b5.txt`, `solvePoint!` with `hostTasks`: the small algebra of 64 parts in 1.25 ms on eight tasks for 5.35 ms in turn, of 1 024 parts in 47 ms for 121; 2.2 to 4.3 times on eight tasks over four sizes, and what keeps them from eight was not looked into). On a device many small parts are bound by launches, 8 704 for the 256 parts above and 165 ms a point where the host takes 29 to 41: their stages have to be one batch (`results/batched-774b9b5.txt`: $P$ units of one shape stacked along a third dimension, one `gemm_strided_batched!` a stage; ms for all $P$):
 
@@ -587,9 +786,9 @@ The prototype's unit holds the columns $\mathbf{R}$, the diagonal and its invers
 | blocks of 200 rows in pairs, 64 parts of 15 columns | 25 600 | 960 | 0.124 | 22, part by part | 78% | 17% | 5% |
 | 256 parts | 102 400 | 3 840 | 0.490 | 21, part by part | 69% | 16% | 15% |
 
-(The rows of Part 1 go on: 36 s at $3\times 10^{6}$ rows of 24 columns, 104 s at $10^{7}$, 360 s at $3\times 10^{7}$. The brief's case, the chain of 64 blocks at 18 s, is 11.6 s on this machine.)
+(The rows of Part 1 go on: 36 s at $3\times 10^{6}$ rows of 24 columns, 104 s at $10^{7}$, 360 s at $3\times 10^{7}$. The brief's case, the chain of 64 blocks at 18 s, is 11.6 s on this machine, and 9.6 s in Part 1's sweep, which goes on to 128 blocks: 88.9 s, 15 ns a row and squared column still, and a setup of 256 blocks foreseen at twelve minutes and not made.)
 
-- **The setup costs 14 to 28 ns for every row of a part times the square of its columns** on these instances, a quarter of whose columns lie in the span of the others (a tenth of that where none does: *In parts*, below), on one thread: linear in the rows, quadratic in the columns of a part, and a sum over the parts, so that many small parts cost almost nothing and one wide part costs everything. At the point's own rate on this host the same rows and columns are a Gram matrix in 4 to 8 ps: such a setup is two to seven thousand of a point's Gram matrices.
+- **The setup costs 14 to 28 ns for every row of a part times the square of its columns** on these instances, a quarter of whose columns lie in the span of the others (a tenth of that where none does: *In parts*, below), on one thread: linear in the rows, quadratic in the columns of a part, and a sum over the parts, so that many small parts cost almost nothing and one wide part costs everything. A chain is one part: its setup grows with the cube of its length, every column taken against all the others over all the rows though it shares rows with its neighbours' only, and that, not its point (0.07 ms a block), is what keeps the fast form from long chains as it stands (*Blocks in a chain*, in Part 1). At the point's own rate on this host the same rows and columns are a Gram matrix in 4 to 8 ps: such a setup is two to seven thousand of a point's Gram matrices.
 - **70% to 93% of it is the products in twice the precision**: what a column leaves outside the columns before it (`_covered`, `_few!`), through `_addTwiceTimes!`. A column joining the basis, the products in the working precision, is 6% to 17%.
 
 **Which of it can run on devices: all of what costs.** The product in twice the precision as one kernel on the device (`timesInThreeWords` in `measureFanOut.jl`: each row's three words in one broadcast, every product a fused multiply-add with nothing added, so that the device's compiler has nothing to fuse) gives the package's bits exactly, on `JLArray` and on `CuArray`: none of $10^{7}$ rows differs. Its time against the package's kernel on the host, which is one thread and takes a column at a time over all the rows (ms):
@@ -888,11 +1087,11 @@ Written to stand in §5.11 in place of its *To find out*, with this README behin
 
 **3. Precision on the device: settled.** A device's Gram matrices are at the rounding of their terms (5 $\varepsilon$ of them at most, the host's 14), and a sum made in runs is the most accurate of all. Nothing that a point needs has to be formed in twice the precision on a device: on 300 quadratics with every hard feature of the fast form, in Float64 and in Float32, the fanned-out points on the device are `solveFast`'s, none off by more than $`3.2\times 10^{-14}`$ in Float64 or $`1.4\times 10^{-7}`$ in Float32, and none marked. The cores need twice the precision (236 of 632 clusters there), on the host. The Gram matrix alone may be formed in Float32 with the rounds in Float64: two rounds return all 300 to Float64's rounding, and on this card that stage is 6 to 27 times faster. On a card whose Float64 is half its Float32 it buys at most two on one stage and costs the rounds.
 
-**4. The small system: settled for the dense one; its fronts not.** It stays on the host. Dense, it is never the bound of a tall part (above). By the block plan's band a chain's system is 0.5 ms at order 4 000 where dense is 183 ms, and from a few hundred blocks the dense one would be the larger part of a chain's point; **whether its fronts fan out is not settled, because** a chain's band of 5 to 12 leaves nothing to fan out and no instance here has wide fronts. The parts' small systems are independent and fan out over the host's tasks (2.2 to 4.3 times on eight). cuSOLVER's symmetric indefinite factorization is slower than the host's up to order 3 000 and 2.2 times faster at 8 192. Many small parts on a device have to be one batch: 57 to 80 times faster than a launch a part for parts of 400 rows, which brings the device level with the host's threads in Float64 and 3.5 times ahead in Float32.
+**4. The small system: settled for the dense one; its fronts not.** It stays on the host. Dense, it is never the bound of a tall part (above). By the block plan's band a chain's system is 0.5 ms at order 4 000 where dense is 183 ms, and from a few hundred blocks the dense one would be the larger part of a chain's point. The package's own solve has it already: `:auto` takes a chain as one chunk, and its direct solve grows with the cube of the chain from 128 blocks of 200 rows, 9.9 s at 1 024 and 67 s at 2 048, on the host and on the device alike, 70% of it the factored part's scale taken from all the eigenvalues of a matrix of the order of the chain's columns (*Found on the way*, 12); **whether its fronts fan out is not settled, because** a chain's band of 5 to 12 leaves nothing to fan out and no instance here has wide fronts. The parts' small systems are independent and fan out over the host's tasks (2.2 to 4.3 times on eight). cuSOLVER's symmetric indefinite factorization is slower than the host's up to order 3 000 and 2.2 times faster at 8 192. Many small parts on a device have to be one batch: 57 to 80 times faster than a launch a part for parts of 400 rows, which brings the device level with the host's threads in Float64 and 3.5 times ahead in Float32.
 
 **5. Memory at the target: a table of budgets** (question 5). One node of eight B200 holds, beside the working vectors of one solve, 170 dense columns a row at $10^{9}$ variables in Float64 and 80 in ComplexF64; at $10^{10}$, ten and **one**. So at the target the Green function blocks (rules), the multiplier diagonals and the pointwise couplings never have columns; the lifted copies' families have to be held as the $m$ directions and one written vector a family that they are built from, about two entries a row, and not as their $m/2$ to $m$ columns a row; columns on a few rows are held on their support; and what room there is, about one entry a row in double precision, is for the few global columns. Single precision doubles every line.
 
-**6. The setup: settled.** It costs 14 to 28 ns a row times the square of a part's columns on one thread, 70% to 93% of it the product in twice the precision. That product has a kernel for a device with the host's bits exactly, 6 to 17 times faster than the package's on this card, and the package's own can be taken in pieces of rows on the host's threads with its bits unchanged, 2.4 to 4.5 times faster on eight. The rest of the setup is a point's own products. It can be made in parts: the heavier families' part of the basis is the same to the bit whether the lighter ones follow or not, so a dual solve that rewrites a quarter of its columns can keep the rest; but the cost is in the covered columns, ten times the independent ones', so that keeping saves half of a setup whose rewritten quarter is independent and 3% to 6% of one whose quarter is covered.
+**6. The setup: settled.** It costs 14 to 28 ns a row times the square of a part's columns on one thread, 70% to 93% of it the product in twice the precision. That product has a kernel for a device with the host's bits exactly, 6 to 17 times faster than the package's on this card, and the package's own can be taken in pieces of rows on the host's threads with its bits unchanged, 2.4 to 4.5 times faster on eight. The rest of the setup is a point's own products. It can be made in parts: the heavier families' part of the basis is the same to the bit whether the lighter ones follow or not, so a dual solve that rewrites a quarter of its columns can keep the rest; but the cost is in the covered columns, ten times the independent ones', so that keeping saves half of a setup whose rewritten quarter is independent and 3% to 6% of one whose quarter is covered. **Not settled for a chain**: it is one part, its setup grows with the cube of its length (89 s at 128 blocks of 200 rows, and not made beyond), and a setup that takes a column against its neighbours' columns only was not built.
 
 **7. Beside the hierarchy: half measured.** $N$ programs with a device each against one program over $N$ devices needs $N$ devices. On the one device: a program of $10^{6}$ rows of 24 columns fills it in time (eight at once give 1.05 to 1.13 times the points), and it stops fitting at about $10^{8}$ rows, so there is a factor of a hundred in size in which a program wants exactly one device and the two schemes do not compete. Smaller programs fill a device by their number and should be batched, not run as tasks (3.5 times at $10^{4}$ rows from tasks alone); larger ones need several devices for their memory, and there the hierarchy's schedule has to know a program's footprint, which the setup gives before anything is moved.
 
@@ -901,6 +1100,7 @@ Written to stand in §5.11 in place of its *To find out*, with this README behin
 - *Where the columns live decides a point's time before anything else does.* Three rates on this machine: 890 GB/s within the device, 50 GB/s in the host's memory, 12.4 GB/s between them. A point with its columns on the device takes 46 ms, on the host's threads 93 ms, and streamed from the host 333 ms. The placement is decided from the setup's `footprint` against the device's free memory, and a point's time with a share streamed is its time resident plus the bytes that cross over the link's rate, to 2%. At the target the gap between resident and not is not seven but twenty to two hundred, by NVIDIA's figures (a device's memory at 8 TB/s against its link or the host's memory), so columns that do not fit are the thing to design against: Float32 storage, columns held as what they are built from, and structure that needs no pass.
 - *On the host, pieces that stay in a core's cache.* A stage that takes its rows a few hundred at a time and does all of its work on them reads its columns from memory once and not five times: 2.2 times on a point on eight threads, with nothing else changed. This is for the package's CPU path whatever happens with devices.
 - *And sums made of pieces' sums, for their last places.* On the host the package measures a group of one column by one inner product over all the rows, sixteen partial sums. Where an offset cancels that measurement, as on the roofline's own instance, the solve is lost from $2^{18}$ rows, its residual is misread by the same sum, and the refinement that answers takes BigFloat over all the rows: 17 s at $10^{6}$ rows and 282 s at $10^{7}$, where the device, whose reduction is made of short sums, takes 1.3 and 8.3 ms and is right to 0.3 ε. The same product 4 096 rows at a time is right to its last place, and with that one measurement in pieces the package's own solve of the instance is not refined and takes 31 ms and 0.35 s (*Found on the way*, 10: a method of the reproducer's, nothing under `src/`).
+- *A long chain is cubic twice as the code stands.* The direct solve from 128 blocks, most of it one norm (above), and the fast form's setup at every length. Both are of the chain as one dense part where its columns meet their neighbours' only; by the short chains' 0.08 ms a block, a chain of 1 024 blocks would be a tenth of a second a point and not ten.
 - *In Float64 a low-end card is the host's eight cores* (500 Gflop/s each way on a Gram matrix): what it adds is its memory's rate and its Float32. There the rows are best shared between the two (1.5 times either alone at 96 columns), and what does not fit belongs to the host's threads, not to the link.
 - *Passes that need not be made.* No refinement round with the Gram matrix in Float64 (none of 300 hard quadratics needs one); several points' Gram matrices in one crossing of streamed columns; and where the multipliers are constant on cells of rows, a point's Gram matrix from the cells' own with no pass at all (0.02 to 0.6 ms for 42 ms).
 
@@ -1026,10 +1226,17 @@ So the errors of the quadratic as given cost, at $10^{7}$ rows of 24 columns, 81
 
 What changes with the orthonormal basis is when the setup's requests come: at points, and what was measured of them is a setup's cost. Where a quarter of the columns are covered it is 14 to 28 ns a row and squared column on one thread, 12 s at $10^{6}\times 24$ beside a point of 0.16 s there, 70% to 93% of it the kernel in twice the precision, which eight tasks take 2.4 to 4.5 times faster and this card 6 to 17 times with the same bits; where no column is covered it is a tenth of that (question 6). How often the classes of stiffness change along a dual solve was not measured here, and it decides whether this is a setup's cost or a point's. The basis is also one more thing of the rows' size on a device, where the columns as given stay for the errors of item 2: by question 5's budget, half as many columns resident, or the columns as given crossing from the host at every round, 80 ms a GB on this link.
 
+**7. A part that joins many blocks: its scale, its band, and its setup** (*Blocks in a chain* in Part 1; *Found on the way*, 12). The plan's solve is of a part, and a chain is one part however long. Three things of the code as it is grow with the cube of a chain's length, and the first is a few lines:
+
+- *the scale*: 67% to 74% of the direct solve from 512 blocks is the largest eigenvalue of the balanced Gram matrix of all the chain's columns, taken from all its eigenvalues on one thread: 49 s of a solve of 67 at 2 048 blocks, where forty steps of Lanczos on the same dense matrix take 0.36 s and a row-sum bound 0.02;
+- *the small system*: the rest, 17.7 s there, is dense algebra of the order of all the columns, on a matrix of half-band 8;
+- *the fast form's setup*: every column against all the others over all the rows, 89 s at 128 blocks and not made beyond, where a column shares rows with its neighbours' only.
+
+A device has nothing to give any of the three: a long chain's solve takes the same time on the card as on the host. What a device does ask of a part of many small blocks is that a point allocate nothing on it: the package's device solve of the chain of 64 blocks takes 55 to 73 ms a call from a pool that was given back and 40 to 44 from one that the calls before left, and the fanned-out point, which allocates nothing at a point, has one level (*A point, by every way of solving it*).
 
 ## Found on the way
 
-Nothing under `src/` was changed. These are for Sean and for the session on the solve. The last one, 10, was found last and matters most for the host's path: it is on `main` too, its cause is one sum, and the remedy is measured in the package's own solve.
+Nothing under `src/` was changed. These are for Sean and for the session on the solve. Two of them matter most for the host's path, and both are on `main` too: 10, where one sum loses the direct solve of a long stiff column and the remedy is measured in the package's own solve, and 12, where one number is 70% of the direct solve of a long chain.
 
 1. **In Float32 the direct methods' small set takes two rows in five of a graded diagonal, and nothing bounds it.** `smallDiagonal` is $\sqrt{\varepsilon}$: $`1.5\times 10^{-8}`$ in Float64, $`3.5\times 10^{-4}`$ in Float32. A diagonal spread evenly in its logarithm over $10^{-3}$ to $10^{3}$ (the playground's graded instances) has no row under the first and 42% of its rows under the second, and the solve then forms and factors a dense system of that order. The reproducer is `float32SmallSet.jl` (`results/float32SmallSet-774b9b5.txt`): at 16 000 rows the Float32 solve takes 7.4 s and 1.0 GiB where the Float64 solve of the same quadratic takes under a millisecond, and its time grows with the cube of the rows (0.04, 0.20, 1.2 and 7.4 s from 2 000 rows, doubling). At $10^{5}$ rows the system is of order 42 237, 7 GB a copy; the roofline's first run on a CuArray in Float32 held 31 GB of host memory when it was stopped. The answer is no better for it: $`3\times 10^{-5}`$ from the Float64 solution, against $`2\times 10^{-7}`$ with the small set emptied (`smallDiagonal = ε`), which takes no time at all. The docstring says what the small set is; nothing says what it costs in single precision, and no error is raised before the allocation. (Both solves report `singular`, as the documented rule has it: in Float32 the diagonal's smallest entries lie within $`100\varepsilon\,d_{\max}`$ of zero. Conjugate gradients report `converged` on the same quadratics, with $\mathbf{x}$ 2% to 14% from the Float64 solution.) The roofline's driver skips the direct methods where the small set would exceed 4 000 rows and says so in its output. On a device Float32 is the type one wants (question 3), so this is in the way of the direct methods there.
 2. **cuBLAS's rank-k update is not for tall, thin columns.** $`\mathbf{S}^{\dagger}\mathbf{S}`$ by `syrk` takes 8.9 s where the product $`\mathbf{R}^{\dagger}\mathbf{S}`$ takes 18.5 ms ($3\times 10^{7}$ rows of 8 columns, Float64), 3.0 s against 35 ms at 24 columns, and passes the product only from about 600 columns (`results/kernels-774b9b5.txt`). The package forms its Gram matrices by products, which is right; a later "simplification" to a rank-k update would lose two orders of magnitude on a device.
@@ -1087,6 +1294,23 @@ Nothing under `src/` was changed. These are for Sean and for the session on the 
     | $10^{7}$ | 282 s (the roofline) | 0.35 s | 0.32 ε | no |
 
     Its errors are then the device's to the digit, on both instances (with the multipliers drawn again 0.36, 0.25 and 0.24 ε for 2.1, 3.9 and 13 s as it is). It is also how the host's passes are fastest (*Columns on the host*: the columns read once a stage), what a device's reduction does, and how the fan-out's runs add up (question 3: a sum made in runs was the most accurate of all). Where the pieces should go, in `_measure`, in the backend's product of one column or in the stages of the plan's step 2, is the session on the solve's to say. And the second level of refinement that the plan now has, rounds on the errors of the quadratic as given in a wide type, should be held against this instance: with the kernel in three words such a product is 1 to 2 ns an entry on the host and a tenth of that on the device, where BigFloat takes 30 µs a row of this one column (*The steps in the package*, at its end).
+11. **A device solve under the sampling profile stopped once and never came back.** The first run of `pointGrowth.jl pairs gpu`, whose block plan's chunks are tasks of their own, stopped in its first solve, at 8 blocks, and stood for 43 minutes with every thread in a wait; `SIGUSR1` and `SIGQUIT` printed nothing, and it was killed (`deviceTests/logs/session-2026-12-27/logs/pairs-gpu-hang.txt`). The same command for the same 8 blocks, under the same profile, then ran in two minutes (`results/pointGrowth-33e5a88-Q774b9b5-pairs-gpu-profiled.txt` in the playground). I did not find the cause, and the profile is a suspect only: the device's sweeps by blocks were then run without it (`--noprofile`), under a time limit, and have no shares.
+12. **On a long chain 70% of the direct solve is one number, the factored part's scale.** The compression takes $\lVert\mathbf{A}\rVert$, whose factored term is $`\lVert\mathbf{U}\lvert\mathbf{C}\rvert\mathbf{U}^{\dagger}\rVert`$ (`_factoredScale`, `src/quadratic.jl:2432`): the largest eigenvalue of the stacked groups' Gram matrix balanced by their cores, which `_gramNorm²` (`src/quadratic.jl:2186`) takes from all of that matrix's eigenvalues (`hermitianEigenvalues`). A block plan takes it chunk by chunk, and `:auto` takes a chain as one chunk: the matrix is of the order of all the chain's columns, and its eigenvalues are a tridiagonalization of that order, on one thread with faer, at every solve.
+
+    `experimental/fanOut/chainScale.jl` (`results/chainScale-774b9b5.txt`: chains of blocks of 200 rows, a family of three columns a link; the machine alone, four threads; ms):
+
+    | blocks | columns | `solve(q)`, direct | `_factoredScale` | of the solve | LAPACK, all the eigenvalues | the largest alone | Lanczos, 40 steps | 20 steps | the largest row sum of moduli |
+    |---|---|---|---|---|---|---|---|---|---|
+    | 128 | 477 | 25.8 | 9.6 | 37% | 4.01 | 2.70 | 0.82 | 0.42 | 0.03 |
+    | 512 | 1 917 | 1 471 | 988 | 67% | 185 | 160 | 8.63 | 4.31 | 0.86 |
+    | 1 024 | 3 837 | 9 903 | 6 737 | 68% | 1 417 | 1 344 | 76.2 | 38.2 | 5.50 |
+    | 2 048 | 7 677 | 66 933 | 49 257 | 74% | 13 588 | 13 301 | 362 | 181 | 21.9 |
+
+    - *The matrix is a band at every length*: half-band 8, with 2.4% of its entries not zero at 128 blocks and 0.15% at 2 048. A family joins two neighbouring blocks, so its columns meet those of its own link and of the links beside it only.
+    - *The same number by other ways.* LAPACK's eigenvalues on four threads take a fifth to a quarter of faer's time on one from 512 blocks, and asking it for the largest alone saves little, since both tridiagonalize. Forty steps of Lanczos on the dense matrix give the number to its last places ($10^{-15}$ of it) in 0.36 s where the package takes 49; twenty steps are within $`2\times 10^{-9}`$ of it, from below. How many steps a matrix needs is its gap's to say, and this chain's largest eigenvalue stands apart. The largest row sum of moduli, one pass, is a bound from above, 50% over at every length. On the band each of these is linear in the chain.
+    - *What the solve needs of the number I did not establish.* `normBound(q)` shares it bit for bit by design (the comment at `_gramNorm²`), and a bound or an estimate in its place would move every tolerance that hangs on $\lVert\mathbf{A}\rVert$. That is the package's to say; the script changes nothing.
+    - *Without it the solve is still cubic*: what remains, 26% to 33%, is dense algebra of the same order (faer's products 10% to 12% of the solve and the inertia's count 6% to 8% by a profile, `deviceTests/logs/session-2026-12-27/logs/try-chain-checks.txt`), 0.5, 3.2 and 17.7 s at 512, 1 024 and 2 048 blocks, where the band would make all of it linear (question 4).
+    - *It is the chain's*, as far as this study saw. A wide group of one block has a few hundred columns, and there the eigenvalues are not among the first 28 functions of the solve's profile (under 3% at 384 columns, beside a basis that is half of it); independent parts are chunks of their own. On the device a long chain's solve is the host's: 10.6 and 68.3 s at 1 024 and 2 048 blocks (Part 1).
 
 ## What is open
 
@@ -1095,19 +1319,29 @@ In the order in which I would take them.
 1. **The cores' code.** A cluster's core formed and factored in twice the precision (the fast form's `_core` and `_factored!`) is the serial share of every wide cluster (question 1). Until it is rewritten no fan-out pays where a cluster has more than a hundred columns on few rows.
 2. **The package's passes in pieces, on the host.** Not a prototype's finding only: the package's own passes over the rows are whole-array broadcasts followed by products, as the prototype's first stages were. Measured here: 2.2 times on a point of the fast form. Not measured: what it gives the package's solve as it is. Its sums' last places come with it (the next item).
 3. **A group's measurement on the host, where an offset cancels it** (*Found on the way*, 10): taken by one inner product over all the rows it loses the roofline's instance from $2^{18}$ rows, in the solve and in the residual that judges the solve, and the refinement's BigFloat over the rows then makes a host solve at $10^{7}$ rows 282 s. Taken in pieces of rows it is right to its last place, and the package's own solve with that one measurement in pieces takes 31 ms and 0.35 s there, unrefined. Where the pieces go (`_measure`, the backend's product of one column, or the stages of the plan's step 2) is the session on the solve's to say; nothing here changes `src/`. Not measured: what the change moves under the harnesses and the tests, and which other instances of the tests and the playground are refined for this reason alone. For the value and for a residual that is to be trusted beyond a last place, the measurement needs two words (*The steps in the package*, at its end).
-4. **The direct solve in Float32 on a device.** Two things stand in its way as the package is (*Found on the way*, 1 and 6): the small set's threshold, which takes two rows in five of a graded diagonal, and the bordered system formed again on the host from columns copied down. Neither is in the fast form's stages; both are in what the package would keep around them.
-5. **A Blackwell node's four rates**, which decide the toggle there and take minutes each with the sets here: the link's rate a device, alone and all at once, from page-locked memory (`crossing`); the host's Gram matrix and passes by the piece (`hostPanels`); cuBLAS's Float64 product by shape (`shapes`); the kernel in three words (`setup`). And the toggle's own table (`toggle`, `shared`, `beyond`).
-6. **Several devices.** The prototype needs `to` and `synchronize` by worker and each worker's task bound to its device, a few lines; then `scaling`'s strong and weak tables on real devices, and `beside` with a device a program. What to look for is in question 2.
-7. **A split by stage on a low-end card**: the Gram matrix shared between the device and the host's cores from columns that both hold, the passes on the device. 33 ms for 49 by the stages measured apart (*Columns on the host*); not built.
-8. **Storage in Float32**, for columns whose data are single precision: twice the rows a device, half of every crossing. Not built; the stages would not change.
-9. **Batched stages** for many small parts, and for the hierarchy's many small programs on one device (question 4, question 7). Measured as kernels; the prototype's stages are still a launch a unit.
-10. **Cells.** Where multipliers are constant on regions, a point's Gram matrix without a pass, and the dual's value and gradient with none either. Measured for the Gram matrix as a kernel; it needs the hierarchy's regions to say how many rows a cell has.
-11. **The setup on workers**: the kernel in three words is measured on the device and on the host's threads; the setup itself still runs on one thread.
-12. **What the prototype refuses**: couplings, rules, equalities, the small set, the shift, and the fast form's estimate of its error. Each keeps the shape of the requests (sums over rows, small matrices back) by the argument of *The steps in the package*, and none was run.
-13. **The block plan's fronts**, on a pattern that has them (question 4).
-14. **The link at 40% of its nominal rate.** Generation 4 with 16 lanes carries 12.4 GB/s here from page-locked memory, registered or the driver's own. I did not find why, and it is the number on which every streamed line of this README rests.
-15. **Whether a point's bits should depend on the device's memory.** They need not (the prototype's resident columns are taken by the panels that streamed ones come in), at a quarter of a resident point's time. Sean's to decide.
-16. **Part 1's gaps**: PENDING-GAPS
+4. **Long chains** (*Blocks in a chain* in Part 1; *Found on the way*, 12). Three things, in the order of their cost: the factored part's scale, which is 70% of a long chain's direct solve and needs one eigenvalue or a bound and not all of them; the chain's small system by its band, which is everything else that grows with the cube of the length (question 4); and for the fast form a setup that takes a column against its neighbours' columns only, without which it is not made beyond a hundred blocks. None was built here. The photonic program's joins are not chains, and what their pattern is decides how much of this carries over.
+5. **The direct solve in Float32 on a device.** Two things stand in its way as the package is (*Found on the way*, 1 and 6): the small set's threshold, which takes two rows in five of a graded diagonal, and the bordered system formed again on the host from columns copied down. Neither is in the fast form's stages; both are in what the package would keep around them.
+6. **A Blackwell node's four rates**, which decide the toggle there and take minutes each with the sets here: the link's rate a device, alone and all at once, from page-locked memory (`crossing`); the host's Gram matrix and passes by the piece (`hostPanels`); cuBLAS's Float64 product by shape (`shapes`); the kernel in three words (`setup`). And the toggle's own table (`toggle`, `shared`, `beyond`).
+7. **Several devices.** The prototype needs `to` and `synchronize` by worker and each worker's task bound to its device, a few lines; then `scaling`'s strong and weak tables on real devices, and `beside` with a device a program. What to look for is in question 2.
+8. **A split by stage on a low-end card**: the Gram matrix shared between the device and the host's cores from columns that both hold, the passes on the device. 33 ms for 49 by the stages measured apart (*Columns on the host*); not built.
+9. **Storage in Float32**, for columns whose data are single precision: twice the rows a device, half of every crossing. Not built; the stages would not change.
+10. **Batched stages** for many small parts, and for the hierarchy's many small programs on one device (question 4, question 7). Measured as kernels; the prototype's stages are still a launch a unit.
+11. **Cells.** Where multipliers are constant on regions, a point's Gram matrix without a pass, and the dual's value and gradient with none either. Measured for the Gram matrix as a kernel; it needs the hierarchy's regions to say how many rows a cell has.
+12. **The setup on workers**: the kernel in three words is measured on the device and on the host's threads; the setup itself still runs on one thread.
+13. **What the prototype refuses**: couplings, rules, equalities, the small set, the shift, and the fast form's estimate of its error. Each keeps the shape of the requests (sums over rows, small matrices back) by the argument of *The steps in the package*, and none was run.
+14. **The block plan's fronts**, on a pattern that has them (question 4).
+15. **The link at 40% of its nominal rate.** Generation 4 with 16 lanes carries 12.4 GB/s here from page-locked memory, registered or the driver's own. I did not find why, and it is the number on which every streamed line of this README rests.
+16. **Whether a point's bits should depend on the device's memory.** They need not (the prototype's resident columns are taken by the panels that streamed ones come in), at a quarter of a resident point's time. Sean's to decide.
+17. **Part 1's gaps**, each said where its numbers are:
+    - *$10^{8}$ rows.* The growth sweep's instance (24 columns a row) is 19.8 GB there and the process was stopped by its cap while making it: the host's largest size is $3\times 10^{7}$ rows and the device's $10^{7}$. The roofline's instance (one column) reaches $10^{8}$ rows on the device in both types; on the host only its primitives were run there, a solve being most of an hour a call as the code stands (*Found on the way*, 10).
+    - *The host's roofline at $10^{7}$ rows* has its operations from a run beside another process, at four threads only; at one thread and at twenty-four the operations were run at $10^{6}$ rows and the primitives at $10^{6}$ and $10^{7}$. The host's Float32 and κ = 0.25 files have their operations at $10^{6}$ rows only.
+    - *The device's Float32 roofline at $10^{8}$ rows* was stopped by hand in `DirectEigen` after 23 minutes; the rows after it were not run.
+    - *Columns* on the host to 1 500 for the direct solve (3 000 and 4 000 foreseen at six and ten minutes a call), to 768 for conjugate gradients and to 384 for the fast form, whose setup would have taken 19 minutes at 768. The lines from 384 columns ran beside checks of this session's own.
+    - *A chain* to 2 048 blocks for the direct solve (4 096 foreseen at nine minutes a call) and to 128 for the fast form (its setup at 256 foreseen at twelve minutes).
+    - *Conjugate gradients* were not run where the two sizes before foresaw more memory than there is or more than two minutes a call; each table says where.
+    - *The device's sweeps by blocks have no shares*: they ran without the profile after the first of them stopped under it (*Found on the way*, 11).
+    - *The playground's `roofline.jl` as it is* ran at $10^{6}$ rows only. PENDING-GAPASIS
+    - *Peak memory* is the process's high-water mark above what it held before the call, and the device pool's: what the collector had not yet returned is in it.
 
 ## Files, and how each was run
 
@@ -1119,7 +1353,7 @@ In this folder:
 | `testsFanOut.jl` | its tests, run by hand; with `cuda`, on the device too (621 pass) |
 | `measureFanOut.jl` | the sets `kernels`, `point`, `scaling`, `precision`, `small`, `setup`, `beside`, `counts` |
 | `measureLevers.jl` | the sets `crossing`, `hosted`, `toggle`, `beyond`, `shared`, `hostPanels`, `scaled`, `rounds`, `cells`, `shapes`, `twice`, `runs`, `batched`, `triangle`, `streamed`, `partial`, `tasks`, `spread`, `cores`, `stages`, `widened`, `wide` |
-| `float32SmallSet.jl`, `hostSolveLoss.jl` | the reproducers of *Found on the way*, 1 and 10; the second with the sum that is its cause |
+| `float32SmallSet.jl`, `hostSolveLoss.jl`, `chainScale.jl` | the reproducers of *Found on the way*, 1, 10 and 12; the second with the sum that is its cause, the third with the number's cost by other ways |
 | `results/` | every set's output, `<set>-774b9b5.txt`, each under its machine sheet and its command; `tests-cuda-774b9b5.txt`; the reproducers' outputs; `precision-d27c8b9.txt`, that set on the refactoring's `claude/basis-by-distance` |
 
 In the playground's `experiments/` (branch `claude/fan-out-study`), with their results in `experiments/results/`:
@@ -1128,7 +1362,7 @@ In the playground's `experiments/` (branch `claude/fan-out-study`), with their r
 |---|---|
 | `machineSheet.jl` | the sheet that every result file starts with |
 | `deviceRoofline.jl` | `roofline.jl`'s primitives and operations on the CPU or a CuArray, in Float64 or Float32, at several sizes and thread counts |
-| `pointGrowth.jl` | the sweeps of Part 1.4: time, shares and peak memory of a point by rows, blocks and columns |
+| `pointGrowth.jl` | the sweeps of Part 1.4: time, shares and peak memory of a point by rows, blocks and columns (`--noprofile` leaves the shares out) |
 | `callClocks.jl` | clocks on every entry point of the package's linear algebra (faer's kernels show no Julia frame to a sampling profile) |
 
 `774b9b5` is the commit of `src/` that everything here was measured at (Quadratics' `claude/epic-franklin-d2cv93`, which `main` has had since #39, 2026-12-27 23:28 UTC, with nothing changed under `src/` or `test/`); each result file's sheet has the commit of this branch that its script ran from. The playground's own scripts ran from its `main` (`d3fcab8`).
@@ -1146,18 +1380,19 @@ julia --project=ENV --threads=9 experimental/fanOut/measureLevers.jl shared
 julia --project=ENV --threads=16 experimental/fanOut/measureLevers.jl scaled stages
 julia --project=ENV --threads=4 experimental/fanOut/float32SmallSet.jl
 julia --project=ENV --threads=4 experimental/fanOut/hostSolveLoss.jl [cuda]
+julia --project=ENV --threads=4 experimental/fanOut/chainScale.jl [--long]
 ```
 
 and from the playground's root
 
 ```
 julia --project=ENV --threads=T experiments/deviceRoofline.jl cpu|gpu Float64|Float32 1e6 1e7 [--blas=B] [--kappa=K] [--rows=primitives,L0]
-julia --project=ENV --threads=4 experiments/pointGrowth.jl rows|pairs|chain|columns [gpu]
+julia --project=ENV --threads=4 experiments/pointGrowth.jl rows|pairs|chain|columns [gpu] [--to=N] [--noprofile]
 ```
 
-Each result file has its own command in its first line. `--quick` runs any set at small sizes, to check the script. The times are the least of a few warm calls unless a line says least, median and worst; a device's are taken with the device synchronized. The scripts that queued the runs, and the logs of the few checks that have no set of their own (the link's rate by the kind of host memory, the product's shape under a sustained load, the package's result at $10^{7}$ rows), are on the machine in `deviceTests/logs/session-2026-12-27/`.
+Each result file has its own command in its first line. `--quick` runs any set at small sizes, to check the script. The times are the least of a few warm calls unless a line says least, median and worst; a device's are taken with the device synchronized. The scripts that queued the runs, and the logs of the few checks that have no set of their own, are on the machine in `deviceTests/logs/session-2026-12-27/`: the link's rate by the kind of host memory, the product's shape under a sustained load and the package's result at $10^{7}$ rows; the checks of the host solve's loss and of the refactoring's `claude/basis-by-distance` (`logs/try-solve-checks.txt`); the chain's profile by function and its device solve's two levels (`logs/try-chain-checks.txt`); and what there is of the run that stopped (`logs/pairs-gpu-hang.txt`).
 
-What ran beside something else, and is not a timing: the six test files (three processes at once); the `precision` set (beside the last test process). The first `toggle` lines with units left to the host, and the first run of `shared`, had a host worker on every thread and none left to drive the device; `shared` was run again with nine threads, and the README says where a `toggle` line is affected.
+What ran beside something else: the test files (three or four processes at once: not timings); the `precision` set (beside the last test process); the host's roofline at $10^{7}$ rows, operations only (its primitives and its $10^{6}$ rows were run again alone); the host's sweep by columns from 384 columns, beside checks of this session's own on the efficiency cores; and the first minute of the device's sweep by columns, whose first three sizes were run again alone. Each says so where its numbers are. The first `toggle` lines with units left to the host, and the first run of `shared`, had a host worker on every thread and none left to drive the device; `shared` was run again with nine threads, and the README says where a `toggle` line is affected.
 
 ## The brief
 
