@@ -77,6 +77,7 @@ include("linalg/device.jl")          # and the devices,
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums,
 include("linalg/extended.jl")        # twice the working precision,
 include("linalg/subspace.jl")        # orthonormal blocks, Rayleigh–Ritz,
+include("linalg/largestEigenvalue.jl") # a largest eigenvalue, proven,
 include("linalg/inertiaCertificate.jl") # an LBLᴴ factorization's inertia,
 include("linalg/pivotedFactor.jl")   # a core's factorization
 include("linalg/twoByTwo.jl")        # and the 2 × 2 kernels
