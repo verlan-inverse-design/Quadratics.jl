@@ -253,6 +253,29 @@ end
           [fill(1, r - 2); 3]
 end
 
+@testset "columns alike in stiffness are taken by their distance, whatever \
+          order they come in ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Three columns of one stiffness on blocks of rows of their own, and a
+    # heavy one a = 4v₁ + 3v₂ + v₃: beside it v₃ is the farthest from the
+    # span of those taken, then v₂, and v₁ leaves, where the first two as
+    # they came would stay, with a at a fifth of its length from their span.
+    n = 12
+    v = [T[2^10 * (i in rows) for i in 1:n] for rows in (1:4, 5:8, 9:12)]
+    a = 4 .* v[1] .+ 3 .* v[2] .+ v[3]
+    C = Matrix{T}(Diagonal(T[2^20, 1, 1, 1]))
+    for family in ([1, 2, 3], [3, 1, 2], [2, 3, 1])
+        U = hcat(a, v[family]...)
+        basis = Quadratics._madeBasis(B.to(U), U' * U, C, zeros(T, 4))
+        @test all(iszero, basis.rest)
+        @test sort(basis.own) == [1; 1 .+ findall(in((2, 3)), family)]
+        @test apartness(big.(U[:, basis.own])) > 3 / 4
+    end
+    # The runs of columns alike: within 16 of their first one's stiffness.
+    @test Quadratics._alikeRuns([Inf, Inf, 100.0, 10.0, 1.0, 0.5, 0.0, 0.0]) ==
+          [1:2, 3:4, 5:6, 7:8]
+    @test isempty(Quadratics._alikeRuns(Float64[]))
+end
+
 @testset "what a column folded again puts on a soft one is right to its own \
           rounding ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # c = a + b/16 + v, exactly, a, c and b ever less stiff and v short and

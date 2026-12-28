@@ -24,7 +24,12 @@
 #
 # The stiffest columns are taken first, and a column is folded onto those
 # before it alone, so that R carries no large core into a small one, where
-# the small one's digits would be lost. An equality is the stiffest of all:
+# the small one's digits would be lost. Among columns alike in stiffness
+# (within `_ALIKE` of each other) the one farthest from the span of those
+# taken comes first: which of them leave is then what their directions say,
+# and not the order that they came in, which may leave the basis as skew as
+# it likes (developer notes §6, "What the basis's skew costs"). An equality
+# is the stiffest of all:
 # the columns F of the equalities beside a group (`_equalitiesBeside`) are
 # taken before its own, which are folded onto them too, and leave at the
 # end, since on S = {Fᴴx + φ = 0} their arguments are zero. The group is then
@@ -53,6 +58,12 @@
 # How near to the span of the columns before it, relative to its norm (the
 # sine of its angle to it), a column is folded into them.
 const _NEAR = 1 / 8
+
+# How many times as stiff as another a column may be and count as alike to
+# it, for the order in which a pass takes them (`_takeFarthest`): what a
+# column loses of its core to a stiffer one of its like that is folded onto
+# it is that many times its rounding.
+const _ALIKE = 16
 
 # How many times a column's own weight, or what arrived on it when a held
 # basis was made, may arrive on it from the columns folded onto it before
@@ -553,10 +564,11 @@ end
 
 # The basis with every column apart from the span of those before it: its
 # columns already taken first (`order`), then the equalities' and then the
-# others, the stiffest first at each pass, whose near ones a pass folds. A
-# column in the span leaves, and a near one's remainder is at most `_NEAR` of
-# it, so that the passes end. `gram`: the group's (with the equalities'), for
-# the norms of the columns as given.
+# others, the stiffest first at each pass and those alike in stiffness by
+# their distance (`_takeFarthest`), whose near ones a pass folds. A column
+# in the span leaves, and a near one's remainder is at most `_NEAR` of it, so
+# that the passes end. `gram`: the group's (with the equalities'), for the
+# norms of the columns as given.
 #
 # A remainder may be folded again, and what is left of it then is smaller by
 # as much as it was itself of its column. So the passes hold the remainders
@@ -583,8 +595,9 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         stiffness = [own[a] > length(weights) ? real(T)(Inf) :
                      norms[a]^2 * sum(j -> abs2(R[a, j]) * weights[j],
                                       eachindex(weights)) for a in left]
-        left = left[sortperm(stiffness; rev = true)]
-        taken = _takeApart(basis.gram, norms, order, basis.L, left)
+        stiffest = sortperm(stiffness; rev = true)
+        taken = _takeFarthest(basis.gram, norms, order, basis.L,
+                              left[stiffest], stiffness[stiffest])
         isempty(taken.folded) &&
             return _ColumnBasis{T, TU}(own, rest, rests, basis.gram, R,
                                        basis.lowR, basis.β, basis.δ,
@@ -592,6 +605,98 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         basis, lost, done = _foldedOnce(U, basis, lost, norms, taken, given)
         done && return basis
     end
+end
+
+# `_takeApart` for the columns `left` with their `stiffness`, the stiffest
+# first, those alike in stiffness taken by their distance: of a run of
+# columns within `_ALIKE` of its first one's stiffness, the one farthest
+# from the span of the columns taken comes next (of several as far, the
+# first of the run), and once none of the run is farther than `_NEAR` of its
+# norm the rest of it is folded onto all that are taken. By a Cholesky
+# factorization of the unit columns' Gram matrix with its pivots chosen
+# within a run: for a run, its columns in the coordinates of those taken
+# before it (E), the squares of their distances, and, pivot by pivot, what
+# the column taken leaves of the others along it (`own`). Where no two
+# columns are alike it is `_takeApart` itself.
+function _takeFarthest(G::AbstractMatrix{T}, norms::Vector,
+                       order::Vector{Int}, L::Matrix{T}, left::Vector{Int},
+                       stiffness::Vector)::NamedTuple where {T}
+    runs = _alikeRuns(stiffness)
+    all(run -> length(run) == 1, runs) &&
+        return _takeApart(G, norms, order, L, left)
+    RealT = real(T)
+    apart² = RealT(_NEAR)^2
+    most = length(order) + length(left)
+    order, folded, before = copy(order), Int[], Int[]
+    factor = zeros(T, most, most)
+    factor[axes(L)...] .= L
+    for run in runs
+        members = left[run]
+        k, c = length(order), length(members)
+        E::Matrix{T} = LowerTriangular(view(factor, 1:k, 1:k)) \
+                       _unitGram(G, norms, order, members)
+        far² = RealT[one(RealT) - sum(abs2, view(E, :, i); init = zero(RealT))
+                     for i in 1:c]
+        own = zeros(T, c, c)
+        place = collect(1:c)              # in the run, of the column at i
+        taken = 0
+        while taken < c
+            p = j = taken + 1
+            for i in p+1:c
+                (far²[i] > far²[j] ||
+                 (far²[i] == far²[j] && place[i] < place[j])) && (j = i)
+            end
+            far²[j] > apart² || break
+            if j != p
+                for list in (members, far², place)
+                    list[p], list[j] = list[j], list[p]
+                end
+                for row in 1:k
+                    E[row, p], E[row, j] = E[row, j], E[row, p]
+                end
+                for row in 1:taken
+                    own[row, p], own[row, j] = own[row, j], own[row, p]
+                end
+            end
+            t = k + p
+            factor[t, 1:k] .= conj.(view(E, :, p))
+            factor[t, k+1:t-1] .= view(own, 1:taken, p)
+            factor[t, t] = sqrt(far²[p])
+            a = members[p]
+            @inbounds for i in p+1:c
+                b = members[i]
+                along = G[b, a] / (norms[b] * norms[a])
+                for row in 1:k
+                    along -= conj(E[row, i]) * E[row, p]
+                end
+                for row in 1:taken
+                    along -= own[row, i] * conj(own[row, p])
+                end
+                own[p, i] = along / factor[t, t]
+                far²[i] -= abs2(own[p, i])
+            end
+            push!(order, a)
+            taken += 1
+        end
+        rest = sort(taken+1:c; by = i -> place[i])
+        append!(folded, members[rest])
+        append!(before, fill(length(order), length(rest)))
+    end
+    k = length(order)
+    return (; order, folded, before, L = factor[1:k, 1:k])
+end
+
+# The runs of columns alike in stiffness: for `stiffness` with the largest
+# first, the ranges whose members are within `_ALIKE` of their first.
+function _alikeRuns(stiffness::Vector)::Vector{UnitRange{Int}}
+    runs, start = UnitRange{Int}[], 1
+    for i in 2:length(stiffness)+1
+        i <= length(stiffness) &&
+            stiffness[i] * _ALIKE >= stiffness[start] && continue
+        push!(runs, start:i-1)
+        start = i
+    end
+    return runs
 end
 
 # The columns of `left`, in that order, whose distance to the span of those
