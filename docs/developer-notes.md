@@ -3632,6 +3632,34 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 - **The dual solve's properties** (the playground's `experiments/dualSolveProperties.jl`): 3285 of 3286 with the change and without it, the one a stale test (above, "The restructuring's removals"); all 3286 with that test mended (the playground's `83d2587`).
 - **The tests**, every file once, none with a failure. In the debugging tier, 36 742 tests: the columns' basis (13 339), the equalities (8180), the backends (4443), the rules' solves (3892), the Lagrangian (3515) and its held and rule forms (1117, 344), the lifted programs (760), the mixed rules (669), the manual (252), the underlying constraints (169) and the stress campaigns (62). In the standard tier, 11 713: the columns' basis again (4791), the pointwise part (1544), the Lagrangian's needs (1362), the solves (1269) and the blocked ones (99), the block plan (990), the rules (437) with their parameter, fields and family (267, 54, 12), `retract` (356), the blocks (166), the quadratic (157), the barrier model (129), the mixed fields (76) and the conformance kit (4). The playground's own tests in its debugging tier: 4765. Not run: the extended tier, Julia 1.10, a GPU.
 
+**The source in layers** (2026-12-28; the restructuring's stage 1, RS2 and RS3 of `docs/plans/restructure.md` as it stood; Sean's decisions of 2026-12-26: the types as a directory, the names as proposed).
+
+- **What changes for existing code.** Nothing in the interface: no public name is added, moved or renamed. No function's body changes: every commit moves whole functions, and the lines of `src` before and after it are the same lines but for the files' headers, the includes and the comments that point at a file (checked commit by commit as multisets of lines). `Quadratics._name` reaches every internal as before but for three renamed: `_columnNorms(gram, columns)` is `_gramColumnNorms`, `_withColumns` of a compression is `_withHardColumns`, and of conjugate gradients' set-up `_withKeptColumns`.
+- **The files.**
+
+  | was | is |
+  |---|---|
+  | `types.jl` (3260 lines) | `types/`, a file a layer: `linalg`, `workspace`, `blocks`, `rules`, `quadratic`, `placement`, `pointwise`, `blockPlan`, `methods`, `equalities`, `direct`, `wall`, `columnBasis`, `iterative`, `families`, `barrierModel`, `lagrangian` |
+  | `linalg/backends.jl` | with `inertiaCertificate.jl`, `pivotedFactor.jl`, `twoByTwo.jl` |
+  | `quadratic.jl` | `quadratic/`: `factored.jl`, `construct.jl`, `operations.jl`, `bounds.jl`, `reference.jl`, and `equalities.jl` (the projector, from `solve/helpers.jl`) |
+  | `placement.jl` | with `retract.jl` and `rules/placement.jl` |
+  | `pointwise.jl` | with `linalg/sparseLBL.jl` |
+  | `blockPlan.jl` | `blockPlan.jl` (the plan and its cost model), `chunks.jl`, `solve/chunked.jl`, `solve/border.jl`, `solve/borderCount.jl`, `solve/borderCheck.jl` |
+  | `solve/direct.jl` | `solve/direct/`: `solve.jl`, `check.jl`, `shifts.jl`, `noDiagonal.jl`, `range.jl` |
+  | `solve/iterative.jl` | `solve/iterative/`: `cg.jl`, `kept.jl`, `preconditioners.jl`, `stiff.jl`, `lanczos.jl` |
+  | `solve/bordered.jl` | with `solve/formation.jl`; the helpers of twice the working precision, from it and from `solve/refinement.jl`, in `linalg/extended.jl` |
+  | `solve/helpers.jl` | `linalg/arrays.jl`, `linalg/subspace.jl`, `solve/certificates.jl`, `quadratic/equalities.jl` |
+  | `solve/wall.jl` | with `solve/wallProducts.jl` |
+  | `solve/hessian.jl` | `solve/splitSolve.jl` |
+  | `qcqp/evalSlots.jl` | `qcqp/slots.jl`, `slotCertificates.jl`, `setups.jl`, `assembly.jl` |
+  | `qcqp/families.jl` | `qcqp/families/`: `family.jl`, `pointwise.jl`, `product.jl`, `scalar.jl`, `rule.jl`, `lifted.jl` |
+  | rule code in `placement.jl`, `mixed.jl`, `qcqp/evalSlots.jl` | `rules/placement.jl`, `rules/realified.jl`, `rules/norms.jl` |
+  | the default methods in `rules/certified.jl` | `solve/defaults.jl` |
+
+  A hundred files where there were 46; the largest are `qcqp/barrierModel.jl` (1603 lines), `solve/columnBasis.jl` (1487) and `solve/wall.jl` (1297), and the types' largest is `types/methods.jl` (629).
+- **The layers.** The module includes the types, the linear algebra pipelines, the quadratic, the direct methods, their compositions, the methods by products, the rule parts and the Lagrangian, in that order. Of the 6746 calls between the package's own names (`docs/codeGraph.jl`, by names: Julia dispatches on types that a parser does not see) 92 go up that order: 19 from the types' inner constructors to the checks of their parts; 62 into the rule parts, the hooks that ask `q.rules === nothing` first; and 11 others, which are the entry points' dispatch to the compositions and to the kept set-up (nine, in `solve/interface.jl` and `solve/direct/solve.jl`), the norm bound of a planned quadratic, which reads its chunks, and an option's check that the equalities' check shares. Before, `solve/helpers.jl` was called 85 times from files included before it, `blockPlan.jl` called 69 names of the direct core included after it, and `rules/` loaded in two halves around the solves. Six helpers moved to the layer that calls them (`_projectOut` and `_orthonormalColumns` to `linalg/subspace.jl`, `_deviceArray` to `linalg/device.jl`, `_stationaryRightHandSide!` to `quadratic/operations.jl`, `_withoutStatusCounts` to `solve/methods.jl`, `_checkIndependent` to `quadratic/equalities.jl`); the block plan loads with the quadratic, whose structure it reads and nothing of the solves, and `linalg/sparseLBL.jl` with the pointwise part, whose layout it takes.
+- **Not moved, and why.** `rules/shiftInvert.jl` serves any quadratic and was to go to `solve/`; it is built on the rules' coupled system, the two-path check and the kit's witnesses, and stays behind them. The conformance kit as a submodule is held (the plan's §5, 13). `solve/columnBasis.jl` and `solve/refinement.jl` are as they were, for the form's next steps to rewrite; the families' pairings in `qcqp/walls.jl` and their derivatives in `qcqp/underlying.jl` wait for the stage that gives each concept one home.
+
 ### From the ground up (2026-11-28)
 
 `roofline.jl` times each primitive and core operation against its compulsory memory traffic at the machine's streaming bandwidth (11.8 GB/s for a triad on one core; a pass that only reads streams at 15 to 22 GB/s, so it can exceed 100%), at $n = 10^{6}$ (`results/roofline-9d4acd4.txt`, the code before the review's changes):
