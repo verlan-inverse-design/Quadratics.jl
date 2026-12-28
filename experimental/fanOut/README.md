@@ -1,8 +1,6 @@
 # One solve fanned out, and the code as it is on a machine with a GPU (W28)
 
-**Status: measured, 2026-12-27.** A study, not a design: benchmarks of the code as it is at `774b9b5` (the refactoring branch then; `main` since its merge as #39 that night, with the same `src/` and `test/`) on one desktop with one GPU, a prototype of one point of the fast form fanned out over runs of rows (`fanOut.jl`, with its tests), and what both say for the plan's §5.10 and §5.11. Nothing under `src/`, `test/` or `docs/` was changed; what looked wrong there is under *Found on the way*, with a reproducer. The brief that this answers is kept at the end.
-
-**Interim, 01:40 on 2026-12-28**: the two places marked `PENDING-…` await the last of the playground's scripts as they are (`benchmarks.jl`, `threads.jl`), still in the machine's queue. Everything else is as measured.
+**Status: measured, 2026-12-27 and 28.** A study, not a design: benchmarks of the code as it is at `774b9b5` (the refactoring branch then; `main` since its merge as #39 that night, with the same `src/` and `test/`) on one desktop with one GPU, a prototype of one point of the fast form fanned out over runs of rows (`fanOut.jl`, with its tests), and what both say for the plan's §5.10 and §5.11. Nothing under `src/`, `test/` or `docs/` was changed; what looked wrong there is under *Found on the way*, with a reproducer. The brief that this answers is kept at the end.
 
 Read *In short*, then whichever of the sections it points to. Every number has its result file under `results/` (or the playground's `experiments/results/`), under the machine's sheet and the command that made it.
 
@@ -344,7 +342,27 @@ The device's memory carries eighteen times what the host's does, and the host's 
 - **`DirectEigen` in Float32 at $10^{7}$ rows takes 100 s on the device** (9.8 s on the paired instance), and at $10^{8}$ rows it was stopped by hand after 23 minutes; the rows after it in that file were not run.
 - **Conjugate gradients on the paired instance** take 39.9 and 704 ms on the device and 138 and 2 978 ms on the host (the second from the run beside another process): hundreds of products, at 0% of a roofline that counts one.
 
-PENDING-ASIS
+### The playground's scripts as they are
+
+`roofline.jl`, `gpuTimes.jl`, `gpuCounts.jl`, `benchmarks.jl` and `threads.jl` of the playground's `main` (`d3fcab8`), unchanged, on Quadratics `774b9b5`, each alone on the machine but `gpuCounts.jl`, whose numbers are counts. Their files are `<script>[-<phase>]-d3fcab8-Q774b9b5.txt` in the playground's results. (The sheet at the head of each is printed by a process of its own before the script and says OpenBLAS's default of twelve threads; the scripts ran with `OPENBLAS_NUM_THREADS=4`, as the command under the sheet says.)
+
+- **`roofline.jl`** at $10^{6}$ rows, on one thread as it runs: its rows are `deviceRoofline.jl`'s host rows (the L0 solve 14.9 s, the solve for four sources 35.1 ms, the inertia's count 6.02 ms, `DirectEigen` 182 ms). It was run at $10^{6}$ rows only: at $10^{7}$ its L0 solve is 282 s a call and at $10^{8}$ most of an hour (*Found on the way*, 10), which `deviceRoofline.jl`'s `--rows` lets a run leave out.
+- **`gpuTimes.jl`**, its six phases (`plain`, `checks`, `held`, `slot`, `rules`, `new`), the CPU beside the device at the sizes it has. On L0 at $10^{6}$ rows: `solve(q)` 17 091 ms on the CPU and 1.40 ms on the device; for four sources 35.5 and 2.13; the inertia's count 6.14 and 0.69; `DirectEigen` 184 and 15.0; conjugate gradients 93.1 and 5.27; `PreconditionedLanczos` 222 and 21.6. On its small shapes ($n = 1\,000$) the device is ten times slower than the CPU, which is launches.
+- **`gpuCounts.jl`** (launches and transfers by operation, on JLArrays): `solve(q)` on L0 67 launches and 18 transfers to the host, 53 and 15 without its status counts; the inertia's count 29 and 11.
+- **`benchmarks.jl`**: 483 lines over L0, L1pairs, L1chains, L1random, L2mock and the dual at $n = 20$ to $10^{6}$, with its `.csv` beside.
+- **`threads.jl`** at 1, 4, 8, 16 and 24 Julia threads (ms):
+
+    | | 1 | 4 | 8 | 16 | 24 |
+    |---|---|---|---|---|---|
+    | chains, $m = 10^{5}$: `solve(q)` | 74.0 | 61.4 | 54.1 | 56.9 | 55.7 |
+    | `definiteCheck`, direct | 572 | 449 | 429 | 409 | 423 |
+    | its sparse factorization | 10.9 | 3.89 | 2.74 | 2.51 | 2.30 |
+    | random, $m = 10^{5}$: `solve(q)` | 46.5 | 38.4 | 38.2 | 38.0 | 37.5 |
+    | `definiteCheck`, direct | 313 | 246 | 238 | 241 | 235 |
+    | four duals, one after another | 551 | 441 | 423 | 410 | 428 |
+    | four duals at once, a task each | 551 | 225 | 201 | 210 | 220 |
+
+    The package's solves gain 1.2 to 1.4 times from threads and are level from four on; four duals at once gain two times over one after another, on four threads as on twenty-four.
 
 ## Part 2: one solve fanned out
 
@@ -1218,19 +1236,20 @@ So the errors of the quadratic as given cost, at $10^{7}$ rows of 24 columns, 81
 
 **5. Some 50 families at most, however large the program.** Then a part has of the order of 150 columns, not the 384 and 768 of question 1's worst lines. At 150 columns the cores cost about 54 ms as they stand ($16\ \text{ns}\cdot m_{c}^{3}$) and the device's stages 0.17 µs a row, so the host's share is a half at $3\times 10^{5}$ rows and 5% at $6\times 10^{6}$: the cores still decide every solve below ten million rows, and their rewrite stays first. And 50 families of dense columns over all the rows fit a node at $10^{9}$ variables and not at $10^{10}$ (question 5).
 
-**6. A basis of a group's columns that is conditioned.** The order by distance among columns alike in stiffness is the next item's first change (`claude/basis-by-distance`, `8e9efbd` of 2026-12-28: `_takeFarthest` in `src/solve/columnBasis.jl`, the Cholesky factorization of the unit columns' Gram matrix with its pivots chosen within a run of columns alike), and behind it the plan has an orthonormal basis of the columns that stand apart, made when the classes of stiffness change and held between. Neither asks a device for anything new. The order works on the group's Gram matrix, on the host; the distances of columns to a span are of that matrix (the setup's item 1), what a column leaves is item 2, and a basis written over the rows is the setup's one write. Three checks of that branch (`d27c8b9`) on this machine, each alone:
+**6. A basis of a group's columns that is conditioned.** The order by distance among columns alike in stiffness is the next item's first change (`claude/basis-by-distance`, `8e9efbd` of 2026-12-28: `_takeFarthest` in `src/solve/columnBasis.jl`, the Cholesky factorization of the unit columns' Gram matrix with its pivots chosen within a run of columns alike), and behind it the plan has an orthonormal basis of the columns that stand apart, made when the classes of stiffness change and held between. Neither asks a device for anything new. The order works on the group's Gram matrix, on the host; the distances of columns to a span are of that matrix (the setup's item 1), what a column leaves is item 2, and a basis written over the rows is the setup's one write. Three checks of that branch on this machine, each alone, at `d27c8b9` and again at `d60e6e5`, where the next taken is the stiffest of the columns within 5/4 of the farthest's distance (`_FARTHER`):
 
 - *The host solve's loss is the same on it*, as its diff says it must be, since it does not touch the measurement: the reproducer on three sizes has 53.8 and 347 ε before the refinement at $3\times 10^{5}$ and $10^{6}$ rows, 5.4 and 16.7 s with it, and 5 and 30 ms unrefined with the measurement in pieces.
-- *Its direct solve is no slower where every column is alike and a quarter of the families are folded*, which is where a pass with pivots chosen by loops would show (Part 1's sweep by columns on it, `results/pointGrowth-33e5a88-Qd27c8b9-columns.txt` in the playground; ms, the least of the warm calls):
+- *Its direct solve is no slower where every column is alike and a quarter of the families are folded*, which is where a pass with pivots chosen by loops would show (Part 1's sweep by columns on it, `results/pointGrowth-33e5a88-Qd27c8b9-columns.txt` and `pointGrowth-5ebff4b-Qd60e6e5-columns.txt` in the playground; ms, the least of the warm calls):
 
     | columns, on $10^{5}$ rows | 24 | 48 | 96 | 192 | 384 |
     |---|---|---|---|---|---|
     | `main` (`774b9b5`) | 57.5 | 189 | 499 | 1 834 | 6 944 |
     | `claude/basis-by-distance` (`d27c8b9`) | 57.9 | 155 | 491 | 1 676 | 6 137 |
+    | at `d60e6e5` | 57.8 | 153 | 487 | 1 719 | 6 047 |
     | allocated, MiB: `main`, the branch | 102, 102 | 315, 204 | 411, 411 | 1 011, 835 | 2 793, 2 019 |
 
-    It is 2% to 18% faster from 48 columns, with less allocated at three of the four widths. (`main`'s 384 ran beside a check of this session's: Part 1.)
-- *On the 300 hard quadratics of question 3 it changes nothing* (`results/precision-d27c8b9.txt`): 167 are still handed to the refinement in Float64 and 179 in Float32, with the same median, 0.38 and 0.36 ε, and no solution off without a mark. Their weights are spread over 18 orders, so few of their columns are alike in stiffness.
+    It is 2% to 19% faster from 48 columns at either commit, with less allocated at three of the four widths. (`main`'s 384 ran beside a check of this session's: Part 1.)
+- *On the 300 hard quadratics of question 3 it changes nothing* (`results/precision-d27c8b9.txt`, `precision-d60e6e5.txt`, the same at both): 167 are still handed to the refinement in Float64 and 179 in Float32, with the same median, 0.38 and 0.36 ε, and no solution off without a mark. Their weights are spread over 18 orders, so few of their columns are alike in stiffness.
 
 What changes with the orthonormal basis is when the setup's requests come: at points, and what was measured of them is a setup's cost. Where a quarter of the columns are covered it is 14 to 28 ns a row and squared column on one thread, 12 s at $10^{6}\times 24$ beside a point of 0.16 s there, 70% to 93% of it the kernel in twice the precision, which eight tasks take 2.4 to 4.5 times faster and this card 6 to 17 times with the same bits; where no column is covered it is a tenth of that (question 6). How often the classes of stiffness change along a dual solve was not measured here, and it decides whether this is a setup's cost or a point's. The basis is also one more thing of the rows' size on a device, where the columns as given stay for the errors of item 2: by question 5's budget, half as many columns resident, or the columns as given crossing from the host at every round, 80 ms a GB on this link.
 
@@ -1373,7 +1392,7 @@ In the order in which I would take them.
     - *A chain* to 2 048 blocks for the direct solve (4 096 foreseen at nine minutes a call) and to 128 for the fast form (its setup at 256 foreseen at twelve minutes).
     - *Conjugate gradients* were not run where the two sizes before foresaw more memory than there is or more than two minutes a call; each table says where.
     - *The device's sweeps by blocks have no shares*: they ran without the profile after the first of them stopped under it (*Found on the way*, 11).
-    - *The playground's `roofline.jl` as it is* ran at $10^{6}$ rows only. PENDING-GAPASIS
+    - *The playground's `roofline.jl` as it is* ran at $10^{6}$ rows only, for its L0 solve's time beyond; `gpuCounts.jl` ran beside another process, its numbers being counts.
     - *Peak memory* is the process's high-water mark above what it held before the call, and the device pool's: what the collector had not yet returned is in it.
 
 ## Files, and how each was run
@@ -1387,7 +1406,7 @@ In this folder:
 | `measureFanOut.jl` | the sets `kernels`, `point`, `scaling`, `precision`, `small`, `setup`, `beside`, `counts` |
 | `measureLevers.jl` | the sets `crossing`, `hosted`, `toggle`, `beyond`, `shared`, `hostPanels`, `scaled`, `rounds`, `cells`, `shapes`, `twice`, `runs`, `batched`, `triangle`, `streamed`, `partial`, `tasks`, `spread`, `cores`, `stages`, `widened`, `wide` |
 | `float32SmallSet.jl`, `hostSolveLoss.jl`, `chainScale.jl` | the reproducers of *Found on the way*, 1, 10 and 12; the second with the sum that is its cause, the third with the number's cost by other ways |
-| `results/` | every set's output, `<set>-774b9b5.txt`, each under its machine sheet and its command; `tests-cuda-774b9b5.txt`, `tests-cuda-more-774b9b5.txt` and those of the two branches built since, `tests-cuda-d60e6e5.txt` and `tests-cuda-e082eba.txt`; the reproducers' outputs; `precision-d27c8b9.txt`, that set on the refactoring's `claude/basis-by-distance` |
+| `results/` | every set's output, `<set>-774b9b5.txt`, each under its machine sheet and its command; `tests-cuda-774b9b5.txt`, `tests-cuda-more-774b9b5.txt` and those of the two branches built since, `tests-cuda-d60e6e5.txt` and `tests-cuda-e082eba.txt`; the reproducers' outputs; `precision-d27c8b9.txt` and `precision-d60e6e5.txt`, that set on the refactoring's `claude/basis-by-distance`; `hostSolveLoss-e082eba.txt`, the reproducer on the measurement in pieces |
 
 In the playground's `experiments/` (branch `claude/fan-out-study`), with their results in `experiments/results/`:
 
