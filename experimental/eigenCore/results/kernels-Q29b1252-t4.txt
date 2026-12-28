@@ -1,0 +1,12 @@
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 1500 env OPENBLAS_NUM_THREADS=4 julia --startup-file=no --project=SCRATCH/tailMain/deviceTests --threads=4 SCRATCH/work/Quadratics.jl/experimental/eigenCore/measure.jl product
+# measure.jl: Quadratics at 29b1252; 4 Julia threads, 4 of BLAS; Julia 1.13.5
+
+#### VᴴW in Double64: rows | columns | the generic product, ms | ns a term | spanProduct, ms | ns a term | times | off the product in BigFloat, in ε of |V|ᵀ|W|: the generic | spanProduct
+       21  12 |     0.0256   8.45 |     0.0062   2.06 |   4.1 | 0.36 0.16
+       81  24 |     0.3623   7.76 |     0.0468   1.00 |   7.7 | 0.35 0.36
+      129  20 |     0.3971   7.70 |     0.0504   0.98 |   7.9 | 0.45 0.28
+      257  24 |     1.1161   7.54 |     0.1305   0.88 |   8.6 | 0.39 0.21
+    10000  24 |    41.9301   7.28 |     4.9385   0.86 |   8.5 | 0.43 0.03
+   100000  24 |   419.7789   7.29 |    54.6214   0.95 |   7.7 | NaN NaN
+   100000  96 |  6710.0031   7.28 |   835.4853   0.91 |   8.0 | NaN NaN
+# ended with exit 0 at 11:53:55

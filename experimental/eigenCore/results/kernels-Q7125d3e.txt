@@ -1,0 +1,41 @@
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 1500 env OPENBLAS_NUM_THREADS=4 julia --startup-file=no --project=SCRATCH/stage3/deviceTests --threads=1 SCRATCH/work/Quadratics.jl/experimental/eigenCore/measure.jl
+# measure.jl: Quadratics at 7125d3e; 1 Julia threads, 4 of BLAS; Julia 1.13.5
+
+#### the sweeps: ms, the least of five; as the package has them | lean | times | the same bits
+type | order | the eigenvalues alone | with the vectors | on the matrix turned, with the vectors
+  DoubleFloats.Double64    4 |   0.0055   0.0049  1.11 yes |   0.0068   0.0059  1.14 yes |   0.0019   0.0016  1.17 yes
+  DoubleFloats.Double64    8 |   0.0516   0.0410  1.26 yes |   0.0664   0.0562  1.18 yes |   0.0183   0.0138  1.32 yes
+  DoubleFloats.Double64   12 |   0.1633   0.1238  1.32 yes |   0.2202   0.1786  1.23 yes |   0.0559   0.0449  1.25 yes
+  DoubleFloats.Double64   16 |   0.4105   0.2904  1.41 yes |   0.5565   0.4347  1.28 yes |   0.1281   0.0992  1.29 yes
+  DoubleFloats.Double64   20 |   0.7774   0.5378  1.45 yes |   1.0749   0.8285  1.30 yes |   0.2479   0.1912  1.30 yes
+  DoubleFloats.Double64   24 |   1.3294   0.8933  1.49 yes |   1.8598   1.4166  1.31 yes |   0.4720   0.3509  1.35 yes
+  DoubleFloats.Double64   32 |   3.2069   2.0836  1.54 yes |   4.5362   3.4210  1.33 yes |   1.0924   0.8167  1.34 yes
+  DoubleFloats.Double64   48 |  10.9646   6.8868  1.59 yes |  15.8370  11.7081  1.35 yes |   3.6786   2.7016  1.36 yes
+  DoubleFloats.Double64   64 |  26.7041  17.9306  1.49 yes |  38.3952  29.9566  1.28 yes |   8.6079   6.6824  1.29 yes
+  Complex{DoubleFloats.Double64}   8 |   0.2599   0.2082  1.25 yes |   0.3283   0.2764  1.19 yes |   0.0730   0.0615  1.19 yes
+  Complex{DoubleFloats.Double64}  16 |   2.0864   1.4885  1.40 yes |   2.8134   2.2077  1.27 yes |   0.7104   0.5581  1.27 yes
+  Complex{DoubleFloats.Double64}  24 |   6.7112   4.4618  1.50 yes |   9.2552   7.0252  1.32 yes |   2.3578   1.7900  1.32 yes
+  BigFloat                 8 |   0.9876   0.6926  1.43 yes |   1.2820   0.9768  1.31 yes |   0.3365   0.2560  1.31 yes
+  BigFloat                16 |   8.6265   5.3462  1.61 yes |  12.2562   9.0665  1.35 yes |   2.6837   1.9668  1.36 yes
+  BigFloat                24 |  30.4271  17.7542  1.71 yes |  43.2466  30.2578  1.43 yes |   9.1781   6.3369  1.45 yes
+
+#### two eigenvectors from recorded rotations: order | rotations | _accumulatedVectors, ms | vectorsOf for two, ms | times | the two apart, in ε
+    4 |    25 |   0.0013 |   0.0007 |   1.9 | 0.4
+    8 |   154 |   0.0177 |   0.0046 |   3.9 | 1.1
+   12 |   402 |   0.0560 |   0.0091 |   6.2 | 1.0
+   16 |   749 |   0.1418 |   0.0174 |   8.1 | 0.8
+   20 |  1345 |   0.3241 |   0.0319 |  10.2 | 1.0
+   24 |  2013 |   0.5687 |   0.0468 |  12.2 | 2.0
+   32 |  3681 |   1.3870 |   0.0843 |  16.4 | 1.6
+   48 |  8916 |   4.9990 |   0.2063 |  24.2 | 1.7
+   64 | 16812 |  12.5850 |   0.3890 |  32.4 | 1.2
+
+#### VᴴW in Double64: rows | columns | the generic product, ms | ns a term | spanProduct, ms | ns a term | times | off the product in BigFloat, in ε of |V|ᵀ|W|: the generic | spanProduct
+       21  12 |     0.0255   8.43 |     0.0058   1.93 |   4.4 | 0.36 0.16
+       81  24 |     0.3608   7.73 |     0.0480   1.03 |   7.5 | 0.35 0.36
+      129  20 |     0.3968   7.69 |     0.0509   0.99 |   7.8 | 0.45 0.28
+      257  24 |     1.1149   7.53 |     0.1322   0.89 |   8.4 | 0.39 0.21
+    10000  24 |    41.9251   7.28 |     5.7036   0.99 |   7.4 | 0.43 0.03
+   100000  24 |   417.8338   7.25 |    55.8523   0.97 |   7.5 | NaN NaN
+   100000  96 |  6688.5327   7.26 |   841.0644   0.91 |   8.0 | NaN NaN
+# ended with exit 0 at 11:02:56
