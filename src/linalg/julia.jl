@@ -38,16 +38,41 @@ end
 # arithmetic's floor shows in the projections beside its wall's span. The
 # innermost loop is over the sums, which are independent, so that it is
 # compiled to vector instructions (developer notes §6, "The revision: B
-# formed again").
+# formed again"). A product of `_TWICE_TERMS` terms or more takes its rows in
+# pieces of `_TWICE_ROWS`, all of a piece's sums before the next piece, on
+# Julia's threads where there are several: a row's sum takes its terms in
+# the same order whichever piece and thread it is on, so that the bits are
+# those of one pass (§9, "The product in twice the precision in pieces").
 function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
                          X::Matrix{Double64})::AbstractMatrix{Double64}
     size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
     high, low = [y.hi for y in Y], [y.lo for y in Y]
     rest = zeros(size(Y))
+    n = size(M, 1)
+    piece = length(M) * size(X, 2) < _TWICE_TERMS ? max(n, 1) : _TWICE_ROWS
+    _forEachChunk(cld(n, piece)) do c
+        _addTwiceRows!(high, low, rest, M, X, (c-1)*piece+1:min(c * piece, n))
+    end
+    Y .= Double64.(high) .+ low .+ rest
+    return Y
+end
+
+# How many rows of a product in twice the precision are taken at a time
+# (`_addTwiceTimes!`): a piece of them, with its sums' three words, stays in
+# a core's cache for all of its columns. And the terms from which a product
+# is taken in pieces: about a millisecond of them, under which the threads
+# do not pay.
+const _TWICE_ROWS = 1024
+const _TWICE_TERMS = 2^20
+
+# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words.
+function _addTwiceRows!(high::Matrix{Float64}, low::Matrix{Float64},
+                        rest::Matrix{Float64}, M::Matrix{Float64},
+                        X::Matrix{Double64}, rows::UnitRange{Int})::Nothing
     @inbounds for c in axes(X, 2), l in axes(X, 1)
         t, tₗ = X[l, c].hi, X[l, c].lo
-        @simd ivdep for k in axes(M, 1)
+        @simd ivdep for k in rows
             u = M[k, l]
             q, qₗ = u * t, u * tₗ
             high[k, c], e = _twoSum(high[k, c], q)
@@ -57,8 +82,7 @@ function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
             rest[k, c] += (e₁ + e₂) + (e₃ + fma(u, tₗ, -qₗ))
         end
     end
-    Y .= Double64.(high) .+ low .+ rest
-    return Y
+    return nothing
 end
 
 # a + b as it rounds, and what that leaves of it, exactly.

@@ -610,6 +610,19 @@ Sean's direction of 2026-12-27 (§3): the medium-term goal for photonics is a bi
 
 **Handed to a session of its own** (Sean, 2026-12-27), on a machine with GPUs, together with the benchmarks of the code as it is on that machine: its brief, with what is to be measured for each of these questions and what it hands back, is `experimental/fanOut/README.md`. It changes nothing under `src/`; what it finds comes back to this section.
 
+**Its report** is that README on the branch `claude/fan-out-study` (2026-12-27 and 28, with its scripts and results; an i9-12900K and one RTX 3090 Ti), whose "A page for the plan's §5.11" answers the five questions and is to stand here in place of *To find out* when the branch is merged.
+
+**Built from what it found of the code as it is** (Sean, 2026-12-28: the speedups go into the package as they come; the notes have each): a group's measurement in pieces on the host (its "Found on the way", 10; notes §6, "A measurement in pieces"), the product in twice the precision in pieces on the host's threads (its question 6; notes §9), and a long chain's scale as a bound proven by a factorization (its "Found on the way", 12; notes §2, "Past an order, a bound that is proven").
+
+**Left of what it found of the code as it is**, in the order it would be taken:
+
+- *The small system of a long chain.* With its scale proven on the band, what remains of a chain's direct solve is dense algebra of the order of all its columns on a matrix of half-band 8 (17.7 s of 67 at 2048 blocks): `:auto` keeps a chain whole, with no group in its border. Either the bordered system is factored on its band, with its inertia and the certificate of its count, or the plan cuts a chain at a link every so many blocks and takes those links' groups as the border.
+- *The basis made again at every call* is half of the direct solve at 192 to 384 columns (its Part 1, the sweep by columns): a caller without a `SolveSetup` pays it at every solve.
+- *In Float32 the small set takes two rows in five of a graded diagonal* (`smallDiagonal` is $\sqrt{\varepsilon}$, $`3.5\times 10^{-4}`$ there), and the solve forms a dense system of that order with no word before the allocation (its "Found on the way", 1). A decision: a bound on the small set's size, or its rows chosen by rank and not by a threshold, in single precision.
+- *A bordered system formed again on a device* is formed on the host from columns copied down (its "Found on the way", 6): the second formation should be a request to the device like the first, for which its kernel in three words exists.
+- *A solve that forms its core a second time* reports `reformations = 0` and no details (its "Found on the way", 5).
+- *For the solve's second level* (§5.10): where an offset cancels, the errors have to stay in their factored form, and the measurement in them needs two words; rounds on the errors multiplied out destroy a solution that is right (its "Beside the solve's next steps", 2 and 3, with kernels for both).
+
 ## 6. Carried from the earlier plans, off the path
 
 ### 6.1 Rules (**Q**; from `rules.md`)
