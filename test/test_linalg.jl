@@ -282,8 +282,9 @@ end
     # The conversions and functions that the package's generic code, and
     # LinearAlgebra's, ask of a real type, which the supplier lacks.
     @test ceil(Int, X(7) / 2) == 4 && round(Int, X(2.5)) == 2 &&
-          trunc(Int, -X(7) / 2) == -3 && Int(X(2)^62) == 2^62 &&
-          BigInt(X(2)^100 + 1) == big(2)^100 + 1
+          trunc(Int, -X(7) / 2) == -3 && floor(Int, -X(7) / 2) == -4 &&
+          trunc(BigInt, X(2)^100 + 0.5) == big(2)^100 &&
+          Int(X(2)^62) == 2^62 && BigInt(X(2)^100 + 1) == big(2)^100 + 1
     @test_throws InexactError Int(X(1) / 3)
     @test X(1 // 3) == X(1) / 3 && X(π) == X(big(π)) && X(true) == 1 &&
           Float32(X(1) / 3) === 1.0f0 / 3 && X(2)^-3 == 0.125 &&

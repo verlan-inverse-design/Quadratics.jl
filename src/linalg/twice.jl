@@ -71,6 +71,12 @@ function (::Type{T})(x::Twice64)::T where {T <: _WHOLE_TYPES}
     return T(BigInt(_words(x)[1]) + BigInt(_words(x)[2]))
 end
 Base.Integer(x::Twice64)::Int = Int(x)
+# To a whole type towards zero. Julia 1.10's `floor`, `ceil` and `round` to
+# such a type truncate the number that they rounded by a method of each
+# IEEE type (1.11 and later convert it), so the type has its own: the
+# conversion of the number rounded towards zero, which is exact.
+Base.trunc(::Type{T}, x::Twice64) where {T <: _WHOLE_TYPES} =
+    T(round(x, RoundToZero))::T
 
 Base.promote_rule(::Type{Twice64},
                   ::Type{<:Union{Bool, Integer, Rational, AbstractIrrational,
