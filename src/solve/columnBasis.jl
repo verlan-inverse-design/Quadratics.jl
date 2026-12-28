@@ -25,11 +25,12 @@
 # The stiffest columns are taken first, and a column is folded onto those
 # before it alone, so that R carries no large core into a small one, where
 # the small one's digits would be lost. Among columns alike in stiffness
-# (within `_ALIKE` of each other) the one farthest from the span of those
-# taken comes first: which of them leave is then what their directions say,
-# and not the order that they came in, which may leave the basis as skew as
-# it likes (developer notes §6, "What the basis's skew costs"). An equality
-# is the stiffest of all:
+# (within `_ALIKE` of each other) one that is far from the span of those
+# taken comes before one that is not (the stiffest of those within
+# `_FARTHER` of the farthest): which of them leave is then what their
+# directions say, and not the order that they came in, which may leave the
+# basis as skew as it likes (developer notes §6, "What the basis's skew
+# costs"). An equality is the stiffest of all:
 # the columns F of the equalities beside a group (`_equalitiesBeside`) are
 # taken before its own, which are folded onto them too, and leave at the
 # end, since on S = {Fᴴx + φ = 0} their arguments are zero. The group is then
@@ -64,6 +65,15 @@ const _NEAR = 1 / 8
 # column loses of its core to a stiffer one of its like that is folded onto
 # it is that many times its rounding.
 const _ALIKE = 16
+
+# How many times as far from the span of the columns taken the farthest of
+# a run of columns alike may be as the one that is taken (`_takeFarthest`),
+# the stiffest within that of it: the basis is at most that much more skew a
+# column than the farthest would leave it, and where columns are about as
+# far the stiffest comes first as it does elsewhere, and not what a fold
+# left of another, which is across the columns it was folded onto and so
+# the farthest by a little wherever it stands beside one as they are.
+const _FARTHER = 5 / 4
 
 # How many times a column's own weight, or what arrived on it when a held
 # basis was made, may arrive on it from the columns folded onto it before
@@ -609,9 +619,9 @@ end
 
 # `_takeApart` for the columns `left` with their `stiffness`, the stiffest
 # first, those alike in stiffness taken by their distance: of a run of
-# columns within `_ALIKE` of its first one's stiffness, the one farthest
-# from the span of the columns taken comes next (of several as far, the
-# first of the run), and once none of the run is farther than `_NEAR` of its
+# columns within `_ALIKE` of its first one's stiffness, the next is the
+# stiffest of those within `_FARTHER` of the one farthest from the span of
+# the columns taken, and once none of the run is farther than `_NEAR` of its
 # norm the rest of it is folded onto all that are taken. By a Cholesky
 # factorization of the unit columns' Gram matrix with its pivots chosen
 # within a run: for a run, its columns in the coordinates of those taken
@@ -625,7 +635,7 @@ function _takeFarthest(G::AbstractMatrix{T}, norms::Vector,
     all(run -> length(run) == 1, runs) &&
         return _takeApart(G, norms, order, L, left)
     RealT = real(T)
-    apart² = RealT(_NEAR)^2
+    apart², within² = RealT(_NEAR)^2, RealT(_FARTHER)^2
     most = length(order) + length(left)
     order, folded, before = copy(order), Int[], Int[]
     factor = zeros(T, most, most)
@@ -641,12 +651,14 @@ function _takeFarthest(G::AbstractMatrix{T}, norms::Vector,
         place = collect(1:c)              # in the run, of the column at i
         taken = 0
         while taken < c
-            p = j = taken + 1
-            for i in p+1:c
-                (far²[i] > far²[j] ||
-                 (far²[i] == far²[j] && place[i] < place[j])) && (j = i)
+            p = taken + 1
+            farthest² = maximum(view(far², p:c))
+            farthest² > apart² || break
+            j = 0
+            for i in p:c
+                far²[i] > apart² && far²[i] * within² >= farthest² &&
+                    (j == 0 || place[i] < place[j]) && (j = i)
             end
-            far²[j] > apart² || break
             if j != p
                 for list in (members, far², place)
                     list[p], list[j] = list[j], list[p]

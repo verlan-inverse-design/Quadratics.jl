@@ -2404,10 +2404,17 @@ end
         for t in 1:8
             # The cores move within a factor of two, and at the last two
             # points by ten orders, first as the columns kept allow, then
-            # so that a column folded onto them is far stiffer.
+            # so that a column folded onto them is far stiffer. Which of
+            # the three constraints' columns the basis keeps is read off
+            # it: they are alike in stiffness when it is made, so that
+            # their directions decide.
             λ = λ₀ .* 2 .^ (rand(rng, length(λ₀)) .- 0.5)
-            t > 6 && (λ[2:4] .= (1e-5, 1.0, 1e5)[t == 7 ? [1, 2, 3] :
-                                                 [3, 2, 1]])
+            if t > 6
+                kept = intersect(2:4, basis.own)
+                λ[setdiff(2:4, kept)] .= t == 7 ? 1e-5 : 1e5
+                λ[kept] .= (t == 7 ? (1.0, 1e5) : (1.0, 1e-5))[
+                    eachindex(kept)]
+            end
             placeAt!(L, 1, λ)
             solve!(L, 1; setup)
             q = quadratic(L, 1)
