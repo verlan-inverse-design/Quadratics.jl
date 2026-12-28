@@ -255,7 +255,7 @@ function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
                      projector = nothing
                      )::Union{Nothing, NamedTuple} where {RealT <: Real}
     ZV = _onHost(multiply(Z', V))
-    singular = sqrt(max(first(hermitianEigen(hermitianPart(ZV' * ZV))[1]),
+    singular = sqrt(max(first(hermitianEigenvalues(hermitianPart(ZV' * ZV))),
                         zero(RealT)))
     singular >= 1 / 2 || return nothing
     S = hermitianPart(_onHost(multiply(V', AV)))

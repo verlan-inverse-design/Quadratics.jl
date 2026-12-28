@@ -82,7 +82,7 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     gramZ = gram[held, held]
     # Columns that their own Gram matrix does not resolve would do harm: then
     # none is held.
-    values = abs.(hermitianEigen(gramZ)[1])
+    values = abs.(hermitianEigenvalues(gramZ))
     minimum(values) > method.coreTolerance * maximum(values) ||
         return (; refused = true)
     return (; Z = length(held) == length(soft) ? U : U[:, _indexSet(U, held)],

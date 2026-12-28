@@ -1095,7 +1095,7 @@ end
 # The ascending singular values of fields with the Gram YᴴY.
 function _singularValues(gram::AbstractMatrix)::Vector{Float64}
     isempty(gram) && return Float64[]
-    λ, _ = hermitianEigen(hermitianPart(gram))
+    λ = hermitianEigenvalues(hermitianPart(gram))
     return Float64.(sqrt.(max.(real.(λ), 0)))
 end
 

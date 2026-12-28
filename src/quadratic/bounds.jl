@@ -141,7 +141,7 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
         isempty(columns) && continue
         K .+= X[columns, :]' * J * X[columns, :]
     end
-    δ = hermitianEigen(hermitianPart(K))[1]
+    δ = hermitianEigenvalues(hermitianPart(K))
     r = length(Λ)
     rounding = 8 * max(r, min(r^2, 16)) * eps(RealT) * RealT(last(Λ))
     return min(RealT(first(δ)), zero(RealT)) - rounding,

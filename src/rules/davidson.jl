@@ -213,7 +213,7 @@ function _twoPathCheck(method::TwoPathDavidson, q::Quadratic{T}, warmStart,
         iterations += 1
         H, CV = _projection(V, AV, side)
         H = hermitianPart(H)
-        upper = min(θ, RealT(first(hermitianEigen(H)[1])))
+        upper = min(θ, RealT(first(hermitianEigenvalues(H))))
         σ₀ = upper
         if Qsystems !== nothing && !_noneBelow(_countBelow(Qsystems, σ₀))
             belowQ === nothing &&

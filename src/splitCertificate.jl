@@ -775,8 +775,9 @@ function _unitFirstColumn(Q::AbstractMatrix)::AbstractVector
     return w ./ norm(w)
 end
 
-# The extreme eigenvalues of a small Hermitian matrix on the host.
+# The extreme eigenvalues of a small Hermitian matrix on the host, from its
+# eigenvalues alone: a bound's bisection asks for one at every step.
 _smallestEigenvalue(M::AbstractMatrix)::Real =
-    first(hermitianEigen(hermitianPart(M))[1])
+    first(hermitianEigenvalues(hermitianPart(M)))
 _largestEigenvalue(M::AbstractMatrix)::Real =
-    last(hermitianEigen(hermitianPart(M))[1])
+    last(hermitianEigenvalues(hermitianPart(M)))
