@@ -2,7 +2,7 @@
 
 **Status: being measured, 2026-12-28.** Asked by the session on the solve, for Sean's goal of test time: the largest file of the standard tier, `test/test_columnBasis.jl`, takes 2 406 s on that session's machine, 2 205 s of it compilation. Where does the compilation go, and what would each remedy save? Nothing under `src/` or `test/` is changed here: the trials in code were made on scratch copies of the package that are not in the repository, and this folder holds the tool that reads a trace, the summaries of the runs, and this ranked list.
 
-Everything below is one file, `test_columnBasis.jl`, in the standard tier, at `d60e6e5` (`claude/basis-by-distance`), as that session times it: Julia 1.13.5, `--startup-file=no --threads=4`, no `--check-bounds`, `@timed include("test/runtests.jl")` with the file named in `ARGS`, the packages loaded once before so that no package's precompilation is in the times. The machine is an i9-12900K; the runs so far were on its efficiency cores (3.9 GHz), four or fewer to a run, beside device tests on the performance cores and beside each other, so their seconds are those of a slow core and good to a few per cent. On those cores the file takes **2 131 s, 1 962 s of it compilation** (4 821 tests), which is that session's Xeon within a tenth. PENDING: the same on a fast core, the split between inference and code generation, `-O0`, and `--check-bounds=yes`.
+Everything below is one file, `test_columnBasis.jl`, in the standard tier, at `d60e6e5` (`claude/basis-by-distance`), as that session times it: Julia 1.13.5, `--startup-file=no --threads=4`, no `--check-bounds`, `@timed include("test/runtests.jl")` with the file named in `ARGS`, the packages loaded once before so that no package's precompilation is in the times. The machine is an i9-12900K. The first runs were on its efficiency cores (3.9 GHz), four or fewer to a run, beside device tests on the performance cores and beside each other; the later ones on its performance cores (5.1 GHz), four runs side by side on two cores each with nothing else running. A run compiles on one thread, so the seconds are a core's and good to a few per cent. The file takes **1 339 s on a fast core, 1 234 s of it compilation** (4 821 tests), and 2 131 s and 1 962 s on a slow one, which is that session's Xeon within a tenth. PENDING: the split between inference and code generation.
 
 ## What the trace says
 
@@ -35,7 +35,10 @@ Bounds read from the trace, and trials in code where one was made (scratch copie
 
 | remedy | bound from the trace | tried | compilation, s | the whole run, s |
 |---|---|---|---|---|
-| nothing | | | 1 962 | 2 131 |
+| on a fast core: nothing | | | 1 234 | 1 339 |
+| `-O0` on the test's command line | | the flag | 644 (−48%) | 765 |
+| `--check-bounds=yes`, as `Pkg.test` runs the tests | | the flag | 1 405 (+14%) | 1 514 |
+| on a slow core: nothing | | | 1 962 | 2 131 |
 | `-O1` on the test's command line | | the flag | 1 360 (−31%) | 1 524 |
 | a precompile workload | 1 129 s: every instance on host arrays of types that the package knows | those 8 693 instances as `precompile` statements at the end of the module | 1 252 (−36%), 451 s of it recompilation | 1 496 |
 | function barriers, `@nospecialize` on the setup paths | 828 s: what is compiled again for the same function, device and element type | `@nospecialize` for the whole module | 1 260 (−36%) | 1 703 |
@@ -43,7 +46,7 @@ Bounds read from the trace, and trials in code where one was made (scratch copie
 | one shared helper in place of the tests' closures | 76 s: everything with a closure of the tests among its argument types | not tried | | |
 | Float32 out of this file's standard tier | 506 s: every instance that names it | not tried | | |
 
-1. **`-O1` is the one that costs nothing**: one flag on the command that runs the tests, a third of the compilation gone, no test failing, no package precompiled again (a package image made at `-O2` serves). What is left of the run that is not compilation does not grow (164 s for 169). It is LLVM's optimization beyond `-O1` that the tests do not need. `results/trace-d60e6e5-O1.txt`.
+1. **The optimization level is the remedy that costs nothing**: one flag on the command that runs the tests. At `-O0` half of the compilation is gone and the file takes 765 s for 1 339; at `-O1` a third. No test fails at either, and no package is precompiled again (a package image made at `-O2` serves). What is left of the run that is not compilation hardly grows: 121 s for 105 at `-O0`, 164 for 169 at `-O1`. It is LLVM's optimization that the tests do not need. Not tried: the tests with CuArrays at these levels, and what the lower level does to the files whose tests are long solves and not compilation. `results/trace-d60e6e5-O0.txt`, `-O1.txt`.
 2. **A precompile workload moves the cost, and loses a third of what it moves.** The statements add about 1 450 s to the package's precompilation, which a session that changes `src/` pays at every change; for a user, or a run of the tests alone, it is paid once. And of the 8 693 precompiled instances 1 781 (451 s) are invalidated when the test session loads its other packages and defines its helpers, and are compiled again: Double64 139 s, Float64 122 s, Float32 105 s. What invalidates them was not looked at. `results/trace-d60e6e5-precompiled.txt`.
 3. **`@nospecialize` by the module is not the barrier remedy.** It keeps code from being generated for each type, but inference still runs for each (that takes `Base.@nospecializeinfer`, method by method), and the calls that become dynamic compile Base's broadcasts and collections in their place: 520 s in 18 083 instances, where they were 255 s in 7 170. `_onColumnBasis` still has 40 instances, one of 21 s. And the run pays for it outside compilation, 443 s for 169. The bound, 828 s, is for the remedy done by hand: setups that do not carry the quadratic's structure in their types, and entry points that hand concrete pieces (arrays of one element type) to kernels compiled once. `results/trace-d60e6e5-nospecialize-all.txt`, `-nospecialize-solve.txt`.
 4. **The tests' closures are not where the time is**: 4% at most.
@@ -51,7 +54,7 @@ Bounds read from the trace, and trials in code where one was made (scratch copie
 
 ## What is open
 
-- The seconds on a fast core; `-O0`; `--check-bounds=yes`, as `Pkg.test` and the continuous integration run; Julia 1.10. PENDING.
+- `-O0` and `-O1` together with `--check-bounds=yes`, as the continuous integration would have them (PENDING); Julia 1.10; the other tiers.
 - The split between inference and code generation, and inference by method (SnoopCompile's `@snoop_inference`). PENDING.
 - What invalidates a third of the precompiled instances (`@snoop_invalidations`).
 - The barrier remedy by hand on one entry point, to see how much of its bound it reaches.
