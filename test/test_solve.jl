@@ -325,6 +325,63 @@ DEBUGGING &&
     @test evaluate(q, result.x) ≈ 7 / 4 rtol = 1e-15                # a_λ/4
 end
 
+@testset "direct solve: a long stiff column whose offset cancels its \
+          measurement" begin
+    # Level zero of subset sum on 300 000 rows, weights of 40 bits: x is one
+    # half to its last place, sᵀx and v agree to their last digits, and the
+    # solution's error is that of the one sum sᵀx over all the rows. In
+    # pieces of rows, their sums added in pairs, it is right to its last
+    # places; as one inner product of the host's it was not from 2¹⁸ rows
+    # (54 ε here before a refinement in BigFloat over the rows; developer
+    # notes §6, "A measurement in pieces").
+    rng = Xoshiro(1)
+    n = 300_000
+    s = Float64.(rand(rng, 1:2^40, n))
+    v = floor(sum(s) / 2) + 1
+    λ = 0.5 .+ rand(rng, n)
+    q = subsetSumLagrangian(s, v, λ)
+    xClosed = setprecision(BigFloat, 256) do
+        sb, λb = big.(s), big.(λ)
+        (big(v) - sum(sb) / 2) / (1 + sum(sb .^ 2 ./ λb)) .* sb ./ λb .+
+            big(1) / 2
+    end
+    for method in (DirectSolve(refinementSteps = 0), DirectSolve())
+        result = solve(q; method)
+        @test result.status === :converged
+        @test !haskey(result.details, :refinement)
+        @test norm(big.(result.x) .- xClosed) / norm(xClosed) <= 4 * eps()
+    end
+    # A complex group on the coordinates of a mixed quadratic's block is
+    # measured the same way: its sum over 300 000 coordinates to rounding,
+    # which one inner product missed by 20 ε.
+    rng = Xoshiro(3)
+    s, φ = Float64.(rand(rng, 1:2^40, n)), 2π .* rand(rng, n)
+    u, z = s .* cis.(φ), rand(rng, n) .* cis.(φ)
+    group = LowRank(reshape(u, n, 1), [0.0im], fill(1.0, 1, 1);
+                    support = [2])
+    mixed = Quadratic(2 + 2n; D = ones(2 + 2n), lowRank = group,
+                      blockSizes = [2, n], fields = [:real, :complex])
+    measured = Quadratics._measure(
+        mixed.layout, mixed.lowRank[1],
+        Quadratics.realified(mixed, vcat(zeros(2), z)))[1]
+    exact = setprecision(BigFloat, 256) do
+        sum(conj.(Complex{BigFloat}.(u)) .* Complex{BigFloat}.(z))
+    end
+    @test abs(measured - exact) <= 2 * eps() * abs(exact)
+    # The pieces: at most 4096 rows each, the runs' rows in their order; one
+    # piece of them all for a shorter group, and on a device.
+    pieces = Quadratics._measuredPieces(
+        zeros(10_000, 1), [(1:3000, 11:3010), (3001:10_000, 4001:11_000)])
+    @test pieces == [[(1:3000, 11:3010), (3001:4096, 4001:5096)],
+                     [(4097:8192, 5097:9192)], [(8193:10_000, 9193:11_000)]]
+    short = [(1:4096, 5:4100)]
+    @test Quadratics._measuredPieces(zeros(4096, 2), short) == [short]
+    long = [(1:10_000, 1:10_000)]
+    @test Quadratics._measuredPieces(JLArray(zeros(10_000, 1)), long) ==
+          [long]
+    @test Quadratics._addedInPairs(i -> [i, 1], 1:11) == [66, 11]
+end
+
 DEBUGGING &&
 @testset "direct solve: status and edge cases" begin
     # A = 0: singular, and the solve reports it instead of throwing.

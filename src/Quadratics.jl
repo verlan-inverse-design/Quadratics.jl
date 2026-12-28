@@ -44,6 +44,7 @@ include("linalg/lapack.jl")
 include("linalg/julia.jl")
 include("linalg/device.jl")
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums
+include("linalg/largestEigenvalue.jl") # a largest eigenvalue, proven
 include("workspace.jl")
 include("blocks.jl")
 include("quadratic.jl")
