@@ -1,0 +1,22 @@
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 3000 julia --project=SCRATCH/meas/deviceTests --threads=8 experimental/fanOut/measureLevers.jl twice
+# machine sheet, 2026-12-28 03:36:12 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.7 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.92 1.76 1.63; no other Julia process running
+# Quadratics at 52754e0 (its src/ as of 52754e0), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## twice: the setup's product in twice the precision, Y += M X, as the package forms it (one thread, a column at a time over all rows) and with the rows in pieces, on one task and on 8
+     100000 × 24   | the package's kernel      1.64 ms (0.68 ns an entry) | whole, 1 task(s)     3.51 ms | pieces of 4096 rows, 1 task(s)     3.22 ms | pieces of 1024 rows, 1 task(s)     3.20 ms | pieces of 4096 rows, 8 task(s)     1.63 ms | pieces of 1024 rows, 8 task(s)     1.79 ms | the device's kernel    0.367 ms | the pieces' bits are the package's: true
+    1000000 × 24   | the package's kernel     18.97 ms (0.79 ns an entry) | whole, 1 task(s)    36.62 ms | pieces of 4096 rows, 1 task(s)    31.49 ms | pieces of 1024 rows, 1 task(s)    29.15 ms | pieces of 4096 rows, 8 task(s)    13.87 ms | pieces of 1024 rows, 8 task(s)    14.14 ms | the device's kernel    2.917 ms | the pieces' bits are the package's: true
+   10000000 × 24   | the package's kernel    185.94 ms (0.77 ns an entry) | whole, 1 task(s)   470.82 ms | pieces of 4096 rows, 1 task(s)   349.62 ms | pieces of 1024 rows, 1 task(s)   347.47 ms | pieces of 4096 rows, 8 task(s)   191.37 ms | pieces of 1024 rows, 8 task(s)   191.31 ms | the device's kernel   27.127 ms | the pieces' bits are the package's: true
+    1000000 × 96   | the package's kernel     31.72 ms (0.33 ns an entry) | whole, 1 task(s)    99.25 ms | pieces of 4096 rows, 1 task(s)    90.16 ms | pieces of 1024 rows, 1 task(s)    91.27 ms | pieces of 4096 rows, 8 task(s)    28.69 ms | pieces of 1024 rows, 8 task(s)    26.24 ms | the device's kernel   11.164 ms | the pieces' bits are the package's: true
+     100000 × 960  | the package's kernel     19.11 ms (0.20 ns an entry) | whole, 1 task(s)    81.95 ms | pieces of 4096 rows, 1 task(s)    82.69 ms | pieces of 1024 rows, 1 task(s)    91.60 ms | pieces of 4096 rows, 8 task(s)    18.40 ms | pieces of 1024 rows, 8 task(s)    19.61 ms | the device's kernel   13.904 ms | the pieces' bits are the package's: true
+# ended with exit 0 at 03:36:34

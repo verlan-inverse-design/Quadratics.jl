@@ -1,0 +1,23 @@
+# Quadratics' test_solve.jl, test_blockedSolve.jl, test_linalg.jl, test_quadratic.jl and test_mixed.jl with CuArrays added
+# (QUADRATICS_CUDA=true), debugging tier, at 52754e0 (claude/epic-franklin-d2cv93: the measurement in pieces on mixed
+# coordinates too, the product in twice the precision in pieces on the threads, a Gram matrix's norm as a proven bound),
+# 2026-12-28 04:34 to 05:17 -0500, three processes side by side (logical 0-3, 4-7 and 8-11) and a fourth beside them
+# (tests-cuda-22cf9d3.txt), each as tests-cuda-774b9b5.txt says; from 04:37 to 05:17 with short checks of this study's
+# scripts on the efficiency cores too. The times are not timings.
+
+## cuda-G: test_solve.jl (exit 0 at 05:16:48)
+Test Summary:   | Pass  Total      Time
+Quadratics      | 7293   7293  42m35.3s
+  test_solve.jl | 7293   7293  42m35.3s
+
+## cuda-H: test_blockedSolve.jl, test_linalg.jl, test_quadratic.jl (exit 0 at 04:59:22)
+Test Summary:          | Pass  Total      Time
+Quadratics             | 7505   7505  25m09.2s
+  test_quadratic.jl    | 1680   1680  11m58.7s
+  test_linalg.jl       | 4483   4483   2m26.3s
+  test_blockedSolve.jl | 1342   1342  10m44.3s
+
+## cuda-I: test_mixed.jl (exit 0 at 05:03:04)
+Test Summary:   | Pass  Total      Time
+Quadratics      | 1556   1556  28m50.8s
+  test_mixed.jl | 1556   1556  28m50.8s

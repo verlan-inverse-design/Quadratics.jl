@@ -1,0 +1,172 @@
+# columnBasis-d60e6e5-standard-j113-pcores-snoop3: Quadratics d60e6e5, logical CPUs 0-3, julia version 1.13.5; started 2026-12-28 03:07:31
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4821   4821  20m10.8s
+  test_columnBasis.jl | 4821   4821  20m10.7s
+# time 1214.814731596 s, compile_time 1110.326161776 s, recompile_time 0.436793552 s, gctime 39.932794716 s
+[ Info: Test tier: standard (QUADRATICS_DEBUGGING=true for the debugging tier, QUADRATICS_EXTENDED=true for the extended one)
+[ Info: CPU: 12th Gen Intel(R) Core(TM) i9-12900K (alderlake), 24 logical processors; 4 Julia threads, 4 BLAS threads
+┌ Warning: Quadratic: its arguments are on different devices, so those on the host are copied to the GPU (JLArray). Copying between host and device on every call degrades performance; keep the arrays on one device (`adapt` moves arrays and quadratics). This warning is shown once per session.
+└ @ Quadratics SCRATCH/next/Quadratics.jl/src/linalg/device.jl:297
+# frames: 845820; inference, exclusive seconds summed: 484.5; code generation: 687.2; entries into inference: 14280
+
+by the module that owns the method: inference s, code generation s, frames
+     187.3    464.9   100247  Quadratics
+     189.0    112.0   549434  Base
+      38.6     30.4    61166  KernelAbstractions
+      14.2     21.5    17684  GPUArrays
+      13.2     14.9    15237  LinearAlgebra
+       6.4     14.2    10288  AcceleratedKernels
+       3.3     14.4     1159  Main
+      10.1      5.3    22998  JLArrays
+       5.8      1.4    21642  KernelInterface
+       5.6      0.6    26354  Core
+       2.9      2.8      535  Compiler
+       4.0      1.1     8802  Adapt
+       1.0      0.9     3586  GPUCompiler
+       0.3      0.9       59  GenericLinearAlgebra
+
+by method, exclusive seconds of inference (the 70 largest; then the other's seconds, the frames):
+      13.0 s       0.0 s  15461  map(f, t::Tuple) @ Base tuple.jl:357
+     10.34 s      4.96 s   3345  launch_kernel(obj::KernelAbstractions.Kernel, launch, subgroups, ndrange, _workgroupsize, iterspace, args::Tuple, checked::Bool) @ KernelAbstractions ~/.julia/packages/KernelAbstractions/ZAnqr/src/bac
+     10.23 s       0.0 s   4856  copyto!(dest::AbstractArray, bc::Base.Broadcast.Broadcasted{Nothing}) @ Base.Broadcast broadcast.jl:987
+      7.57 s      9.64 s   6270  var"#launch_and_wait#52"(kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelAbstractions.POCL.launch_and_wait), kernel::KernelAbstractions.POCL.AbstractKernel, args::
+      6.17 s      4.68 s   7298  var"#launch#2"(kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelInterface.launch), obj::KernelInterface.Kernel{JLBackend}, groups::Tuple{Int64, Int64, Int64}, items
+      5.56 s     12.68 s   5733  collect(itr::Base.Generator) @ Base array.jl:821
+      5.47 s       0.1 s  10723  iterate(g::Base.Generator, s...) @ Base generator.jl:43
+      5.44 s       0.0 s   5396  copyto!(dest::AbstractArray, bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:952
+      4.34 s      8.81 s   6164  collect_to!(dest::AbstractArray{T}, itr, offs, st) where T @ Base array.jl:881
+      4.34 s      0.35 s   5389  indexed_iterate(t::Tuple, i::Int64) @ Base tuple.jl:163
+      3.72 s       0.0 s   6270  kwcall(::NamedTuple, ::typeof(KernelAbstractions.POCL.launch_and_wait), kernel::KernelAbstractions.POCL.AbstractKernel, args::Tuple, partial, extent, groups) @ KernelAbstractions.POCL ~/.julia/package
+       3.7 s       0.0 s  22630  tail(x::Tuple) @ Base essentials.jl:539
+      3.42 s      1.28 s  33218  getproperty(x, f::Symbol) @ Base Base_compiler.jl:57
+      3.41 s       0.0 s   5060  preprocess(dest, bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:979
+       3.3 s      2.18 s   5678  collect_to_with_first!(dest::AbstractArray, v1, itr, st) @ Base array.jl:861
+      3.16 s       0.0 s     23  matvec_cols_kernel!(C, P, ::Type{Tacc}, A, x, add, M, K, kchunk, off, tk, ::Val{TX}, ::Val{region}, ::Val{conjugate}, ::Val{direct}, ::Val{NT}) where {Tacc, TX, region, conjugate, direct, NT} @ GPUArr
+      3.11 s      0.48 s    790  _spanSetup(asked::ConjugateGradient, method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, given::Quadratic, wall::AbstractMatrix, workspace
+      3.01 s       0.0 s   2739  copy(bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:920
+       2.8 s       0.0 s   3736  adapt(to, x) @ Adapt ~/.julia/packages/Adapt/vsOWL/src/Adapt.jl:40
+       2.8 s       0.0 s    266  aligned_sizeof(T::Type) @ Base runtime_internals.jl:610
+      2.76 s     11.84 s   2928  materialize(bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:899
+       2.6 s       0.0 s    592  Base.IteratorSize(::Type{Base.Iterators.Zip{Is}}) where Is<:Tuple @ Base.Iterators iterators.jl:468
+      2.59 s       0.0 s    787  set_args!(k::KernelAbstractions.POCL.nanoOpenCL.Kernel, args::Tuple) @ KernelAbstractions.POCL.nanoOpenCL none:0
+      2.58 s      3.79 s    459  _addRealified!(out::AbstractVecOrMat, layout::BlockLayout, support, W::AbstractVecOrMat, α::Real) @ Quadratics ./src/blocks.jl:527
+      2.54 s      2.99 s   3114  materialize!(::Base.Broadcast.BroadcastStyle, dest, bc::Base.Broadcast.Broadcasted{<:Any}) @ Base.Broadcast broadcast.jl:909
+      2.48 s       0.0 s   2313  launch_kernel(obj::KernelAbstractions.Kernel, launch, ndrange, _workgroupsize, iterspace, args::Tuple) @ KernelAbstractions ~/.julia/packages/KernelAbstractions/ZAnqr/src/backend_launch.jl:137
+      2.46 s      6.87 s   4158  materialize!(dest, bc::Base.Broadcast.Broadcasted{<:Any}) @ Base.Broadcast broadcast.jl:906
+      2.44 s     33.86 s    520  var"#_directSolve!#806"(projector, given::Quadratic, accuracy::Union{Nothing, Real}, ::typeof(Quadratics._directSolve!), Xout::AbstractVecOrMat, setup::Union{Quadratics._ChunkedSetup, Quadratics._Dire
+      2.43 s       1.7 s    145  var"#_stiffHeld#1015"(projector, gram::Union{Nothing, Quadratics._KeptGram}, ::typeof(Quadratics._stiffHeld), method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothin
+      2.39 s       0.0 s    837  multiply!(C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/backends.jl:91
+      2.39 s      5.78 s     66  _formationTimes(formation::Quadratics._Formation, ::Type{T}, z::AbstractMatrix, terms::Int64) where T @ Quadratics ./src/solve/bordered.jl:608
+      2.32 s       0.0 s      5  prod(x::Tuple{Int64, Vararg{Int64}}) @ Base tuple.jl:666
+      2.29 s      0.32 s   5389  indexed_iterate(t::Tuple, i::Int64, state) @ Base tuple.jl:163
+      2.27 s      0.43 s   5489  var"#call_kernel#27"(numgroups, workgroupsize, ndrange, max_work_group_size::Integer, kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelInterface.call_kernel), kerne
+      2.25 s      2.95 s    529  var"#_compress#922"(normA, dMax, workspace::Union{Nothing, Workspace}, bracket::Bool, pairs, keptGram, ::typeof(Quadratics._compress), layout::BlockLayout, d, groups, pointwiseNorm, coreTolerance::Rea
+      2.24 s       0.0 s   2638  _iterator_upper_bound(itr) @ Base array.jl:793
+      2.11 s      0.08 s    424  kwcall(::NamedTuple, ::typeof(Quadratics._stiffHeldSolve!), Xout::AbstractVecOrMat, held::NamedTuple, method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, Abstr
+      2.11 s       0.0 s   2817  preprocess_args(dest, args::Tuple) @ Base.Broadcast broadcast.jl:982
+      2.04 s      7.71 s     92  _stiffColumns(method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, normA::Real, gram::Union{Nothing, Matrix}) where T @ Quadratics ./src/so
+       2.0 s       0.0 s   2645  _getindex(::IndexStyle, bc, I) @ Base.Broadcast broadcast.jl:619
+      1.96 s       0.0 s    454  copyto!(dest::BitArray, bc::Base.Broadcast.Broadcasted{Nothing}) @ Base.Broadcast broadcast.jl:1007
+      1.93 s      0.11 s   5489  kwcall(::NamedTuple, ::typeof(KernelInterface.call_kernel), kernel::KernelInterface.Kernel, args::Tuple) @ KernelInterface ~/.julia/packages/KernelInterface/mLtM8/src/launch.jl:59
+       1.9 s       0.0 s   3843  _broadcast_getindex(bc::Base.Broadcast.Broadcasted{<:Any, <:Any, <:Any, <:Any}, I) @ Base.Broadcast broadcast.jl:675
+      1.89 s       0.0 s   5304  getindex(bc::Base.Broadcast.Broadcasted, Is::Vararg{Union{Integer, CartesianIndex}, N}) where N @ Base.Broadcast broadcast.jl:615
+      1.85 s       0.0 s      1  uniontype_layout(T::Type) @ Base runtime_internals.jl:600
+      1.83 s      1.02 s   6736  Base.Generator(f::F, iter::I) where {I, F} @ Base generator.jl:33
+      1.82 s      0.81 s    203  var"#_heldSolve!#1101"(deflation, restricted::Union{Nothing, Quadratics._Restricted}, kept::Union{Nothing, Quadratics._CGKept}, given::Quadratic, ::typeof(Quadratics._heldSolve!), method::Quadratics.S
+      1.81 s      3.15 s    624  generic_matvec!(C, cA, cx, A, x, add, M, K) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:410
+      1.79 s      2.64 s    179  _smallRightHandSide(X::AbstractMatrix, compressed::Quadratics._Compressed, S, ::Type{TB}, rhs::AbstractMatrix, offsets::Union{Bool, AbstractMatrix}) where TB @ Quadratics ./src/solve/bordered.jl:943
+      1.69 s      0.04 s   1223  kwcall(::NamedTuple, ::typeof(Quadratics._heldSolve!), method::Quadratics.SolveMethod, q::Quadratic, X::AbstractVecOrMat, W, workspace::Workspace) @ Quadratics ./src/solve/restricted.jl:208
+      1.68 s      0.06 s    418  kwcall(::NamedTuple, ::typeof(Quadratics._solve!), method::ConjugateGradient, q::Quadratic, X, W, workspace::Workspace) @ Quadratics ./src/solve/iterative.jl:20
+      1.68 s       0.0 s  33062  getindex(t::Tuple, i::Int64) @ Base tuple.jl:33
+      1.68 s       0.0 s   6264  launch(obj::KernelInterface.Kernel{KernelAbstractions.POCL.POCLKernels.POCLBackend}, groups::Tuple{Int64, Int64, Int64}, items::Tuple{Int64, Int64, Int64}, args::Tuple) @ KernelAbstractions.POCL.POCLK
+      1.67 s       0.0 s   6288  launch(obj::KernelInterface.Kernel{JLBackend}, groups::Tuple{Int64, Int64, Int64}, items::Tuple{Int64, Int64, Int64}, args::Tuple; kwargs...) @ JLArrays.JLKernels ~/.julia/packages/JLArrays/uWeRg/src/
+       1.6 s      3.34 s     41  _withColumns(basis::Quadratics._ColumnBasis{T, TU}, U::AbstractMatrix, columns::Vector{Int64}, gram::AbstractMatrix, β::AbstractVector) where {T, TU} @ Quadratics ./src/solve/columnBasis.jl:549
+      1.59 s     11.65 s     99  var"#Lagrangian#1349"(multipliers::AbstractVector{<:Real}, instances::Union{Integer, AbstractVector{<:Integer}}, stores::Union{Integer, AbstractVector{<:Integer}}, evalSlots::Integer, workspaces::Inte
+      1.55 s     12.74 s     80  _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve, q::Quadratic, given::Quadratic, Wmatrix, workspace::Workspace, accuracy::Real, found::NamedTuple, negative::Real, loss::Real, columns::Ve
+      1.55 s      2.63 s     70  var"#_restricted#1097"(σ::Union{Nothing, Real}, ::typeof(Quadratics._restricted), q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, projector::Quadratics.EqualityP
+      1.53 s       0.0 s   8252  axes(bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:240
+      1.52 s      0.51 s    187  var"#_solve!#992"(deflation, plan, held::Union{Nothing, Quadratics._Restricted}, wall, kept::Union{Nothing, Quadratics._CGKept}, given::Quadratic, ::typeof(Quadratics._solve!), method::ConjugateGradie
+      1.51 s      4.66 s     74  _foldedOnce(U::AbstractMatrix, basis::Quadratics._ColumnBasis{T, TU}, lost::NamedTuple, norms::Vector, taken::NamedTuple, given::Vector) where {T, TU} @ Quadratics ./src/solve/columnBasis.jl:775
+      1.48 s       0.0 s   3229  instantiate(bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:310
+      1.47 s      0.51 s    835  multiply!(::DeviceBackend, C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/device.jl:10
+      1.46 s      2.22 s    575  multiply!(::FaerBackend, C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/faer.jl:26
+      1.44 s      0.39 s    301  kwcall(::NamedTuple, ::typeof(Quadratics._directSolve!), Xout::AbstractVecOrMat, setup::Union{Quadratics._ChunkedSetup, Quadratics._DirectSetup, Quadratics._WallSetup}, method::DirectSolve, q::Quadrat
+      1.43 s      1.89 s    574  _inRuns(work, plan::BlockPlan) @ Quadratics ./src/blockPlan.jl:1969
+      1.33 s      0.92 s    311  var"#_stiffHeldSolve!#1024"(deflation, countSetup::Bool, kept::Union{Nothing, Quadratics._CGKept}, wall::Union{Nothing, Quadratics._WallSetup}, correction::Bool, given::Quadratic, ::typeof(Quadratics.
+      1.29 s      6.26 s   2484  launch_matvec_cols!(C, P, Tacc, A, x, add, M, K, off, cx, region, conjugate, direct) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:400
+      1.29 s      5.47 s    754  multiply!(::JuliaBackend, C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/julia.jl:7
+      1.28 s       0.0 s     39  steprange_last(start, step, stop) @ Base range.jl:343
+
+by method, exclusive seconds of code generation (the 70 largest; then the other's seconds, the frames):
+     33.86 s      2.44 s    520  var"#_directSolve!#806"(projector, given::Quadratic, accuracy::Union{Nothing, Real}, ::typeof(Quadratics._directSolve!), Xout::AbstractVecOrMat, setup::Union{Quadratics._ChunkedSetup, Quadratics._Dire
+     12.74 s      1.55 s     80  _refineColumns!(X::AbstractMatrix, setup, method::DirectSolve, q::Quadratic, given::Quadratic, Wmatrix, workspace::Workspace, accuracy::Real, found::NamedTuple, negative::Real, loss::Real, columns::Ve
+     12.68 s      5.56 s   5733  collect(itr::Base.Generator) @ Base array.jl:821
+     11.84 s      2.76 s   2928  materialize(bc::Base.Broadcast.Broadcasted) @ Base.Broadcast broadcast.jl:899
+     11.65 s      1.59 s     99  var"#Lagrangian#1349"(multipliers::AbstractVector{<:Real}, instances::Union{Integer, AbstractVector{<:Integer}}, stores::Union{Integer, AbstractVector{<:Integer}}, evalSlots::Integer, workspaces::Inte
+      9.64 s      7.57 s   6270  var"#launch_and_wait#52"(kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelAbstractions.POCL.launch_and_wait), kernel::KernelAbstractions.POCL.AbstractKernel, args::
+      8.81 s      4.34 s   6164  collect_to!(dest::AbstractArray{T}, itr, offs, st) where T @ Base array.jl:881
+      8.62 s      1.18 s     41  (::Quadratics.var"#_decomposedForm##0#_decomposedForm##1"{T})() where T @ Quadratics ./src/solve/columnBasis.jl:1441
+      8.12 s      0.33 s   4889  throw_boundserror(A, I) @ Base essentials.jl:14
+      7.71 s      2.04 s     92  _stiffColumns(method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, normA::Real, gram::Union{Nothing, Matrix}) where T @ Quadratics ./src/so
+      6.87 s      2.46 s   4158  materialize!(dest, bc::Base.Broadcast.Broadcasted{<:Any}) @ Base.Broadcast broadcast.jl:906
+      6.72 s      0.71 s    787  var"#call#50"(global_size, local_size, global_work_offset, svm_pointers::Union{Nothing, Vector{Ptr{Nothing}}}, rng_state, ::typeof(KernelAbstractions.POCL.nanoOpenCL.call), k::KernelAbstractions.POCL.
+      6.26 s      1.29 s   2484  launch_matvec_cols!(C, P, Tacc, A, x, add, M, K, off, cx, region, conjugate, direct) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:400
+      6.19 s      0.76 s    132  var"#_pivotedElimination#18"(magnitudes::Union{Nothing, AbstractMatrix}, stored::Union{Nothing, AbstractMatrix}, beside::Union{Nothing, AbstractVector}, ::typeof(Quadratics._pivotedElimination), H::Ab
+      5.78 s      2.39 s     66  _formationTimes(formation::Quadratics._Formation, ::Type{T}, z::AbstractMatrix, terms::Int64) where T @ Quadratics ./src/solve/bordered.jl:608
+      5.47 s      1.29 s    754  multiply!(::JuliaBackend, C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/julia.jl:7
+      5.29 s      0.78 s    190  var"#mapreduce_1d_gpu#177"(init, seed, block_size::Int64, items_per_thread::Int64, max_blocks::Int64, partials::Union{Nothing, AbstractArray}, switch_below::Int64, commutative::Bool, dst::Union{Nothin
+      5.29 s      0.98 s     62  _absWeightedGramTimes(formation::Quadratics._Formation, z::AbstractMatrix) @ Quadratics ./src/solve/bordered.jl:798
+      5.12 s      0.43 s     64  _arrowCount(border::Quadratics._Border, system::Quadratics._BorderedSystem, own::NamedTuple, arrow::Vector, quadratics, plan::BlockPlan, extended::Bool) @ Quadratics ./src/blockPlan.jl:934
+      4.96 s     10.34 s   3345  launch_kernel(obj::KernelAbstractions.Kernel, launch, subgroups, ndrange, _workgroupsize, iterspace, args::Tuple, checked::Bool) @ KernelAbstractions ~/.julia/packages/KernelAbstractions/ZAnqr/src/bac
+      4.85 s      0.52 s     42  var"#_groupClosure#535"(phases::Union{Nothing, NamedTuple}, ::typeof(Quadratics._groupClosure), layout::BlockLayout, support, blockOf, pairFirst, pairSecond, pairOf, sparse, sparseOf, like) @ Quadrati
+      4.68 s      6.17 s   7298  var"#launch#2"(kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelInterface.launch), obj::KernelInterface.Kernel{JLBackend}, groups::Tuple{Int64, Int64, Int64}, items
+      4.66 s      1.51 s     74  _foldedOnce(U::AbstractMatrix, basis::Quadratics._ColumnBasis{T, TU}, lost::NamedTuple, norms::Vector, taken::NamedTuple, given::Vector) where {T, TU} @ Quadratics ./src/solve/columnBasis.jl:775
+      4.64 s       0.3 s     60  _basisColumns(U::AbstractMatrix, basis::Quadratics._ColumnBasis, J) @ Quadratics ./src/solve/columnBasis.jl:947
+      4.57 s      0.41 s    174  (::Quadratics.var"#_columnSums##0#_columnSums##1")(block) @ Quadratics none:0
+      4.46 s      0.73 s     65  (::Quadratics.var"#_formationBound##0#_formationBound##1"{T})(z::AbstractVecOrMat) where T @ Quadratics ./src/solve/bordered.jl:580
+      4.45 s      0.82 s    120  _refinedColumn(exact::NamedTuple, x::Matrix{T}, w, d::Real, accuracy::Real, seesAll::Bool, solved) where T @ Quadratics ./src/solve/refinement.jl:512
+      4.43 s      0.72 s    291  _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve, q::Quadratic, given::Quadratic, rhs::AbstractMatrix, Wmatrix, workspace::Workspace, accuracy::Union{Nothing, Real}, residuals::Vector{<
+      4.39 s      0.88 s    839  var"#clfunction#62"(kwargs::Base.Pairs{Symbol, V, Nothing, NT} where {V, NT<:NamedTuple}, ::typeof(KernelAbstractions.POCL.clfunction), f::F, tt::TT, compiled_tt::Type) where {F, TT} @ KernelAbstracti
+      4.35 s       1.2 s     74  _projectedOff(U::AbstractMatrix, basis::Quadratics._ColumnBasis{T}, lost::Union{Nothing, AbstractMatrix}, norms::Vector, taken::NamedTuple, given::Vector) where T @ Quadratics ./src/solve/columnBasis.
+      4.11 s      0.77 s   1934  launch_matvec_rows!(C, P, Tacc, A, x, add, M, K, off, cx, region, herm, direct) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:393
+      4.06 s      1.22 s     86  _cgIteration!(Z::AbstractMatrix, setup::Quadratics._CGSetup, method::ConjugateGradient, q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, G::AbstractMatrix, worksp
+       4.0 s      0.94 s    278  var"#_addHeldSolution!#1022"(deflation, countSetup::Bool, kept, wall, correction::Bool, measured::Union{Nothing, AbstractMatrix}, ::typeof(Quadratics._addHeldSolution!), X::AbstractMatrix, held::Named
+      3.87 s      1.12 s     33  _weightedGramAgain(formation::Quadratics._Formation, ::Type{TE}) where TE @ Quadratics ./src/solve/bordered.jl:684
+      3.79 s      2.58 s    459  _addRealified!(out::AbstractVecOrMat, layout::BlockLayout, support, W::AbstractVecOrMat, α::Real) @ Quadratics ./src/blocks.jl:527
+      3.68 s      1.23 s     34  _formedAgain(formation::Quadratics._Formation, equilibration::Vector, rows::Vector{Int64}, ::Type{TE}) where TE @ Quadratics ./src/solve/bordered.jl:648
+      3.53 s      0.48 s     85  var"#_heldPreconditioner#1103"(negativeCount::Integer, ::typeof(Quadratics._heldPreconditioner), restricted::Quadratics._Restricted, bare!, ::Type{TZ}) where TZ @ Quadratics ./src/solve/restricted.jl:
+      3.45 s      0.85 s    209  _columnSums(f::F, args::Vararg{Any, N}) where {F, N} @ Quadratics ./src/linalg/arrays.jl:146
+      3.39 s       0.7 s    501  copyto_unaliased!(deststyle::IndexStyle, dest::AbstractArray, srcstyle::IndexStyle, src::AbstractArray) @ Base abstractarray.jl:1089
+      3.34 s      0.18 s     61  _conjugateResiduals(times, r::Matrix, steps::Integer) @ Quadratics ./src/solve/refinement.jl:976
+      3.34 s       1.6 s     41  _withColumns(basis::Quadratics._ColumnBasis{T, TU}, U::AbstractMatrix, columns::Vector{Int64}, gram::AbstractMatrix, β::AbstractVector) where {T, TU} @ Quadratics ./src/solve/columnBasis.jl:549
+      3.15 s      1.81 s    624  generic_matvec!(C, cA, cx, A, x, add, M, K) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:410
+      3.15 s      1.08 s    624  tiled_matmatmul!(C::AbstractArray, opA, opB, A::AbstractArray, B::AbstractArray, add::LinearAlgebra.MulAddMul) @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/gemm.jl:253
+      3.11 s      0.18 s     23  _takenOff(V::Matrix{T}, KV::Matrix, off::Matrix{R}, inverse, N::Int64) where {T, R} @ Quadratics ./src/blockPlan.jl:1020
+      3.06 s      0.63 s    111  _quadraticParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes, couplings, labels, rules, planned::Union{Nothing, Quadratic}) where T @ Quadratics ./src/quadratic.jl:1385
+      2.99 s      2.54 s   3114  materialize!(::Base.Broadcast.BroadcastStyle, dest, bc::Base.Broadcast.Broadcasted{<:Any}) @ Base.Broadcast broadcast.jl:909
+      2.99 s      0.38 s     73  _apartGroup(q::Quadratic, group::LowRank{S, TU, TB, TC} where {TU<:AbstractMatrix{S}, TB<:AbstractVector{S}, TC<:AbstractMatrix{S}}, gram::AbstractMatrix, C::AbstractMatrix, β::AbstractVector) where S
+      2.97 s      1.18 s    169  var"#_onColumnBasis#854"(leave, holds::Union{Nothing, Dict{Int64, Quadratics._HeldBasis}}, kept::Union{Nothing, Quadratics._KeptGram}, ::typeof(Quadratics._onColumnBasis), q::Quadratic{T, RealT, TB} w
+      2.95 s      2.25 s    529  var"#_compress#922"(normA, dMax, workspace::Union{Nothing, Workspace}, bracket::Bool, pairs, keptGram, ::typeof(Quadratics._compress), layout::BlockLayout, d, groups, pointwiseNorm, coreTolerance::Rea
+      2.87 s      0.49 s     46  var"#_pointwiseStructure#462"(phases::Union{Nothing, NamedTuple}, chunkVariables::Integer, relaxedColumns::Integer, ::typeof(Quadratics._pointwiseStructure), layout::BlockLayout, couplings, groups, li
+      2.81 s      0.44 s    563  mapreduce_impl(f, op, A::Union{Base.AbstractBroadcasted, AbstractArray}, ifirst::Integer, ilast::Integer, blksize::Int64) @ Base reduce.jl:252
+       2.8 s      0.63 s     78  var"#_foldedGroup#905"(decompose::Bool, ::typeof(Quadratics._foldedGroup), group::LowRank{S, TU, TB, TC} where {TU<:AbstractMatrix{S}, TB<:AbstractVector{S}, TC<:AbstractMatrix{S}}, basis::Quadratics.
+      2.75 s      0.86 s    112  _planFeatures(q::Quadratic, pairs::Vector{Tuple{Int64, Int64}}, chunks::Vector{Quadratics._PlanChunk}, border::Vector{Int64}, loose::Vector{Int64}) @ Quadratics ./src/blockPlan.jl:1793
+      2.66 s      0.65 s     38  var"#_borderSystem#632"(pivot::Real, ::typeof(Quadratics._borderSystem), border::Quadratics._Border, σ::Real, threshold::Real, terms, workspace::Workspace) @ Quadratics ./src/blockPlan.jl:1094
+      2.64 s      1.79 s    179  _smallRightHandSide(X::AbstractMatrix, compressed::Quadratics._Compressed, S, ::Type{TB}, rhs::AbstractMatrix, offsets::Union{Bool, AbstractMatrix}) where TB @ Quadratics ./src/solve/bordered.jl:943
+      2.63 s      1.55 s     70  var"#_restricted#1097"(σ::Union{Nothing, Real}, ::typeof(Quadratics._restricted), q::Quadratic{T, RealT, TB} where {RealT<:Real, TB<:Union{Nothing, AbstractVector{T}}}, projector::Quadratics.EqualityP
+       2.6 s      0.55 s   1517  var"#launch_tuple#47"(ndrange, workgroupsize, ::typeof(KernelAbstractions.launch_tuple), obj::KernelAbstractions.Kernel, args::Tuple) @ KernelAbstractions ~/.julia/packages/KernelAbstractions/ZAnqr/sr
+      2.52 s      0.33 s     35  _completedSquare(U::AbstractMatrix{T}, β::Vector, C::Matrix, c::Vector, κ::Real, tolerance::Real) where T @ Quadratics ./src/solve/columnBasis.jl:1575
+      2.47 s      0.92 s    160  _columnSumsByColumn(::Type{T}, broadcast::Base.Broadcast.Broadcasted, args::Vararg{Any, N}) where {T, N} @ Quadratics ./src/linalg/arrays.jl:170
+      2.45 s      0.89 s    245  _applyCouplings!(out::AbstractVecOrMat, couplings, V::AbstractVecOrMat, α::Real) @ Quadratics ./src/quadratic.jl:2211
+      2.34 s      0.12 s    199  var"#_preconditionPackage!#1037"(capacity::Integer, ::typeof(Quadratics._preconditionPackage!), Z::AbstractMatrix, E::AbstractMatrix, setup::Quadratics._CGSetup, q::Quadratic, workspace::Workspace) @ 
+      2.33 s      0.64 s    252  _solveErrors!(E::AbstractMatrix, q::Quadratic, X::AbstractMatrix, W) @ Quadratics ./src/solve/helpers.jl:334
+      2.29 s      0.31 s     23  _balanceByCore!(M::AbstractMatrix, signs::Vector{Matrix}, gram::AbstractMatrix, C::AbstractMatrix, columns) @ Quadratics ./src/quadratic.jl:2473
+      2.23 s      0.51 s    245  _applyStored!(out::AbstractVecOrMat, q::Quadratic, V::AbstractVecOrMat) @ Quadratics ./src/quadratic.jl:2286
+      2.22 s      1.46 s    575  multiply!(::FaerBackend, C::AbstractVecOrMat, A::AbstractVecOrMat, B::AbstractVecOrMat, α::Real, β::Real) @ Quadratics ./src/linalg/faer.jl:26
+      2.18 s       3.3 s   5678  collect_to_with_first!(dest::AbstractArray, v1, itr, st) @ Base array.jl:861
+      2.18 s      0.34 s    210  var"#_mapreduce#80"(dims::D, init, ::typeof(GPUArrays._mapreduce), f::F, op::OP, As::Vararg{Any, N}) where {F, OP, N, D} @ GPUArrays ~/.julia/packages/GPUArrays/i83Qv/src/host/mapreduce.jl:80
+      2.17 s      0.69 s   1002  grow_to!(dest, itr, st) @ Base array.jl:921
+      2.15 s      0.37 s     24  var"#_sparseStructure#480"(chunkVariables::Integer, relaxedColumns::Integer, ::typeof(Quadratics._sparseStructure), layout::BlockLayout, couplings, coordinates, root, like) @ Quadratics ./src/pointwis
+      2.11 s      0.22 s    337  var"#mapreduce_1d_pass!#178"(buffer, ::typeof(AcceleratedKernels.mapreduce_1d_pass!), commutative::Bool, backend, block_size, items_per_thread, src, dst, f::F, op::OP, seed, init, blocks) where {F, OP
+# process: 1217.64 s wall, 1354.71 s user, 13.95 s system, 4887236 kB at most
+# ended with exit 0 at 03:27:50

@@ -1,0 +1,8 @@
+# Quadratics' test_columnBasis.jl with CuArrays added (QUADRATICS_CUDA=true), debugging tier, at 22cf9d3
+# (claude/basis-by-distance), 2026-12-28 04:34 to 05:30 -0500, one process pinned to logical 12-15, beside three others
+# (tests-cuda-52754e0.txt) and as they were run. The times are not timings.
+
+## cuda-J: test_columnBasis.jl (exit 0 at 05:29:31)
+Test Summary:         |  Pass  Total      Time
+Quadratics            | 23550  23550  55m13.9s
+  test_columnBasis.jl | 23550  23550  55m13.8s

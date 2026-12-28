@@ -1,0 +1,106 @@
+# alone on the machine, on the performance cores (logical 0-15), four Julia and four BLAS threads, 2026-12-28 03:31:56; Quadratics at 52754e0
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 3000 julia --project=SCRATCH/meas/deviceTests --threads=4 experimental/fanOut/chainScale.jl --long
+# chainScale.jl: Quadratics' CPU backend Quadratics.FaerBackend(), 4 BLAS threads, 4 Julia threads
+
+a chain of 32 blocks of 200 rows: 6400 rows, 117 columns in 31 groups
+  solve(q), direct: 2.3 ms; the Gram matrix of all the columns 0.1 ms; `_factoredScale` on it 0.5 ms, 22% of the solve
+  the balanced matrix: order 117, half-band 8, 9.53% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 0.37 ms   +1.33e-15 of the package's
+    LAPACK, all the eigenvalues                        0.25 ms   -3.11e-15 of the package's
+    LAPACK, the largest alone                          0.17 ms   -2.78e-15 of the package's
+    Lanczos, 10 steps (from below)                     0.03 ms   -6.74e-12 of the package's
+    Lanczos, 20 steps (from below)                     0.06 ms   -2.11e-15 of the package's
+    Lanczos, 40 steps (from below)                     0.25 ms   -2.78e-15 of the package's
+    the largest row sum of moduli (from above)         0.00 ms   +4.07e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 117:
+    dense: θ after 15 steps of Lanczos, 0.04 ms, -2.55e-15 of the package's; the factorization 0.03 ms by LAPACK and 0.04 ms by the package; together 0.07 and 0.08 ms for 0.37 ms now
+      it succeeds, by LAPACK: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 16 steps, 0.042 ms, -2.78e-15 of the package's; the factorization 0.005 ms; together 0.048 ms
+      it succeeds: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes
+
+a chain of 64 blocks of 200 rows: 12800 rows, 237 columns in 63 groups
+  solve(q), direct: 6.4 ms; the Gram matrix of all the columns 0.2 ms; `_factoredScale` on it 2.0 ms, 32% of the solve
+  the balanced matrix: order 237, half-band 8, 4.76% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 1.61 ms   +1.55e-15 of the package's
+    LAPACK, all the eigenvalues                        1.02 ms   -2.11e-15 of the package's
+    LAPACK, the largest alone                          0.67 ms   -1.67e-15 of the package's
+    Lanczos, 10 steps (from below)                     0.06 ms   -2.91e-11 of the package's
+    Lanczos, 20 steps (from below)                     0.12 ms   -1.55e-15 of the package's
+    Lanczos, 40 steps (from below)                     0.38 ms   -1.55e-15 of the package's
+    the largest row sum of moduli (from above)         0.00 ms   +4.07e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 237:
+    dense: θ after 15 steps of Lanczos, 0.09 ms, -2.00e-15 of the package's; the factorization 0.16 ms by LAPACK and 0.17 ms by the package; together 0.25 and 0.26 ms for 1.61 ms now
+      it succeeds, by LAPACK: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 17 steps, 0.069 ms, -1.55e-15 of the package's; the factorization 0.012 ms; together 0.081 ms
+      it succeeds: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+
+a chain of 128 blocks of 200 rows: 25600 rows, 477 columns in 127 groups
+  solve(q), direct: 26.5 ms; the Gram matrix of all the columns 0.5 ms; `_factoredScale` on it 9.8 ms, 37% of the solve
+  the balanced matrix: order 477, half-band 8, 2.38% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 8.88 ms   -4.44e-16 of the package's
+    LAPACK, all the eigenvalues                        4.02 ms   -1.44e-15 of the package's
+    LAPACK, the largest alone                          2.67 ms   -1.67e-15 of the package's
+    Lanczos, 10 steps (from below)                     0.23 ms   -3.76e-06 of the package's
+    Lanczos, 20 steps (from below)                     0.47 ms   -1.67e-15 of the package's
+    Lanczos, 40 steps (from below)                     1.06 ms   -2.44e-15 of the package's
+    the largest row sum of moduli (from above)         0.02 ms   +5.04e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 477:
+    dense: θ after 22 steps of Lanczos, 0.52 ms, -1.22e-15 of the package's; the factorization 0.57 ms by LAPACK and 1.30 ms by the package; together 1.09 and 1.82 ms for 8.88 ms now
+      it succeeds, by LAPACK: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 19 steps, 0.130 ms, -1.11e-15 of the package's; the factorization 0.024 ms; together 0.154 ms
+      it succeeds: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+
+a chain of 512 blocks of 200 rows: 102400 rows, 1917 columns in 511 groups
+  solve(q), direct: 462.0 ms; the Gram matrix of all the columns 6.8 ms; `_factoredScale` on it 30.3 ms, 7% of the solve
+  the balanced matrix: order 1917, half-band 8, 0.59% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 0.50 ms   +0.00e+00 of the package's
+    LAPACK, all the eigenvalues                      176.19 ms   -4.24e-13 of the package's
+    LAPACK, the largest alone                        156.20 ms   -4.25e-13 of the package's
+    Lanczos, 10 steps (from below)                     2.28 ms   -1.60e-04 of the package's
+    Lanczos, 20 steps (from below)                     4.50 ms   -4.29e-13 of the package's
+    Lanczos, 40 steps (from below)                     8.85 ms   -4.27e-13 of the package's
+    the largest row sum of moduli (from above)         0.88 ms   +5.04e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 1917:
+    dense: θ after 23 steps of Lanczos, 5.03 ms, -4.26e-13 of the package's; the factorization 14.60 ms by LAPACK and 45.49 ms by the package; together 19.63 and 50.52 ms for 0.50 ms now
+      it succeeds, by LAPACK: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 23 steps, 0.507 ms, -4.26e-13 of the package's; the factorization 0.093 ms; together 0.600 ms
+      it succeeds: c = 0 no, c = 1 yes, c = 4 yes, c = 16 yes
+
+a chain of 1024 blocks of 200 rows: 204800 rows, 3837 columns in 1023 groups
+  solve(q), direct: 2709.8 ms; the Gram matrix of all the columns 69.0 ms; `_factoredScale` on it 160.4 ms, 6% of the solve
+  the balanced matrix: order 3837, half-band 8, 0.30% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 1.34 ms   -1.11e-16 of the package's
+    LAPACK, all the eigenvalues                     1415.58 ms   -8.48e-13 of the package's
+    LAPACK, the largest alone                       1347.85 ms   -8.51e-13 of the package's
+    Lanczos, 10 steps (from below)                    19.27 ms   -1.95e-03 of the package's
+    Lanczos, 20 steps (from below)                    38.15 ms   -2.14e-11 of the package's
+    Lanczos, 40 steps (from below)                    76.74 ms   -8.52e-13 of the package's
+    the largest row sum of moduli (from above)         5.46 ms   +5.04e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 3837:
+    dense: θ after 27 steps of Lanczos, 51.47 ms, -8.52e-13 of the package's; the factorization 125.12 ms by LAPACK and 405.22 ms by the package; together 176.59 and 456.69 ms for 1.34 ms now
+      it succeeds, by LAPACK: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 27 steps, 1.089 ms, -8.52e-13 of the package's; the factorization 0.184 ms; together 1.273 ms
+      it succeeds: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+
+a chain of 2048 blocks of 200 rows: 409600 rows, 7677 columns in 2047 groups
+  solve(q), direct: 16504.5 ms; the Gram matrix of all the columns 285.4 ms; `_factoredScale` on it 847.6 ms, 5% of the solve
+  the balanced matrix: order 7677, half-band 8, 0.15% of its entries not zero
+  its largest eigenvalue, 2.074322e+12:
+    the package's: all the eigenvalues                 6.39 ms   +0.00e+00 of the package's
+    LAPACK, all the eigenvalues                    13606.26 ms   -1.70e-12 of the package's
+    LAPACK, the largest alone                      13416.25 ms   -1.70e-12 of the package's
+    Lanczos, 10 steps (from below)                    91.37 ms   -2.43e-03 of the package's
+    Lanczos, 20 steps (from below)                   183.13 ms   -2.27e-09 of the package's
+    Lanczos, 40 steps (from below)                   367.31 ms   -1.71e-12 of the package's
+    the largest row sum of moduli (from above)        22.01 ms   +5.04e-01 of the package's
+  as a proven bound, μ = θ(1 + c·p·ε) with p = 7677:
+    dense: θ after 35 steps of Lanczos, 322.16 ms, -1.70e-12 of the package's; the factorization 725.21 ms by LAPACK and 3334.97 ms by the package; together 1047.37 and 3657.13 ms for 6.39 ms now
+      it succeeds, by LAPACK: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes; by the package: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+    on the band (half-band 8): θ after 35 steps, 2.865 ms, -1.70e-12 of the package's; the factorization 0.404 ms; together 3.269 ms
+      it succeeds: c = 0 yes, c = 1 yes, c = 4 yes, c = 16 yes
+# ended with exit 0 at 03:35:36

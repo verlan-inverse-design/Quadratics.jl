@@ -1,0 +1,38 @@
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 3000 julia --project=SCRATCH/meas/deviceTests --threads=8 experimental/fanOut/measureFanOut.jl setup
+# machine sheet, 2026-12-28 03:37:10 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.5 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 43, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.37 1.63 1.59; no other Julia process running
+# Quadratics at 52754e0 (its src/ as of 52754e0), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## setup: its seconds, and where a profile's samples fall
+  one block, 24 columns           10000 rows    24 columns (   24 on the basis) |     0.091 s | in twice the precision   59%, a column joining   19%, the rest   22%
+  one block, 24 columns          100000 rows    24 columns (   24 on the basis) |     0.844 s | in twice the precision   81%, a column joining   10%, the rest    9%
+  one block, 24 columns         1000000 rows    24 columns (   24 on the basis) |    12.273 s | in twice the precision   77%, a column joining   15%, the rest    8%
+  one block of 2·10⁴ rows         20000 rows    48 columns (   48 on the basis) |     0.731 s | in twice the precision   88%, a column joining    8%, the rest    4%
+  one block of 2·10⁴ rows         20000 rows    96 columns (   96 on the basis) |     3.263 s | in twice the precision   91%, a column joining    6%, the rest    3%
+  one block of 2·10⁴ rows         20000 rows   192 columns (  196 on the basis) |    13.197 s | in twice the precision   93%, a column joining    5%, the rest    2%
+  one block of 2·10⁴ rows         20000 rows   384 columns (  385 on the basis) |    49.809 s | in twice the precision   86%, a column joining   12%, the rest    1%
+  a chain of blocks of 200         1600 rows    27 columns (   27 on the basis) |     0.026 s | in twice the precision  100%, a column joining    0%, the rest    0%
+  a chain of blocks of 200         3200 rows    57 columns (   57 on the basis) |     0.162 s | in twice the precision   90%, a column joining    7%, the rest    3%
+  a chain of blocks of 200         6400 rows   117 columns (  117 on the basis) |     1.145 s | in twice the precision   86%, a column joining   12%, the rest    2%
+  a chain of blocks of 200        12800 rows   237 columns (  238 on the basis) |     9.714 s | in twice the precision   89%, a column joining    9%, the rest    2%
+  pairs of blocks of 200           1600 rows    60 columns (   60 on the basis) |     0.006 s | in twice the precision   50%, a column joining    0%, the rest   50%
+  pairs of blocks of 200          25600 rows   960 columns (  968 on the basis) |     0.185 s | in twice the precision   65%, a column joining   14%, the rest   22%
+  pairs of blocks of 200         102400 rows  3840 columns ( 3866 on the basis) |     0.496 s | in twice the precision   75%, a column joining   13%, the rest   12%
+
+## setup: a product in twice the precision, M x for x in two words (what a column leaves outside the columns that cover it)
+    100000 × 24   | the host's kernel      2.32 ms (0.97 ns an entry) | Double64 by loops     14.64 ms | the device, one kernel    0.367 ms (52.3 GB/s of M) | a plain product there   0.037 ms | as the host's to the bit: JLArray true, CuArray true (0 of 100000 rows differ)
+   1000000 × 24   | the host's kernel     26.66 ms (1.11 ns an entry) | Double64 by loops       NaN ms | the device, one kernel    2.919 ms (65.8 GB/s of M) | a plain product there   0.237 ms | as the host's to the bit: JLArray true, CuArray true (0 of 1000000 rows differ)
+  10000000 × 24   | the host's kernel    266.48 ms (1.11 ns an entry) | Double64 by loops       NaN ms | the device, one kernel   27.358 ms (70.2 GB/s of M) | a plain product there   2.297 ms | as the host's to the bit: JLArray true, CuArray true (0 of 10000000 rows differ)
+   1000000 × 96   | the host's kernel     39.72 ms (0.41 ns an entry) | Double64 by loops       NaN ms | the device, one kernel   11.120 ms (69.1 GB/s of M) | a plain product there   0.855 ms | as the host's to the bit: JLArray true, CuArray true (0 of 1000000 rows differ)
+    100000 × 960  | the host's kernel     20.70 ms (0.22 ns an entry) | Double64 by loops       NaN ms | the device, one kernel   13.898 ms (55.3 GB/s of M) | a plain product there   0.970 ms | as the host's to the bit: JLArray true, CuArray true (0 of 100000 rows differ)
+# ended with exit 0 at 03:43:44
