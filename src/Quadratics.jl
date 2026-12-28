@@ -51,7 +51,11 @@ include("linalg/extended.jl")        # twice the working precision
 include("linalg/subspace.jl")        # orthonormal blocks, Rayleigh–Ritz
 include("workspace.jl")
 include("blocks.jl")
-include("quadratic.jl")
+include("quadratic/factored.jl")     # quadratics: the factored part,
+include("quadratic/construct.jl")    # the constructors,
+include("quadratic/operations.jl")   # the value, the pairing, the products,
+include("quadratic/bounds.jl")       # the norm and spectrum bounds
+include("quadratic/reference.jl")    # and the trace and dense forms
 include("mixed.jl")                  # mixed real and complex quadratics
 include("rules/interface.jl")       # rule parts: the interface,
 include("rules/structure.jl")       # how they meet the other parts,
@@ -122,10 +126,11 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # defines it; every type is in src/types.jl.
 
 # Quadratics and their parts.
-#   Quadratic, ComplexQuadratic, LowRank, OffsetDiagonal  src/quadratic.jl
+#   Quadratic, ComplexQuadratic, OffsetDiagonal  src/quadratic/construct.jl
+#   LowRank                                       src/quadratic/factored.jl
 #   the equalities a quadratic is held to: Equalities, isEquality,
 #   equalityCount, equalityErrors, equalityProjector,
-#   ontoEqualities!, EqualityProjector                    src/quadratic.jl
+#   ontoEqualities!, EqualityProjector           src/quadratic/factored.jl
 #   PointwiseCoupling                                     src/blocks.jl
 #   RuleTerm and the built-in rules' parameters           src/rules/interface.jl
 #   ImproperParameter                                     src/rules/realified.jl
@@ -169,7 +174,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # Evaluation: the value q(x), the pairing with the moment matrix of a point and
 # its fields, and the constant and linear coefficient of q as a polynomial,
-# whatever its storage.                                    src/quadratic.jl
+# whatever its storage.                        src/quadratic/operations.jl
 @compat public evaluate, pair, constantTerm, linearTerm
 
 # Combination: weighted sums (Lagrangians) and their plans, scaling, placement
@@ -245,7 +250,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # Moving a quadratic, or any array, between host and device: Adapt.adapt,
 # reachable as Quadratics.adapt (the methods for this module's types are
-# with their code: src/quadratic.jl, src/blocks.jl, src/pointwise.jl,
+# with their code: src/quadratic/, src/blocks.jl, src/pointwise.jl,
 # src/rules/ and src/qcqp/families.jl).
 @compat public adapt
 
@@ -265,13 +270,14 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # The homogeneous form: lifted arrays, their pairing and the product with Q̂,
 # the trace inner product, and the dense Q̂ (tests and small examples only).
-#                                                          src/quadratic.jl
+#               src/quadratic/operations.jl and src/quadratic/reference.jl
 @compat public Lifted, lift, liftedFactor, hPair, hMul, hMul!, traceInner,
                homogeneousMatrix
 
 # The operator A, the primitive of the iterative methods, the bound on ‖A‖
 # that scales the tolerances, the bounds of its spectrum from its structure,
-# and whether they are bounds (with rule parts).           src/quadratic.jl
+# and whether they are bounds (with rule parts).
+#                  src/quadratic/operations.jl and src/quadratic/bounds.jl
 @compat public applyA, applyA!, normBound, spectrumBounds, hasNormBound
 
 # The structure behind blocks, rules and the pointwise part.

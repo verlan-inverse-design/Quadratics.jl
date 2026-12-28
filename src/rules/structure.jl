@@ -361,9 +361,9 @@ function _packagePointwise(layout::BlockLayout, couplings, groups,
 end
 
 # The structure on the device of the array type `to`, for a quadratic moved
-# there (its `adapt`, src/quadratic.jl): the index sets and per-rule maps
-# move, ranges staying ranges, and what lives on the host is shared. The same
-# structure as one built there from the patterns.
+# there (its `adapt`, src/quadratic/construct.jl): the index sets and
+# per-rule maps move, ranges staying ranges, and what lives on the host is
+# shared. The same structure as one built there from the patterns.
 function Adapt.adapt_structure(to, structure::_RuleStructure
                                )::_RuleStructure
     TI = typeof(adapt(to, Int[]))

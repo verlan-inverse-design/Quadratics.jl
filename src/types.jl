@@ -9,7 +9,7 @@
 #   2. Workspaces                  src/workspace.jl
 #   3. Blocks and couplings        src/blocks.jl
 #   4. Rule parts                  src/rules/
-#   5. Quadratics                  src/quadratic.jl
+#   5. Quadratics                  src/quadratic/
 #   6. Placement                   src/placement.jl
 #   7. The pointwise part          src/pointwise.jl
 #   8. Solve and definiteCheck     src/solve/, src/rules/coupled.jl,
@@ -646,7 +646,7 @@ struct _WithoutFactorization{R<:RulePart} <: RulePart
 end
 
 # =============================================================================
-# 5. Quadratics (src/quadratic.jl)
+# 5. Quadratics (src/quadratic/)
 # =============================================================================
 
 # Internal: marks the inner constructors that take their parts as given: of
@@ -663,7 +663,7 @@ struct _GivenParts end
 # an equality group (`Equalities`): its core is zero, so that it adds
 # nothing to the quadratic's value, and its measurements are held at zero,
 # Uᴴx + β = 0, by what solves or checks the quadratic (developer notes §2,
-# "Equalities"). Constructors and documentation: src/quadratic.jl.
+# "Equalities"). Constructors and documentation: src/quadratic/factored.jl.
 struct LowRank{T<:Number, TU<:AbstractMatrix{T}, TB<:AbstractVector{T},
                TC<:AbstractMatrix{T}}
     U::TU
@@ -674,7 +674,8 @@ struct LowRank{T<:Number, TU<:AbstractMatrix{T}, TB<:AbstractVector{T},
     function LowRank{T}(U::AbstractMatrix, β::AbstractVector,
                         C::AbstractMatrix;
                         support = nothing)::LowRank{T} where {T<:Number}
-        # Checked and copied as T, on one device (src/quadratic.jl).
+        # Checked and copied as T, on one device
+        # (src/quadratic/construct.jl).
         (; U, β, C, support) = _lowRankParts(T, U, β, C, support)
         return new{T, typeof(U), typeof(β), typeof(C)}(U, β, C, support,
                                                        false)
@@ -704,7 +705,7 @@ struct Lifted{TT<:AbstractVector, TB<:AbstractMatrix}
     top::TT
     body::TB
     function Lifted(top::AbstractVector, body::AbstractMatrix)::Lifted
-        # Checked, on one device (src/quadratic.jl).
+        # Checked, on one device (src/quadratic/construct.jl).
         (; top, body) = _liftedParts(top, body)
         return new{typeof(top), typeof(body)}(top, body)
     end
@@ -717,7 +718,7 @@ const _AffineForm = Tuple{Union{Nothing, Int}, AbstractVector, Number}
 # A diagonal part with offsets, −(x − o)ᴴ Diagonal(d) (x − o): the real
 # entries d and the offsets o over the flat x (zero outside the support), and
 # the support, a list of blocks (nothing for every block). Constructors and
-# documentation: src/quadratic.jl.
+# documentation: src/quadratic/construct.jl.
 struct OffsetDiagonal{TD<:AbstractVector{<:Real}, TO<:AbstractVector}
     d::TD
     o::TO
@@ -739,7 +740,7 @@ end
 # −x_bᴴR(ϑ)x_b on its block, with the structure of how they meet the other
 # parts (`nothing` without rules); and the first block labelled :rule without
 # a rule term, which every operation refuses (`nothing` when there is none).
-# Constructors and documentation: src/quadratic.jl.
+# Constructors and documentation: src/quadratic/construct.jl.
 mutable struct Quadratic{T<:Number, RealT<:Real,
                          TB<:Union{Nothing, AbstractVector{T}},
                          TD<:Union{Nothing, Diagonal{RealT}},
@@ -786,10 +787,11 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
                           completeSquares::Bool, planned = nothing
                           )::Quadratic{T} where {T<:Number}
         RealT = real(T)
-        # Checked and copied as T, on one device (src/quadratic.jl), or in
+        # Checked and copied as T, on one device
+        # (src/quadratic/construct.jl), or in
         # their fields for a mixed quadratic (src/mixed.jl). `planned`: a
         # quadratic whose couplings these are, for their structure
-        # (`_withCouplingsOf`, src/quadratic.jl).
+        # (`_withCouplingsOf`, src/quadratic/construct.jl).
         (; layout, labels, b, D, offsets, lowRank, couplings, pointwise,
          rules, ruleStructure) = fields === nothing ?
             _quadraticParts(T, n, b, D, lowRank, blockSizes, couplings,
@@ -797,7 +799,7 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
             _mixedParts(T, n, b, D, lowRank, blockSizes, fields, couplings,
                         labels, rules)
         c = RealT(c)
-        # The offsets of an expanded square (src/quadratic.jl).
+        # The offsets of an expanded square (src/quadratic/construct.jl).
         if completeSquares && b !== nothing && lowRank !== nothing
             c, b, lowRank = _completeSquares(c, b, lowRank, layout)
         end
@@ -836,7 +838,8 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
 end
 
 # A quadratic of a complex variable: the same type, with element type
-# Complex{RealT}. Constructor and documentation: src/quadratic.jl.
+# Complex{RealT}. Constructor and documentation:
+# src/quadratic/construct.jl.
 const ComplexQuadratic{RealT} = Quadratic{Complex{RealT}, RealT}
 
 # A real coupling of a mixed quadratic's realification, between the rows of

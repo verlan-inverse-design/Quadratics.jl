@@ -149,9 +149,10 @@ function _pointwiseStructure(layout::BlockLayout, couplings, groups, like;
 end
 
 # The structure on the device of the array type `to`, for a quadratic moved
-# there (its `adapt`, src/quadratic.jl): the index sets move, ranges staying
-# ranges, and what lives on the host is shared, as it holds no numbers. The
-# same structure as one built there from the coupling patterns.
+# there (its `adapt`, src/quadratic/construct.jl): the index sets move,
+# ranges staying ranges, and what lives on the host is shared, as it holds
+# no numbers. The same structure as one built there from the coupling
+# patterns.
 function Adapt.adapt_structure(to, structure::PointwiseStructure
                                )::PointwiseStructure
     TI = typeof(adapt(to, Int[]))
@@ -597,8 +598,8 @@ _closureOn(structure::PointwiseStructure, layout::BlockLayout, support,
 # couplings again would give (`_pointwiseStructure`) without its search
 # over every coupled entry for the components: for the quadratics that a
 # solve derives from one it holds, with that one's couplings
-# (`_withCouplingsOf`, src/quadratic.jl). Nothing where `known` is not the
-# structure's closures' (planned otherwise).
+# (`_withCouplingsOf`, src/quadratic/construct.jl). Nothing where `known`
+# is not the structure's closures' (planned otherwise).
 function _regrouped(structure::PointwiseStructure{TI}, layout::BlockLayout,
                     known, groups, like
                     )::Union{Nothing, PointwiseStructure{TI}} where {TI}

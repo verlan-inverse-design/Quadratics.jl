@@ -13,7 +13,8 @@
 # - a coupling on the coordinates it joins, Complex{T} when either block is
 #   complex, its global indices those of the coordinates.
 #
-# The pairings and products act on the parts as they are (src/quadratic.jl).
+# The pairings and products act on the parts as they are
+# (src/quadratic/operations.jl).
 # Every method that reads the structure rather than products runs on the
 # quadratic's realification, the plain real quadratic of the same form on
 # the realified rows (`_realification`), made per call from the stored
@@ -298,8 +299,8 @@ function _groupVector(groups::Vector)::Vector{<:LowRank}
 end
 
 # A coupling placed in a mixed quadratic (the couplings': `_resolveCouplings`
-# of src/quadratic.jl, equal patterns merged as for one field): checked
-# against the coordinates of its blocks, ξ copied in its field, complex
+# of src/quadratic/construct.jl, equal patterns merged as for one field):
+# checked against the coordinates of its blocks, ξ copied in its field, complex
 # when either block is complex (real values converted) and real between
 # real blocks (where an imaginary part is refused), and the global indices
 # those of the coordinates, on the device of ξ.
@@ -816,7 +817,8 @@ end
 # -----------------------------------------------------------------------------
 #
 # The pairings and products of a mixed quadratic act on its parts as they are
-# stored (src/quadratic.jl): its real parts on the rows, as for one field,
+# stored (src/quadratic/operations.jl): its real parts on the rows, as for
+# one field,
 # and a complex group or the couplings on the coordinates of their blocks,
 # gathered from the rows and written back with Π, the real part alone on real
 # blocks and on the homogeneous row. These helpers are the coordinate side.
