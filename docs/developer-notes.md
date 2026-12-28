@@ -1587,6 +1587,7 @@ The study counts $0.011\sqrt{n}$ last places lost where the terms round at rando
 
 On the host a group of more than 4096 rows (`_MEASURED_ROWS`) is now measured in pieces of that many rows, the runs of its blocks filling a piece in their order, and the pieces' sums are added in pairs: the first half's and the rest's, each made the same way.
 Every partial sum is then short, and the rounding of the whole grows with the logarithm of the number of pieces and not with the rows.
+A complex group of a mixed quadratic, measured on the coordinates of its support (`_measureCoordinates`, §3), is taken in the same pieces of its coordinates (raised by the fan-out session on reading the change): the methods run on the realification, whose groups are on rows, but the value, the pairings and a slot's errors read the group as stored.
 The solves above are right to 0.2 to 0.6 $\varepsilon$ with residuals under one, are not refined, and take 10 ms at $3\times 10^{5}$ rows and 52 ms at $10^{6}$ on this machine (the study, with a method of the same pieces defined in its script: 31 ms at $10^{6}$ rows and 0.35 s at $10^{7}$); §9, "The measurement in pieces", has the table.
 A group of 4096 rows or fewer is measured as it was, bit for bit, and so is every group on a device, whose reductions sum in short runs of their own: the study has the device's solve of the same quadratics right to 0.1 to 0.9 $\varepsilon$ at every size.
 What is left as it was: the measurement of a mixed quadratic's complex group on its coordinates (`_measureCoordinates`); the Gram matrices of the columns and the bordered system's weighted one, sums of the same length whose terms do not cancel (the study has $`\mathbf{u}^{\dagger}\mathbf{D}^{-1}\mathbf{u}`$ right to 1 to 4 $\varepsilon$); and the value at such a point, where `evaluate` squares a measurement of 20 known to a last place of 32: with the pieces it is right to $10^{-3}$ of the value at $10^{6}$ rows where it was off by a hundred times it, and its digits need the measurement in two words (the study's kernel; the plan's §5.11).
@@ -3656,6 +3657,14 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
   | $10^{6}$ | 17.0 s, yes | 347, 1409 $\varepsilon$ | 52 ms, no | 0.33 $\varepsilon$ | 0 | $`1.6\times 10^{-3}`$ |
 
   With the multipliers of the rows under one half drawn again (the study's second instance, whose roundings go either way): 0.55, 0.25 and 0.24 $\varepsilon$ at the last three sizes, unrefined, 9, 9 and 51 ms, where the solves were refined in 2.1, 3.9 and 13 s for solutions that needed nothing.
+- **A complex group on a mixed quadratic's coordinates** (one column of weights of 40 bits under random phases, measured on coordinates of the same phases, so that no term cancels; the error of $`\mathbf{u}^{\dagger}\mathbf{z}`$ against the sum in BigFloat, in $\varepsilon$ of it, for three draws):
+
+  | coordinates | as one product | in pieces |
+  |---|---|---|
+  | 4096 | 0.07, 2.87, 1.99 | the same (one piece) |
+  | $10^{5}$ | 5.97, 4.08, 4.36 | 0.07, 0.52, 0.42 |
+  | $3\times 10^{5}$ | 0.69, 0.91, 19.98 | 0.18, 0.03, 0.71 |
+  | $10^{6}$ | 3.66, 11.66, 30.86 | 0.52, 0.40, 0.12 |
 
 **The product in twice the precision in pieces** (2026-12-28; `_addTwiceTimes!`, `_addTwiceRows!`, `_TWICE_ROWS`, `_TWICE_TERMS`; measured by the fan-out study, its README's question 6 and `results/twice-774b9b5.txt`).
 

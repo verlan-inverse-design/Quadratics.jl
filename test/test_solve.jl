@@ -351,6 +351,23 @@ end
         @test !haskey(result.details, :refinement)
         @test norm(big.(result.x) .- xClosed) / norm(xClosed) <= 4 * eps()
     end
+    # A complex group on the coordinates of a mixed quadratic's block is
+    # measured the same way: its sum over 300 000 coordinates to rounding,
+    # which one inner product missed by 20 ε.
+    rng = Xoshiro(3)
+    s, φ = Float64.(rand(rng, 1:2^40, n)), 2π .* rand(rng, n)
+    u, z = s .* cis.(φ), rand(rng, n) .* cis.(φ)
+    group = LowRank(reshape(u, n, 1), [0.0im], fill(1.0, 1, 1);
+                    support = [2])
+    mixed = Quadratic(2 + 2n; D = ones(2 + 2n), lowRank = group,
+                      blockSizes = [2, n], fields = [:real, :complex])
+    measured = Quadratics._measure(
+        mixed.layout, mixed.lowRank[1],
+        Quadratics.realified(mixed, vcat(zeros(2), z)))[1]
+    exact = setprecision(BigFloat, 256) do
+        sum(conj.(Complex{BigFloat}.(u)) .* Complex{BigFloat}.(z))
+    end
+    @test abs(measured - exact) <= 2 * eps() * abs(exact)
     # The pieces: at most 4096 rows each, the runs' rows in their order; one
     # piece of them all for a shorter group, and on a device.
     pieces = Quadratics._measuredPieces(

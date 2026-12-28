@@ -829,10 +829,16 @@ _onCoordinates(layout::BlockLayout, group)::Bool =
     isMixed(layout) && eltype(group) <: Complex
 
 # U_gᴴZ for the coordinates Z of the group's support, gathered from the rows
-# X of every block: r × m, or r for a vector.
-_measureCoordinates(layout::BlockLayout, group,
-                    X::AbstractVecOrMat)::AbstractVecOrMat =
-    multiply(group.U', _gatherCoordinates(X, layout, group.support))
+# X of every block: r × m, or r for a vector. On the host a group of more
+# than `_MEASURED_ROWS` coordinates is measured in pieces of that many, as
+# one on the rows is (`_measure`, src/quadratic.jl).
+function _measureCoordinates(layout::BlockLayout, group,
+                             X::AbstractVecOrMat)::AbstractVecOrMat
+    U, Z = group.U, _gatherCoordinates(X, layout, group.support)
+    pieces = _measuredPieces(U, [(1:size(U, 1), 1:size(Z, 1))])
+    length(pieces) > 1 || return multiply(U', Z)
+    return _addedInPairs(piece -> _measuredRuns(U, Z, piece), pieces)
+end
 
 # out += α Π(U_g W) on the rows of every block.
 function _addCoordinateProduct!(out::AbstractVecOrMat, layout::BlockLayout,
