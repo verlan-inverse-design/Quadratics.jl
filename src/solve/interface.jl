@@ -1,5 +1,5 @@
 # Solving with A and checking its definiteness (developer notes §6 for the
-# direct methods, §7 for the iterative ones). The types are in src/types.jl.
+# direct methods, §7 for the iterative ones). The types are in src/types/.
 #
 # For a quadratic q(x) = c + 2 Re(bᴴx) − xᴴAx with A = D + Ξ + UCUᴴ:
 #
@@ -31,10 +31,11 @@
 # Rayleigh–Ritz, and one scalar per column.
 
 # This file holds the entry points and the checks they share; the
-# methods' options are in methods.jl, the direct methods in direct.jl,
-# compression.jl and bordered.jl, the iterative ones in iterative.jl, the
+# methods' options are in methods.jl, the direct methods in direct/,
+# compression.jl and bordered.jl, the iterative ones in iterative/, the
 # solve of given columns by the energy split (a Lagrangian's Hessian's) in
-# hessian.jl and the helpers they share in helpers.jl.
+# splitSolve.jl, the certificates of a result in certificates.jl and the
+# equalities' projector in src/quadratic/equalities.jl.
 
 # =============================================================================
 # Entry points
@@ -260,8 +261,8 @@ end
 
 # The quadratic that the solves and checks of q run on, the same function of
 # the same vectors, on S where q is held to equalities: q with the columns of
-# its factored part even (`_evenColumns`, src/solve/direct.jl; q itself where
-# they are), then on a rough basis of them (`_onColumnBasis`,
+# its factored part even (`_evenColumns`, src/solve/direct/range.jl; q itself
+# where they are), then on a rough basis of them (`_onColumnBasis`,
 # src/solve/columnBasis.jl; as they are where no column is near the others
 # and the equalities'), and of a mixed quadratic its realification
 # (src/mixed.jl). The mixed one's groups are brought to their bases in their

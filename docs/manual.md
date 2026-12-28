@@ -481,7 +481,8 @@ The direct methods are the ground truth and work in $O(n)$ per count on diagonal
 
 ### 3.5 The linear algebra underneath
 
-The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`.
+The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
+Two routines work on the span of columns $\mathbf{X}$ through its Gram matrix $\mathbf{M} = \mathbf{X}^{\dagger}\mathbf{X}$, on the host: `gramRange(M; tolerance)` returns `(scale, B)` with the columns of $`\mathbf{X}\,\mathrm{diag}(\mathtt{scale})\,\mathbf{B}`$ orthonormal, the directions whose eigenvalue is at most `tolerance` times the largest dropped once every column has unit length, and `hermitianPencil(G, M; tolerance)` returns `(θ, C, dropped)`, the pencil $\mathbf{G}\mathbf{c} = \theta\mathbf{M}\mathbf{c}$ on that range with $`\mathbf{C}^{\dagger}\mathbf{M}\mathbf{C} = \mathbf{I}`$: the Ritz pairs of an operator on the span, from $`\mathbf{G} = \mathbf{X}^{\dagger}\mathbf{A}\mathbf{X}`$.
 Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), chosen otherwise by `linearAlgebraBackend(arrays...)` from the arrays and element types:
 
 - `FaerBackend`: CPU arrays of machine floats, through the Rust library (the default where it is built);
@@ -504,6 +505,13 @@ Quad.solveLU(F, [1.0, 2.0]) == Quad.solveLU(A, [1.0, 2.0])   # true, bit for bit
 Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
 Quad.isPositiveDefinite(A), first(Quad.hermitianEigen(A)) ≈ eigvals(A)   # (true, true)
 Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
+Quad.hermitianPart([4.0 2.0; 0.0 3.0]) == [4.0 1.0; 1.0 3.0]   # true
+X = [1.0 1.0 2.0; 0.0 1.0 1.0; 0.0 0.0 0.0]   # the third column: the others' sum
+scale, B = Quad.gramRange(X' * X; tolerance = 1e-12)
+Q = (X .* scale') * B; Q' * Q ≈ I(2)          # true: two directions, orthonormal
+θ, C, dropped = Quad.hermitianPencil(X' * Diagonal([1.0, 2.0, 3.0]) * X, X' * X;
+                                     tolerance = 1e-12)
+θ ≈ [1.0, 2.0], dropped                       # (true, 1)
 Quad.innerProduct([1.0im, 2.0], [1.0, 1.0])   # conj(a)ᵀb = 2.0 - 1.0im
 ```
 
@@ -848,7 +856,7 @@ On a slot with rule parts the methods by products take it (`ConjugateGradient`, 
 `warmStart = nothing` starts any method from its own start, and a vector or a block with $n$ rows on the quadratic's device starts it there, as in `definiteCheck` (§3.3).
 A solved slot gives:
 
-- `certificates(L, k)`, a `DualCertificates`: the certified bound `dual` on $\mathtt{D}(\boldsymbol{\lambda})$, the raw dual `rawDual` $= q_{\boldsymbol{\lambda}}(\tilde{\mathbf{x}})$ at the computed point and the `dualCorrection` and `dualRounding` between them, the `dualScale` of the dual's terms, the wall-source energy `energy` $= \mathbf{R}$, the penalized dual, the Shor value, the gap term `gap` $= \boldsymbol{\lambda}^{\intercal}\mathbf{e}$, the point errors `pointErrors` $= \lVert\mathbf{e}\rVert_{\infty}$, the `defect` of the identity that ties them, a bound on how far the computed point can be from the exact one of the slot's quadratic as assembled (`displacement`), the label, whether the multipliers are in the cone, `certified` (a bound only then), and the solve's, the refinement's (`refine = true`) and the check's certificates. With `errorBounds = true` it also bounds how far the fields can be from the exact ones and the errors of the gradient and of $\mathbf{R}$ (`fieldDisplacement`, `gradientError`, `energyError`), which are `nothing` otherwise: they take the fields' residuals and a norm bound of every constraint, and nothing else reads them;
+- `certificates(L, k)`, a `DualCertificates`: the certified bound `dual` on $\mathtt{D}(\boldsymbol{\lambda})$, the raw dual `rawDual` $= q_{\boldsymbol{\lambda}}(\tilde{\mathbf{x}})$ at the computed point and the `dualCorrection` and `dualRounding` between them, the `dualScale` of the dual's terms, the wall-source energy `energy` $= \mathbf{R}$, the penalized dual, the Shor value, the gap term `gap` $= \boldsymbol{\lambda}^{\intercal}\mathbf{e}$ and the `gradient` that it is formed from (`gradient!`'s, below), the point errors `pointErrors` $= \lVert\mathbf{e}\rVert_{\infty}$, the `defect` of the identity that ties them, a bound on how far the computed point can be from the exact one of the slot's quadratic as assembled (`displacement`), the label, whether the multipliers are in the cone, `certified` (a bound only then), and the solve's, the refinement's (`refine = true`) and the check's certificates. With `errorBounds = true` it also bounds how far the fields can be from the exact ones and the errors of the gradient and of $\mathbf{R}$ (`fieldDisplacement`, `gradientError`, `energyError`), which are `nothing` otherwise: they take the fields' residuals and a norm bound of every constraint, and nothing else reads them;
 - `gradient!(g, L, k)`: the gradient of the penalized dual in the multipliers, in their layout ($M + M_{\nu}$ entries, $2F$ with one instance and one store per family);
 - `errors!(E, L, k, f)`: the point errors of family $f$'s underlying constraints, $n_{f}\times(1 + K)$; with `fields = Y′` ($n\times K'$), those of other fields in place of the slot's $\mathbf{Y}$, such as a recombination of the sources would give;
 - `crossPairings!(P, L, k, f)`: the $K\times K$ largest cross pairings $`\max_{i}\lvert\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})\rvert`$ of the fields with family $f$'s underlying constraints, half of what superposing sources $k$ and $l$ would move its point errors by;
@@ -1566,7 +1574,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
 | `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `Double64` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Double64` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |

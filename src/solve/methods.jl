@@ -1,5 +1,5 @@
 # The methods of solve and definiteCheck: their options, defaults and
-# checks (developer notes §6 and §7). The types are in src/types.jl.
+# checks (developer notes §6 and §7). The types are in src/types/.
 
 # =============================================================================
 # Methods: options and defaults
@@ -551,3 +551,8 @@ function Base.show(io::IO, result::EigenResult)::Nothing
     isempty(result.details) || print(io, ", details = ", result.details)
     print(io, ")")
 end
+
+# The method with `statusCounts = false` and every other option as it is
+# (field by field, so that an option added to DirectSolve is kept too).
+_withoutStatusCounts(method::DirectSolve)::DirectSolve =
+    _withFields(method; statusCounts = false)

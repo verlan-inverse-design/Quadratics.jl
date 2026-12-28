@@ -1,7 +1,7 @@
 # The Lagrangian of a quadratically constrained program, assembled in
 # evaluation slots at several multiplier points at once: construction,
 # accessors and the operations on shared state (developer notes §10;
-# src/qcqp/evalSlots.jl has the operations on an evaluation slot).
+# src/qcqp/slots.jl has the operations on an evaluation slot).
 #
 # With the objective q₀ and F constraint families, each with m_f
 # representatives R_{f,1}, …, R_{f,m_f} (its instances; one by default) and
@@ -19,7 +19,7 @@
 #
 # The type holds the storage and the operations; the policy (which multipliers
 # to try, when to check definiteness, when to fold, which representatives to
-# choose) belongs to the dual programs. The types are in src/types.jl.
+# choose) belongs to the dual programs. The types are in src/types/.
 
 """
     Lagrangian(objective, families; multipliers, instances = 1, stores = 1,

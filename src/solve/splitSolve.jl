@@ -1,10 +1,10 @@
 # The energy split of the direct methods' bordered system: A⁻¹ read through
 # given columns, with one step of refinement of the split (developer notes
 # §10). It is the solve of a Lagrangian's evaluation slot for a caller's
-# right-hand sides, `solve!(Z, L, k, G)` (src/qcqp/evalSlots.jl), from which
+# right-hand sides, `solve!(Z, L, k, G)` (src/qcqp/slots.jl), from which
 # a dual program forms its Hessian with the columns of `hessianColumns!`. On
 # a block plan's chunks and with the wall's span the split is composed in
-# src/blockPlan.jl and src/solve/wall.jl.
+# src/solve/chunked.jl, src/solve/border.jl and src/solve/wall.jl.
 
 # =============================================================================
 # The energy split: A⁻¹ read through given columns

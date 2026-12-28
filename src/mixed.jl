@@ -13,7 +13,8 @@
 # - a coupling on the coordinates it joins, Complex{T} when either block is
 #   complex, its global indices those of the coordinates.
 #
-# The pairings and products act on the parts as they are (src/quadratic.jl).
+# The pairings and products act on the parts as they are
+# (src/quadratic/operations.jl).
 # Every method that reads the structure rather than products runs on the
 # quadratic's realification, the plain real quadratic of the same form on
 # the realified rows (`_realification`), made per call from the stored
@@ -81,7 +82,7 @@ end
 # =============================================================================
 
 # The parts of a new mixed quadratic (`Quadratic{T}(n; fields, …)`,
-# src/types.jl), checked against each other and stored in their fields, on
+# src/types/), checked against each other and stored in their fields, on
 # one device, as `_quadraticParts` stores those of a quadratic of one field:
 # a vector or diagonal part given per coordinate or on the realified rows,
 # which its length tells apart (they coincide only without complex blocks,
@@ -298,8 +299,8 @@ function _groupVector(groups::Vector)::Vector{<:LowRank}
 end
 
 # A coupling placed in a mixed quadratic (the couplings': `_resolveCouplings`
-# of src/quadratic.jl, equal patterns merged as for one field): checked
-# against the coordinates of its blocks, ξ copied in its field, complex
+# of src/quadratic/construct.jl, equal patterns merged as for one field):
+# checked against the coordinates of its blocks, ξ copied in its field, complex
 # when either block is complex (real values converted) and real between
 # real blocks (where an imaginary part is refused), and the global indices
 # those of the coordinates, on the device of ξ.
@@ -406,14 +407,6 @@ function _realifiedPackagePointwise(rowsLayout::BlockLayout, patterns,
                 for (c, t) in enumerate(patterns)]
     return _pointwiseStructure(rowsLayout, standIns, supports, like; phases)
 end
-
-# The rule terms of a realification as its rule structure sees them: a
-# complex rule on a complex block realified (two rows per pixel), its
-# parameter as it is (the structure reads only which ports it absorbs).
-_realifiedTerms(layout::BlockLayout, rules::Vector)::Vector{RuleTerm} =
-    [_isComplexBlock(layout, _termBlock(term, "a mixed quadratic")) ?
-     RuleTerm(term.blocks, _RealifiedRule(term.rule), term.ϑ) : term
-     for term in rules]
 
 # The realified rows whose component's pivots are paired, with proper
 # eliminations into a rule (developer notes §11): the rows of complex
@@ -716,31 +709,6 @@ function _realifiedCouplings(q::Quadratic; phases::Bool = true)::Tuple
     return couplings, _realifiedPointwise(q, structure; phases)
 end
 
-# The rule terms of the realification and its rule structure: (nothing,
-# nothing) without rule parts. A term on a complex block becomes the
-# realified rule with its parameter as an ImproperParameter, the term's own
-# shared; the structure has no proper pixels at a call whose diagonal is
-# improper on a complex coordinate (`_properDiagonal`), nor at one that
-# takes the plain structure (`phases = false`) where the phases pair the
-# pivots of complex–complex pairs, which the plain one does not.
-function _realifiedRules(q::Quadratic; phases::Bool = true)::Tuple
-    q.rules === nothing && return nothing, nothing
-    structure = q.pointwise::_MixedStructure
-    like = _typedPrototype(q)
-    terms = [_isComplexBlock(q.layout,
-                             _termBlock(term, "a mixed quadratic")) ?
-             RuleTerm(term.blocks, _RealifiedRule(term.rule),
-                      term.ϑ isa ImproperParameter ? term.ϑ :
-                      _withoutImproper(term.ϑ,
-                                       _complexArrayLike(term.ϑ, like))) :
-             term
-             for term in q.rules]
-    proper = _properDiagonal(q) && (phases || !_pairsPhased(structure))
-    ruleStructure = proper ? structure.rules :
-                    _withoutProperPixels(structure.rules)
-    return terms, ruleStructure
-end
-
 # Whether the diagonal is equal on the two rows of every complex coordinate
 # (a weight of |z|², proper): what the proper eliminations into a realified
 # rule need (developer notes §11, "Properness is structural").
@@ -816,7 +784,8 @@ end
 # -----------------------------------------------------------------------------
 #
 # The pairings and products of a mixed quadratic act on its parts as they are
-# stored (src/quadratic.jl): its real parts on the rows, as for one field,
+# stored (src/quadratic/operations.jl): its real parts on the rows, as for
+# one field,
 # and a complex group or the couplings on the coordinates of their blocks,
 # gathered from the rows and written back with Π, the real part alone on real
 # blocks and on the homogeneous row. These helpers are the coordinate side.
@@ -831,7 +800,7 @@ _onCoordinates(layout::BlockLayout, group)::Bool =
 # U_gᴴZ for the coordinates Z of the group's support, gathered from the rows
 # X of every block: r × m, or r for a vector. On the host a group of more
 # than `_MEASURED_ROWS` coordinates is measured in pieces of that many, as
-# one on the rows is (`_measure`, src/quadratic.jl).
+# one on the rows is (`_measure`, src/quadratic/factored.jl).
 function _measureCoordinates(layout::BlockLayout, group,
                              X::AbstractVecOrMat)::AbstractVecOrMat
     U, Z = group.U, _gatherCoordinates(X, layout, group.support)

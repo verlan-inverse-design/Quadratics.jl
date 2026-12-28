@@ -2,7 +2,7 @@
 # wall's complement"): a lower bound on λ_min(A) from products with A alone,
 # for a check given the span of the wall's near-null space (`wall`), whose
 # directions the direct methods eliminate (src/solve/wall.jl). The type is
-# in src/types.jl.
+# in src/types/.
 
 """
     WallComplement(T = Float64; inner, solver, roundingUnits)
@@ -88,7 +88,7 @@ _definiteCheck(method::WallComplement, q::Quadratic, warmStart, rng,
 # its docstring says. `kept` is what a caller keeps of q, or nothing: its
 # restricted quadratic, for the inner check on A of a quadratic held to
 # equalities; or a setup of conjugate gradients with this span
-# (`_wallSetup`, src/solve/wall.jl), whose basis, held quadratic and
+# (`_wallSetup`, src/solve/wallProducts.jl), whose basis, held quadratic and
 # corrected span Ṽ the check then takes, with no solve of its own.
 #
 # On a quadratic held to equalities of its own everything is read on S:
@@ -254,24 +254,23 @@ function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
                      AV::AbstractMatrix, unit::RealT, normA::RealT,
                      projector = nothing
                      )::Union{Nothing, NamedTuple} where {RealT <: Real}
-    hermitian(M)::AbstractMatrix = (M + M') / 2
-    ZV = Array(multiply(Z', V))
-    singular = sqrt(max(first(hermitianEigen(hermitian(ZV' * ZV))[1]),
+    ZV = _onHost(multiply(Z', V))
+    singular = sqrt(max(first(hermitianEigenvalues(hermitianPart(ZV' * ZV))),
                         zero(RealT)))
     singular >= 1 / 2 || return nothing
-    S = hermitian(Array(multiply(V', AV)))
-    G = hermitian(Array(multiply(V', V)))
+    S = hermitianPart(_onHost(multiply(V', AV)))
+    G = hermitianPart(_onHost(multiply(V', V)))
     E = _ontoEqualities!(AV .- multiply(Z, multiply(Z', AV)), projector,
                          false)
     P = V .- multiply(Z, _onDeviceOf(Z, ZV))
-    EE = hermitian(Array(multiply(E', E)))
-    EP = Array(multiply(E', P))
-    PP = hermitian(Array(multiply(P', P)))
+    EE = hermitianPart(_onHost(multiply(E', E)))
+    EP = _onHost(multiply(E', P))
+    PP = hermitianPart(_onHost(multiply(P', P)))
     g, U = hermitianEigen(G)
     minimum(g) > 0 || return nothing
     # Rayleigh–Ritz on Ṽ's span through G^(−1/2).
     root = U * Diagonal(inv.(sqrt.(g))) * U'
-    θ, Y = hermitianEigen(hermitian(root * S * root))
+    θ, Y = hermitianEigen(hermitianPart(root * S * root))
     c = root * Y[:, 1:1]
     Vc = multiply(V, _onDeviceOf(V, c))
     scale = norm(Vc)

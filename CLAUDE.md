@@ -68,11 +68,12 @@ before changing any solver, and keep both documents in step with the code.
   (Compat.jl; a no-op on Julia 1.10), and callers qualify names or import them:
   `import Quadratics as Quad`, `Quad.solve(q)`. Tests import what they use
   explicitly and reach internals as `Quadratics._name`.
-- Every struct and abstract type is defined in `src/types.jl`; every other file
-  puts its core functions first and the helpers they share after them; every
-  function definition declares its return type (abstract where an exact type
-  would convert a value). The module file lists the public interface apart
-  from the lower-level names, each group naming its file.
+- Every struct and abstract type is defined in `src/types/`, a file a layer,
+  included in the order in which the types build on each other; every other
+  file puts its core functions first and the helpers they share after them;
+  every function definition declares its return type (abstract where an exact
+  type would convert a value). The module file lists the public interface
+  apart from the lower-level names, each group naming its file.
 - Do not commit the package's `Manifest.toml`.
 
 ## Conventions

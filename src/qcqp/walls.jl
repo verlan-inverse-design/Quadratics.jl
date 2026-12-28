@@ -463,43 +463,20 @@ function _wallGrams(L::Lagrangian{T},
     K = length(L.μ)
     K == 0 && return zeros(T, 0, 0), zeros(T, 0, 0), zeros(T, 0, 0)
     Ŵ, Ŷ = view(L.Ŵ, :, 1:K), view(s.Ŷ, :, 1:K)
-    hermitian(X) = (X .+ X') ./ 2
-    return hermitian(Array(multiply(Ŵ', Ŷ))),
-           hermitian(Array(multiply(Ŷ', Ŷ))),
-           hermitian(Array(multiply(Ŵ', Ŵ)))
+    return hermitianPart(_onHost(multiply(Ŵ', Ŷ))),
+           hermitianPart(_onHost(multiply(Ŷ', Ŷ))),
+           hermitianPart(_onHost(multiply(Ŵ', Ŵ)))
 end
 
-# The pencil G c = θ M c on M's numerical range (`_gramRange`), reduced
-# there: C = D⁻¹ V Λ^{-1/2} Z with CᴴMC = I. Returns (θ ascending, C, the
-# number dropped). On the host.
+# The pencil of the fields' Grams, G c = θ M c on M's numerical range
+# (`hermitianPencil`, src/linalg/subspace.jl), for fields that are finite:
+# those of a slot solved where A_λ is singular are not.
 function _ritzPencil(G::AbstractMatrix{T}, M::AbstractMatrix{T},
                      tolerance::Real)::Tuple where {T}
-    RealT = real(T)
-    K = size(M, 1)
-    K == 0 && return RealT[], zeros(T, 0, 0), 0
     (all(isfinite, G) && all(isfinite, M)) || throw(ArgumentError(
         "the fields are not finite; solve the slot at multipliers where " *
         "A_λ is nonsingular"))
-    scale, B = _gramRange(M, tolerance)
-    Gs = scale .* G .* transpose(scale)
-    H = multiply(B', multiply(Gs, B))
-    θ, Z = hermitianEigen((H .+ H') ./ 2)
-    return collect(RealT, θ), scale .* multiply(B, Z), K - size(B, 2)
-end
-
-# The numerical range of a Gram M = XᴴX (K ≥ 1 columns): M scaled to unit
-# diagonal, D⁻¹MD⁻¹ = VΛVᴴ, and its eigenvalues at most `tolerance` times the
-# largest dropped. Returns (the scale D⁻¹'s diagonal, B = VΛ^{-1/2} on the
-# rest): the columns of X D⁻¹B are orthonormal and span X's numerical range.
-function _gramRange(M::AbstractMatrix{T}, tolerance::Real)::Tuple where {T}
-    RealT = real(T)
-    norms = sqrt.(max.(real.([M[i, i] for i in axes(M, 1)]), zero(RealT)))
-    scale = [d > 0 ? inv(d) : zero(RealT) for d in norms]
-    Ms = scale .* M .* transpose(scale)
-    λ, V = hermitianEigen(Ms)
-    largest = maximum(λ)
-    keep = largest > 0 ? findall(>(tolerance * largest), λ) : Int[]
-    return scale, V[:, keep] ./ transpose(sqrt.(λ[keep]))
+    return hermitianPencil(G, M; tolerance)
 end
 
 # The Ritz pairs of A_λ on the span of the fields of `sources`, in two
@@ -526,9 +503,9 @@ function _wallRitz(L::Lagrangian{T, RealT}, s::_EvalSlot,
     P = workspaceArray(workspace, (:walls, :ritzImages), L.Ŵ, T, n, r)
     multiply!(Q, view(s.Ŷ, :, 1:K), first)
     multiply!(P, view(L.Ŵ, :, 1:K), first)
-    hermitian(X) = (X .+ X') ./ 2
-    θ, Z, again = _ritzPencil(hermitian(Array(multiply(Q', P))),
-                              hermitian(Array(multiply(Q', Q))), tolerance)
+    θ, Z, again = _ritzPencil(hermitianPart(_onHost(multiply(Q', P))),
+                              hermitianPart(_onHost(multiply(Q', Q))),
+                              tolerance)
     r₂ = length(θ)
     r₂ == 0 && return θ, zeros(T, length(sources), 0), RealT[], r
     residuals || return θ, multiply(C₁, Z), RealT[], dependent + again
@@ -581,13 +558,13 @@ function _termCrossGrams(L::Lagrangian{T}, s::_EvalSlot, Y::AbstractMatrix,
                   L, s.multipliers)
     AY = workspaceArray(workspace, (:walls, :termProduct), Y, T, size(Y)...)
     applyA!(AY, Q, Y)
-    Hλ = Array(multiply(Y', AY))
-    objective || return (Hλ .+ Hλ') ./ 2, zeros(T, 0, 0)
+    Hλ = _onHost(multiply(Y', AY))
+    objective || return hermitianPart(Hλ), zeros(T, 0, 0)
     AY = workspaceArray(workspace, (:walls, :objectiveProduct), Y, T,
                         size(Y)...)
     applyA!(AY, L.objective, Y)
-    H₀ = Array(multiply(Y', AY))
-    return (Hλ .+ Hλ') ./ 2, (H₀ .+ H₀') ./ 2
+    H₀ = _onHost(multiply(Y', AY))
+    return hermitianPart(Hλ), hermitianPart(H₀)
 end
 
 # The cross pairings of a family without its own function: closed forms for
@@ -670,14 +647,14 @@ function _crossPairings!(P::AbstractMatrix, errors::_ScalarErrors, family,
     AY = workspaceArray(workspace, (:walls, :scalarProduct), Y,
                         promote_type(eltype(errors.q), eltype(Y)), size(Y)...)
     applyA!(AY, errors.q, Y)
-    H = Array(multiply(Y', AY))
+    H = _onHost(multiply(Y', AY))
     P .= abs.(real.(H .+ H')) ./ 2
     return P
 end
 
 # LiftedFamily: the fields k and l pair under a copy as their homogeneous
 # columns do under Q̂ᵢ, half the first of each with the second of the other
-# (`_addLiftedPairings!`, src/qcqp/families.jl), summed into the columns
+# (`_addLiftedPairings!`, src/qcqp/families/lifted.jl), summed into the columns
 # l ≥ k of a workspace.
 function _crossPairings!(P::AbstractMatrix, errors::_LiftedErrors, family,
                          x::AbstractVector, Y::AbstractMatrix,
@@ -700,8 +677,8 @@ end
 
 # RuleFamily: the fields k and l pair under Q̂ᵢ through their ports'
 # values, from one product with each port on Y (`_addRulePairing!`,
-# src/qcqp/families.jl), summed into the columns l ≥ k of a workspace; and
-# a rule family's lifted copies through the ports' values of their two
+# src/qcqp/families/rule.jl), summed into the columns l ≥ k of a workspace;
+# and a rule family's lifted copies through the ports' values of their two
 # sides (`_addRuleLiftedPairings!`).
 function _crossPairings!(P::AbstractMatrix, errors::_RuleErrors, family,
                          x::AbstractVector, Y::AbstractMatrix,
@@ -972,7 +949,7 @@ function _upperPairings!(P::AbstractArray, errors::_ScalarErrors, family,
                               1 + K))
     hMul!(Ĝ, q, Lifted(top, body))
     # Ẑ's top row is (1, 0, …, 0): it adds Q̂Ẑ's top row to H's first.
-    H = Array(multiply(body', Ĝ.body))
+    H = _onHost(multiply(body', Ĝ.body))
     view(H, 1, :) .+= Array(Ĝ.top)
     P .= _onDeviceOf(P, reshape(real.(H .+ H') ./ 2, 1, 1 + K, 1 + K))
     return P

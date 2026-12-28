@@ -1,6 +1,6 @@
 # Rule terms in a quadratic, and how they meet its other parts (developer
 # notes §11): built with the quadratic, from the patterns alone. The types
-# (RuleTerm, _RuleStructure) are in src/types.jl.
+# (RuleTerm, _RuleStructure) are in src/types/.
 #
 # The blocks with rules are the rule side, the others the package side. A
 # coupling between two package blocks belongs to the package's pointwise part
@@ -191,7 +191,7 @@ end
 # =============================================================================
 
 # The structure of a quadratic's rule terms among its couplings (see
-# _RuleStructure, src/types.jl). `like` is a device array for the index
+# _RuleStructure, src/types/). `like` is a device array for the index
 # arrays. A realified rule's pixel is a coordinate on two rows, its
 # realification's (`_ruleRealFic`), and a component that touches both touches
 # one pixel;
@@ -361,9 +361,9 @@ function _packagePointwise(layout::BlockLayout, couplings, groups,
 end
 
 # The structure on the device of the array type `to`, for a quadratic moved
-# there (its `adapt`, src/quadratic.jl): the index sets and per-rule maps
-# move, ranges staying ranges, and what lives on the host is shared. The same
-# structure as one built there from the patterns.
+# there (its `adapt`, src/quadratic/construct.jl): the index sets and
+# per-rule maps move, ranges staying ranges, and what lives on the host is
+# shared. The same structure as one built there from the patterns.
 function Adapt.adapt_structure(to, structure::_RuleStructure
                                )::_RuleStructure
     TI = typeof(adapt(to, Int[]))
