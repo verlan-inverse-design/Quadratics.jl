@@ -14,7 +14,7 @@
 #   7. The pointwise part          src/pointwise.jl
 #   8. Solve and definiteCheck     src/solve/, src/rules/coupled.jl,
 #                                  src/rules/iterative.jl, src/rules/davidson.jl
-#   9. Constraint families         src/qcqp/families.jl
+#   9. Constraint families         src/qcqp/families/
 #  10. The barrier model           src/qcqp/barrierModel.jl
 #  11. The Lagrangian              src/qcqp/lagrangian.jl,
 #                                  src/qcqp/slots.jl, src/qcqp/walls.jl
@@ -2568,7 +2568,7 @@ struct _Congruence{Q, F, S, RealT, H}
 end
 
 # =============================================================================
-# 10. Constraint families (src/qcqp/families.jl)
+# 10. Constraint families (src/qcqp/families/)
 # =============================================================================
 
 # A collection of underlying constraints that share one structure: the
@@ -2586,7 +2586,7 @@ end
 # polarization; for the norms, an estimate by probes). A family without a
 # combine function (FC = Nothing) is a scalar constraint: one constraint,
 # entering as λR, with no compressed constraint. Constructors and
-# documentation: src/qcqp/families.jl.
+# documentation: src/qcqp/families/family.jl.
 struct ConstraintFamily{Q<:Quadratic, FU, FC, FE, FX, FP, FQ, FA, FN}
     representative::Q
     update!::FU

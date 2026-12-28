@@ -25,7 +25,7 @@ _layoutLength(L::Lagrangian)::Int =
 # combine rule: the first instance with the first store, the one call of a
 # family with one instance and one store, then each further written instance
 # and each further store folded into, of nonzero weight, added to T itself
-# (a rule reads its last argument before it writes it, families.jl). The
+# (a rule reads its last argument before it writes it, families/). The
 # weights w are laid out as the multipliers, and those of inactive
 # multipliers are not read (the first store's enters as zero).
 function _familyTerm!(T::Quadratic, L::Lagrangian, f::Integer,

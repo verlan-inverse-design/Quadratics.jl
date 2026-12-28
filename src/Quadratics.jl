@@ -103,7 +103,12 @@ include("rules/davidson.jl")        # the two-path Davidson method,
 include("rules/shiftInvert.jl")     # shift-and-invert Davidson,
 include("rules/certified.jl")       # the check certified both ways,
 include("rules/conformance.jl")     # and the conformance kit
-include("qcqp/families.jl")          # the Lagrangian: constraint families,
+include("qcqp/families/family.jl")   # the Lagrangian: constraint families
+include("qcqp/families/pointwise.jl") # and the built-in structures: the
+include("qcqp/families/product.jl")  # diagonal and pointwise families, the
+include("qcqp/families/scalar.jl")   # product and definition families, a
+include("qcqp/families/rule.jl")     # scalar constraint, the rule family
+include("qcqp/families/lifted.jl")   # and the lifted family,
 include("qcqp/lagrangian.jl")        # the type and its shared state,
 include("qcqp/slots.jl")             # the operations on an evaluation slot,
 include("qcqp/slotCertificates.jl")  # the bounds behind its certificates,
@@ -208,7 +213,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # of an objective and constraint families, each with one or more
 # representatives (its instances) and one or more compressed constraints (its
 # stores).
-#   the families and the built-in structures              src/qcqp/families.jl
+#   the families and the built-in structures              src/qcqp/families/
 #   the type, its accessors (blockPlan(L) among them, public above), the
 #   operations on its shared state, and embedding it into a larger layout
 #   and retracting it from one (embed and retract, above)
@@ -251,7 +256,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # Moving a quadratic, or any array, between host and device: Adapt.adapt,
 # reachable as Quadratics.adapt (the methods for this module's types are
 # with their code: src/quadratic/, src/blocks.jl, src/pointwise.jl,
-# src/rules/ and src/qcqp/families.jl).
+# src/rules/ and src/qcqp/families/).
 @compat public adapt
 
 # The double-double precision tier, DoubleFloats.jl's Double64.
