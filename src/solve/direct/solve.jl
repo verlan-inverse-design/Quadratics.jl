@@ -326,7 +326,7 @@ _setupCorrection!(Δ::AbstractMatrix, setup::Union{_DirectSetup, _ChunkedSetup},
 # quadratic with `method` starts from, the systems of a later call
 # (`_ShiftedSystems(systems, method, workspace)`) where the compression is
 # shared, else nothing. Its solve of a caller's columns goes through
-# `_splitSolve!` (src/solve/hessian.jl). A block plan's chunked setup has
+# `_splitSolve!` (src/solve/splitSolve.jl). A block plan's chunked setup has
 # its own (src/solve/chunked.jl).
 _setupMethod(setup::_DirectSetup)::DirectSolve = setup.systems.method
 _setupZeroShiftError(setup::_DirectSetup)::Float64 =

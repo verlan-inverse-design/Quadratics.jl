@@ -902,7 +902,7 @@ _spanMeasure(setup::_WallSetup, C::AbstractMatrix)::Matrix =
     Array(multiply(setup.V', C))
 
 # A⁻¹C into X through a setup with the span, for a Lagrangian's slot
-# (`_splitSolve!`, src/solve/hessian.jl): the split solve of the held
+# (`_splitSolve!`, src/solve/splitSolve.jl): the split solve of the held
 # quadratic's setup for ΠC, projected, and VΘ⁻¹VᴴC; for a refinement's
 # `correction`, C the errors of solutions, the first alone
 # (`_setupCorrection!`). C is lost when `overwrite`. Throws
