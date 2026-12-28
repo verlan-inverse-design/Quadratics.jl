@@ -1,0 +1,54 @@
+# test_columnBasis.jl in the standard tier at 22cf9d3 (claude/basis-by-distance), 2026-12-28: Julia 1.10.14 beside 1.13.5.
+# The first four runs side by side on the fast cores, two cores each (scripts compileTrace.sh and compile110.sh of the
+# session's logs); the last one alone on the machine. On 1.10 the compilation's seconds are those of
+# Base.cumulative_compile_time_ns around the run; on 1.13 they are @timed's.
+
+# columnBasis-22cf9d3-standard-j113-pcores-r6: Quadratics 22cf9d3, logical CPUs 0-3, julia version 1.13.5, flags: ; started 2026-12-28 07:18:40
+# other Julia processes at the start: 0
+# the packages loaded first (and precompiled, where they were not): 1.69 s wall
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4839   4839  21m50.9s
+  test_columnBasis.jl | 4839   4839  21m50.9s
+# time 1313.902733608 s, compile_time 1209.856893055 s, recompile_time 0.492570033 s, gctime 39.112628333 s
+# process: 1314.35 s wall, 1461.96 s user, 11.87 s system, 4519764 kB at most
+# ended with exit 0 at 07:40:36; trace lines: 14336
+
+# columnBasis-22cf9d3-standard-j110-pcores: Quadratics 22cf9d3, logical CPUs 4-7, julia version 1.10.14, flags: ; started 2026-12-28 07:18:40
+# other Julia processes at the start: 0
+# the packages loaded first: 1.81 s wall
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4839   4839  19m08.4s
+  test_columnBasis.jl | 4839   4839  19m08.4s
+# time 1151.276002486 s, compile_time 1056.178528396 s, recompile_time 1.220263345 s, gctime 51.542988957 s
+# process: 1151.69 s wall, 1167.71 s user, 53.56 s system, 5531436 kB at most
+# ended with exit 0 at 07:37:54
+
+# columnBasis-22cf9d3-standard-j110-pcores-O1: Quadratics 22cf9d3, logical CPUs 8-11, julia version 1.10.14, flags: -O1; started 2026-12-28 07:18:40
+# other Julia processes at the start: 0
+# the packages loaded first: 1.82 s wall
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4839   4839  12m22.4s
+  test_columnBasis.jl | 4839   4839  12m22.4s
+# time 744.82522501 s, compile_time 614.001823265 s, recompile_time 0.652398905 s, gctime 53.675096059 s
+# process: 745.26 s wall, 760.68 s user, 63.48 s system, 5628468 kB at most
+# ended with exit 0 at 07:31:07
+
+# columnBasis-22cf9d3-standard-j110-pcores-O0: Quadratics 22cf9d3, logical CPUs 12-15, julia version 1.10.14, flags: -O0; started 2026-12-28 07:18:40
+# other Julia processes at the start: 0
+# the packages loaded first: 1.80 s wall
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4839   4839  12m22.4s
+  test_columnBasis.jl | 4839   4839  12m22.4s
+# time 744.82375256 s, compile_time 596.512085807 s, recompile_time 0.554198059 s, gctime 53.812131044 s
+# process: 745.26 s wall, 759.85 s user, 69.07 s system, 5292436 kB at most
+# ended with exit 0 at 07:31:07
+
+# columnBasis-22cf9d3-standard-j110-pcores-O0-alone: Quadratics 22cf9d3, logical CPUs 12-15, julia version 1.10.14, flags: -O0; started 2026-12-28 07:42:01
+# other Julia processes at the start: 0
+# the packages loaded first: 1.63 s wall
+Test Summary:         | Pass  Total      Time
+Quadratics            | 4839   4839  10m19.9s
+  test_columnBasis.jl | 4839   4839  10m19.9s
+# time 622.041925232 s, compile_time 510.815796966 s, recompile_time 0.479356413 s, gctime 49.147146793 s
+# process: 622.45 s wall, 634.50 s user, 68.06 s system, 5621808 kB at most
+# ended with exit 0 at 07:52:26
