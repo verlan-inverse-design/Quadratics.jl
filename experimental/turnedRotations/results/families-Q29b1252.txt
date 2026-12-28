@@ -1,0 +1,58 @@
+# measure.jl: Quadratics at 29b1252; 1 Julia threads; Julia 1.13.5
+
+#### by family: how far from the rotations in BigFloat of 2048 bits; as it is | turned | by LAPACK's vectors (Double64's only)
+the worst eigenvalue by its own size | by the largest's | the vectors' residual | from orthonormal | sweeps as it is, turned | the values alone are the decomposition's bits
+  as the wall's, order 9                         7.2e-31 4.9e-32 3.1e-32 | 5.7e-31 4.8e-32 2.2e-32 | 4.0e-31 3.5e-32 2.8e-32 | 7.9e-31 6.0e-32 5.8e-32 |  7  3 | yes
+  negative and positive, none zero, order 9      1.0e-30 2.4e-32 1.8e-32 | 7.2e-31 5.6e-33 8.2e-33 | 4.2e-31 2.0e-32 2.3e-32 | 1.1e-30 6.6e-32 9.8e-32 |  8  3 | yes
+  one eigenvalue zero, order 9                   6.6e-31 1.2e-32 2.6e-32 | 4.5e-31 6.0e-33 1.2e-32 | 3.1e-31 2.4e-32 1.5e-32 | 8.6e-31 6.8e-32 7.4e-32 |  8  3 | yes
+  zero eigenvalues (rank 6), order 9             8.7e-31 6.6e-32 8.7e-33 | 8.7e-31 2.4e-32 8.2e-33 | 5.3e-31 1.8e-32 1.5e-32 | 9.8e-31 2.2e-31 2.1e-31 | 10  6 | yes
+  a cluster of four within 1e-20, order 9        7.0e-31 9.2e-32 1.8e-31 | 5.7e-31 3.1e-32 5.9e-32 | 4.2e-31 3.0e-32 4.5e-32 | 8.9e-31 1.9e-31 3.1e-31 |  9  5 | yes
+  four equal eigenvalues, order 9                7.7e-31 1.5e-31 6.0e-32 | 5.6e-31 4.9e-32 2.0e-32 | 3.9e-31 3.7e-32 1.6e-32 | 9.6e-31 2.4e-31 1.0e-31 |  8  3 | yes
+  graded over 30 decades, definite, order 9      7.9e-32 1.1e-31 1.3e-31 | 5.2e-32 5.5e-32 2.9e-34 | 5.2e-32 5.5e-32 2.9e-34 | 8.2e-32 1.1e-31 2.4e-31 |  3  2 | yes
+  graded over 30 decades, both signs, order 9    8.5e-32 2.6e-31 1.1e-28 | 1.9e-34 5.8e-34 9.6e-34 | 1.9e-34 5.8e-34 9.6e-34 | 7.9e-32 2.4e-31 2.0e-31 |  3  2 | yes
+  graded over 30 decades, rising, order 9        1.7e-31 4.0e-31 1.1e-12 | 6.4e-35 6.4e-35 6.4e-35 | 6.4e-35 6.4e-35 6.4e-35 | 1.9e-31 3.9e-31 3.9e-31 |  6  2 | yes
+  graded over 12 decades, definite, order 9      3.1e-31 1.5e-32 3.2e-31 | 2.7e-32 3.7e-33 1.5e-32 | 2.7e-32 3.7e-33 1.5e-32 | 3.2e-31 2.1e-32 2.9e-31 |  4  2 | yes
+  complex, as the wall's, order 9                8.4e-31 6.7e-32 6.7e-32 | 4.8e-31 1.4e-32 2.1e-32 | 3.1e-31 2.6e-32 2.2e-32 | 1.0e-30 1.1e-31 1.3e-31 |  8  3 | yes
+  complex, graded over 30 decades, order 9       1.1e-31 3.6e-32 9.8e-31 | 1.6e-32 3.9e-33 5.8e-32 | 1.6e-32 3.9e-33 5.8e-32 | 8.7e-32 7.4e-32 2.7e-31 |  3  2 | yes
+  as the wall's, order 16                        1.6e-30 6.9e-32 5.5e-32 | 1.4e-30 1.7e-32 5.5e-32 | 8.3e-31 1.9e-32 4.1e-32 | 2.1e-30 1.2e-31 1.7e-31 |  9  3 | yes
+  negative and positive, none zero, order 16     1.6e-30 1.4e-31 6.4e-32 | 1.4e-30 2.2e-32 1.2e-32 | 6.6e-31 1.7e-32 2.3e-32 | 1.9e-30 1.0e-31 1.2e-31 |  9  3 | yes
+  one eigenvalue zero, order 16                  1.6e-30 1.3e-31 1.1e-31 | 1.3e-30 1.8e-32 3.0e-32 | 5.9e-31 2.9e-32 1.8e-32 | 2.0e-30 1.4e-31 1.7e-31 |  8  3 | yes
+  zero eigenvalues (rank 13), order 16           1.5e-30 7.8e-32 5.3e-32 | 1.5e-30 3.6e-32 2.9e-32 | 7.0e-31 2.8e-32 1.7e-32 | 2.1e-30 2.9e-31 4.0e-31 | 13  6 | yes
+  a cluster of four within 1e-20, order 16       1.5e-30 2.9e-31 2.8e-31 | 1.3e-30 9.7e-32 9.4e-32 | 8.3e-31 6.4e-32 6.8e-32 | 2.1e-30 4.0e-31 3.6e-31 | 11  5 | yes
+  four equal eigenvalues, order 16               1.6e-30 3.9e-32 6.8e-32 | 1.4e-30 2.2e-32 2.3e-32 | 9.0e-31 3.7e-32 3.9e-32 | 2.1e-30 1.3e-31 1.9e-31 |  9  3 | yes
+  graded over 30 decades, definite, order 16     1.7e-31 6.1e-31 9.6e-31 | 9.2e-32 1.4e-31 2.1e-32 | 9.2e-32 1.4e-31 2.1e-32 | 1.7e-31 6.3e-31 8.0e-31 |  3  2 | yes
+  graded over 30 decades, both signs, order 16   2.0e-31 7.3e-31 9.3e-28 | 1.2e-31 9.9e-32 6.2e-33 | 1.2e-31 9.9e-32 6.2e-33 | 2.2e-31 7.3e-31 7.9e-31 |  3  2 | yes
+  graded over 30 decades, rising, order 16       2.5e-31 4.0e-32 4.4e+00 | 8.7e-32 8.5e-34 8.5e-34 | 8.7e-32 8.5e-34 8.5e-34 | 2.7e-31 2.4e-32 6.8e-31 |  6  2 | yes
+  graded over 12 decades, definite, order 16     4.7e-31 1.7e-32 4.7e-31 | 7.3e-32 1.3e-32 2.6e-32 | 7.3e-32 1.3e-32 2.6e-32 | 4.7e-31 1.8e-32 4.3e-31 |  4  2 | yes
+  complex, as the wall's, order 16               1.4e-30 2.7e-31 1.2e-31 | 1.2e-30 3.3e-32 2.9e-32 | 6.8e-31 3.4e-32 2.1e-32 | 1.9e-30 2.2e-31 2.8e-31 |  9  3 | yes
+  complex, graded over 30 decades, order 16      3.4e-31 9.0e-32 1.8e-30 | 1.3e-31 6.2e-34 1.3e-32 | 1.3e-31 6.2e-34 1.3e-32 | 2.9e-31 7.2e-32 1.0e-30 |  3  2 | yes
+  as the wall's, order 25                        3.5e-30 1.1e-30 4.7e-31 | 2.2e-30 3.9e-32 7.5e-32 | 9.9e-31 3.0e-32 3.7e-32 | 4.1e-30 1.7e-31 1.8e-31 |  9  3 | yes
+  negative and positive, none zero, order 25     2.8e-30 2.4e-32 2.5e-31 | 2.2e-30 1.9e-32 2.8e-32 | 8.9e-31 2.1e-32 2.5e-32 | 3.5e-30 1.7e-31 2.0e-31 |  9  3 | yes
+  one eigenvalue zero, order 25                  2.8e-30 9.1e-32 1.0e-31 | 2.3e-30 2.7e-32 3.4e-32 | 1.0e-30 3.2e-32 2.7e-32 | 3.6e-30 1.6e-31 1.7e-31 |  9  3 | yes
+  zero eigenvalues (rank 22), order 25           2.7e-30 9.1e-32 8.5e-32 | 2.4e-30 3.7e-32 6.2e-32 | 1.0e-30 2.8e-32 3.2e-32 | 3.5e-30 4.8e-31 3.0e-31 | 11  6 | yes
+  a cluster of four within 1e-20, order 25       2.9e-30 2.5e-31 2.9e-31 | 2.4e-30 8.5e-32 9.7e-32 | 1.4e-30 5.2e-32 6.5e-32 | 4.1e-30 4.1e-31 4.4e-31 | 11  5 | yes
+  four equal eigenvalues, order 25               2.8e-30 1.0e-31 7.3e-32 | 2.4e-30 4.0e-32 2.4e-32 | 1.4e-30 3.2e-32 4.7e-32 | 3.7e-30 1.9e-31 1.9e-31 | 10  3 | yes
+  graded over 30 decades, definite, order 25     3.4e-31 2.2e-32 8.0e-30 | 3.9e-32 8.3e-33 2.1e-32 | 3.9e-32 8.3e-33 2.1e-32 | 3.4e-31 3.2e-32 1.5e-30 |  4  2 | yes
+  graded over 30 decades, both signs, order 25   3.6e-31 4.4e-32 4.1e-29 | 5.7e-32 2.4e-32 1.7e-32 | 5.6e-32 2.4e-32 1.7e-32 | 3.7e-31 2.1e-32 1.2e-30 |  4  2 | yes
+  graded over 30 decades, rising, order 25       4.6e-31 4.4e-32 4.2e+02 | 1.6e-31 8.1e-33 4.2e-33 | 1.6e-31 8.1e-33 4.2e-33 | 5.0e-31 2.8e-32 2.1e-30 |  6  2 | yes
+  graded over 12 decades, definite, order 25     6.2e-31 6.0e-32 1.8e-30 | 4.5e-31 6.0e-32 6.3e-32 | 4.4e-31 6.0e-32 6.3e-32 | 6.6e-31 3.2e-32 8.2e-31 |  4  2 | yes
+  complex, as the wall's, order 25               2.7e-30 2.4e-31 2.6e-31 | 2.3e-30 4.6e-32 5.9e-32 | 1.2e-30 3.1e-32 3.5e-32 | 3.6e-30 4.3e-31 4.2e-31 |  9  3 | yes
+  complex, graded over 30 decades, order 25      4.0e-31 1.0e-31 6.9e-30 | 4.3e-32 8.6e-35 4.3e-32 | 4.3e-32 8.6e-35 4.3e-32 | 3.3e-31 6.3e-32 1.4e-30 |  4  2 | yes
+  as the wall's, order 1 (not turned)            0.0e+00 0.0e+00 0.0e+00 | 0.0e+00 0.0e+00 0.0e+00 | 0.0e+00 0.0e+00 0.0e+00 | 0.0e+00 0.0e+00 0.0e+00 |  1  1 | yes
+  as the wall's, order 2 (not turned)            1.2e-31 1.2e-31 2.4e-32 | 1.2e-31 1.2e-31 2.4e-32 | 1.1e-31 1.1e-31 2.1e-32 | 9.5e-32 9.5e-32 8.2e-33 |  2  2 | yes
+  as the wall's, order 3 (not turned)            2.0e-31 2.0e-31 4.2e-33 | 9.2e-32 9.2e-32 2.9e-33 | 8.6e-32 8.6e-32 6.8e-33 | 2.0e-31 2.0e-31 1.3e-32 |  4  4 | yes
+  as the wall's, order 4 (not turned)            2.4e-31 2.4e-31 1.9e-32 | 2.3e-31 2.3e-31 1.3e-32 | 2.0e-31 2.0e-31 1.2e-32 | 2.9e-31 2.9e-31 2.3e-32 |  6  6 | yes
+  as the wall's, order 5 (not turned)            2.5e-31 2.5e-31 2.7e-32 | 2.1e-31 2.1e-31 2.5e-32 | 1.3e-31 1.3e-31 1.7e-32 | 2.8e-31 2.8e-31 5.5e-32 |  6  6 | yes
+  as the wall's, order 6 (not turned)            4.5e-31 4.5e-31 5.8e-32 | 2.1e-31 2.1e-31 1.4e-32 | 1.5e-31 1.5e-31 2.5e-32 | 5.7e-31 5.7e-31 4.1e-32 |  7  7 | yes
+  as the wall's, order 7 (not turned)            5.7e-31 5.7e-31 4.3e-32 | 4.9e-31 4.9e-31 4.3e-32 | 3.4e-31 3.4e-31 3.3e-32 | 7.3e-31 7.3e-31 5.6e-32 |  7  7 | yes
+  BigFloat, as the wall's, order 9               1.1e-76 1.4e-76 | 6.4e-77 9.5e-77 | 4.6e-77 6.6e-77 | 2.0e-76 2.2e-76 |  9  3 | yes
+  BigFloat, entries of 2^1400, order 9           2.2e-76 1.2e-76 | 5.5e-77 8.8e-77 | 3.6e-77 5.3e-77 | 2.7e-76 1.5e-76 |  9  3 | yes
+  BigFloat, graded over 30 decades, order 9      1.3e-76 6.6e-77 | 1.3e-76 6.6e-77 | 1.3e-76 6.6e-77 | 1.2e-76 4.1e-77 |  4  2 | yes
+  BigFloat, graded over 800 decades, order 9     8.4e-78 9.0e-78 | 5.8e-204 5.8e-204 | 5.8e-204 5.8e-204 | 1.9e-203 1.9e-203 |  2  2 | yes
+  BigFloat, complex, as the wall's, order 9      2.3e-76 1.0e-76 | 2.3e-76 7.8e-77 | 1.5e-76 5.0e-77 | 4.5e-76 1.7e-76 |  9  3 | yes
+  BigFloat, as the wall's, order 16              4.1e-76 2.5e-76 | 2.6e-76 1.6e-76 | 1.7e-76 1.0e-76 | 6.7e-76 3.7e-76 | 10  3 | yes
+  BigFloat, entries of 2^1400, order 16          3.5e-76 2.1e-76 | 2.3e-76 1.4e-76 | 1.5e-76 8.4e-77 | 7.0e-76 3.2e-76 | 10  3 | yes
+  BigFloat, graded over 30 decades, order 16     2.9e-76 6.2e-77 | 8.4e-77 1.5e-77 | 8.4e-77 1.5e-77 | 3.0e-76 8.1e-77 |  4  3 | yes
+  BigFloat, graded over 800 decades, order 16    1.2e-77 1.2e-77 | 5.4e-112 5.4e-112 | 5.4e-112 5.4e-112 | 3.9e-110 3.9e-110 |  2  2 | yes
+  BigFloat, complex, as the wall's, order 16     3.7e-76 4.2e-76 | 2.6e-76 1.1e-76 | 1.4e-76 5.9e-77 | 7.1e-76 3.3e-76 | 10  3 | yes
+# ended with exit 0 at 10:55:00
