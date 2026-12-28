@@ -654,7 +654,7 @@ end
 # are already checked, of its types and its own, with their labels and
 # structures (a weighted sum's, src/placement.jl); and of LowRank, parts that
 # are already checked and of type T, shared rather than copied (a block
-# plan's chunks, src/blockPlan.jl; a sum's groups).
+# plan's chunks, src/chunks.jl; a sum's groups).
 struct _GivenParts end
 
 # A factored part, −(Uᴴx + β)ᴴ C (Uᴴx + β): the directions U (the rows of the
@@ -2180,7 +2180,7 @@ struct _DirectSetup{SS<:_ShiftedSystems, F, C<:_Compressed, P<:_Partition,
     status::Symbol
 end
 
-# The border of a block plan at one call (src/blockPlan.jl): the border
+# The border of a block plan at one call (src/solve/border.jl): the border
 # groups compressed (a `_Compressed` over the whole layout, whose diagonal is
 # the quadratic's), and for each chunk the compressed border groups that
 # reach it, their columns in the border's stacked core Λ_b and their rows on
@@ -2195,7 +2195,7 @@ struct _Border{C, TM}
 end
 
 # The composition of the chunks and the border at a shift σ
-# (src/blockPlan.jl): each chunk's structure at σ, (factor, compressed,
+# (src/solve/border.jl): each chunk's structure at σ, (factor, compressed,
 # system) as `_shifted` and `_solvingSystem` give them, and its rows of the
 # border solved through it, X_c = (A_c − σ)⁻¹Ũ_{b,c} (nothing where no border
 # group reaches it); the border's own bordered system over the loose
@@ -2211,7 +2211,7 @@ struct _BorderedShift{RealT, B<:_BorderedSystem}
 end
 
 # What every right-hand side of a direct solve by a block plan's chunks
-# shares (src/blockPlan.jl): the plan, each chunk's quadratic, setup and
+# shares (src/solve/chunked.jl): the plan, each chunk's quadratic, setup and
 # workspace (a workspace per chunk, since a setup keeps storage in its
 # workspace), the whole quadratic's scales that every chunk took (‖A‖, the
 # scale of D + Ξ and d_max, `_chunkScales`), and the count of negative

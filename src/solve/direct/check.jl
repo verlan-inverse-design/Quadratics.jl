@@ -241,13 +241,14 @@ end
 # The search of `_acceleratedBisection`, on the bracket [lo, hi] from the
 # unit column w, for whoever builds A's structure at a shift (the whole
 # quadratic's shifted systems; a block plan's composition,
-# `_borderedCheck` of src/blockPlan.jl). `structureAt(σ)` gives the count at
-# σ and the solve of that structure, w ↦ (A − σ)⁻¹w (a SingularException
-# from it is σ an eigenvalue to rounding), or nothing in the solve's place
-# for a count that comes without one, after which the search bisects; or
-# nothing at all where there is no structure at σ: the counts on either
-# side of σ then move the bracket, as when the quotient settles, and with
-# neither inside it the bracket is as narrow as the counts resolve.
+# `_borderedCheck` of src/solve/borderCheck.jl). `structureAt(σ)` gives the
+# count at σ and the solve of that structure, w ↦ (A − σ)⁻¹w (a
+# SingularException from it is σ an eigenvalue to rounding), or nothing in
+# the solve's place for a count that comes without one, after which the
+# search bisects; or nothing at all where there is no structure at σ: the
+# counts on either side of σ then move the bracket, as when the quotient
+# settles, and with neither inside it the bracket is as narrow as the
+# counts resolve.
 # `countAt(σ)` is the count alone, for those and for the counts that close
 # on a settled quotient; `resolution(x…)` the resolution at x; at most
 # `maxCounts` counts. Returns what `_acceleratedBisection` returns.
@@ -491,12 +492,12 @@ end
 # The ladder of `_inverseIteration`, from the unit column `start`, for
 # whoever solves with A − σ (the whole quadratic's shifted systems; a
 # block plan's composition, `_composedInverseIteration` of
-# src/blockPlan.jl). `solverAt(σ)` gives the solve w ↦ (A − σ)⁻¹w at σ, or
-# nothing where there is none: `otherwise()` then gives nothing, and the
-# ladder goes on to the next shift, or the result of another iteration,
-# which ends this one, its products added. `product(w)` is A·w; `dMax` and
-# `normA` are the scales of the resolution and of the residual. With
-# equalities (`projector`, that of q's): the iterate on S's directions,
+# src/solve/borderCheck.jl). `solverAt(σ)` gives the solve w ↦ (A − σ)⁻¹w
+# at σ, or nothing where there is none: `otherwise()` then gives nothing,
+# and the ladder goes on to the next shift, or the result of another
+# iteration, which ends this one, its products added. `product(w)` is A·w;
+# `dMax` and `normA` are the scales of the resolution and of the residual.
+# With equalities (`projector`, that of q's): the iterate on S's directions,
 # where the solves leave it to rounding, and the residual projected onto
 # them.
 function _ladderIteration(q::Quadratic{T}, method::DirectEigen, dMax::Real,

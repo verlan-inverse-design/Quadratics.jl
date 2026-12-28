@@ -286,7 +286,7 @@ end
 # the right-hand side E, and the solve (A − 0)X = rhs itself (with the
 # offsets β for solve(q); `again`, without them, a second time with the
 # columns' forces taken off rhs, `_borderedSolve!`). A block plan's chunked
-# setup has its own (src/blockPlan.jl).
+# setup has its own (src/solve/chunked.jl).
 _setupNormA(setup::_DirectSetup)::Real = setup.compressed.normA
 _setupFactorizationError(setup::_DirectSetup)::Float64 =
     setup.systems.factorizationError[]
@@ -327,7 +327,7 @@ _setupCorrection!(Δ::AbstractMatrix, setup::Union{_DirectSetup, _ChunkedSetup},
 # (`_ShiftedSystems(systems, method, workspace)`) where the compression is
 # shared, else nothing. Its solve of a caller's columns goes through
 # `_splitSolve!` (src/solve/hessian.jl). A block plan's chunked setup has
-# its own (src/blockPlan.jl).
+# its own (src/solve/chunked.jl).
 _setupMethod(setup::_DirectSetup)::DirectSolve = setup.systems.method
 _setupZeroShiftError(setup::_DirectSetup)::Float64 =
     setup.factor === nothing ? 0.0 : setup.factor.backwardError

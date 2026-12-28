@@ -267,7 +267,7 @@ end
 # blocks work_g = (D_S̄ − σ)⁻¹U_g (zero on the coordinates of S): the
 # Hermitian part of their weighted Gram, less Λ⁻¹ on the diagonal
 # (`_borderedSystem`; a block plan's border, `_borderSystem` of
-# src/blockPlan.jl).
+# src/solve/border.jl).
 function _coreBlock!(core::AbstractMatrix, compressed::_Compressed,
                      work)::AbstractMatrix
     weightedGram = _weightedGram(compressed, work)

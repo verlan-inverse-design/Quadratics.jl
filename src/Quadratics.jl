@@ -59,6 +59,7 @@ include("rules/reference.jl")       # the reference rules
 include("placement.jl")
 include("pointwise.jl")
 include("blockPlan.jl")            # how the direct methods split blocks
+include("chunks.jl")               # into chunks, and the chunks at a call
 include("solve/interface.jl")      # solve and definiteCheck: the entry points,
 include("solve/methods.jl")        # the methods' options,
 include("solve/direct/solve.jl")   # the direct methods: the solve,
@@ -69,6 +70,10 @@ include("solve/direct/range.jl")   # and the range by powers of two,
 include("solve/columnBasis.jl")    # the factored part's columns' basis,
 include("solve/compression.jl")    # the direct methods' compression
 include("solve/bordered.jl")       # and bordered systems,
+include("solve/chunked.jl")        # the direct methods by chunks,
+include("solve/border.jl")         # with a border: its system and solves,
+include("solve/borderCount.jl")    # its count
+include("solve/borderCheck.jl")    # and its checks,
 include("solve/iterative/cg.jl")   # the iterative methods: conjugate
 include("solve/iterative/kept.jl") # gradients, their set-up kept,
 include("solve/iterative/preconditioners.jl") # their preconditioners,
