@@ -455,3 +455,36 @@ function _setRealified!(Y::AbstractVecOrMat,
     _rowView(Y, 2:2:size(Y, 1)) .= imag.(Z)
     return Y
 end
+
+# The rule terms of a realification as its rule structure sees them: a
+# complex rule on a complex block realified (two rows per pixel), its
+# parameter as it is (the structure reads only which ports it absorbs).
+_realifiedTerms(layout::BlockLayout, rules::Vector)::Vector{RuleTerm} =
+    [_isComplexBlock(layout, _termBlock(term, "a mixed quadratic")) ?
+     RuleTerm(term.blocks, _RealifiedRule(term.rule), term.ϑ) : term
+     for term in rules]
+
+# The rule terms of the realification and its rule structure: (nothing,
+# nothing) without rule parts. A term on a complex block becomes the
+# realified rule with its parameter as an ImproperParameter, the term's own
+# shared; the structure has no proper pixels at a call whose diagonal is
+# improper on a complex coordinate (`_properDiagonal`), nor at one that
+# takes the plain structure (`phases = false`) where the phases pair the
+# pivots of complex–complex pairs, which the plain one does not.
+function _realifiedRules(q::Quadratic; phases::Bool = true)::Tuple
+    q.rules === nothing && return nothing, nothing
+    structure = q.pointwise::_MixedStructure
+    like = _typedPrototype(q)
+    terms = [_isComplexBlock(q.layout,
+                             _termBlock(term, "a mixed quadratic")) ?
+             RuleTerm(term.blocks, _RealifiedRule(term.rule),
+                      term.ϑ isa ImproperParameter ? term.ϑ :
+                      _withoutImproper(term.ϑ,
+                                       _complexArrayLike(term.ϑ, like))) :
+             term
+             for term in q.rules]
+    proper = _properDiagonal(q) && (phases || !_pairsPhased(structure))
+    ruleStructure = proper ? structure.rules :
+                    _withoutProperPixels(structure.rules)
+    return terms, ruleStructure
+end

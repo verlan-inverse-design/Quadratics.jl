@@ -3121,7 +3121,7 @@ mutable struct Lagrangian{T<:Number, RealT<:Real, Q<:Quadratic, S<:_EvalSlot,
     const folded::Vector{Bool}           # ν_{f,j} active: Q_{f,j} folded into
     const into::Vector{Vector{Int}}      # where each family's blocks go
     # Each rule's norms that no parameter changes, by the rule object
-    # (`_RuleNorms`; `_lagrangianRuleNorms`, src/qcqp/slotCertificates.jl).
+    # (`_RuleNorms`; `_lagrangianRuleNorms`, src/rules/norms.jl).
     const ruleNorms::IdDict{RulePart, _RuleNorms}
     const evalSlots::Vector{S}
     current::Int

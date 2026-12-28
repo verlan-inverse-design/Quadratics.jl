@@ -64,6 +64,7 @@ include("rules/realified.jl")       # complex rules on mixed quadratics,
 include("rules/reference.jl")       # the reference rules
 include("placement.jl")
 include("retract.jl")
+include("rules/placement.jl")       # the rule terms of a sum
 include("pointwise.jl")
 include("linalg/sparseLBL.jl")       # its sparse factorization by fronts
 include("blockPlan.jl")            # how the direct methods split blocks
@@ -102,6 +103,7 @@ include("rules/iterative.jl")       # and for rules without factorizations,
 include("rules/davidson.jl")        # the two-path Davidson method,
 include("rules/shiftInvert.jl")     # shift-and-invert Davidson,
 include("rules/certified.jl")       # the check certified both ways,
+include("solve/defaults.jl")        # the default methods by structure,
 include("rules/conformance.jl")     # and the conformance kit
 include("qcqp/families/family.jl")   # the Lagrangian: constraint families
 include("qcqp/families/pointwise.jl") # and the built-in structures: the
@@ -112,6 +114,7 @@ include("qcqp/families/lifted.jl")   # and the lifted family,
 include("qcqp/lagrangian.jl")        # the type and its shared state,
 include("qcqp/slots.jl")             # the operations on an evaluation slot,
 include("qcqp/slotCertificates.jl")  # the bounds behind its certificates,
+include("rules/norms.jl")            # with its rules' kept norms,
 include("qcqp/setups.jl")            # what a caller keeps of its solves,
 include("qcqp/assembly.jl")          # the assembly of the sums,
 include("qcqp/walls.jl")             # the wall sources' recombination and

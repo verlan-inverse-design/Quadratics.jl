@@ -1,4 +1,4 @@
-# Tests for src/quadratic.jl. The reference for every operation is the dense
+# Tests for src/quadratic/. The reference for every operation is the dense
 # homogeneous matrix Q̂, built on the CPU from the quadratic's stored parts
 # by loops, in BigFloat (denseHomogeneous).
 # Every test runs on plain arrays and on JLArrays (a GPU array without a GPU,
