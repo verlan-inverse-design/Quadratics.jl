@@ -39,6 +39,9 @@ using SuiteSparse_jll: libamd
 
 include("types.jl")                  # every struct and abstract type
 include("linalg/backends.jl")        # the linear algebra pipelines
+include("linalg/inertiaCertificate.jl") # an LBLᴴ factorization's inertia,
+include("linalg/pivotedFactor.jl")   # a core's factorization
+include("linalg/twoByTwo.jl")        # and the 2 × 2 kernels
 include("linalg/faer.jl")
 include("linalg/lapack.jl")
 include("linalg/julia.jl")

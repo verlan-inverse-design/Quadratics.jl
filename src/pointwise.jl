@@ -270,7 +270,7 @@ _eltype(factor::_PointwiseFactor)::Type =
 # P_p − σ = Q_p diag(μ₁ − σ, μ₂ − σ) Q_pᴴ for every σ. The pairs are factored
 # once per call, whatever shifts the solvers need, T is unitary on them
 # (cond(T) = 1), and the Lanczos congruence there is the spectral one. Each
-# pair is diagonalized by `_eigen2` (src/linalg/backends.jl).
+# pair is diagonalized by `_eigen2` (src/linalg/twoByTwo.jl).
 
 # What a call computes once for every shift it factors P − σ at
 # (`_PointwiseOnce`, named for its first part): the pairs'
