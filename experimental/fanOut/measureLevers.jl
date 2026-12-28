@@ -61,6 +61,11 @@
 #   with 16 threads).
 # - `twice`: the setup's product in twice the precision as the package
 #   forms it, and with its rows in pieces on one task and on all.
+# - `wide`: what a refinement on the errors of the quadratic as given needs
+#   over the rows, by kernels in place of BigFloat: the measurement Uᴴz in
+#   two words, on the host's tasks and on the device; the errors by rows in
+#   three words; and a round made of them on the roofline's L0, whose
+#   offset cancels its measurement.
 #
 # `--quick` runs small sizes, to check the script. The times are the least
 # of a few warm calls, a device's with the device synchronized.
@@ -1671,6 +1676,303 @@ end
 
 # =============================================================================
 
+# =============================================================================
+# wide: the errors of a quadratic as given, by kernels in place of BigFloat
+# =============================================================================
+
+# u z as it rounds and what that leaves of it, exactly. (A fused
+# multiply-add with nothing added for the product: a device's compiler may
+# fuse a bare one with the sum after it.)
+@inline function twoProduct(u::Float64, z::Float64)::NTuple{2, Float64}
+    p = fma(u, z, 0.0)
+    return (p, fma(u, z, -p))
+end
+
+# Two sums in two words added: the first words exactly, the second ones as
+# they round.
+@inline function addWords(a::NTuple{2, Float64},
+                          b::NTuple{2, Float64})::NTuple{2, Float64}
+    s, e = twoSum(a[1], b[1])
+    return (s, (a[2] + b[2]) + e)
+end
+
+# Uᴴz in two words, one reduction over the rows a column, on any array:
+# every product exactly, and every sum's rounding kept in the second word.
+# The order of the sums is the array's own, so the second word is not the
+# host's to the bit on a device; the sum is right to about twice the
+# working precision on either.
+function measuredInTwoWords(U::AbstractMatrix{Float64},
+                            z::AbstractVector{Float64}
+                            )::Vector{NTuple{2, Float64}}
+    return [mapreduce(twoProduct, addWords, view(U, :, j), z;
+                      init = (0.0, 0.0)) for j in axes(U, 2)]
+end
+
+# The same on the host, `rows` at a time on `tasks` tasks: a piece's sum in
+# two words, term after term (Ogita, Rump and Oishi's Dot2), and the pieces'
+# sums added in their order.
+function measuredInPieces(U::Matrix{Float64}, z::Vector{Float64};
+                          rows::Int = 4096,
+                          tasks::Int = Threads.nthreads()
+                          )::Vector{NTuple{2, Float64}}
+    starts = collect(1:rows:size(U, 1))
+    sums = Matrix{NTuple{2, Float64}}(undef, length(starts), size(U, 2))
+    shares = Iterators.partition(eachindex(starts),
+                                 cld(length(starts), tasks))
+    @sync for share in shares
+        Threads.@spawn for p in share
+            range = starts[p]:min(starts[p] + rows - 1, size(U, 1))
+            for j in axes(U, 2)
+                s = c = 0.0
+                @inbounds for i in range
+                    q, e = twoProduct(U[i, j], z[i])
+                    s, r = twoSum(s, q)
+                    c += e + r
+                end
+                sums[p, j] = (s, c)
+            end
+        end
+    end
+    return [foldl(addWords, view(sums, :, j); init = (0.0, 0.0))
+            for j in axes(U, 2)]
+end
+
+# (h, l, rest) − u (t + tₗ), by the steps of `rowInThreeWords`.
+@inline function lessInThreeWords(h::Float64, l::Float64, rest::Float64,
+                                  u::Float64, t::Float64,
+                                  tₗ::Float64)::NTuple{3, Float64}
+    v = -u
+    q, qₗ = fma(v, t, 0.0), fma(v, tₗ, 0.0)
+    h, e = twoSum(h, q)
+    s, e₁ = twoSum(l, fma(v, t, -q))
+    s, e₂ = twoSum(s, qₗ)
+    l, e₃ = twoSum(s, e)
+    return (h, l, rest + ((e₁ + e₂) + (e₃ + fma(v, tₗ, -qₗ))))
+end
+
+# One row of the errors of z for a quadratic as given, b − d z − Σⱼ R[k, j]
+# f[j], with z and the coefficients f in two words: summed in three words
+# and rounded once. (The first two words are brought apart before the last
+# sum: where the terms cancel the second has grown to the first one's size,
+# and their sum would round twice.)
+@inline function errorRow(R, high, low, b, d, z, zLow, k::Integer)::Float64
+    h, l, rest = lessInThreeWords(b[k], 0.0, 0.0, d[k], z[k], zLow[k])
+    @inbounds for j in eachindex(high)
+        h, l, rest = lessInThreeWords(h, l, rest, R[k, j], high[j], low[j])
+    end
+    h, l = twoSum(h, l)
+    return h + (l + rest)
+end
+function errorsByRows!(e::AbstractVector{Float64}, R::AbstractMatrix,
+                       high::AbstractVector, low::AbstractVector,
+                       b::AbstractVector, d::AbstractVector,
+                       z::AbstractVector, zLow::AbstractVector
+                       )::AbstractVector
+    e .= errorRow.(Ref(R), Ref(high), Ref(low), Ref(b), Ref(d), Ref(z),
+                   Ref(zLow), axes(R, 1))
+    return e
+end
+
+inBig(f, bits::Int = 256) = setprecision(f, BigFloat, bits)
+
+# The measurement of n rows by m columns: the package's product, the two
+# words on the host's tasks and on the device, each against BigFloat where
+# that is made, in ε and in ε² of the sum of the terms' sizes.
+function wideMeasureLine(n::Int, m::Int)::Nothing
+    rng = Xoshiro(21)
+    U, z = randn(rng, n, m), randn(rng, n)
+    Ud, zd = CuArray(U), CuArray(z)
+    plain = least(() -> Quad.multiply(U', reshape(z, :, 1)); most = 5)
+    one = least(() -> measuredInPieces(U, z; tasks = 1); most = 3)
+    all_ = least(() -> measuredInPieces(U, z); most = 5)
+    devicePlain = least(() -> Ud' * zd; sync = true)
+    device = least(() -> measuredInTwoWords(Ud, zd); sync = true)
+    off = "not held against BigFloat at this size"
+    if n * m <= 24 * 10^6
+        exact = inBig() do
+            [sum(big.(view(U, :, j)) .* big.(z)) for j in 1:m]
+        end
+        terms = [sum(abs.(view(U, :, j)) .* abs.(z)) for j in 1:m]
+        worst(sums) = inBig() do
+            maximum(Float64(abs(big(sums[j][1]) + big(sums[j][2]) -
+                                exact[j]) / terms[j]) for j in 1:m)
+        end
+        product = vec(Quad.multiply(U', reshape(z, :, 1)))
+        off = @sprintf("the package's product off by %.1f ε of its terms, the two words by %.1f ε² on the host, %.1f ε² on JLArray and %.1f ε² on the device",
+                       worst([(v, 0.0) for v in product]) / eps(),
+                       worst(measuredInPieces(U, z)) / eps()^2,
+                       worst(measuredInTwoWords(JLArray(U), JLArray(z))) /
+                       eps()^2,
+                       worst(measuredInTwoWords(Ud, zd)) / eps()^2)
+    end
+    @printf("  %8d × %-3d | the package's product %8.2f ms | in two words: one task %8.2f ms (%.2f ns an entry), %d tasks %8.2f ms | the device: its product %7.3f ms, in two words %7.3f ms (%.3f ns an entry) | %s\n",
+            n, m, 1e3plain, 1e3one, 1e9one / (n * m), Threads.nthreads(),
+            1e3all_, 1e3devicePlain, 1e3device, 1e9device / (n * m), off)
+    flush(stdout)
+    return nothing
+end
+
+# The errors by rows for n rows of m columns: the kernel in three words on
+# the host and on the device, the same rows in BigFloat on the host (on at
+# most 10⁵ of them, by the row), and whether the kernel's are BigFloat's
+# rounded.
+function wideErrorsLine(n::Int, m::Int)::Nothing
+    rng = Xoshiro(22)
+    R, d = randn(rng, n, m), 0.5 .+ rand(rng, n)
+    high = 1e8 .* randn(rng, m)
+    low = eps() .* high .* randn(rng, m)
+    z = randn(rng, n)
+    zLow = eps() .* z .* randn(rng, n)
+    b = d .* z .+ R * high                       # (so that the terms cancel)
+    e = zeros(n)
+    host = least(() -> errorsByRows!(e, R, high, low, b, d, z, zLow);
+                 most = 3)
+    onDevice = map(CuArray, (R, high, low, b, d, z, zLow))
+    ed = CUDA.zeros(Float64, n)
+    device = least(() -> errorsByRows!(ed, onDevice...); sync = true)
+    few = 1:min(n, 10^5)
+    exact, big_ = inBig() do
+        seconds_ = @elapsed (rows = big.(b[few]) .-
+            big.(d[few]) .* (big.(z[few]) .+ big.(zLow[few])) .-
+            big.(R[few, :]) * (big.(high) .+ big.(low)))
+        Float64.(rows), seconds_
+    end
+    same = count(e[few] .== exact)
+    sameDevice = count(Array(ed)[few] .== exact)
+    apart = maximum(abs.(e[few] .- exact) ./ eps.(abs.(exact)))
+    onJL = Array(errorsByRows!(JLArray(zeros(n)),
+                               map(JLArray, (R, high, low, b, d, z, zLow))...))
+    @printf("  %8d × %-3d | the kernel on the host %9.2f ms (%.2f ns an entry) | on the device %8.3f ms (%.3f ns an entry) | BigFloat %.1f µs a row | of %d rows, BigFloat's rounded: %d on the host (the others off by %.0f last places at the most), %d on JLArray, %d on the device\n",
+            n, m, 1e3host, 1e9host / (n * m), 1e3device,
+            1e9device / (n * m), 1e6big_ / length(few), length(few), same,
+            apart, count(onJL[few] .== exact), sameDevice)
+    flush(stdout)
+    return nothing
+end
+
+# The playground's L0 at n rows (its `experiments/instances.jl`, κ = 1): a
+# diagonal of multipliers and the weights as one stiff column with their
+# offset, which cancels the column's measurement of the solution.
+function subsetSumL0(n::Int)::NamedTuple
+    rng = Xoshiro(1)
+    s = Float64.(rand(rng, 1:2^40, n))
+    v = floor(sum(s) / 2) + 1
+    λ = 0.5 .+ rand(rng, n)
+    made(b, β) = Quad.weightedSum([1.0, 1.0],
+        [Quad.Quadratic(n; lowRank = Quad.LowRank(s, β)),
+         Quad.Quadratic(n; b, D = Diagonal(λ))])
+    return (; s, v, λ, q = made(λ ./ 2, -v), made)
+end
+
+# The form's solve of q for a right-hand side without offsets, in two
+# passes: `formSolve` of the refactoring's
+# `experimental/familyForms/refinementLevels.jl` (at `102d901`), which its
+# rounds correct by.
+function formSolve(q::Quadratic)::Function
+    method = Quad.DirectSolve()
+    compressed = Quad._compress(Quad._solvedForm(q), method.coreTolerance)
+    workspace = Quad.Workspace()
+    system = Quad._borderedSystem(compressed, 0.0, method.smallDiagonal *
+                                  compressed.dMax, workspace)
+    return function (v::Vector{Float64})
+        X = zeros(length(v), 1)
+        Quad._borderedSolve!(X, compressed, system, reshape(copy(v), :, 1),
+                             false, workspace; again = true)
+        return vec(X)
+    end
+end
+
+# A round of refinement on L0 from the package's plain solve on the host,
+# whose measurement is lost from 2¹⁸ rows (the README's "Found on the way",
+# 10). The errors of x are (b − Dx) − u(uᴴx − v). In their factored form
+# they are the rows b − Dx, each a fused multiply-add, and the measurement
+# uᴴx − v, which needs two words; the correction is then a plain solve of
+# the same quadratic with those rows for its b and that measurement for its
+# offset. Beside it, the rounds of `refinementLevels.jl`: the same errors
+# multiplied out by rows in BigFloat, rounded, and corrected by the form's
+# solve of them as a right-hand side, the solution kept in BigFloat.
+function wideRoundLine(n::Int)::Nothing
+    (; s, v, λ, q, made) = subsetSumL0(n)
+    plain = Quad.DirectSolve(Float64; refinementSteps = 0)
+    exact = inBig() do
+        d, b, u = big.(λ), big.(q.b), big.(s)
+        y = (b .+ u .* big(v)) ./ d
+        y .- (u ./ d) .* (dot(u, y) / (1 + dot(u, u ./ d)))
+    end
+    off(x)::Float64 = inBig() do
+        Float64(norm(big.(vec(Array(x))) .- exact) / norm(exact)) / eps()
+    end
+    x = vec(Array(Quad.solve(q; method = plain).x))
+    U = reshape(s, :, 1)
+    ζExact = inBig(() -> Float64(dot(big.(s), big.(x)) - big(v)))
+    less(pair) = ((h, e) = twoSum(pair[1], -v); h + (e + pair[2]))
+    product = only(Quad.multiply(U', reshape(x, :, 1))) - v
+    hostTime = least(() -> measuredInPieces(U, x); most = 5)
+    ζHost = less(only(measuredInPieces(U, x)))
+    Ud, xd = CuArray(U), CuArray(x)
+    deviceTime = least(() -> measuredInTwoWords(Ud, xd); sync = true)
+    ζDevice = less(only(measuredInTwoWords(Ud, xd)))
+    rows = fma.(.-λ, x, q.b)                     # b − Dx, rounded once
+    function corrected(ζ::Float64)::Tuple{Float64, Float64}
+        other = made(rows, ζ)
+        Quad.solve(other; method = plain)
+        seconds_ = @elapsed (d = Quad.solve(other; method = plain))
+        return off(x .+ vec(Array(d.x))), seconds_
+    end
+    byHost, solveTime = corrected(ζHost)
+    byDevice, _ = corrected(ζDevice)
+    byProduct, _ = corrected(product)
+    asRows = fromRight = "not run at this size"
+    if n <= 10^6
+        form = formSolve(q)
+        function rounds(z::Vector{BigFloat})::String
+            after = Float64[]
+            for _ in 1:3
+                r = inBig() do
+                    Float64.(big.(q.b) .- big.(λ) .* z .-
+                             big.(s) .* (dot(big.(s), z) - big(v)))
+                end
+                z = z .+ form(r)
+                push!(after, off(Float64.(z)))
+            end
+            return join([@sprintf("%.3g", e) for e in after], ", ") * " ε"
+        end
+        asRows = rounds(big.(x))
+        fromRight = rounds(big.(Float64.(exact)))
+    end
+    @printf("  %9d rows | the plain solve's error %7.1f ε | uᴴx − v: %.1f; by the package's product %.1f, in two words on the host %.1f (%.2f ms) and on the device %.1f (%.3f ms)\n",
+            n, off(x), ζExact, product, ζHost, 1e3hostTime, ζDevice,
+            1e3deviceTime)
+    @printf("                 after one round, the errors in their factored form (a plain solve, %.1f ms): %.2f ε with the host's two words, %.2f ε with the device's, %.1f ε with the package's product | by rounds on the errors multiplied out by rows, after one, two and three: %s; the same rounds from the exact solution rounded (%.2f ε): %s\n",
+            1e3solveTime, byHost, byDevice, byProduct, asRows,
+            off(Float64.(exact)), fromRight)
+    flush(stdout)
+    return nothing
+end
+
+function wide()::Nothing
+    println("\n## wide: the measurement Uᴴz in two words")
+    for (n, m) in (QUICK ? ((10^5, 1), (10^5, 24)) :
+                   ((10^6, 1), (10^7, 1), (10^6, 24), (10^7, 24),
+                    (10^6, 96)))
+        wideMeasureLine(n, m)
+        release()
+    end
+    println("\n## wide: the errors by rows in three words")
+    for (n, m) in (QUICK ? ((10^5, 24),) :
+                   ((10^6, 1), (10^6, 24), (10^7, 24), (10^6, 96)))
+        wideErrorsLine(n, m)
+        release()
+    end
+    println("\n## wide: a round on the roofline's L0 from such errors")
+    for n in (QUICK ? (300_000,) : (300_000, 1_000_000, 10_000_000))
+        wideRoundLine(n)
+        release()
+    end
+    return nothing
+end
+
+
 const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "triangle" => triangle, "streamed" => streamed_,
                     "partial" => partial_, "tasks" => tasks_,
@@ -1681,7 +1983,7 @@ const LEVERS = Dict("crossing" => crossing, "batched" => batched,
                     "runs" => runs, "toggle" => toggle,
                     "hostPanels" => hostPanels, "shapes" => shapes,
                     "shared" => shared, "scaled" => scaled,
-                    "twice" => twice)
+                    "twice" => twice, "wide" => wide)
 
 if abspath(PROGRAM_FILE) == @__FILE__
     sheet()

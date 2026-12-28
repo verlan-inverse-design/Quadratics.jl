@@ -1,0 +1,36 @@
+# run on logical CPUs 0-15, memory capped at 50G: julia --project=SCRATCH/work/deviceTests --threads=8 experimental/fanOut/measureLevers.jl wide
+# machine sheet, 2026-12-27 20:27:34 -0500
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# memory: 61.3 GiB, 52.5 GiB available; this process is capped at 50.0 GiB; governor powersave
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 42, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# Julia 1.13.5: 8 threads (1 interactive), check-bounds default, -O2
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+# environment: QUADRATICS_CPU_BACKEND=faer; this process may run on logical 0-15
+# load average 1.29 1.49 1.34; no other Julia process running
+# Quadratics at 5d8a40d (its src/ as of 774b9b5), its CPU backend Quadratics.FaerBackend(); 4 BLAS threads, 8 Julia threads
+
+## wide: the measurement Uᴴz in two words
+   1000000 × 1   | the package's product     0.17 ms | in two words: one task     0.92 ms (0.92 ns an entry), 8 tasks     0.22 ms | the device: its product   0.033 ms, in two words   0.251 ms (0.251 ns an entry) | the package's product off by 0.1 ε of its terms, the two words by 0.1 ε² on the host, 0.0 ε² on JLArray and 0.0 ε² on the device
+  10000000 × 1   | the package's product     5.14 ms | in two words: one task    10.56 ms (1.06 ns an entry), 8 tasks     3.08 ms | the device: its product   0.191 ms, in two words   2.181 ms (0.218 ns an entry) | the package's product off by 0.1 ε of its terms, the two words by 0.0 ε² on the host, 0.0 ε² on JLArray and 0.0 ε² on the device
+   1000000 × 24  | the package's product     9.85 ms | in two words: one task    23.34 ms (0.97 ns an entry), 8 tasks     4.16 ms | the device: its product   0.282 ms, in two words   6.014 ms (0.251 ns an entry) | the package's product off by 0.1 ε of its terms, the two words by 0.2 ε² on the host, 0.0 ε² on JLArray and 0.0 ε² on the device
+  10000000 × 24  | the package's product   118.47 ms | in two words: one task   238.70 ms (0.99 ns an entry), 8 tasks    38.84 ms | the device: its product   2.347 ms, in two words  52.339 ms (0.218 ns an entry) | not held against BigFloat at this size
+   1000000 × 96  | the package's product    41.61 ms | in two words: one task    96.37 ms (1.00 ns an entry), 8 tasks    16.23 ms | the device: its product   0.958 ms, in two words  23.545 ms (0.245 ns an entry) | not held against BigFloat at this size
+
+## wide: the errors by rows in three words
+   1000000 × 1   | the kernel on the host      6.64 ms (6.64 ns an entry) | on the device    0.260 ms (0.260 ns an entry) | BigFloat 1.0 µs a row | of 100000 rows, BigFloat's rounded: 100000 on the host (the others off by 0 last places at the most), 100000 on JLArray, 100000 on the device
+   1000000 × 24  | the kernel on the host     78.85 ms (3.29 ns an entry) | on the device    2.984 ms (0.124 ns an entry) | BigFloat 8.2 µs a row | of 100000 rows, BigFloat's rounded: 100000 on the host (the others off by 0 last places at the most), 100000 on JLArray, 100000 on the device
+  10000000 × 24  | the kernel on the host    791.09 ms (3.30 ns an entry) | on the device   28.476 ms (0.119 ns an entry) | BigFloat 8.8 µs a row | of 100000 rows, BigFloat's rounded: 100000 on the host (the others off by 0 last places at the most), 100000 on JLArray, 100000 on the device
+   1000000 × 96  | the kernel on the host    311.77 ms (3.25 ns an entry) | on the device   11.538 ms (0.120 ns an entry) | BigFloat 33.5 µs a row | of 100000 rows, BigFloat's rounded: 100000 on the host (the others off by 0 last places at the most), 100000 on JLArray, 100000 on the device
+
+## wide: a round on the roofline's L0 from such errors
+     300000 rows | the plain solve's error    53.8 ε | uᴴx − v: 1082.8; by the package's product 9520.0, in two words on the host 1082.8 (0.09 ms) and on the device 1082.8 (0.111 ms)
+                 after one round, the errors in their factored form (a plain solve, 8.5 ms): 0.14 ε with the host's two words, 0.14 ε with the device's, 418.9 ε with the package's product | by rounds on the errors multiplied out by rows, after one, two and three: 4.91e+14, 1.25e+13, 3.1e+12 ε; the same rounds from the exact solution rounded (0.14 ε): 4.69e+10, 1.13e+10, 2.87e+09 ε
+    1000000 rows | the plain solve's error   347.1 ε | uᴴx − v: 23276.2; by the package's product 185344.0, in two words on the host 23276.2 (0.26 ms) and on the device 23276.2 (0.255 ms)
+                 after one round, the errors in their factored form (a plain solve, 31.3 ms): 0.23 ε with the host's two words, 0.23 ε with the device's, 2416.7 ε with the package's product | by rounds on the errors multiplied out by rows, after one, two and three: 1.29e+16, 2.15e+14, 1.38e+14 ε; the same rounds from the exact solution rounded (0.23 ε): 5.63e+12, 1.43e+12, 4.5e+10 ε
+   10000000 rows | the plain solve's error   450.7 ε | uᴴx − v: 302258.1; by the package's product 2433536.0, in two words on the host 302258.1 (2.61 ms) and on the device 302258.1 (2.221 ms)
+                 after one round, the errors in their factored form (a plain solve, 406.7 ms): 0.15 ε with the host's two words, 0.15 ε with the device's, 3177.7 ε with the package's product | by rounds on the errors multiplied out by rows, after one, two and three: not run at this size; the same rounds from the exact solution rounded (0.15 ε): not run at this size
+# ended with exit 0 at 20:30:15
