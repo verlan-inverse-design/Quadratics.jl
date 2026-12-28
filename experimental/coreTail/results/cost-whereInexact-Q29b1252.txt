@@ -1,0 +1,29 @@
+# run on logical CPUs 0-15, memory capped at 50G: timeout -s KILL 3000 env OPENBLAS_NUM_THREADS=4 julia --startup-file=no --project=SCRATCH/tailMain/deviceTests --threads=4 SCRATCH/work/Quadratics.jl/experimental/coreTail/coreTail.jl SCRATCH/tailBranch/Quadratics.jl/experimental/familyForms/coreLeaves.jl --lowr=whereInexact cost
+# coreTail.jl at 9f7ef5c: lowr whereInexact; Quadratics at 29b1252; the backend Quadratics.FaerBackend()
+what the remainder costs: 4 Julia threads, 4 of BLAS, the backend Quadratics.FaerBackend()
+(10000 rows, 4 columns: converged)
+(10000 rows, 4 columns: converged)
+(10000 rows, 4 columns: converged)
+(10000 rows, 4 columns: converged)
+with whereInexact: of 920 columns that left, 450 had their remainder formed
+the columns that leave are sums of two: rows | columns | that leave | solve(q), ms: as it is | with whereInexact | of that, its _remainders and their coefficients | the correction that is there today (_leftOver) | times as long
+      10000    4    1 |       0.49       0.48       0.00       0.07 |  0.98
+      10000   24    6 |       3.40       3.44       0.00       0.44 |  1.01
+      10000   96   24 |      24.39      24.72       0.00       3.76 |  1.01
+     100000    4    1 |       5.94       5.22       0.00       0.00 |  0.88
+     100000   24    6 |      33.33      43.13       0.00       4.73 |  1.29
+     100000   96   24 |     271.02     275.02       0.00      38.30 |  1.01
+    1000000    4    1 |      86.09      71.52       0.00      40.73 |  0.83
+    1000000   24    6 |     533.41     424.98       0.00      88.25 |  0.80
+    1000000   96   24 |    2832.27    2812.97       0.00     552.36 |  0.99
+the columns that leave are dense combinations: rows | columns | that leave | solve(q), ms: as it is | with whereInexact | of that, its _remainders and their coefficients | the correction that is there today (_leftOver) | times as long
+      10000    4    1 |       0.81       0.46       0.00       0.07 |  0.56
+      10000   24    6 |       5.91       9.58       3.53       2.30 |  1.62
+      10000   96   24 |      28.50      81.23      54.18       4.48 |  2.85
+     100000    4    1 |       8.41       7.98       0.00       2.24 |  0.95
+     100000   24    6 |      61.65     101.01      37.64      19.72 |  1.64
+     100000   96   24 |     302.43     892.42     570.14     151.06 |  2.95
+    1000000    4    1 |      77.01      84.15       0.00      14.34 |  1.09
+    1000000   24    6 |     557.62     999.39     481.77     173.50 |  1.79
+    1000000   96   24 |    3284.81    9447.09    6267.82     970.15 |  2.88
+# ended with exit 0 at 10:21:45

@@ -1,0 +1,33 @@
+# coreTail.jl at 2e26893: lowr noted; Quadratics at 29b1252; the backend Quadratics.FaerBackend()
+Float64: 30000 programs; the form off by more than 30 | 100 | 300 | 1000 ε of A's largest entry: 80 | 18 | 3 | 3; largest 443000.0
+solve(q) where it is not refined, off by more than 30 | 100 | 300 | 1000 | 1e5 ε: 718 | 399 | 286 | 212 | 73; refined: 3192
+the worst forms (ε, seed): [(443000.0, 78273), (80100.0, 73025), (3750.0, 62244), (296.0, 84199), (270.0, 65900), (253.0, 84699), (192.0, 80619), (175.0, 67487), (150.0, 65473), (128.0, 75985), (119.0, 61202), (118.0, 86040)]
+lost parts of coefficients on columns that leave: 73133 kept; dropped by the cut, by their size in the cut's units: a tenth or more 13, a hundredth to a tenth 1, a thousandth to a hundredth 20, less 49901; expected of the parts that are no noise, from their coefficients' sizes: 68.5 dropped of 73153
+programs with a part dropped at a hundredth of the cut or more: 14; of the 18 forms off by more than 100 ε, 3 are among them
+the coefficients of those parts: the least 8.97e-04, the median 1.03e-02, the largest 5.59e-02; under 4e-4: 0; the parts, in halves of the last place: the median 0.0103, the largest 0.0339
+the forms off by more than 100 ε, by their cause: 3 dropped, 2 coefficient, 13 working precision, 0 other
+  ε | seed | rows, columns, kept | the condition number of the unit columns' Gram matrix | the dependence on the basis, (R + lowR)z | the core's terms taken to cancel | the largest part dropped, in the cut's units | the part | its coefficient | cause
+    4.43e+05  78273 | 4 7 4 |     7.91 | 3.60e-21 | yes | 0.094 3.599e-21 4.149e-03 | dropped
+    8.01e+04  73025 | 4 7 4 |     22.7 | 2.43e-20 | yes | 0.296 1.213e-20 1.399e-02 | dropped
+    3.75e+03  62244 | 4 7 4 | 1.17e+03 | 1.76e-23 | yes | 0.000 6.753e-28 4.500e+00 | coefficient
+         296  84199 | 4 7 4 | 1.57e+03 | 1.12e-22 | yes | 0.000 0.000e+00 0.000e+00 | coefficient
+         270  65900 | 1 2 1 |        1 | 0.00e+00 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         253  84699 | 4 6 4 |     30.1 | 9.48e-21 | yes | 0.425 9.479e-21 1.093e-02 | dropped
+         192  80619 | 1 3 1 |        1 | 9.24e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         175  67487 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         150  65473 | 1 4 1 |        1 | 6.16e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         128  75985 | 1 4 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         119  61202 | 1 4 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         118  86040 | 1 4 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         116  88712 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         109  88444 | 1 4 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         109  88519 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         106  88513 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102  71277 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102  73251 | 1 3 1 |        1 | 3.08e-33 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+the dependence on the basis, (R + lowR)z, by the condition number of the unit columns' Gram matrix: programs | the median | 99 of 100 under | the largest | over 8.100000000000001e-28
+      1 to    10 |  10712 | 0.00e+00 | 5.92e-31 | 3.60e-21 | 1
+     10 to   100 |   9679 | 0.00e+00 | 6.31e-29 | 2.43e-20 | 7
+    100 to  1000 |   7179 | 0.00e+00 | 2.83e-27 | 3.08e-20 | 209
+   1000 to   Inf |   1294 | 0.00e+00 | 3.89e-24 | 4.59e-22 | 164
+# ended with exit 0 at 09:38:28

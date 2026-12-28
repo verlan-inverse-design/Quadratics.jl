@@ -1,0 +1,50 @@
+# coreTail.jl at 9f7ef5c: lowr whereInexact; Quadratics at 8fbb901; the backend Quadratics.FaerBackend()
+Float32: 30000 programs; the form off by more than 30 | 100 | 300 | 1000 ε of A's largest entry: 255 | 37 | 3 | 1; largest 1190.0
+solve(q) where it is not refined, off by more than 30 | 100 | 300 | 1000 | 1e5 ε: 1220 | 447 | 183 | 69 | 1; refined: 9769
+the worst forms (ε, seed): [(1190.0, 22721), (398.0, 14659), (351.0, 8314), (283.0, 27663), (225.0, 23686), (212.0, 11629), (176.0, 8054), (170.0, 2757), (170.0, 966), (166.0, 1199), (158.0, 3933), (154.0, 8850)]
+the forms off by more than 100 ε, by their cause: 0 dropped, 0 coefficient, 37 working precision, 0 kept, 0 other (a dropped part is known with --lowr=noted alone)
+  ε | seed | rows, columns, kept | the condition number of the unit columns' Gram matrix | the dependence on the basis, (R + lowR)z | the core's terms taken to cancel | the largest part dropped, in the cut's units | the part | its coefficient | cause
+    1.19e+03  22721 | 1 3 1 |        1 | 0.00e+00 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         398  14659 | 1 2 1 |        1 | 0.00e+00 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         351   8314 | 2 5 2 |     5.83 | 2.49e-14 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         283  27663 | 1 2 1 |        1 | 0.00e+00 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         225  23686 | 1 3 1 |        1 | 6.66e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         212  11629 | 1 4 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         176   8054 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         170   2757 | 1 3 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         170    966 | 1 3 1 |        1 | 1.78e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         166   1199 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         158   3933 | 1 4 1 |        1 | 6.66e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         154   8850 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         128  17816 | 1 3 1 |        1 | 1.78e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         128   8426 | 1 3 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         124   4089 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         120  12600 | 1 4 1 |        1 | 6.66e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         118  21236 | 1 4 1 |        1 | 1.78e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         118  16147 | 1 4 1 |        1 | 1.78e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         118  23259 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         116  17622 | 1 4 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         112   6784 | 1 4 1 |        1 | 6.66e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         112    677 | 1 4 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         111  10266 | 1 4 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         109    428 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         109   7063 | 1 4 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         109   2740 | 1 4 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         107  26185 | 1 4 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         107  15162 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         105  11137 | 1 4 1 |        1 | 4.44e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         105  23252 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         105  29306 | 1 3 1 |        1 | 1.78e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102  27592 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102  23983 | 1 3 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102   6174 | 1 4 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         102   6511 | 1 4 1 |        1 | 8.88e-16 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         101  11400 | 1 4 1 |        1 | 3.55e-15 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+         100  29487 | 2 4 2 |     5.83 | 0.00e+00 | no  | 0.000 0.000e+00 0.000e+00 | working precision
+the dependence on the basis, (R + lowR)z, by the condition number of the unit columns' Gram matrix: programs | of them with the column kept (a half or more) | of the others, the median | 99 of 100 under | the largest | over 2.3e-10
+      1 to    10 |  17060 |     0 | 0.00e+00 | 2.51e-14 | 1.08e-13 | 0
+     10 to   100 |   8658 |     0 | 0.00e+00 | 1.83e-13 | 1.04e-12 | 0
+    100 to  1000 |   2526 |     0 | 0.00e+00 | 6.80e-13 | 2.54e-12 | 0
+   1000 to   Inf |    655 |    13 | 0.00e+00 | 5.22e-15 | 1.35e-12 | 0
+# of 189701 columns that left, 112620 had their remainder formed
+# ended with exit 0 at 10:10:18
