@@ -16,7 +16,7 @@
 5. **The extended precision serves the end of every search**: four of five S̃ that a count reads need it, because an eigenvalue is still undecided or decided by less than Float64's allowance. That holds at wider brackets too in the sums (seven of ten at 4 500 ε), where a count's first solve near the wall is what leaves it undecided. *Section 5.*
 6. **The solves do not need their checks' bracket at 4 ε, and the path is not the bracket's.** 29 of 30 solves at brackets from 9 ε to 4.5 × 10⁵ ε converge by the solve's own test, by other paths; the seconds follow the walls that a path gathers (12 to 15 walls: 1.5 to 3.1 s at 81 to 129 variables; 24, the model's limit: 5.5 s, 7.3 s, and one solve that does not converge). *Section 5.*
 7. **With the bracket tied to the barrier's stage** (Sean's suggestion) every solve converges, to the default's gap and residual or better, and a check costs 1.5 to 2.5 times less while the barrier is far from its floor. **The last mile gains nothing from it and is the majority**: the passes under R/s = 10⁻³ and the feasibility phase are 53 to 73% of a sum's seconds with the default and 51 to 80% with a schedule. A late check is dear by what each S̃ costs, as the walls have grown, and not by how many it reads. With 2 as well a check costs about 3 times less before the last pass and 2 times less in it (sum81: 7.2 to 3.8 s; sum21: 0.67 to 0.24 s). *Section 5.*
-8. **As it ships the larger sum does not converge; a larger wall model is one way out, and both changes show there** (Sean's advice). sum257 spends its 300 outer passes at the limit of 24 walls; with 48 sources it converges in 148 s, in 55 s without a decomposition in a count (the same steps), in 9.0 s with the bracket tied to the stage, by a path of 27 walls for 56, and in 5.4 s with both. *Section 4.*
+8. **As it ships the larger sum does not converge; a larger wall model is one way out, and both changes show there** (Sean's advice). sum257 spends its 300 outer passes at the limit of 24 walls; with the larger model (`--capacity=48`: 14 sources that may grow to 96) it converges in 148 s, in 55 s without a decomposition in a count (the same steps), in 9.0 s with the bracket tied to the stage, by a path of 27 walls for 56, and in 5.4 s with both. *Section 4.*
 9. **That shorter path is not the bracket's doing, and the sum does not need the larger model** (`experimental/faceSources`, which followed Sean's "dig in here"). A refused check gives the solve a source on one coordinate, and the sum's face cannot be held by such sources short of nearly one a variable; the path with the wide bracket happened to take two spread ones early. With a spread source in the refused check's place the sums of 256 to 2049 variables converge at the shipped capacity with 12 to 14 walls, and with four sources at most sum257 takes 1.6 to 1.7 s. Every end named in sections 4 and 5 for the default, the scheduled and the `none` solves was recomputed in BigFloat there and is as the solve says; the solves of the tolerance sweep and of the single levers were not audited.
 
 ## 1. What a check is made of
@@ -183,23 +183,23 @@ The lines that hold more than 3% of a check's samples (the sampling profile of t
 - **The checks of sum81 go from 6.3 to 2.6 s and those of sum129 from 2.8 to 1.6**: the rotations and their vectors, 3.4 and 1.0 s, are 0.09 and 0.04 (a check's first and last decompositions, which stay), and S̃'s product is in the kernel's line, which grows by 0.14 and 0.05 s where `_wallParts`' own falls by 0.79 and 0.43.
 - **A third of what is left is the kernel**, then the Gram solves at sum81 (16%) and `_wallParts`' own arrays at sum129 (17%); the three inertias of each S̃ are 7% and 3%, and the readings, with LAPACK's decomposition in them, 6% and 7%.
 
-**At 257 rows.** As it is sum257 does not converge: it stops at its 300 outer passes after 1 191 steps and 169 s, its wall model at 24 sources, the limit that the policy's 12 grow to (the clocks of section 2 are of that solve; `experimental/dualSolveClocks` has it on `52754e0`). With a wall model of 48 sources, as Sean advised for the larger sums (`checkSchedule.jl --capacity=48`, which also has the bracket's schedule of section 5):
+**At 257 rows.** As it is sum257 does not converge: it stops at its 300 outer passes after 1 191 steps and 169 s, its wall model at 24 sources, the limit that the policy's 12 grow to (the clocks of section 2 are of that solve; `experimental/dualSolveClocks` has it on `52754e0`). With a larger wall model, as Sean advised for the larger sums (`checkSchedule.jl --capacity=48`, which also has the bracket's schedule of section 5). The policy's capacity at 48 does not give a model of 48 sources: its memory of 16 directions, less the reserve of two, caps the model at 14 at the start, and the limit that a full model may grow to, by doubling, goes from 24 to 96:
 
 | sum257 | how it ended | walls | steps, outer passes | checks | s | (the kept moment's value − the best certified dual)/s; the residual | of the passes' seconds under R/s = 10⁻³ and in the feasibility phase |
 |---|---|---|---|---|---|---|---|
-| a wall model of 48, the checks as they are | converged, the polish feasible | 56 | 281, 71 | 373 | 146.7 | −9.1 × 10⁻⁸; 2.4 × 10⁻¹⁶ | 25% |
+| the larger model, the checks as they are | converged, the polish feasible | 56 | 281, 71 | 373 | 146.7 | −9.1 × 10⁻⁸; 2.4 × 10⁻¹⁶ | 25% |
 | the same with the bracket clamp(10⁻⁵ R/s, 4 ε, 10⁻⁸) | converged, the polish feasible | 27 | 124, 28 | 173 | 9.0 | −7.3 × 10⁻⁸; 5.7 × 10⁻¹⁵ | 62% |
-| a wall model of 48, without a decomposition in a count (`none`) | converged, the polish feasible | 56 | 281, 71 | 373 | 54.7 | −9.1 × 10⁻⁸; 2.9 × 10⁻¹⁶ | 24% |
+| the larger model, without a decomposition in a count (`none`) | converged, the polish feasible | 56 | 281, 71 | 373 | 54.7 | −9.1 × 10⁻⁸; 2.9 × 10⁻¹⁶ | 24% |
 | the same with the bracket clamp(10⁻⁵ R/s, 4 ε, 10⁻⁸) | converged, the polish feasible | 24 | 124, 27 | 172 | 5.4 | −7.7 × 10⁻⁸; 8.1 × 10⁻¹⁴ | 59% |
 
-- **With 48 sources it converges**, in 281 steps of 71 outer passes and 148 s; the model grows again on the way, to 56 walls at the end.
+- **With the larger model it converges**, in 281 steps of 71 outer passes and 148 s; the model grows twice on the way, from 14 to 28 and to 56, and ends with 56 walls.
 - **Without a decomposition in a count the same solve takes 55 s**: 2.7 times, by the same 281 steps and 373 checks to the same gap. With 56 walls the rotations, which go as their cube, are more of a check than at 24.
 - **With the bracket tied to the stage it takes 9.0 s, by another path**: 124 steps of 28 outer passes and 27 walls. Its first stage ends after 16 passes with 14 walls, where the default bracket's takes 63 passes and adds a wall at nearly every one with little gained in each (the traces are in the two records).
 - **With both, 5.4 s.**
 
-The other sums with a wall model of 48 (the walls a solve ends with, its steps, its seconds):
+The other sums with the larger model (the walls a solve ends with, its steps, its seconds):
 
-| | the policy's model of 12, the checks as they are: walls, steps, s | a model of 48, the checks as they are | a model of 48, the bracket clamp(10⁻⁵ R/s, 4 ε, 10⁻⁸) |
+| | the policy's model of 12, the checks as they are: walls, steps, s | the larger model, the checks as they are | the larger model, the bracket clamp(10⁻⁵ R/s, 4 ε, 10⁻⁸) |
 |---|---|---|---|
 | sum81 | 24, 140, 7.23 | 27, 140, 7.64 | 25, 131, 4.64 |
 | sum129 | 20, 129, 3.56 | 18, 129, 3.28 | 14, 96, 2.29 |
@@ -208,7 +208,7 @@ The other sums with a wall model of 48 (the walls a solve ends with, its steps, 
 | sum513, without a decomposition in a count as well | not run (foreseen at three hours) | not run | 29, 147, 18.22 |
 
 - **The larger model leaves the smaller sums' paths as they were** (the same steps; sum81 ends with 27 walls for 24), **and with the schedule they are as in section 5**: 1.6 and 1.4 times faster at sum81 and sum129 with about the same walls, and slower at sum128, whose 106 steps take 27 outer passes for 20. So the fall from 56 walls to 27 at sum257 is not what a wide early bracket does as a rule at these sizes.
-- **Why that first stage is so much shorter is `experimental/faceSources`' subject**: the wide bracket's path happens to take two sources spread over the coordinates as its second and third, where the default's takes sources on single coordinates, which cannot hold the sum's face. sum256 and sum513 with 48 sources behave as sum257 does: sum256 takes 38 s with the default bracket (32 walls) and 3.7 s with the schedule (15 walls), and sum513 with the schedule and without a decomposition in a count takes 18 s (29 walls). With a spread source in the refused check's place none of them needs the larger model.
+- **Why that first stage is so much shorter is `experimental/faceSources`' subject**: the wide bracket's path happens to take two sources spread over the coordinates as its second and third, where the default's takes sources on single coordinates, which cannot hold the sum's face. sum256 and sum513 with the larger model behave as sum257 does: sum256 takes 38 s with the default bracket (32 walls) and 3.7 s with the schedule (15 walls), and sum513 with the schedule and without a decomposition in a count takes 18 s (29 walls). With a spread source in the refused check's place none of them needs the larger model.
 
 ## 5. What has to be in the extended precision
 
@@ -324,7 +324,7 @@ Each with what it gives at sum81 alone and where its code is; the solves' table 
 And two that are the playground's, since the check's method is its solve's to give:
 
 8. **The checks' bracket tied to the barrier's stage** (`checkSchedule.jl`): `DirectEigen`'s tolerance is a number already, and the solve's outer loop knows R/s at every pass. 1.5 to 2.5 times a check while the barrier is far from its floor, the default's accuracy at the end, nothing in the last passes (section 5).
-9. **The wall's sources, before its size.** The seconds of a solve follow the walls it gathers, and the solves that reach the limit that a full model grows to are the slow ones and the ones that do not converge (sum129 at 9 ε, sum257 as it is). With 48 sources sum257 converges (section 4); with a source spread over the face where the solve takes a refused check's eigenvector it converges with the shipped 12, and with four in a hundredth of the time (`experimental/faceSources`). A check's small problems are of the order of the wall count, so this multiplies everything above.
+9. **The wall's sources, before its size.** The seconds of a solve follow the walls it gathers, and the solves that reach the limit that a full model grows to are the slow ones and the ones that do not converge (sum129 at 9 ε, sum257 as it is). With the larger model sum257 converges (section 4); with a source spread over the face where the solve takes a refused check's eigenvector it converges with the shipped 12, and with four in a hundredth of the time (`experimental/faceSources`). A check's small problems are of the order of the wall count, so this multiplies everything above.
 
 ## What is open
 
