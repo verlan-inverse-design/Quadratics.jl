@@ -60,6 +60,7 @@ include("rules/realified.jl")       # complex rules on mixed quadratics,
 include("rules/reference.jl")       # the reference rules
 include("placement.jl")
 include("pointwise.jl")
+include("linalg/sparseLBL.jl")       # its sparse factorization by fronts
 include("blockPlan.jl")            # how the direct methods split blocks
 include("chunks.jl")               # into chunks, and the chunks at a call
 include("solve/interface.jl")      # solve and definiteCheck: the entry points,

@@ -801,7 +801,7 @@ Not built: **Schur elimination of a block of auxiliaries** (§3, "Postponed"). I
 ## 5. The pointwise part
 
 Decided in the ninth design discussion (2026-11-20).
-The code is `src/pointwise.jl`.
+The code is `src/pointwise.jl`, with the sparse factorization of the larger components in `src/linalg/sparseLBL.jl`.
 
 The solvers need $\mathbf{P} - \sigma$, $\mathbf{P} = \mathbf{D} + \boldsymbol{\Xi}$, through a factorization $`\mathbf{P} - \sigma = \mathbf{T}\mathbf{D}_{T}\mathbf{T}^{\dagger}`$ with $`\mathbf{D}_{T}`$ real diagonal: Bunch–Kaufman's $\mathbf{L}\mathbf{B}\mathbf{L}^{\dagger}$, with every $2\times 2$ pivot, and every block left over at a root, diagonalized, so that by Sylvester's law $`\mathbf{D}_{T}`$ has the inertia of $\mathbf{P} - \sigma$.
 In the coordinates $\mathbf{z} = \mathbf{T}^{\dagger}\mathbf{x}$, the factor basis, the quadratic is diagonal plus factored again ($`\mathbf{D}_{T}`$ for $\mathbf{D} - \sigma$, $\mathbf{T}^{-1}\mathbf{U}$ for $\mathbf{U}$), so the direct methods apply unchanged (§6).
