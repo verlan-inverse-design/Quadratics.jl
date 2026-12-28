@@ -473,8 +473,20 @@ end
 # single product with the whole arrays, which is the code of a quadratic
 # with one block, rounding included.
 
+# How many rows of a group one product of its measurement takes on the host
+# (`_measure`). A backend's inner product keeps a few partial sums over all
+# of its rows, whose roundings grow with their length, and a measurement that
+# an offset cancels is needed to its last places: in pieces of this length,
+# their sums added in pairs, it is right to them however many the rows
+# (developer notes §6, "A measurement in pieces").
+const _MEASURED_ROWS = 4096
+
 # U_gᴴX: the measurements of the columns of X (a vector or a matrix over the
-# flat x), r × m, or r for a vector.
+# flat x), r × m, or r for a vector. On the host a group of more than
+# `_MEASURED_ROWS` rows is measured in pieces of that many, whose sums are
+# added in pairs (`_measuredPieces`, `_addedInPairs`); a shorter one, and on
+# a device any, whose reductions sum in short runs of their own, by one
+# product a run of shared blocks.
 function _measure(layout::BlockLayout, group,
                   X::AbstractVecOrMat)::AbstractVecOrMat
     # A complex group of a mixed quadratic, on coordinates (src/mixed.jl).
@@ -482,7 +494,17 @@ function _measure(layout::BlockLayout, group,
         return _measureCoordinates(layout, group, X)
     U = group.U
     runs = _sharedRuns(layout, group.support, _allBlocks(layout))
+    pieces = _measuredPieces(U, runs)
+    length(pieces) > 1 &&
+        return _addedInPairs(piece -> _measuredRuns(U, X, piece), pieces)
     _coversAll(runs, axes(U, 1), axes(X, 1)) && return multiply(U', X)
+    return _measuredRuns(U, X, runs)
+end
+
+# Σ U[rows, :]ᴴX[rows′] over the runs (rows of U, rows′ of X), summed run
+# after run into one array: r × m, or r for a vector X.
+function _measuredRuns(U::AbstractMatrix, X::AbstractVecOrMat,
+                       runs::_RangePairs)::AbstractVecOrMat
     T = promote_type(eltype(U), eltype(X))
     Z = fill!(X isa AbstractVector ? similar(X, T, size(U, 2)) :
                                      similar(X, T, size(U, 2), size(X, 2)), 0)
@@ -490,6 +512,43 @@ function _measure(layout::BlockLayout, group,
         multiply!(Z, view(U, rowsU, :)', _rowView(X, rowsX), true, true)
     end
     return Z
+end
+
+# The runs of a group's measurement as pieces of at most `_MEASURED_ROWS`
+# rows, in their order, a run cut where a piece is full: one piece of them
+# all for a group of no more rows, and on a device.
+function _measuredPieces(U::AbstractMatrix,
+                         runs::_RangePairs)::Vector{_RangePairs}
+    rows = sum(run -> length(first(run)), runs; init = 0)
+    (rows <= _MEASURED_ROWS || _isOnDevice(U)) && return [runs]
+    pieces, room = [empty(runs)], _MEASURED_ROWS
+    for (rowsU, rowsX) in runs
+        taken = 0
+        while taken < length(rowsU)
+            if room == 0
+                push!(pieces, empty(runs))
+                room = _MEASURED_ROWS
+            end
+            more = min(room, length(rowsU) - taken)
+            push!(last(pieces), (rowsU[taken+1:taken+more],
+                                 rowsX[taken+1:taken+more]))
+            taken += more
+            room -= more
+        end
+    end
+    return pieces
+end
+
+# Σᵢ f(itemsᵢ) with the sums added in pairs: that of the first half of the
+# items and that of the rest, each made the same way, so that the rounding
+# of the whole grows with the logarithm of their number and not with it.
+function _addedInPairs(f, items::AbstractVector,
+                       range::UnitRange{Int} = 1:length(items)
+                       )::AbstractVecOrMat
+    length(range) == 1 && return f(items[first(range)])
+    middle = first(range) + (length(range) - 1) ÷ 2
+    return _addedInPairs(f, items, first(range):middle) .+
+           _addedInPairs(f, items, middle+1:last(range))
 end
 
 # The measurements Ûᴴf̂ⱼ = β tⱼ + Uᴴbodyⱼ of every column of a lifted array
@@ -569,10 +628,18 @@ end
 
 # ‖U‖₂² from the Gram matrix UᴴU of a stacked U (its lower triangle read):
 # its largest eigenvalue, from the eigenvalues alone, and at least zero; zero
-# for no columns. `_factoredScale` takes it of S UᴴU S, which normBound(q) and
-# the direct methods' ‖A‖ share, so they agree bit for bit.
+# for no columns. Past the order `_PROVEN_ORDER` it is a bound on that
+# eigenvalue, within a few thousand ε of it and proven by a factorization
+# (`_provenLargest`, src/linalg/largestEigenvalue.jl), where one is proven:
+# all the eigenvalues of a long chain's Gram matrix were most of its solve.
+# `_factoredScale` takes it of S UᴴU S, which normBound(q) and the direct
+# methods' ‖A‖ share, so they agree bit for bit.
 function _gramNorm²(gram::AbstractMatrix)::Real
     RealT = real(eltype(gram))
     isempty(gram) && return zero(RealT)
+    if size(gram, 1) > _PROVEN_ORDER
+        proven = _provenLargest(gram)
+        proven === nothing || return RealT(proven)
+    end
     return max(RealT(last(hermitianEigenvalues(gram))), zero(RealT))
 end

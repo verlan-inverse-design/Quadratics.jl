@@ -200,8 +200,68 @@ end
             @test off(left, exact, terms) <= limit
         end
     end
+    # A product of 2²⁰ terms or more takes its rows in pieces, on the
+    # threads there are: a row's sum is the same bits whichever piece it is
+    # in, so those of a few rows taken alone are those rows of the whole.
+    M, X = randn(rng, 4100, 32), wide(randn(rng, 32, 8))
+    C = wide(randn(rng, 4100, 8))
+    @test length(M) * size(X, 2) >= Quadratics._TWICE_TERMS
+    whole = multiply!(JuliaBackend(), copy(C), M, X, 1, 1)
+    for rows in (1:3, 1020:1030, 3075:4100)
+        @test multiply!(JuliaBackend(), C[rows, :], M[rows, :], X, 1, 1) ==
+              whole[rows, :]
+    end
     @test_throws DimensionMismatch multiply!(
         JuliaBackend(), zeros(Double64, 9, 2), A, zeros(Double64, 4, 2), 1, 0)
+end
+
+@testset "a largest eigenvalue as a proven bound" begin
+    # Past the order `_PROVEN_ORDER` a Gram matrix's norm is a bound on its
+    # largest eigenvalue that a factorization proves, at most 64 p ε above
+    # Lanczos' value (developer notes §9, "The scale of a long chain"): on a
+    # band and on a matrix without one, real and complex, against LAPACK's
+    # eigenvalue. At that order and below it is the largest of the
+    # eigenvalues, as before, and so it is where no bound is proven. No
+    # test above this one reaches that order, so it runs in every tier.
+    rng = Xoshiro(23)
+    function banded(p, b, T)
+        B = zeros(T, p + b, p)
+        for j in 1:p
+            B[j:j+b, j] .= randn(rng, T, b + 1)
+        end
+        return B' * B
+    end
+    p = Quadratics._PROVEN_ORDER + 40
+    for T in (Float64, ComplexF64), b in (5, p - 1)
+        G = banded(p, b, T)
+        λ = eigmax(Hermitian(G))
+        μ = Quadratics._gramNorm²(G)
+        @test Quadratics._halfBand(G) == b
+        @test μ == Quadratics._provenLargest(G)
+        @test λ * (1 - p * eps()) <= μ <= λ * (1 + 65 * p * eps())
+        @test Quadratics._definiteOnBand(G, b, μ)
+        @test !Quadratics._definiteOnBand(G, b, λ * (1 - 1e-9))
+    end
+    small = banded(Quadratics._PROVEN_ORDER, 5, Float64)
+    @test Quadratics._gramNorm²(small) == last(hermitianEigenvalues(small))
+    @test Quadratics._provenLargest(zeros(p, p)) === nothing
+    @test Quadratics._gramNorm²(zeros(p, p)) == 0
+    α, β = randn(rng, 12), randn(rng, 11)
+    @test Quadratics._tridiagonalLargest(α, β) ≈
+          eigmax(SymTridiagonal(α, β)) rtol = 8 * eps()
+    # In every precision, on blocks [2 1; 1 3] of weights under one but for
+    # the first, of weight 100: the largest eigenvalue is 50(5 + √5).
+    weights = [100; 0.5 .+ rand(rng, p ÷ 2 - 1) ./ 2]
+    for T in (Float64, Double64, BigFloat)
+        G = zeros(T, p, p)
+        for (k, weight) in enumerate(weights)
+            G[2k-1:2k, 2k-1:2k] .= T(weight) .* [2 1; 1 3]
+        end
+        λ = T(50 * (5 + sqrt(big(5))))
+        μ = Quadratics._gramNorm²(G)
+        @test μ == Quadratics._provenLargest(G)
+        @test λ * (1 - p * eps(T)) <= μ <= λ * (1 + 65 * p * eps(T))
+    end
 end
 
 DEBUGGING &&
