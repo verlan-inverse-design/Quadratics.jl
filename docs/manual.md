@@ -482,6 +482,7 @@ The direct methods are the ground truth and work in $O(n)$ per count on diagonal
 ### 3.5 The linear algebra underneath
 
 The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
+Two routines work on the span of columns $\mathbf{X}$ through its Gram matrix $\mathbf{M} = \mathbf{X}^{\dagger}\mathbf{X}$, on the host: `gramRange(M; tolerance)` returns `(scale, B)` with the columns of $`\mathbf{X}\,\mathrm{diag}(\mathtt{scale})\,\mathbf{B}`$ orthonormal, the directions whose eigenvalue is at most `tolerance` times the largest dropped once every column has unit length, and `hermitianPencil(G, M; tolerance)` returns `(θ, C, dropped)`, the pencil $\mathbf{G}\mathbf{c} = \theta\mathbf{M}\mathbf{c}$ on that range with $`\mathbf{C}^{\dagger}\mathbf{M}\mathbf{C} = \mathbf{I}`$: the Ritz pairs of an operator on the span, from $`\mathbf{G} = \mathbf{X}^{\dagger}\mathbf{A}\mathbf{X}`$.
 Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), chosen otherwise by `linearAlgebraBackend(arrays...)` from the arrays and element types:
 
 - `FaerBackend`: CPU arrays of machine floats, through the Rust library (the default where it is built);
@@ -505,6 +506,12 @@ Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
 Quad.isPositiveDefinite(A), first(Quad.hermitianEigen(A)) ≈ eigvals(A)   # (true, true)
 Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
 Quad.hermitianPart([4.0 2.0; 0.0 3.0]) == [4.0 1.0; 1.0 3.0]   # true
+X = [1.0 1.0 2.0; 0.0 1.0 1.0; 0.0 0.0 0.0]   # the third column: the others' sum
+scale, B = Quad.gramRange(X' * X; tolerance = 1e-12)
+Q = (X .* scale') * B; Q' * Q ≈ I(2)          # true: two directions, orthonormal
+θ, C, dropped = Quad.hermitianPencil(X' * Diagonal([1.0, 2.0, 3.0]) * X, X' * X;
+                                     tolerance = 1e-12)
+θ ≈ [1.0, 2.0], dropped                       # (true, 1)
 Quad.innerProduct([1.0im, 2.0], [1.0, 1.0])   # conj(a)ᵀb = 2.0 - 1.0im
 ```
 
@@ -1567,7 +1574,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
 | `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `Double64` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Double64` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |

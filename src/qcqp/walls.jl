@@ -468,37 +468,15 @@ function _wallGrams(L::Lagrangian{T},
            hermitianPart(_onHost(multiply(Ŵ', Ŵ)))
 end
 
-# The pencil G c = θ M c on M's numerical range (`_gramRange`), reduced
-# there: C = D⁻¹ V Λ^{-1/2} Z with CᴴMC = I. Returns (θ ascending, C, the
-# number dropped). On the host.
+# The pencil of the fields' Grams, G c = θ M c on M's numerical range
+# (`hermitianPencil`, src/linalg/subspace.jl), for fields that are finite:
+# those of a slot solved where A_λ is singular are not.
 function _ritzPencil(G::AbstractMatrix{T}, M::AbstractMatrix{T},
                      tolerance::Real)::Tuple where {T}
-    RealT = real(T)
-    K = size(M, 1)
-    K == 0 && return RealT[], zeros(T, 0, 0), 0
     (all(isfinite, G) && all(isfinite, M)) || throw(ArgumentError(
         "the fields are not finite; solve the slot at multipliers where " *
         "A_λ is nonsingular"))
-    scale, B = _gramRange(M, tolerance)
-    Gs = scale .* G .* transpose(scale)
-    H = multiply(B', multiply(Gs, B))
-    θ, Z = hermitianEigen(hermitianPart(H))
-    return collect(RealT, θ), scale .* multiply(B, Z), K - size(B, 2)
-end
-
-# The numerical range of a Gram M = XᴴX (K ≥ 1 columns): M scaled to unit
-# diagonal, D⁻¹MD⁻¹ = VΛVᴴ, and its eigenvalues at most `tolerance` times the
-# largest dropped. Returns (the scale D⁻¹'s diagonal, B = VΛ^{-1/2} on the
-# rest): the columns of X D⁻¹B are orthonormal and span X's numerical range.
-function _gramRange(M::AbstractMatrix{T}, tolerance::Real)::Tuple where {T}
-    RealT = real(T)
-    norms = sqrt.(max.(real.([M[i, i] for i in axes(M, 1)]), zero(RealT)))
-    scale = [d > 0 ? inv(d) : zero(RealT) for d in norms]
-    Ms = scale .* M .* transpose(scale)
-    λ, V = hermitianEigen(Ms)
-    largest = maximum(λ)
-    keep = largest > 0 ? findall(>(tolerance * largest), λ) : Int[]
-    return scale, V[:, keep] ./ transpose(sqrt.(λ[keep]))
+    return hermitianPencil(G, M; tolerance)
 end
 
 # The Ritz pairs of A_λ on the span of the fields of `sources`, in two
