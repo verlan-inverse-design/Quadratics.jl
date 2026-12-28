@@ -16,7 +16,7 @@
 # Where the method keeps columns of the factored part in its
 # preconditioner (`preconditionerColumns`), that preconditioner is made for
 # the quadratic without its equalities and taken where its count allows
-# (`_withColumns`); otherwise, and where it is refused, the pointwise
+# (`_withKeptColumns`); otherwise, and where it is refused, the pointwise
 # part's serves as it would without the option.
 function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                   workspace::Workspace; deflation = nothing,
@@ -56,7 +56,7 @@ function _cgSetup(method::ConjugateGradient, q::Quadratic{T},
                                            (held.source, held.normA)
         kept = _columnsPreconditioner(method, source, workspace, bound)
         with = kept === nothing ? nothing :
-               _withColumns(method, bare, kept, q, held, workspace)
+               _withKeptColumns(method, bare, kept, q, held, workspace)
         with === nothing || return with
     end
     (held === nothing || (Minv === nothing && rules === nothing)) &&
@@ -80,10 +80,10 @@ end
 # equalities' Gram matrix in M⁻¹ decides from M's count
 # (`_heldPreconditioner`): a pointwise part of both signs serves where the
 # equalities and the kept columns take its negative directions.
-function _withColumns(method::ConjugateGradient, bare::_CGSetup,
-                      kept::_ColumnsPreconditioner, q::Quadratic,
-                      held::Union{Nothing, _Restricted},
-                      workspace::Workspace)::Union{Nothing, _CGSetup}
+function _withKeptColumns(method::ConjugateGradient, bare::_CGSetup,
+                          kept::_ColumnsPreconditioner, q::Quadratic,
+                          held::Union{Nothing, _Restricted},
+                          workspace::Workspace)::Union{Nothing, _CGSetup}
     (; normA, factor, Minv, rules, deflation, setupProducts) = bare
     with(form)::_CGSetup =
         _CGSetup(normA, factor, Minv, rules, deflation, setupProducts, form,

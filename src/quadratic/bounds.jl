@@ -263,7 +263,7 @@ function _balanceByCore!(M::AbstractMatrix, signs::Vector{Matrix},
             # Eigenvalues of both signs: |C| changes with the scaling of
             # the columns against the core, which leaves U C Uᴴ as it is,
             # so the columns are scaled to unit norm first, by N.
-            ν = _columnNorms(gram, columns)
+            ν = _gramColumnNorms(gram, columns)
             NCN = ν .* C .* transpose(ν)
             all(isfinite, NCN) || return false
             λ, V = hermitianEigen((NCN + NCN') / 2)
@@ -282,7 +282,7 @@ end
 
 # The norms of the columns `columns` of a stacked U, from the diagonal of its
 # Gram matrix on the host; one for a zero column, which stays as it is.
-function _columnNorms(gram::AbstractMatrix, columns)::Vector
+function _gramColumnNorms(gram::AbstractMatrix, columns)::Vector
     RealT = real(eltype(gram))
     function columnNorm(ν²)::RealT
         ν = sqrt(max(RealT(real(ν²)), zero(RealT)))

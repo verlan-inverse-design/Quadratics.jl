@@ -47,7 +47,7 @@ function _arrowBlock(part::NamedTuple, columns, border::_BorderedSystem
     K[1:N, N+1:N+r] .= e .* G .* transpose(f)
     K[N+1:N+r, 1:N] .= view(K, 1:N, N+1:N+r)'
     K[N+1:N+r, N+1:N+r] .= .-f .* (P .+ P') .* transpose(f) ./ 2
-    formation = _formation(_withColumns(compressed, Z), σ, small, S, dS,
+    formation = _formation(_withHardColumns(compressed, Z), σ, small, S, dS,
                            nothing, workspace)
     block = (; K, N, at, formation, equilibration = [e; f],
              offset = _countOffset(compressed, system))
@@ -56,7 +56,8 @@ end
 
 # A compressed structure with the columns Z (on all of its coordinates) after
 # its own, of Λ = ∞: what `_formation` and its bounds read of one.
-function _withColumns(compressed::_Compressed, Z::AbstractMatrix)::_Compressed
+function _withHardColumns(compressed::_Compressed,
+                          Z::AbstractMatrix)::_Compressed
     (; layout, d, prototype, groups, pairs, Λhost, normA, dMax) = compressed
     p, r, g = length(Λhost), size(Z, 2), length(groups) + 1
     added = _CompressedGroup(collect(_allBlocks(layout)), Z, nothing,
