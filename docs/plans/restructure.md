@@ -463,7 +463,7 @@ Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"):
 | **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `_scaledCondition` and `_unitLowerInverse` (with it `_certifiedInverse`); those of `columnBasis.jl` wait for W27. | moves: faer for LAPACK in the last bits |
 | **RS13** (**Q**) | `hermitianProduct`, with the device's rule for XᴴX inside it; the Gram sites, `_weightedGram`, `_wallParts`. | moves where the triangular product rounds otherwise |
 | **RS14**, the rest (**Q**) | `orthonormalBasis` and `ritzPairs` public, every threshold an argument, with the dual solve's four sites (stage 5). | identical where the arguments reproduce each site |
-| **RS15**, second half (**Q**) | One generalized eigenvalue in place of the bisection of `_bisectedBound` (row 13, its second half). | moves: the bound itself, within its allowance |
+| **RS15**, second half (**Q**) | The bisection of `_bisectedBound` replaced (row 13, its second half): with RS27, in stage 6, whose re-measurement of the split certificate it needs. | moves: the bound itself, within its allowance |
 
 ### Stage 4. One home for each concept
 
@@ -490,7 +490,7 @@ Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"):
 
 | item | what | bits |
 |---|---|---|
-| **RS27** | G: `_schurBound` for the split and the oblique bound (identical), then one generalized eigenvalue in place of the bisection (row 13, its second half). | the second step moves brackets within the split's resolution |
+| **RS27** | G: `_schurBound` for the split and the oblique bound (identical), then the bisection replaced (row 13, its second half). Measured on 2026-12-28, with the eigenvalues alone already taken (stage 3): the bisection is 0.26 of the 1.01 s of `sum21` by products and 0.14 of the 1.16 s of `cut32`, in 161 and 124 bounds, all of them `_splitBound`'s, of 56 and 60 evaluations in the median (74 at the most) at 19 to 30 µs each; the clusters have up to 20 and 30 Ritz values (20 in 96 of `sum21`'s bounds, 8 in 75 of `cut32`'s), so no closed form of a small order serves. The margin is concave and decreasing below γ, so a secant step with the Illinois rule between a point that is met and one that is not would take about ten evaluations to the bound's allowance and still return a point that is met; one generalized eigenvalue of order 2k would lose the small Ritz values' digits beside a large γ, and serves as a first guess at the most. | the second step moves brackets within the split's resolution |
 | **RS28** | F: `SearchSpace` for `_carryStages` and the Davidson loops, H formed whole (identical), then grown. | the growth moves rounding |
 | **RS29** | C, the rest: `_orthonormalColumns` and `_orthonormalize` on `orthonormalBasis` with `finiteOnly`, in this round only (§5, 5); `details.split` a documented struct. | moves the split's rounding |
 
