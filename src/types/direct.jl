@@ -147,6 +147,17 @@ struct _ShiftedSystems{Q, M, P, G, F, RealT, RS}
     reformations::Base.RefValue{Int}
 end
 
+# A's structure at one shift of the shifted systems
+# (src/solve/direct/shifts.jl), what a count or a solve there takes: the
+# factorization of the pointwise part (nothing without couplings), the
+# compression in its factor basis, and the bordered system at the shift
+# (the coupled one with rule parts).
+struct _Structure{F, C, S}
+    factor::F
+    compressed::C
+    system::S
+end
+
 # Internal: what the coupled direct methods share at every shift of one call
 # with rule parts (src/rules/coupled.jl): the rule blocks' rows and their mask
 # on the device; the couplings to the rules as vectors over the flat x, one
@@ -272,13 +283,13 @@ struct _Border{C, TM}
 end
 
 # The composition of the chunks and the border at a shift σ
-# (src/solve/border.jl): each chunk's structure at σ, (factor, compressed,
-# system) as `_shifted` and `_solvingSystem` give them, and its rows of the
-# border solved through it, X_c = (A_c − σ)⁻¹Ũ_{b,c} (nothing where no border
-# group reaches it); the border's own bordered system over the loose
-# coordinates of its small set and the border's core, with the chunks' Schur
-# complements Ũ_{b,c}ᴴX_c taken off its core block; and the number of A's
-# eigenvalues below σ, the chunks' counts and the border's added (`_Count`).
+# (src/solve/border.jl): each chunk's structure at σ (a `_Structure`), and
+# its rows of the border solved through it, X_c = (A_c − σ)⁻¹Ũ_{b,c}
+# (nothing where no border group reaches it); the border's own bordered
+# system over the loose coordinates of its small set and the border's core,
+# with the chunks' Schur complements Ũ_{b,c}ᴴX_c taken off its core block;
+# and the number of A's eigenvalues below σ, the chunks' counts and the
+# border's added (`_Count`).
 struct _BorderedShift{RealT, B<:_BorderedSystem}
     σ::RealT
     chunks::Vector{Any}

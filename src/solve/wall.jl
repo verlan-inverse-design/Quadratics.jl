@@ -1036,21 +1036,20 @@ function _wallShifted(shifts::_WallShifts, ν::Real,
     end
     systems = shifts.whole[]
     solves || return tallied(_countBelow(systems, ν)), nothing
-    factor, compressed, σᵦ = _shifted(systems, ν)
-    system = _solvingSystem(systems, factor, compressed, σᵦ, ν)
+    structure = _structureAt(systems, ν)
     function whole(rhs::AbstractMatrix, again::Bool = false
                    )::Union{Nothing, AbstractMatrix}
-        X = similar(rhs, _shiftedEltype(factor, compressed, rhs), size(rhs))
+        X = similar(rhs, _shiftedEltype(structure, rhs), size(rhs))
         try
-            _shiftedSolve!(X, factor, compressed, system, quadratic, rhs,
-                           false, systems.workspace; again)
+            _shiftedSolve!(X, structure, quadratic, rhs, false,
+                           systems.workspace; again)
         catch err
             err isa SingularException || rethrow()
             return nothing
         end
         return X
     end
-    return tallied(_inertiaCount(compressed, system)), whole
+    return tallied(_inertiaCount(structure)), whole
 end
 
 # What a check with the span reports of the held quadratic's structure: the

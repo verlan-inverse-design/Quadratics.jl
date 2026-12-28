@@ -60,8 +60,9 @@ function _chunkedSetup(method::DirectSolve, q::Quadratic{T},
     shift = _borderedShift(border, quadratics, plan, method, scales,
                            zero(RealT), c -> setups[c].systems,
                            _subWorkspace(workspace, :border), workspaces;
-                           at = c -> (setups[c].factor, setups[c].compressed,
-                                      setups[c].system))
+                           at = c -> _Structure(setups[c].factor,
+                                                setups[c].compressed,
+                                                setups[c].system))
     shift === nothing &&
         return _directSetup(method, q, workspace, blockPlan(q; path = :whole);
                             scales)

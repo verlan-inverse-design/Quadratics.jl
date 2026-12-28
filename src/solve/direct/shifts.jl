@@ -186,6 +186,42 @@ function _solvingSystem(systems::_ShiftedSystems, factor, compressed, σᵦ,
                            systems.workspace; pivot = _pivot(systems))
 end
 
+# A's structure at the shift σ (`_Structure`), for a count and for solves
+# there: the factorization and the compression (`_shifted`, in `workspace`)
+# and the system for solving (`_solvingSystem`).
+function _structureAt(systems::_ShiftedSystems, σ,
+                      workspace::Workspace = systems.workspace)::_Structure
+    factor, compressed, σᵦ = _shifted(systems, σ, workspace)
+    return _Structure(factor, compressed,
+                      _solvingSystem(systems, factor, compressed, σᵦ, σ))
+end
+
+# The structure at σ, or nothing where there is none: with rule parts,
+# where a rule block is singular at σ and its factorization's solve throws
+# a SingularException.
+function _structureOrNothing(systems::_ShiftedSystems,
+                             σ)::Union{Nothing, _Structure}
+    factor, compressed, σᵦ = _shifted(systems, σ)
+    system = try
+        _solvingSystem(systems, factor, compressed, σᵦ, σ)
+    catch err
+        err isa SingularException || rethrow()
+        return nothing
+    end
+    return _Structure(factor, compressed, system)
+end
+
+# The number of A's eigenvalues below a structure's shift, the solve
+# (A − σ)X = rhs through it, and that solve's element type.
+_inertiaCount(structure::_Structure)::_Count =
+    _inertiaCount(structure.compressed, structure.system)
+_shiftedSolve!(X, structure::_Structure, q, rhs, offsets::Bool,
+               workspace::Workspace; again...)::AbstractMatrix =
+    _shiftedSolve!(X, structure.factor, structure.compressed,
+                   structure.system, q, rhs, offsets, workspace; again...)
+_shiftedEltype(structure::_Structure, rhs)::Type =
+    _shiftedEltype(structure.factor, structure.compressed, rhs)
+
 # (A − σ)X = rhs into X (which must not alias rhs) through the bordered
 # system of `compressed` at the shift, with the groups' offsets β when
 # `offsets` (solve(q)): right-hand sides go into the factor basis by T⁻¹ and
