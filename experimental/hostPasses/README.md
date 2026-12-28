@@ -1,6 +1,6 @@
 # The host's passes over the rows, ranked
 
-**Status: measured, 2026-12-28, but for one line that is marked.** Asked by the session on the solve: none of the package's passes over the rows uses the host's threads; for the direct solve of a long quadratic, which pass is how much of it, and what does each gain taken in pieces of rows on tasks, so that they are threaded in that order? Nothing under `src/` is changed: the script is in the playground (`experiments/hostPasses.jl` on its branch `claude/fan-out-study`, with `entryClocks.jl`), its records in `experiments/results/`, and this folder has what they say.
+**Status: measured, 2026-12-28.** Asked by the session on the solve: none of the package's passes over the rows uses the host's threads; for the direct solve of a long quadratic, which pass is how much of it, and what does each gain taken in pieces of rows on tasks, so that they are threaded in that order? Nothing under `src/` is changed: the script is in the playground (`experiments/hostPasses.jl` on its branch `claude/fan-out-study`, with `entryClocks.jl`), its records in `experiments/results/`, and this folder has what they say.
 
 Everything is of Quadratics' `claude/epic-franklin-d2cv93` at `52754e0`, where a group's measurement is taken in pieces already, on an i9-12900K (eight fast cores, two memory channels), one process alone on the machine, eight Julia threads for the tasks, faer for the products. Two quadratics: the roofline's L0, one stiff column with its offset over a diagonal of multipliers, at $10^{6}$, $10^{7}$ and $10^{8}$ rows; and one block of 24 columns in eight families, a quarter of them in the span of the others (`pointGrowth.jl`'s rows), at $10^{6}$ and $10^{7}$.
 
@@ -126,7 +126,16 @@ By the milliseconds saved on eight tasks, where a product was made again; the ot
 
 **The solve is seven times its arithmetic on one task, and twelve times on eight.** The three passes cross an array thirteen times, 10 GB at $10^{8}$ rows, in 0.21 s on eight tasks: 50 GB/s, the rate of this machine's memory. So tasks give them 1.7 times at $10^{7}$ and $10^{8}$ rows (2.6 at $10^{6}$) and no more, and past that only fewer crossings help.
 
-*What this comparison is, and what it is not.* The package's solve certifies what these passes only compute: its errors by column, a measurement in pieces and in pairs, the refinement where a column asks for it; and it takes any structure, where the three loops know one column over a diagonal. The seven is the room, not a solve to be had for the asking. And on L0 itself the two solutions' agreement (4e-17 of x's size at each length) proves little: L0's target is half of the weights' sum, so that x is 1/2 in every row to a rounding whatever is done with the column (the passes' own residual comes out exactly zero there, the column's term vanishing in it). The check where the column matters is `hostPasses.jl --three`: PENDING-THREE.
+*What this comparison is, and what it is not.* The package's solve certifies what these passes only compute: its errors by column, a measurement in pieces and in pairs, the refinement where a column asks for it; and it takes any structure, where the three loops know one column over a diagonal. The seven is the room, not a solve to be had for the asking. And on L0 itself the two solutions' agreement (4e-17 of x's size at each length) proves little: L0's target is half of the weights' sum, so that x is 1/2 in every row to a rounding whatever is done with the column (the passes' own residual comes out exactly zero there, the column's term vanishing in it). The check where the column matters is `hostPasses.jl --three`: $10^{6}$ random rows, an offset of order one, and a column that moves x by $10^{-4}$ of its size, its weight c set so that $c\,\mathbf{u}^{\mathsf T}\mathbf{D}^{-1}\mathbf{u}$ is 1, $10^{6}$ and $10^{12}$. Each solution is put beside the formula in BigFloat:
+
+| $c\,\mathbf{u}^{\mathsf T}\mathbf{D}^{-1}\mathbf{u}$ | the three passes' x, of its size from the formula's | the package's | residual in BigFloat, of b's largest entry: the three passes' x | the package's | the formula's, rounded to Float64 | `solve(q)`, ms | the three passes, one task | eight |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 6.7e-17 | 8.0e-17 | 1.4e-16 | 2.3e-16 | 7.5e-17 | 18.8 | 2.74 | 1.26 |
+| $10^{6}$ | 6.7e-17 | 8.0e-17 | 8.4e-15 | 1.1e-12 | 7.6e-14 | 18.9 | 2.75 | 1.03 |
+| $10^{12}$ | 6.7e-17 | 8.0e-17 | 7.8e-08 | 1.0e-06 | 1.7e-08 | 18.8 | 2.73 | 1.26 |
+| L0 itself, 4.4e+29 | 5.3e-17 | 7.4e-17 | 2.3e+13 | 2.9e+13 | 1.8e+13 | 20.3 | 2.69 | 1.03 |
+
+Both solutions are the formula's to a rounding at every weight, and the package's solve converges at each; the residuals grow with the weight as the formula's own rounding does, which is the system's conditioning and no fault of either. On L0 the column moves x by 5e-17 of its size, and all three residuals are $10^{13}$: that line says nothing of either solver, which is why the others were run. The seven times stand where the column matters: 18.8 ms for 2.7.
 
 For the block of 24 columns the fan-out README has the same comparison built: the fast form's point fanned out in pieces on eight threads of this host takes 338 ms at $10^{7}$ rows of 24 columns (its question 2) where this solve takes 10.35 s. That point holds a setup and certifies less than `solve` does, so the two are not the same work; what they share is the rows, and how often each crosses them.
 
@@ -145,3 +154,4 @@ For the block of 24 columns the fan-out README has the same comparison built: th
 | the playground's `experiments/entryClocks.jl` | the wrapping in layers that the clocks use |
 | the playground's `experiments/results/hostPasses-4364df7-Q52754e0.txt` | the record of the five quadratics |
 | the playground's `experiments/results/hostPasses-228e16b-Q52754e0-L0.txt` | L0 again, with its three passes |
+| the playground's `experiments/results/hostPasses-616e67c-Q52754e0-three.txt` | the three passes beside the package's solve and the formula in BigFloat, where the column matters |
