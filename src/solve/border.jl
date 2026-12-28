@@ -320,17 +320,12 @@ function _composedSolve!(X::AbstractMatrix, shift::_BorderedShift,
         # read before it is written (a new X of BigFloat holds undefined
         # entries).
         X .= system.inverseDiagonal .* rhs
-        _inRuns(plan) do c
-            chunk, ws = plan.chunks[c], workspaces[c]
-            structure = shift.chunks[c]
-            chunkRhs = _chunkIn(ws, :chunkRhs, rhs, chunk, quadratics[c])
-            chunkX = _scratch(ws, :chunkSolution, chunkRhs,
-                              _shiftedEltype(structure, chunkRhs),
-                              size(chunkRhs)...)
-            _shiftedSolve!(chunkX, structure, quadratics[c], chunkRhs,
+        solutionType(c, rows)::Type = _shiftedEltype(shift.chunks[c], rows)
+        _onChunks!(X, plan, quadratics, rhs, workspaces,
+                   (:chunkRhs, :chunkSolution),
+                   solutionType) do chunkX, c, chunkRhs, ws
+            _shiftedSolve!(chunkX, shift.chunks[c], quadratics[c], chunkRhs,
                            offsets === true, ws; again)
-            _chunkOut!(X, chunk, quadratics[c], chunkX)
-            nothing
         end
         smallRhs = _smallRightHandSide(
             X, compressed, S, promote_type(eltype(X), eltype(system.B)), rhs,
@@ -420,22 +415,11 @@ end
 function _composedSplitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup,
                               q::Quadratic, C::AbstractMatrix,
                               workspace::Workspace)::AbstractMatrix
-    (; plan, quadratics, setups, border, shift) = setup
+    (; shift) = setup
     (; C′, xS) = _composedSplit(setup, C, workspace)
     # The loose rows first, as in `_composedSolve!`.
     Z .= shift.system.inverseDiagonal .* C′
-    runWorkspace = _runWorkspaces(plan, workspace)
-    _inRuns(plan) do c
-        chunk, chunkWorkspace = plan.chunks[c], runWorkspace[c]
-        chunkC = _chunkIn(chunkWorkspace, :splitRows, C′, chunk, quadratics[c])
-        chunkZ = _scratch(chunkWorkspace, :splitSolution, chunkC,
-                          _chunkSide(chunk, quadratics[c], eltype(Z)),
-                          size(chunkC)...)
-        _splitSolve!(chunkZ, setups[c], quadratics[c], chunkC, chunkWorkspace;
-                     overwrite = true)
-        _chunkOut!(Z, chunk, quadratics[c], chunkZ)
-        nothing
-    end
+    _chunksSplitSolve!(Z, setup, C′, workspace)
     isempty(shift.system.S) ||
         (view(Z, shift.system.S, :) .= _onDeviceOf(Z, xS))
     return Z

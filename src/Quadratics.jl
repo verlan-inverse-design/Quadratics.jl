@@ -102,6 +102,7 @@ include("blockPlan.jl")              # and how the direct methods split blocks
 include("solve/interface.jl")        # solve and definiteCheck, their entries,
 include("solve/methods.jl")          # the methods' options
 include("solve/defaults.jl")         # and the defaults by structure,
+include("solve/setups.jl")           # what a solve's setup answers,
 include("solve/certificates.jl")     # what every result reports,
 include("solve/columnBasis.jl")      # the factored part's columns' basis,
 include("solve/compression.jl")      # the compression

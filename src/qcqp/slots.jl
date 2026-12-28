@@ -1142,21 +1142,19 @@ end
 # solve (`kept`, a `SolveSetup`) where it serves (`_slotSetup`; with the
 # wall's span `wall`, checked, `_slotWall`), held to equalities by products
 # on its restricted quadratic (`_slotRestricted`), with solve!'s checks,
-# and else `solve!(Z, q, G)`. Through a direct method's setup, those of its
-# columns whose terms cancel are refined as `_directSolve!` refines its own
-# (`_refineCancelled!`, `_solveBrokenDown!`; src/solve/refinement.jl). For a
-# refinement's `correction`, G the errors of solutions, a setup with the span
-# solves the complement's part alone (`_setupCorrection!`, src/solve/wall.jl)
-# and nothing is refined.
+# and else `solve!(Z, q, G)`. Through a direct method's setup it is the
+# split solve with its certificates (`_splitSolveCertified!`,
+# src/solve/splitSolve.jl), for a refinement's `correction` with G the
+# errors of solutions.
 function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      G::AbstractMatrix, method::SolveMethod, ws::Workspace,
                      deflation, wall = nothing,
                      kept::Union{Nothing, SolveSetup} = nothing;
                      correction::Bool = false)::SolveResult
-    T = eltype(s.quadratic)
     q = _structural(L, s, kept)
-    if wall !== nothing && method isa ConjugateGradient &&
-       _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+    # (Columns on another device go to the quadratic's own solve.)
+    here = _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+    if here && wall !== nothing && method isa ConjugateGradient
         # By products with the span: through the setup of the slot's solve,
         # or one made here, whose products the result then counts.
         _checkSolution(q, Z, G, "Y")
@@ -1168,8 +1166,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                            deflation = _checkDeflation(q, deflation,
                                                        "solve!"))
     end
-    restricted = _sameDevice(Z, s.x) && _sameDevice(G, s.x) ?
-                 _slotRestricted(L, s, method) : nothing
+    restricted = here ? _slotRestricted(L, s, method) : nothing
     if restricted !== nothing
         _checkSolution(q, Z, G, "Y")
         _checkUnaliased(q, G, Z)
@@ -1179,8 +1176,7 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                            restricted, given = s.quadratic,
                            kept = _servingKept(s, kept, method))
     end
-    if method isa ConjugateGradient && wall === nothing &&
-       _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+    if here && wall === nothing && method isa ConjugateGradient
         # By products without a span: through what the slot's solve left
         # of its set-up, where the caller holds it and it serves.
         serving = _servingKept(s, kept, method)
@@ -1189,51 +1185,12 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                                 s.blockPlan, nothing; kept = serving,
                                 solved = q, given = s.quadratic)
     end
-    (method isa DirectSolve && q.rules === nothing &&
-     _sameDevice(Z, s.x) && _sameDevice(G, s.x)) ||
+    (here && method isa DirectSolve && q.rules === nothing) ||
         return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
                             s.blockPlan, wall; solved = q,
                             given = s.quadratic)
-    setup = _slotSetup(L, s, method, ws, wall, kept)
-    # What the refinement in twice the working precision did (below).
-    refined, brokenDown = nothing, false
-    try
-        setup isa _WallSetup ?
-            _splitSolve!(Z, setup, q, G, ws; correction) :
-            _splitSolve!(Z, setup, q, G, ws)
-    catch err
-        err isa SingularException || rethrow()
-        # A_λ is singular, and so is the solve's Z, but where the certified
-        # counts find A_λ itself not to be (as in `_directSolve!`).
-        brokenDown = true
-        correction || (refined = _solveBrokenDown!(Z, setup, method, q,
-                                                   s.quadratic, G, G))
-        refined === nothing && fill!(Z, NaN)
-    end
-    # (With equalities, on S's directions: the error projected.)
-    projector = _slotProjector(L, s)
-    normA, norms = _setupNormA(setup), _columnNorms(G)
-    E = workspaceArray(ws, (:lagrangian, :solveErrors), s.x,
-                       promote_type(T, eltype(Z)), size(Z)...)
-    certified()::Vector{<:Real} = _residuals(
-        _ontoEqualities!(_solveErrors!(E, q, Z, G), projector, false), Z,
-        normA, norms)
-    residuals, products = certified(), size(G, 2)
-    finite = all(isfinite, residuals)
-    if finite && !brokenDown && !correction && method.refinementSteps > 0
-        refined = _refineCancelled!(Z, setup, method, q, s.quadratic, G, G,
-                                    ws, nothing, residuals)
-        if refined !== nothing
-            residuals = certified()
-            products += refined.products + size(G, 2)
-        end
-    end
-    details = refined === nothing ? (;) : refined.details
-    status = !finite ? :singular :
-             _leftUnsettled(details) ? :unsettled : :converged
-    return SolveResult(Z, status, finite ? Float64(_largest(residuals)) : Inf,
-                       refined === nothing ? 0 : refined.rounds, products,
-                       nothing, nothing, _setupZeroShiftError(setup), nothing,
-                       finite ? _equalityError(Z, projector, false) :
-                       projector === nothing ? 0.0 : Inf, 0, details)
+    return _splitSolveCertified!(Z, _slotSetup(L, s, method, ws, wall, kept),
+                                 method, q, G, ws;
+                                 projector = _slotProjector(L, s),
+                                 given = s.quadratic, correction)
 end
