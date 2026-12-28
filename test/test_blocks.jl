@@ -675,7 +675,7 @@ DEBUGGING &&
 @testset "factor groups and couplings: every operation against dense \
           BigFloat: $(B.name), $T" for B in BACKENDS,
                                        T in (B.name == "CPU" && EXTENDED ?
-                                             (Float64, ComplexF64, Double64) :
+                                             (Float64, ComplexF64, Twice64) :
                                              machineTypes(B))
     rng = Xoshiro(6)
     tol = tolerance(T)

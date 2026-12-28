@@ -3,7 +3,7 @@
 # (eigendecompositions in BigFloat).
 
 const MACHINE_TYPES = (Float32, Float64, ComplexF32, ComplexF64)
-const DOUBLE_TYPES = (Double64, Complex{Double64})  # double-double: pure Julia
+const DOUBLE_TYPES = (Twice64, Complex{Twice64})  # double-double: pure Julia
 const HOST_BACKENDS = (CPU_BACKENDS..., JuliaBackend())
 
 randomHermitianPD(rng, T, n) = (M = rnd(rng, T, n, n); M * M' + n * I)
@@ -24,7 +24,7 @@ hostCases(types) = [(backend, T) for backend in HOST_BACKENDS for T in types
     # BigFloat: pure Julia
     @test linearAlgebraBackend(big.(A)) isa JuliaBackend
     # double-double: pure Julia
-    @test linearAlgebraBackend(Double64.(A)) isa JuliaBackend
+    @test linearAlgebraBackend(Twice64.(A)) isa JuliaBackend
     # mixed element types
     @test linearAlgebraBackend(A, Float32.(x)) isa JuliaBackend
     # integers
@@ -166,6 +166,155 @@ DEBUGGING &&
     @test_throws DimensionMismatch innerProduct(backend, A, B)
 end
 
+@testset "twice Float64's precision: the words of the proven networks, the \
+          bounds the certified counts take, and IEEE's special values" begin
+    # `Twice64` is a pair of Float64s with the supplier's arithmetic on
+    # finite numbers, and the certified counts rest on what its operations
+    # round by (developer notes §8, "The extended type's arithmetic"): a sum
+    # within 2u²(1 + 2u) and a product within 8u², the bounds proven for
+    # networks whose error-free sums take six operations, where the
+    # supplier takes some in three; a reciprocal and a quotient within 10u²
+    # and 24u², by the count of its operations; and the fused multiply–add
+    # within u². Held here against those networks written out, word for
+    # word, and against BigFloat, on operands that are ordinary, near each
+    # other's negative, and graded.
+    X, words, u = Twice64, Quadratics._words, 2.0^-53
+    twoSum(a, b) = (s = a + b; a′ = s - b; b′ = s - a′;
+                    (s, (a - a′) + (b - b′)))
+    function provenSum(x, y)
+        (x₀, x₁), (y₀, y₁) = words(x), words(y)
+        (a, b), (c, d) = twoSum(x₀, y₀), twoSum(x₁, y₁)
+        a, c = twoSum(a, c)
+        return twoSum(a, (b + d) + c)
+    end
+    function provenProduct(x, y)
+        (x₀, x₁), (y₀, y₁) = words(x), words(y)
+        q = x₀ * y₀
+        return twoSum(q, fma(x₀, y₀, -q) + (x₀ * y₁ + x₁ * y₀))
+    end
+    rng = Xoshiro(53)
+    # A number with the first word x₀: its second word zero, at half a unit
+    # in x₀'s last place, or smaller by up to sixty binades.
+    function withSecond(x₀)
+        kind = rand(rng, 1:3)
+        x₁ = kind == 1 ? 0.0 :
+             rand(rng, (-1, 1)) * eps(x₀) *
+             (kind == 2 ? 0.5 : 2.0^-rand(rng, 1:60) * (1 + rand(rng)) / 2)
+        return X(x₀) + (x₀ + x₁ == x₀ ? x₁ : 0.0)
+    end
+    first() = (1 + rand(rng)) * 2.0^rand(rng, -30:30) * rand(rng, (-1, 1))
+    second(x₀, class) =
+        class === :ordinary ? first() :
+        class === :near ? -x₀ + rand(rng, -4:4) * eps(x₀) :
+        class === :cancelling ? -x₀ * (1 + 2.0^-rand(rng, 1:52)) :
+        x₀ * 2.0^-rand(rng, 1:220) * (1 + rand(rng))
+    unit = big(2.0)^-106
+    off(got, exact) = iszero(exact) ? 0.0 :
+                      Float64(abs(big(got) - exact) / abs(exact) / unit)
+    sameWords, normalized = true, true
+    worst = Dict(name => 0.0 for name in (:sum, :product, :reciprocal,
+                                           :quotient, :fused))
+    setprecision(BigFloat, 600) do
+        for class in (:ordinary, :near, :cancelling, :graded), _ in 1:1500
+            x₀ = first()
+            y₀ = second(x₀, class)
+            iszero(y₀) && continue
+            x, y = withSecond(x₀), withSecond(y₀)
+            bx, by = big(x), big(y)
+            sameWords &= (iszero(x + y) || words(x + y) == provenSum(x, y)) &&
+                         words(x * y) == provenProduct(x, y)
+            for z in (x + y, x * y, inv(y), x / y)
+                normalized &= words(z)[1] + words(z)[2] == words(z)[1]
+            end
+            worst[:sum] = max(worst[:sum], off(x + y, bx + by))
+            worst[:product] = max(worst[:product], off(x * y, bx * by))
+            worst[:reciprocal] = max(worst[:reciprocal], off(inv(y), inv(by)))
+            worst[:quotient] = max(worst[:quotient], off(x / y, bx / by))
+            z = -(x * y) * (1 + X(2.0^-rand(rng, 1:90)))
+            worst[:fused] = max(worst[:fused],
+                                off(fma(x, y, z), bx * by + big(z)))
+        end
+    end
+    @test sameWords && normalized
+    @test worst[:sum] <= 2 * (1 + 2u) && worst[:product] <= 8
+    @test worst[:reciprocal] <= 10 && worst[:quotient] <= 24
+    @test worst[:fused] <= 1
+    # Outside the finite numbers, and at zero, an operation returns what
+    # Float64's returns on the same values (the supplier's own return NaN
+    # for most of these): the package's sentinels are infinities, an
+    # equality's column has an infinite weight whose reciprocal is zero,
+    # and an overflow is read as one.
+    special = (0.0, -0.0, 1.0, -2.5, floatmax(Float64), -floatmax(Float64),
+               Inf, -Inf, NaN)
+    asFloat64 = true
+    for a in special, b in special
+        for op in (+, -, *, /, max, min)
+            asFloat64 &= isequal(Float64(op(X(a), X(b))), op(a, b))
+        end
+        asFloat64 &= (X(a) < X(b)) == (a < b) && (X(a) == X(b)) == (a == b) &&
+                     isless(X(a), X(b)) == isless(a, b)
+    end
+    for a in special
+        asFloat64 &= isequal(Float64(inv(X(a))), inv(a)) &&
+                     isequal(Float64(abs(X(a))), abs(a)) &&
+                     isequal(Float64(-X(a)), -a) &&
+                     (a < 0 || 1 < a < Inf ||
+                      isequal(Float64(sqrt(X(a))), sqrt(a))) &&
+                     isnan(X(a)) == isnan(a) && isinf(X(a)) == isinf(a) &&
+                     isfinite(X(a)) == isfinite(a) &&
+                     signbit(X(a)) == signbit(a) && iszero(X(a)) == iszero(a)
+        asFloat64 &= isequal(Float64(X(big(a))), a) &&
+                     isequal(Float64(big(X(a))), a)
+    end
+    @test asFloat64
+    @test_throws DomainError sqrt(X(-1))
+    @test isequal(Float64(fma(X(Inf), X(2), X(1))), Inf) &&
+          isequal(Float64(fma(X(1e200), X(1e200), X(0))), Inf)
+    # A fused product and sum that cancel to the last bit are zero, which
+    # their first words alone are not: the rounding of a one-word number's
+    # square, as Kahan's determinant takes it, and through it the
+    # determinant of a 2 × 2 block to its own rounding.
+    ξ, a, c = X(1.1), X(0.7), X(1.7)
+    @test iszero(fma(-ξ, ξ, ξ * ξ)) && fma(-1.1, 1.1, 1.1 * 1.1) != 0 &&
+          within(Quadratics._determinant2(a, c, ξ),
+                 big(a) * big(c) - big(ξ)^2; rtol = 8 * eps(X))
+    @test words(X(Inf) + 1) == (Inf, 0.0) && words(1 / X(Inf)) == (0.0, 0.0)
+    # The conversions and functions that the package's generic code, and
+    # LinearAlgebra's, ask of a real type, which the supplier lacks.
+    @test ceil(Int, X(7) / 2) == 4 && round(Int, X(2.5)) == 2 &&
+          trunc(Int, -X(7) / 2) == -3 && Int(X(2)^62) == 2^62 &&
+          BigInt(X(2)^100 + 1) == big(2)^100 + 1
+    @test_throws InexactError Int(X(1) / 3)
+    @test X(1 // 3) == X(1) / 3 && X(π) == X(big(π)) && X(true) == 1 &&
+          Float32(X(1) / 3) === 1.0f0 / 3 && X(2)^-3 == 0.125 &&
+          X(-2)^X(3) == -8 && promote_type(X, BigFloat) === BigFloat &&
+          promote_type(X, Float32) === X && widen(X) === BigFloat
+    θ = X(7) / 10
+    @test within(sin(θ), sin(big(θ)); rtol = 4 * eps(X)) &&
+          within(atan(θ, -θ), atan(big(θ), -big(θ)); rtol = 4 * eps(X)) &&
+          abs(abs(cis(θ)) - 1) <= 4 * eps(X) &&
+          within(exp(log(θ)), θ; rtol = 8 * eps(X))
+    @test eps(X) == 2.0^-104 && precision(X) == 105 &&
+          nextfloat(X(1)) > 1 && prevfloat(X(1)) < 1 &&
+          exponent(X(12)) == 3 && significand(X(12)) == 1.5 &&
+          hash(X(3)) == hash(3.0) && isinteger(X(3)) && !isinteger(θ)
+    # Equal and hashed by value, as Float64s are, whatever the sign of a
+    # second word that is zero; whole numbers converted exactly; a number
+    # beyond the range an infinity, and a scaling that leaves it too.
+    @test isequal(-X(0.0), X(-0.0)) && hash(-X(0.0)) == hash(-0.0) &&
+          !isequal(X(0.0), X(-0.0)) && isequal(X(NaN), X(NaN) + 1) &&
+          !isequal(θ, X(0.7)) && hash(θ) != hash(X(0.7)) &&
+          BigInt(X(2)^300 + 1) == big(2)^300 + 1 &&
+          words(X(big"1e400")) === (Inf, 0.0) &&
+          words(ldexp(X(1e300), 100)) === (Inf, 0.0) &&
+          prevfloat(X(Inf)) == floatmax(Float64) &&
+          words(round(X(-0.3))) === (-0.0, 0.0)
+    v = randn(Xoshiro(1), X, 4)
+    @test v isa Vector{X} && all(isfinite, v) && 0 <= rand(rng, X) < 1 &&
+          randn(rng, Complex{X}) isa Complex{X}
+    @test sprint(show, X(1) / 4) == "0.25" && sprint(show, X(-Inf)) == "-Inf"
+end
+
 @testset "a Float64 factor times columns in twice its precision" begin
     # By a kernel of its own, whose sums round once, at their end. Sums of
     # two words round at every step: they were off by a unit or two in what
@@ -174,7 +323,7 @@ end
     # test above this one shows that, so it runs in every tier.
     rng = Xoshiro(22)
     unit = big(2.0)^-106
-    wide(M) = Double64.(M) .+ Double64(1e-17) .* randn(rng, size(M))
+    wide(M) = Twice64.(M) .+ Twice64(1e-17) .* randn(rng, size(M))
     off(got, exact, terms) = maximum(abs.(big.(got) .- exact) ./ terms) / unit
     A = randn(rng, 9, 5)
     for M in (A, view(A, 2:2:8, :), A')
@@ -182,7 +331,7 @@ end
         for (α, β) in ((1, 0), (1, 1), (-1, 1), (-0.5, 0.25))
             exact = α .* (big.(M) * big.(X)) .+ β .* big.(C)
             terms = abs.(M) * abs.(X) .+ abs.(C)
-            into = iszero(β) ? fill(Double64(NaN), size(C)) : copy(C)
+            into = iszero(β) ? fill(Twice64(NaN), size(C)) : copy(C)
             got = multiply!(JuliaBackend(), into, M, X, α, β)
             @test got === into
             @test off(got, exact, terms) <= 1
@@ -192,7 +341,7 @@ end
         V, W = Matrix(qr(randn(rng, n, k)).Q), wide(randn(rng, n, 10))
         within, beside = V * wide(randn(rng, k, 10)), W .- V * (V' * W)
         for (X, limit) in ((within .+ t .* W, 1e-6), (beside .+ t .* within, 1))
-            onto = zeros(Double64, k, 10)
+            onto = zeros(Twice64, k, 10)
             multiply!(JuliaBackend(), onto, V', X, 1, 0)
             exact = big.(X) .- big.(V) * big.(onto)
             terms = abs.(V) * abs.(onto) .+ abs.(X)
@@ -212,7 +361,7 @@ end
               whole[rows, :]
     end
     @test_throws DimensionMismatch multiply!(
-        JuliaBackend(), zeros(Double64, 9, 2), A, zeros(Double64, 4, 2), 1, 0)
+        JuliaBackend(), zeros(Twice64, 9, 2), A, zeros(Twice64, 4, 2), 1, 0)
 end
 
 @testset "a largest eigenvalue as a proven bound" begin
@@ -252,7 +401,7 @@ end
     # In every precision, on blocks [2 1; 1 3] of weights under one but for
     # the first, of weight 100: the largest eigenvalue is 50(5 + √5).
     weights = [100; 0.5 .+ rand(rng, p ÷ 2 - 1) ./ 2]
-    for T in (Float64, Double64, BigFloat)
+    for T in (Float64, Twice64, BigFloat)
         G = zeros(T, p, p)
         for (k, weight) in enumerate(weights)
             G[2k-1:2k, 2k-1:2k] .= T(weight) .* [2 1; 1 3]
@@ -638,9 +787,9 @@ end
     G = rnd(Xoshiro(21), T, m, m ÷ 2)
     stiff = Matrix(Hermitian(v .* (G * G') ./ m + I))
     blocked = last(Quadratics._blockedElimination(stiff, tol))
-    wide = T <: Complex ? Complex{Double64} : Double64
+    wide = T <: Complex ? Complex{Twice64} : Twice64
     steps = last(Quadratics._pivotedElimination(Matrix{wide}(stiff),
-                                                100 * ε(Double64)))
+                                                100 * ε(Twice64)))
     @test steps / 8 <= blocked <= 8 * steps && blocked >= v / 16
 end
 
@@ -798,7 +947,7 @@ DEBUGGING &&
     relativeError(x) = Float64(norm(big.(x) - xExact) / norm(xExact))
     errorFloat64 = relativeError(solveLU(H, b))                          # faer
     # pure Julia
-    errorDouble64 = relativeError(solveLU(Double64.(H), Double64.(b)))
-    @test errorDouble64 <= 20 * condition * eps(Double64)
-    @test errorFloat64 > 1000 * errorDouble64
+    errorTwice = relativeError(solveLU(Twice64.(H), Twice64.(b)))
+    @test errorTwice <= 20 * condition * eps(Twice64)
+    @test errorFloat64 > 1000 * errorTwice
 end

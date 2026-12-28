@@ -5,24 +5,26 @@ version = "0.1.0"
 [deps]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Compat = "34da2185-b29b-5c13-b0c7-acf172513d20"
-DoubleFloats = "497a8b3b-efae-58df-a0af-a86822472b78"
 GPUArraysCore = "46192b85-c4d5-4398-a991-12ede77f4527"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MultiFloats = "bdf0d083-296b-4888-a5b6-7498122e68a5"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SuiteSparse_jll = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 
 [compat]
 Adapt = "4"
 Compat = "4.10"
-DoubleFloats = "1"
 GPUArraysCore = "0.2"
+GenericLinearAlgebra = "0.3 - 0.6"
 JLArrays = "0.5"
+MultiFloats = "~3.3.2"
 julia = "1.10"
 
 [extras]
+GenericLinearAlgebra = "14197337-ba66-59df-a3e3-ca00e7dcff7a"
 JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["JLArrays", "Test"]
+test = ["GenericLinearAlgebra", "JLArrays", "Test"]

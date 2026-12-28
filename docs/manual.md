@@ -51,7 +51,7 @@ Quad.solve(q1).x                             # the maximizer A⁻¹b = [1.5]
 **Names.** Nothing is exported: the module declares its interface `public`, and callers qualify names (`Quad.solve(q)`) or import what they use (`using Quadratics: Quadratic, solve`); generic verbs such as `solve` and `scale!` would clash with other packages otherwise.
 Names that start with an underscore are internal.
 
-**Element types.** A quadratic has one element type `T`: `Float32`, `Float64`, their complex types, `Double64` (double-double, about 32 digits; DoubleFloats.jl's type, reachable as `Quad.Double64`) or `BigFloat`. `Quadratic{T}(q)` is a quadratic's copy in another one (§3.5).
+**Element types.** A quadratic has one element type `T`: `Float32`, `Float64`, their complex types, `Twice64` (the package's double-double type, a pair of `Float64`s with about 32 digits, `Quad.Twice64`) or `BigFloat`. `Quadratic{T}(q)` is a quadratic's copy in another one (§3.5).
 Without `T` it is promoted from the parts, and integer data become `Float64`.
 Tolerances default to multiples of `eps(real(T))` and are explicit options of every method.
 
@@ -488,7 +488,7 @@ Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), c
 - `FaerBackend`: CPU arrays of machine floats, through the Rust library (the default where it is built);
 - `LapackBackend`: the same through Julia's LinearAlgebra (BLAS and LAPACK; the default where the Rust library is not built);
 - `DeviceBackend`: GPU arrays (products on the device, small factorizations on the host);
-- `JuliaBackend`: everything else, in particular `Double64` and `BigFloat`, by plain loops, as an independent reference.
+- `JuliaBackend`: everything else, in particular `Twice64` and `BigFloat`, by plain loops, as an independent reference.
 
 `setCPUBackend!(backend)` chooses between faer and LAPACK for the whole process, and `cpuBackend()` says which is in use.
 When the package loads, `QUADRATICS_CPU_BACKEND` (`faer` or `lapack`) chooses; without it, faer where its library is built and LAPACK where it is not (§1.1).
@@ -496,7 +496,7 @@ When the package loads, `QUADRATICS_CPU_BACKEND` (`faer` or `lapack`) chooses; w
 ```julia
 Quad.cpuBackend()                     # FaerBackend() where its library is built
 Quad.linearAlgebraBackend(rand(3, 3)) === Quad.cpuBackend()       # true
-Quad.linearAlgebraBackend(rand(Quad.Double64, 3, 3))   # JuliaBackend()
+Quad.linearAlgebraBackend(rand(Quad.Twice64, 3, 3))    # JuliaBackend()
 Quad.hermitianInertia([1.0 0 0; 0 -2.0 0; 0 0 0])     # (i₊, i₋, i₀) = (1, 1, 1)
 A = [4.0 1.0; 1.0 3.0]
 Quad.solveLU(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]  # true
@@ -515,18 +515,19 @@ Q = (X .* scale') * B; Q' * Q ≈ I(2)          # true: two directions, orthonor
 Quad.innerProduct([1.0im, 2.0], [1.0, 1.0])   # conj(a)ᵀb = 2.0 - 1.0im
 ```
 
-A quadratic in `Double64` or `BigFloat` takes the reference pipeline throughout, which is how the tests check the machine-float results. `Quadratic{T}(q)` converts one to the element type `T`: a copy of every part as it is stored, exact in a wider type, each number rounded once in a narrower one, a rule term's rule shared and its parameter converted; a complex quadratic has no real copy.
+`Twice64` is twice Float64's precision: its arithmetic is MultiFloats.jl's two-word one, whose rounding is bounded (developer notes §8), with IEEE arithmetic's infinities, zeros and NaN as `Float64` has them, and it converts and prints as any real type. `extendedType(T)` is the type with twice `T`'s precision, in which the package computes what `T`'s rounding would decide: `Float64` for `Float32`, `Twice64` for `Float64`, `BigFloat` beyond, and the complex type of a complex type's parts.
+A quadratic in `Twice64` or `BigFloat` takes the reference pipeline throughout, which is how the tests check the machine-float results. `Quadratic{T}(q)` converts one to the element type `T`: a copy of every part as it is stored, exact in a wider type, each number rounded once in a narrower one, a rule term's rule shared and its parameter converted; a complex quadratic has no real copy.
 
 ```julia
-q64 = Quad.Quadratic{Quad.Double64}(q)        # §2.1's, in twice the precision
-Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Double64
+q64 = Quad.Quadratic{Quad.Twice64}(q)         # §2.1's, in twice the precision
+Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Twice64
 ```
 
 - **!** `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `choleskySolve` and `isPositiveDefinite` read only the lower triangle; eigenvalues come in nondecreasing order.
 - **!** `solveLU` throws `SingularException` only on an exactly zero pivot or a non-finite solution: it does not estimate the condition number.
 - **!** `factorLU` of a singular matrix does not throw; the solves with its factorization do. A right-hand side must convert to the factorization's element type: a complex one needs the matrix factored as complex.
 - **!** `hermitianInertia` of a matrix with an entry that is not finite is whatever each backend's pivots give, three different answers for one matrix: check that the matrix is finite first, as the solvers' counts do.
-- **!** The reference pipeline is slow by design (written for clarity): a Double64 eigendecomposition of order 100 takes about 0.3 s.
+- **!** The reference pipeline is slow by design (written for clarity): a Twice64 eigendecomposition of order 100 takes about 0.3 s.
 
 ## 4. Blocks, couplings and placement
 
@@ -936,7 +937,7 @@ try Quad.setMultipliers!(L, 1, ones(6)) catch err; err isa ArgumentError end   #
 Before you report a dual value, take three steps:
 
 1. Run a definite check that bounds $\lambda_{\min}$ below as tightly as you can afford: `DirectEigen` (its bracket), `SplitLanczos` from products (its lower end, tight relative to $\lambda_{\min}$, and its bound of $\mathbf{r}^{\dagger}\mathbf{A}^{-1}\mathbf{r}$), or `ShiftInvertDavidson` where its counts serve every rule (§7.3; its counted bracket); not `InertiaCount` (its window only), nor `TwoPathDavidson`, which bounds $\lambda_{\min}$ only above, so that `dual` stays `Inf`.
-2. Call `certificates(L, k; refine = true)`. It computes the residual again in twice the working precision (Double64 for Float64, BigFloat at twice its precision for BigFloat), solves once more for $\mathbf{A}^{-1}\mathbf{r}$ with `refineMethod` (by default the Lagrangian's solve method), and bounds $\mathbf{r}^{\dagger}\mathbf{A}^{-1}\mathbf{r}$ from that solve's own residual; `dualCorrection` and `displacement` become the smaller of that bound and the plain one, rounded up into the working type, and the energy takes, for each source, the first- or second-order form whose bound is the smaller (`refined` says so). It certifies to about $\varepsilon\sqrt{\kappa}$ of the correction where $\varepsilon\kappa \lt 1$, and costs one solve and, in the extended precision on the host, two products and one more per wall source. With conjugate gradients, where that solve's own residual sets the bound (a $\lambda_{\text{lower}}$ far below the rounding of the solve's products, as at a wall's corner), the residual left is solved again in the extended precision, at most `refineRounds` times (3 by default; 0 never) and while the bound falls: each round costs a solve's iterations in that precision, and `refinement` counts the iterations and products of all. At a wall, with a direct `refineMethod`, name the span here as well (`wall`, §6.3): the refinement's solve without it leaves a residual that sets the refined bound, far above the correction it bounds. Conjugate gradients take the span too, and solve with it eliminated as the slot's solves do: through the setup of the slot's solve (`setup`, the `SolveSetup` that solve filled, whose span is then the default) where the slot is on the host and that solve named the same span, and otherwise through one that each of the refinement's solves makes, the span's own solve of $K$ columns more. Where a direct solve's residual sets a bound all the same, $`\mathbf{A}_{\boldsymbol{\lambda}}`$ has a direction that is stiff against the rest (a heavy column over a pointwise part near the wall), and the residual's parts along it are solved by a polish instead: a few steps of conjugate residuals in the working precision before that solve and after it, the last repeated at most `refineRounds` times while the residual left sets a bound (developer notes §1, "A stiff residual, polished"). The refined bounds include an allowance for the rounding of their own residuals, `roundingUnits`$`\cdot\varepsilon_{E}(2\lVert\mathbf{A}_{\boldsymbol{\lambda}}\rVert\lVert\tilde{\mathbf{x}}\rVert + \lVert\mathbf{r}\rVert)`$ in the extended precision's $`\varepsilon_{E}`$ over $\lambda_{\text{lower}}$, which shows at a wall alone (developer notes §1, "The extended residual's own rounding").
+2. Call `certificates(L, k; refine = true)`. It computes the residual again in twice the working precision (`Twice64` for Float64, BigFloat at twice its precision for BigFloat; `extendedType`), solves once more for $\mathbf{A}^{-1}\mathbf{r}$ with `refineMethod` (by default the Lagrangian's solve method), and bounds $\mathbf{r}^{\dagger}\mathbf{A}^{-1}\mathbf{r}$ from that solve's own residual; `dualCorrection` and `displacement` become the smaller of that bound and the plain one, rounded up into the working type, and the energy takes, for each source, the first- or second-order form whose bound is the smaller (`refined` says so). It certifies to about $\varepsilon\sqrt{\kappa}$ of the correction where $\varepsilon\kappa \lt 1$, and costs one solve and, in the extended precision on the host, two products and one more per wall source. With conjugate gradients, where that solve's own residual sets the bound (a $\lambda_{\text{lower}}$ far below the rounding of the solve's products, as at a wall's corner), the residual left is solved again in the extended precision, at most `refineRounds` times (3 by default; 0 never) and while the bound falls: each round costs a solve's iterations in that precision, and `refinement` counts the iterations and products of all. At a wall, with a direct `refineMethod`, name the span here as well (`wall`, §6.3): the refinement's solve without it leaves a residual that sets the refined bound, far above the correction it bounds. Conjugate gradients take the span too, and solve with it eliminated as the slot's solves do: through the setup of the slot's solve (`setup`, the `SolveSetup` that solve filled, whose span is then the default) where the slot is on the host and that solve named the same span, and otherwise through one that each of the refinement's solves makes, the span's own solve of $K$ columns more. Where a direct solve's residual sets a bound all the same, $`\mathbf{A}_{\boldsymbol{\lambda}}`$ has a direction that is stiff against the rest (a heavy column over a pointwise part near the wall), and the residual's parts along it are solved by a polish instead: a few steps of conjugate residuals in the working precision before that solve and after it, the last repeated at most `refineRounds` times while the residual left sets a bound (developer notes §1, "A stiff residual, polished"). The refined bounds include an allowance for the rounding of their own residuals, `roundingUnits`$`\cdot\varepsilon_{E}(2\lVert\mathbf{A}_{\boldsymbol{\lambda}}\rVert\lVert\tilde{\mathbf{x}}\rVert + \lVert\mathbf{r}\rVert)`$ in the extended precision's $`\varepsilon_{E}`$ over $\lambda_{\text{lower}}$, which shows at a wall alone (developer notes §1, "The extended residual's own rounding").
 3. Report `dual` with `certified`, and `dualScale/abs(rawDual)` beside it: the cancellation that limits any evaluation of the dual in this precision.
 
 ```julia
@@ -955,11 +956,11 @@ L₁ = Quad.Lagrangian(objective₁, [family₁]; multipliers = [λ])
 Quad.assemble!(L₁, 1)
 ℓ = Quad.definiteCheck!(L₁, 1).bracket[1]
 ℓ > 0, Quad.definiteness(L₁, 1)                # (true, :verified)
-own = Quad.Lagrangian(Quad.Quadratic{Quad.Double64}(objective₁), [family₁];
+own = Quad.Lagrangian(Quad.Quadratic{Quad.Twice64}(objective₁), [family₁];
                       multipliers = [λ])
-Quad.updateRepresentative!(own, 1, [r])       # r·d₀ in Double64
+Quad.updateRepresentative!(own, 1, [r])       # r·d₀ in Twice64
 Quad.assemble!(own, 1)
-half = Quad.InertiaCount(Quad.Double64; above = ℓ / 2)
+half = Quad.InertiaCount(Quad.Twice64; above = ℓ / 2)
 Quad.definiteCheck!(own, 1; method = half).status    # :notConcave
 ```
 
@@ -1254,7 +1255,7 @@ Quad.parameterSize(ϑp), Quad.portCount(port)  # (3, 2)
 
 - **!** The generic methods type only the rule, so a rule's own method, `rulePreconditioner(::MyRule, ϑ, σ)` with the other arguments untyped, is always the more specific one.
 - **!** A `PortParameter`'s blocks are Hermitian per pixel: `blocks[i, j, l]` and `conj(blocks[i, l, j])` both hold the cross term, as in the example.
-- **!** A parameter of your own keeps its element type, since the package cannot convert it: build it in the quadratic's (one in `Float64` rounds every update of a `Double64` quadratic to `Float64`).
+- **!** A parameter of your own keeps its element type, since the package cannot convert it: build it in the quadratic's (one in `Float64` rounds every update of a `Twice64` quadratic to `Float64`).
 - **!** Declare a parameter's arrays (`Quad.parameterArrays(ϑ::MyParameter) = (ϑ.d,)`) when it may be all a quadratic holds, as in a family's representative of a constant and a rule term: such a quadratic otherwise says nothing of where it lives, and is not moved to a Lagrangian's device with the other families. Elsewhere the quadratic's other arrays say it.
 
 ### 7.2 Rule terms in a quadratic
@@ -1574,7 +1575,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
 | `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Double64` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Twice64`, `extendedType` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |

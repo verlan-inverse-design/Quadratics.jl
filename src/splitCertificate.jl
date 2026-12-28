@@ -708,7 +708,7 @@ end
 # where hi is not above it), and otherwise the bisection of (lo, hi), whose
 # lower end is returned. Every point returned is met, whether or not the
 # condition is monotone. The bisection takes 200 steps at most, 2⁻²⁰⁰ of
-# its interval: every bit of Float64 and of Double64, and all but the
+# its interval: every bit of Float64 and of its extended type, and all but the
 # last 56 of BigFloat's 256, where the point returned is that far below
 # the largest (measured 2026-12-22: 4·10⁻⁶⁰ on an interval of 7).
 function _bisectedBound(met, lo::Real, hi::Real, step::Real)::Real

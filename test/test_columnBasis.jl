@@ -1334,16 +1334,16 @@ end
 @testset "a program's own matrix counted in twice the precision beside such a \
           border ($T)" for T in (Float64, ComplexF64)
     # At a stiffness that leaves Float64 nothing of λ_min, as a caller asks
-    # whether what it assembled in Float64 is inside: the counts in Double64
+    # whether what it assembled in Float64 is inside: the counts in Twice64
     # said that it was with λ_min below zero, too.
     for name in (:near, :opposed), side in (1, -1),
         seed in 1:(DEBUGGING ? 4 : 2)
 
         q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * 1e-10, -3 / 4)
-        own = Quadratic{T <: Complex ? Complex{Double64} : Double64}(q)
+        own = Quadratic{T <: Complex ? Complex{Twice64} : Twice64}(q)
         plan = blockPlan(own; path = :blocks)
         reaches(above) = definiteCheck(own; plan, method = InertiaCount(
-            Double64; above)).status === :definite
+            Twice64; above)).status === :definite
         @test reaches(max(λ, 0) / 2) == (side > 0)
         @test !reaches(2 * abs(λ))
     end

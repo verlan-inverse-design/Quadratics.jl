@@ -222,8 +222,8 @@ end
 
 DEBUGGING &&
 @testset "blocked solves in the high-precision tiers \
-          ($T)" for T in (EXTENDED ? (Double64, Complex{Double64}, BigFloat) :
-                          (Double64, BigFloat))
+          ($T)" for T in (EXTENDED ? (Twice64, Complex{Twice64}, BigFloat) :
+                          (Twice64, BigFloat))
     rng = Xoshiro(75)
     for build in (coupledQuadratic, sparseCoupledQuadratic)
         q = build === coupledQuadratic ? build(rng, T, 4.0; n₁ = 3) :

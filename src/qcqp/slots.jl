@@ -459,8 +459,8 @@ terms being taken in a wider type (developer notes §1, "The extended
 residual's own rounding"). With `refine = true` the
 dual's correction and the point's
 displacement are certified again from the residual in twice the working
-precision (Double64 for Float64, BigFloat at twice its precision for
-BigFloat) and one more solve with `refineMethod`,
+precision (`Twice64` for Float64, BigFloat at twice its precision for
+BigFloat; `extendedType`) and one more solve with `refineMethod`,
 each the smaller of the two bounds, and the energy takes, source by source,
 the first- or second-order form whose bound from the fields' residuals in
 that precision is the smaller (`refined`), the bounds rounded up into the
