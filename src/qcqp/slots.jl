@@ -430,7 +430,8 @@ end
 The [`DualCertificates`](@ref) of a solved evaluation slot: the bound D(λ)
 certifies, the raw dual q_λ(x̃) and the correction for the solve's residual
 between them, the scale of the dual's terms, the wall-source energy R and the
-penalized dual D̆ = q_λ(x̃) + R, the Shor value P̆, the gap term λᵀe, the point
+penalized dual D̆ = q_λ(x̃) + R, the Shor value P̆, the gap term λᵀe with the
+gradient of D̆ that it is formed from ([`gradient!`](@ref)'s), the point
 errors ‖e‖∞, the defect of the identity D̆ − P̆ = λᵀe + 2R (developer notes
 §1), a bound on the distance of x̃ from the exact point, the label and whether
 the multipliers are in the cone, and the solve's and the last definite
@@ -548,7 +549,7 @@ function certificates(L::Lagrangian{T, RealT}, evalSlot::Integer;
     return DualCertificates(rawDual + bounds.dualCorrection + dualRounding,
                             rawDual, bounds.dualCorrection, dualRounding,
                             dualScale, bounds.refined, energy,
-                            penalized, shor, gap, pointErrors, defect,
+                            penalized, shor, gap, g, pointErrors, defect,
                             bounds.displacement, bounds.fieldDisplacement,
                             bounds.gradientError, energyError,
                             s.definiteness, inCone,

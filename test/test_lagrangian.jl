@@ -500,6 +500,7 @@ DEBUGGING &&
     @test c.energy > 0 && c.penalizedDual == c.rawDual + c.energy
     # g_f = rᵀe_f and g_{F+f} = r_Qᵀe_f for the built-in structures.
     g = gradient!(zeros(real(T), 12), L, 1)
+    @test c.gradient == g       # the one that the gap term was formed from
     # exactly: 0.2 rᵢ rounds in Float64, by 10⁻¹⁷, far above BigFloat's ε
     rQ = Dict(1 => big(1.5) .* big.(r[1]), 3 => big(0.2) .* big.(r[3]))
     for f in 1:5
