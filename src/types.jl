@@ -1973,7 +1973,7 @@ struct _Partition{TM, TS, T, RealT}
 end
 
 # The pieces a bordered matrix is formed from, for its count: what bounds
-# the rounding of its formation (src/solve/bordered.jl; developer notes §6,
+# the rounding of its formation (src/solve/formation.jl; developer notes §6,
 # "The bordered matrix's formation"). Before its equilibration the matrix is
 #
 #     [ D_S − σ   U_S ]

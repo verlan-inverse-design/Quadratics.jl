@@ -843,7 +843,7 @@ With phases ("Phase-normalized pairs" above), `_pointwiseStructure` takes the pa
 ## 6. Direct methods: solves, counts and the minimum eigenvalue
 
 Decisions of the fifth design discussion (2026-11-17), with the later changes dated.
-The code is `src/solve/` (the direct methods in `direct/`: `solve.jl`, `check.jl` for the minimum eigenvalue and the counts, `shifts.jl` for the shifted systems they share, `noDiagonal.jl` and `range.jl`; with the compression in `compression.jl` and the bordered systems in `bordered.jl`), with the iterative methods of §7.
+The code is `src/solve/` (the direct methods in `direct/`: `solve.jl`, `check.jl` for the minimum eigenvalue and the counts, `shifts.jl` for the shifted systems they share, `noDiagonal.jl` and `range.jl`; with the compression in `compression.jl`, the bordered systems in `bordered.jl` and the bound of their formation in `formation.jl`), with the iterative methods of §7.
 
 Two functions, each with direct and iterative methods.
 `solve(q)` is the stationary point $`\mathbf{x}_{\circledast} = \mathbf{A}^{-1}\left(\mathbf{b} - \sum_{g}\mathbf{U}_{g}\mathbf{C}_{g}\boldsymbol{\beta}_{g}\right)`$, the maximizer when $\mathbf{A}\succ 0$, and `solve(q, W)` is $\mathbf{A}^{-1}\mathbf{W}$, the fields $`\mathbf{y}_{k}`$ of the wall sources $`\mathbf{w}_{k}`$; `definiteCheck(q)` is the minimum eigenvalue of $\mathbf{A}$ and its eigenvector, the wall direction and candidate wall source ($q$ is concave exactly when $\mathbf{A}\succeq 0$).

@@ -1,8 +1,9 @@
 # The refinement of solutions in twice the working precision: of those whose
 # terms cancel (developer notes §6, "Terms that cancel"), and what it shares
 # with the certificates' (§1; src/qcqp/evalSlots.jl) and the wall's span
-# (src/solve/wall.jl): the extended type, a solution's errors in it, and the
-# polish that takes a residual's part along the stiff directions out.
+# (src/solve/wall.jl): a solution's errors in the extended type
+# (src/linalg/extended.jl), and the polish that takes a residual's part
+# along the stiff directions out.
 
 # =============================================================================
 # Solutions whose terms cancel
@@ -791,49 +792,6 @@ function _inPrecision(::Type{TE}, q::Quadratic)::Quadratic{TE} where {TE}
     return Quadratic{TE}(q, q.c, q.b === nothing ? nothing : wide(q.b),
                          q.D === nothing ? nothing : Diagonal(wide(q.D.diag)),
                          groups, couplings, offsets, nothing)
-end
-
-# =============================================================================
-# The extended type
-# =============================================================================
-
-# Twice the working precision, where the package has it: Float64 for Float16
-# and Float32, Double64 for Float64, BigFloat beyond, and for BigFloat
-# itself BigFloat at twice the precision in force (`_extended`).
-_extendedType(::Type{<:Union{Float16, Float32}})::Type = Float64
-_extendedType(::Type{Float64})::Type = Double64
-_extendedType(::Type{<:AbstractFloat})::Type = BigFloat
-(_extendedType(::Type{Complex{T}})::Type) where {T} =
-    Complex{_extendedType(T)}
-
-# f(), the computations in the extended type, at twice BigFloat's precision
-# where the working type is BigFloat: a BigFloat rounds to the precision in
-# force where it is computed, so at its own the extended residual would be
-# mostly its rounding, and a refined bound fall below what it bounds. The
-# values come back at that precision; the working type's are taken from
-# them outside (`_upperBound`), and the solves in working precision run
-# outside too. Any other type is its own extended type's: f() as it is.
-_extended(f, ::Type{T}) where {T} =
-    real(T) <: BigFloat ? setprecision(f, BigFloat, 2 * precision(BigFloat)) :
-                          f()
-
-# X, computed in the extended type, in the working type T. (A BigFloat made of
-# another rounds to the precision in force; a complex number of two keeps
-# them as they are.)
-_roundedTo(::Type{T}, X::AbstractArray) where {T} = T.(X)
-_roundedTo(::Type{Complex{BigFloat}}, X::AbstractArray) =
-    complex.(BigFloat.(real.(X)), BigFloat.(imag.(X)))
-
-# A bound computed in the extended type, in the working type RealT without
-# rounding down: RealT's nearest value, or the next one up where that lies
-# below the bound, compared after converting it back to the extended type
-# (DoubleFloats compares a Double64 with a BigFloat in Double64). A Double64's
-# next value steps its low word, by more than its rounding from BigFloat.
-# Rounded to nearest, a refined bound tight to less than half an ulp would
-# fall below what it bounds (developer notes §1, "Into the working type").
-function _upperBound(::Type{RealT}, x::Real)::RealT where {RealT <: Real}
-    r = RealT(x)
-    return typeof(x)(r) < x ? nextfloat(r) : r
 end
 
 # =============================================================================

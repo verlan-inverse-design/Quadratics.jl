@@ -47,6 +47,7 @@ include("linalg/lapack.jl")
 include("linalg/julia.jl")
 include("linalg/device.jl")
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums
+include("linalg/extended.jl")        # twice the working precision
 include("workspace.jl")
 include("blocks.jl")
 include("quadratic.jl")
@@ -70,6 +71,7 @@ include("solve/direct/range.jl")   # and the range by powers of two,
 include("solve/columnBasis.jl")    # the factored part's columns' basis,
 include("solve/compression.jl")    # the direct methods' compression
 include("solve/bordered.jl")       # and bordered systems,
+include("solve/formation.jl")      # the bound of their formation,
 include("solve/chunked.jl")        # the direct methods by chunks,
 include("solve/border.jl")         # with a border: its system and solves,
 include("solve/borderCount.jl")    # its count

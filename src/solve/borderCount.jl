@@ -18,7 +18,7 @@
 # which is the bordered matrix of the chunk with Z_c among its columns, as
 # columns that add nothing to A_c (Λ = ∞, as an equality's are). So it is
 # formed and bounded as every bordered matrix is ("The bordered matrix's
-# formation", src/solve/bordered.jl), and i₋ of the whole is the chunks'
+# formation", src/solve/formation.jl), and i₋ of the whole is the chunks'
 # i₋(B_c) and that of the border's block, less the terms P_c + G_cᴴB_c⁻¹G_c
 # that eliminating the chunks takes off it (`_eliminated`). X_c, from which
 # the solves form the same terms, does not enter: what a solve loses its own
