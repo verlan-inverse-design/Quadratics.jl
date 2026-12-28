@@ -403,3 +403,20 @@ function _preconditionedEltype(setup::_CGSetup, E::AbstractArray)::Type
     return held isa _HeldPreconditioner ?
            promote_type(bare, eltype(held.V)) : bare
 end
+
+# The |D| preconditioner as the vector of its inverse entries, or nothing.
+# With couplings these are the inverse entries of |D_T| from the
+# factorization P = T D_T Tᴴ at σ = 0, the preconditioner being
+# T⁻ᴴ|D_T|⁻¹T⁻¹.
+function _diagonalPreconditioner(q::Quadratic, kind::Symbol, normA,
+                                 factor = nothing
+                                 )::Union{Nothing, AbstractVector}
+    (kind === :none || iszero(normA)) && return nothing
+    if factor === nothing
+        q.D === nothing && return nothing
+        magnitudes = abs.(q.D.diag)
+    else
+        magnitudes = abs.(factor.d)
+    end
+    return ifelse.(iszero.(magnitudes), inv(normA), inv.(magnitudes))
+end

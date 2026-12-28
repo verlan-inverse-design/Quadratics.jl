@@ -48,6 +48,7 @@ include("linalg/julia.jl")
 include("linalg/device.jl")
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums
 include("linalg/extended.jl")        # twice the working precision
+include("linalg/subspace.jl")        # orthonormal blocks, Rayleigh–Ritz
 include("workspace.jl")
 include("blocks.jl")
 include("quadratic.jl")
@@ -63,6 +64,8 @@ include("blockPlan.jl")            # how the direct methods split blocks
 include("chunks.jl")               # into chunks, and the chunks at a call
 include("solve/interface.jl")      # solve and definiteCheck: the entry points,
 include("solve/methods.jl")        # the methods' options,
+include("solve/certificates.jl")   # what every result reports,
+include("solve/equalities.jl")     # the equalities' projector,
 include("solve/direct/solve.jl")   # the direct methods: the solve,
 include("solve/direct/check.jl")   # the minimum eigenvalue and the counts,
 include("solve/direct/shifts.jl")  # the shifted systems they share,
@@ -82,7 +85,6 @@ include("solve/iterative/preconditioners.jl") # their preconditioners,
 include("solve/iterative/stiff.jl") # the stiff columns held,
 include("solve/iterative/lanczos.jl") # and preconditioned Lanczos,
 include("solve/hessian.jl")        # the solve of the Hessian's columns,
-include("solve/helpers.jl")        # the helpers they share,
 include("solve/refinement.jl")     # the refinement in extended precision,
 include("solve/restricted.jl")     # equalities by products,
 include("solve/wall.jl")           # the wall's span eliminated,

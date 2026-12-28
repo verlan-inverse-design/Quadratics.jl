@@ -34,7 +34,8 @@
 # methods' options are in methods.jl, the direct methods in direct/,
 # compression.jl and bordered.jl, the iterative ones in iterative/, the
 # solve of given columns by the energy split (a Lagrangian's Hessian's) in
-# hessian.jl and the helpers they share in helpers.jl.
+# hessian.jl, the certificates of a result in certificates.jl and the
+# equalities' projector in equalities.jl.
 
 # =============================================================================
 # Entry points
