@@ -40,10 +40,15 @@ function _provenLargest(G::AbstractMatrix)::Union{Nothing, Real}
                       (w, v) -> multiply!(w, H, v)
     θ = _lanczosLargest(times!, p, eltype(G))
     isfinite(θ) && θ > 0 || return nothing
+    onBand || (H .= .-H)                  # μ − G, but for its diagonal
     for c in _PROVEN_MARGINS
         μ = θ * (1 + c * p * eps(RealT))
-        proven = onBand ? _definiteOnBand(G, band, μ) :
-                          isPositiveDefinite(μ * I - H)
+        if !onBand
+            for j in 1:p
+                H[j, j] = μ - real(G[j, j])
+            end
+        end
+        proven = onBand ? _definiteOnBand(G, band, μ) : isPositiveDefinite(H)
         proven && return μ
     end
     return nothing
