@@ -254,24 +254,23 @@ function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
                      AV::AbstractMatrix, unit::RealT, normA::RealT,
                      projector = nothing
                      )::Union{Nothing, NamedTuple} where {RealT <: Real}
-    hermitian(M)::AbstractMatrix = (M + M') / 2
     ZV = Array(multiply(Z', V))
-    singular = sqrt(max(first(hermitianEigen(hermitian(ZV' * ZV))[1]),
+    singular = sqrt(max(first(hermitianEigen(hermitianPart(ZV' * ZV))[1]),
                         zero(RealT)))
     singular >= 1 / 2 || return nothing
-    S = hermitian(Array(multiply(V', AV)))
-    G = hermitian(Array(multiply(V', V)))
+    S = hermitianPart(Array(multiply(V', AV)))
+    G = hermitianPart(Array(multiply(V', V)))
     E = _ontoEqualities!(AV .- multiply(Z, multiply(Z', AV)), projector,
                          false)
     P = V .- multiply(Z, _onDeviceOf(Z, ZV))
-    EE = hermitian(Array(multiply(E', E)))
+    EE = hermitianPart(Array(multiply(E', E)))
     EP = Array(multiply(E', P))
-    PP = hermitian(Array(multiply(P', P)))
+    PP = hermitianPart(Array(multiply(P', P)))
     g, U = hermitianEigen(G)
     minimum(g) > 0 || return nothing
     # Rayleigh–Ritz on Ṽ's span through G^(−1/2).
     root = U * Diagonal(inv.(sqrt.(g))) * U'
-    θ, Y = hermitianEigen(hermitian(root * S * root))
+    θ, Y = hermitianEigen(hermitianPart(root * S * root))
     c = root * Y[:, 1:1]
     Vc = multiply(V, _onDeviceOf(V, c))
     scale = norm(Vc)

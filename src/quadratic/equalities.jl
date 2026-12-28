@@ -47,7 +47,7 @@ _rowsProjector(q::Quadratic)::Union{Nothing, EqualityProjector} =
 # src/solve/wall.jl).
 function _groupsProjector(layout::BlockLayout, groups)::EqualityProjector
     G = _stackedGram(layout, groups)
-    G = (G .+ G') ./ 2
+    G = hermitianPart(G)
     return EqualityProjector(layout, groups, _groupColumns(groups), G,
                               factorLU(G), _stackedOffsets(groups))
 end
@@ -154,7 +154,7 @@ function _projectorIn(::Type{T}, projector::EqualityProjector
     F = T.(_subtractEqualities!(zeros(own, _dimension(projector.layout), m),
                                 projector, -Matrix{own}(I, m, m)))
     G = _equalityMeasure(projector, F)
-    G = (G .+ G') ./ 2
+    G = hermitianPart(G)
     return EqualityProjector(projector.layout, projector.groups,
                               projector.columns, G, factorLU(G),
                               projector.offsets)
@@ -226,7 +226,7 @@ function _checkIndependent(gram::AbstractMatrix, ranges::AbstractVector,
         "an equality (Equalities) has a zero column, or one that is not " *
         "finite"))
     scaled = G ./ norms ./ transpose(norms)
-    least = minimum(hermitianEigenvalues((scaled .+ scaled') ./ 2))
+    least = minimum(hermitianEigenvalues(hermitianPart(scaled)))
     least > tolerance || throw(ArgumentError(
         "the quadratic's equalities (Equalities) are not independent: the " *
         "least eigenvalue of their columns' Gram matrix, columns of unit " *

@@ -212,7 +212,7 @@ function _twoPathCheck(method::TwoPathDavidson, q::Quadratic{T}, warmStart,
     while iterations < method.maxIterations
         iterations += 1
         H, CV = _projection(V, AV, side)
-        H = (H + H') / 2
+        H = hermitianPart(H)
         upper = min(θ, RealT(first(hermitianEigen(H)[1])))
         σ₀ = upper
         if Qsystems !== nothing && !_noneBelow(_countBelow(Qsystems, σ₀))
@@ -482,7 +482,7 @@ function _rayleighFunctionalRoot(H::Matrix, CV::AbstractMatrix, Qsystems, Qy,
         # (developer notes §6, "Certified counts").
         (Z === nothing || !_isCertain(countQ)) && return nothing
         M = H - σ * I - Array(multiply(CV', Z))
-        values, vectors = hermitianEigen((M + M') / 2)
+        values, vectors = hermitianEigen(hermitianPart(M))
         countP = countQ.value + count(<(0), values)
         countP == 0 ? (lo = max(lo, σ)) : (hi = min(hi, σ))
         if countQ.value == 0
@@ -541,7 +541,7 @@ function _deflatedRoot(H::Matrix, CV::AbstractMatrix, deflation, Qsystems,
         Z .-= multiply(Q₁, multiply(Q₁', Z))           # P⊥
         M = _borderedProjection(H - σ * I - Array(multiply(PCV', Z)), b, Λ,
                                 σ)
-        values, vectors = hermitianEigen((M + M') / 2)
+        values, vectors = hermitianEigen(hermitianPart(M))
         g, c, α = RealT(values[1]), vectors[1:k, 1], vectors[k+1:end, 1]
         σnext, Zc = _newtonStep(σ, g, Z, c)
         isfinite(σnext) || return nothing
@@ -699,7 +699,7 @@ function _packageCluster(Qy::Quadratic{T}, q₁::AbstractMatrix, r::Integer,
     end
     Q₁ = _orthonormalize(Q₁)
     H = Array(multiply(Q₁', applyA(Qy, Q₁)))
-    Λ, X = hermitianEigen((H + H') / 2)
+    Λ, X = hermitianEigen(hermitianPart(H))
     return multiply(Q₁, _onDeviceOf(Q₁, X)), real(T).(Λ)
 end
 
@@ -783,7 +783,7 @@ function _verificationPair(q::Quadratic, side, V, AV, H::Matrix,
     k = size(H, 1)
     b = Array(multiply(CV', Q₁))
     M = _borderedProjection(H - θ * I - Array(multiply(PCV', Z)), b, Λ, θ)
-    values, vectors = hermitianEigen((M + M') / 2)
+    values, vectors = hermitianEigen(hermitianPart(M))
     j = _verificationIndex(vectors, k)
     μ₂, c₂, α₂ = real(values[j]), vectors[1:k, j], vectors[k+1:end, j]
     y₂ = _clusterCombination(Q₁, α₂) .-
@@ -916,12 +916,12 @@ function _davidsonRestart(V, AV, H, CV, Z, θ, restartSize;
     M = H - θ * I - (size(Z, 1) == 0 ? zero(H) : Array(multiply(CV', Z)))
     k = size(M, 1)
     if border === nothing
-        _, vectors = hermitianEigen((M + M') / 2)
+        _, vectors = hermitianEigen(hermitianPart(M))
         keep = vectors[:, 1:min(restartSize, k)]
     else
         b, Λ = border
         M = _borderedProjection(M, b, Λ, θ)
-        _, vectors = hermitianEigen((M + M') / 2)
+        _, vectors = hermitianEigen(hermitianPart(M))
         keep = _orthonormalize(
             vectors[1:k, 1:min(restartSize + length(Λ) - 1, k, room)])
     end

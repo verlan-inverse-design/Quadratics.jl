@@ -458,7 +458,7 @@ function _lanczosRun(applyN, X̃₀, method::PreconditionedLanczos,
     NV = applyN(V)
     products = size(V, 2)
     projected = Array(multiply(V', NV))
-    projected = (projected + projected') / 2
+    projected = hermitianPart(projected)
     newest = NV
     while true
         values, G = hermitianEigen(projected)    # Ritz values, coefficients
@@ -504,7 +504,7 @@ function _lanczosRun(applyN, X̃₀, method::PreconditionedLanczos,
         VᴴNnext = Array(multiply(V', Nnext))
         nextᴴNnext = Array(multiply(next', Nnext))
         projected = [projected VᴴNnext;
-                     VᴴNnext' (nextᴴNnext + nextᴴNnext') / 2]
+                     VᴴNnext' hermitianPart(nextᴴNnext)]
         V = _appendColumns(workspace, :krylovBasis, V, next;
                            capacity = method.krylovDimension)
         NV = _appendColumns(workspace, :krylovImage, NV, Nnext;

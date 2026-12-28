@@ -141,7 +141,7 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
         isempty(columns) && continue
         K .+= X[columns, :]' * J * X[columns, :]
     end
-    δ = hermitianEigen((K + K') / 2)[1]
+    δ = hermitianEigen(hermitianPart(K))[1]
     r = length(Λ)
     rounding = 8 * max(r, min(r^2, 16)) * eps(RealT) * RealT(last(Λ))
     return min(RealT(first(δ)), zero(RealT)) - rounding,
@@ -266,7 +266,7 @@ function _balanceByCore!(M::AbstractMatrix, signs::Vector{Matrix},
             ν = _gramColumnNorms(gram, columns)
             NCN = ν .* C .* transpose(ν)
             all(isfinite, NCN) || return false
-            λ, V = hermitianEigen((NCN + NCN') / 2)
+            λ, V = hermitianEigen(hermitianPart(NCN))
             S = (V * Diagonal(sqrt.(abs.(λ))) * V') ./ transpose(ν)
             M[columns, :] .= S * M[columns, :]
             M[:, columns] .= M[:, columns] * S'

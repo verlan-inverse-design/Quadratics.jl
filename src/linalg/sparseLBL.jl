@@ -407,7 +407,7 @@ function _factorFronts!(chunk::_SparseChunk{T}, fronts, range, nv, d, ξ, σ, u,
             if ne < nfs                  # delayed to the end: diagonalize them
                 rest = ne+1:nfs
                 R = M[rest, rest]
-                values, vectors = hermitianEigen((R + R') / 2)
+                values, vectors = hermitianEigen(hermitianPart(R))
                 dT[variables[rest]] .= values
                 push!(blocks, (variables[rest], vectors))
             end

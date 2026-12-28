@@ -49,12 +49,12 @@ function _factoredEigen(q::Quadratic{T}, compressed::_Compressed{RealT},
     independent = length(rows) == p
     B̂ = independent ? B : B[rows, :]
     M = multiply(B̂, J .* B̂')
-    values, vectors = hermitianEigen((M + M') / 2)
+    values, vectors = hermitianEigen(hermitianPart(M))
     basis = independent ? Q : Q[:, rows]
     if independent
         G = multiply(B', B)
         normwise = _dependenceThreshold(RealT) *
-                   RealT(_gramNorm²((G + G') / 2))
+                   RealT(_gramNorm²(hermitianPart(G)))
         negativeCount = count(<(0), Λhost)
     else
         normwise = 3 * _dependenceThreshold(RealT) * RealT(sum(abs2, B))
@@ -191,5 +191,6 @@ function _scaledCondition(B::Matrix)::Real
     inverse = solveLU(scaled, Matrix{eltype(B)}(I, size(B)...))
     all(isfinite, inverse) || return RealT(Inf)
     G, H = multiply(scaled', scaled), multiply(inverse', inverse)
-    return RealT(sqrt(_gramNorm²((G + G') / 2) * _gramNorm²((H + H') / 2)))
+    return RealT(sqrt(_gramNorm²(hermitianPart(G)) *
+                      _gramNorm²(hermitianPart(H))))
 end

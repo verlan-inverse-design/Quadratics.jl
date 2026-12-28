@@ -344,7 +344,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                linearAlgebraBackend, LUFactorization
 @compat public multiply, multiply!, innerProduct, solveLU, factorLU,
                choleskySolve, isPositiveDefinite, hermitianEigen,
-               hermitianEigenvalues, hermitianInertia
+               hermitianEigenvalues, hermitianInertia, hermitianPart
 
 # The CPU backend, chosen at every load (faer's library may be built after
 # precompilation): the one QUADRATICS_CPU_BACKEND names, and otherwise faer

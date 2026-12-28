@@ -272,6 +272,7 @@ DEBUGGING &&
     tol = tolerance(T)
     M = rnd(rng, T, n, n)
     H = (M + M') / 2                                         # indefinite
+    @test hermitianPart(M) == H && hermitianPart(M) isa Matrix{T}
     values, V = hermitianEigen(backend, H)
     @test values isa Vector{real(T)}
     @test issorted(values)

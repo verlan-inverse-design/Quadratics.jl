@@ -65,7 +65,7 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     columns = _factorTimes!(similar(compressed.prototype, TZ, q.n, k),
                             compressed, selection)
     products = Array(multiply(columns', columns))
-    products = (products + products') / 2
+    products = hermitianPart(products)
     all(isfinite, products) || return (; refused = true)
     core = Matrix{TZ}(Diagonal(compressed.Λhost[stiff] ./ units .^ 2))
     (; U, gram, C, β, c, left) = _apartColumns(columns, products, core,
@@ -244,7 +244,7 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                             lowRank = isempty(groups) ? nothing : groups)
     C = applyA!(similar(Ztilde), rest, Ztilde)
     Eᵣ = Array(multiply(Ztilde', C))
-    Eᵣ = (Eᵣ + Eᵣ') / 2
+    Eᵣ = hermitianPart(Eᵣ)
     E = Eᵣ + stiff.core
     all(isfinite, E) || return refused
     # Judged and inverted with its diagonal near one, since the stiff cores

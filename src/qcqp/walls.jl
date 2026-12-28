@@ -463,10 +463,9 @@ function _wallGrams(L::Lagrangian{T},
     K = length(L.μ)
     K == 0 && return zeros(T, 0, 0), zeros(T, 0, 0), zeros(T, 0, 0)
     Ŵ, Ŷ = view(L.Ŵ, :, 1:K), view(s.Ŷ, :, 1:K)
-    hermitian(X) = (X .+ X') ./ 2
-    return hermitian(Array(multiply(Ŵ', Ŷ))),
-           hermitian(Array(multiply(Ŷ', Ŷ))),
-           hermitian(Array(multiply(Ŵ', Ŵ)))
+    return hermitianPart(Array(multiply(Ŵ', Ŷ))),
+           hermitianPart(Array(multiply(Ŷ', Ŷ))),
+           hermitianPart(Array(multiply(Ŵ', Ŵ)))
 end
 
 # The pencil G c = θ M c on M's numerical range (`_gramRange`), reduced
@@ -483,7 +482,7 @@ function _ritzPencil(G::AbstractMatrix{T}, M::AbstractMatrix{T},
     scale, B = _gramRange(M, tolerance)
     Gs = scale .* G .* transpose(scale)
     H = multiply(B', multiply(Gs, B))
-    θ, Z = hermitianEigen((H .+ H') ./ 2)
+    θ, Z = hermitianEigen(hermitianPart(H))
     return collect(RealT, θ), scale .* multiply(B, Z), K - size(B, 2)
 end
 
@@ -526,9 +525,8 @@ function _wallRitz(L::Lagrangian{T, RealT}, s::_EvalSlot,
     P = workspaceArray(workspace, (:walls, :ritzImages), L.Ŵ, T, n, r)
     multiply!(Q, view(s.Ŷ, :, 1:K), first)
     multiply!(P, view(L.Ŵ, :, 1:K), first)
-    hermitian(X) = (X .+ X') ./ 2
-    θ, Z, again = _ritzPencil(hermitian(Array(multiply(Q', P))),
-                              hermitian(Array(multiply(Q', Q))), tolerance)
+    θ, Z, again = _ritzPencil(hermitianPart(Array(multiply(Q', P))),
+                              hermitianPart(Array(multiply(Q', Q))), tolerance)
     r₂ = length(θ)
     r₂ == 0 && return θ, zeros(T, length(sources), 0), RealT[], r
     residuals || return θ, multiply(C₁, Z), RealT[], dependent + again
@@ -582,12 +580,12 @@ function _termCrossGrams(L::Lagrangian{T}, s::_EvalSlot, Y::AbstractMatrix,
     AY = workspaceArray(workspace, (:walls, :termProduct), Y, T, size(Y)...)
     applyA!(AY, Q, Y)
     Hλ = Array(multiply(Y', AY))
-    objective || return (Hλ .+ Hλ') ./ 2, zeros(T, 0, 0)
+    objective || return hermitianPart(Hλ), zeros(T, 0, 0)
     AY = workspaceArray(workspace, (:walls, :objectiveProduct), Y, T,
                         size(Y)...)
     applyA!(AY, L.objective, Y)
     H₀ = Array(multiply(Y', AY))
-    return (Hλ .+ Hλ') ./ 2, (H₀ .+ H₀') ./ 2
+    return hermitianPart(Hλ), hermitianPart(H₀)
 end
 
 # The cross pairings of a family without its own function: closed forms for

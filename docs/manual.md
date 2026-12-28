@@ -481,7 +481,7 @@ The direct methods are the ground truth and work in $O(n)$ per count on diagonal
 
 ### 3.5 The linear algebra underneath
 
-The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`.
+The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
 Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), chosen otherwise by `linearAlgebraBackend(arrays...)` from the arrays and element types:
 
 - `FaerBackend`: CPU arrays of machine floats, through the Rust library (the default where it is built);
@@ -504,6 +504,7 @@ Quad.solveLU(F, [1.0, 2.0]) == Quad.solveLU(A, [1.0, 2.0])   # true, bit for bit
 Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
 Quad.isPositiveDefinite(A), first(Quad.hermitianEigen(A)) ≈ eigvals(A)   # (true, true)
 Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
+Quad.hermitianPart([4.0 2.0; 0.0 3.0]) == [4.0 1.0; 1.0 3.0]   # true
 Quad.innerProduct([1.0im, 2.0], [1.0, 1.0])   # conj(a)ᵀb = 2.0 - 1.0im
 ```
 
@@ -1566,7 +1567,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
 | `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `Double64` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `Double64` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |

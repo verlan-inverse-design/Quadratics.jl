@@ -548,14 +548,14 @@ end
 function _spaceModel(S::AbstractMatrix, AS::AbstractMatrix,
                      unit::RealT)::NamedTuple where {RealT <: Real}
     H = Array(multiply(S', AS))
-    H = (H + H') / 2
+    H = hermitianPart(H)
     R = AS .- multiply(S, _onDeviceOf(S, H))
     ρ = _columnNorms(R)
     ρ = ifelse.(ρ .> 0, ρ, one(eltype(ρ)))
     R = R ./ _deviceRow(R, ρ)
     RR = Array(multiply(R', R))
     Θ, Z = hermitianEigen(H)
-    Λ, W = hermitianEigen((RR + RR') / 2)
+    Λ, W = hermitianEigen(hermitianPart(RR))
     L = (sqrt.(max.(Λ, zero(RealT))) .* W') .* transpose(ρ)
     return (; H, Θ, Z, L, allowance = 3 * unit * sqrt(RealT(size(S, 2))))
 end
@@ -587,12 +587,12 @@ function _carriedBound(model::NamedTuple, k₀::Integer, γ::RealT,
     if k > k₀
         N = k₀+1:k
         D = H[N, N] - γ′ * I
-        d, V = hermitianEigen((D + D') / 2)
+        d, V = hermitianEigen(hermitianPart(D))
         d[1] > 0 || return nothing
         Y = L[:, N] * V
         stiffness = (Y ./ transpose(d)) * Y'
         _largestEigenvalue(stiffness) <= 4 * normA || return nothing
-        corner += (stiffness + stiffness') / 2
+        corner += hermitianPart(stiffness)
     end
     bound = (; corner, LZ = L * Z, γ′, allowance, ceiling)
     return (; ℓ = _complementBound(bound, Θ, 0), bound...)
@@ -651,7 +651,7 @@ _splitDetails(blocks::NamedTuple, γ::Real, rounds::Integer, start::Symbol;
 # on the cluster's Ritz values and 2δE on a residual's norm (developer
 # notes §7).
 function _allowedGram(BB::AbstractMatrix, δE::Real)::AbstractMatrix
-    BB = (BB + BB') / 2
+    BB = hermitianPart(BB)
     δB = 2 * δE
     largest = max(_largestEigenvalue(BB), zero(δE))
     return BB + (2 * sqrt(largest) * δB + δB^2) * I
@@ -777,6 +777,6 @@ end
 
 # The extreme eigenvalues of a small Hermitian matrix on the host.
 _smallestEigenvalue(M::AbstractMatrix)::Real =
-    first(hermitianEigen((M + M') / 2)[1])
+    first(hermitianEigen(hermitianPart(M))[1])
 _largestEigenvalue(M::AbstractMatrix)::Real =
-    last(hermitianEigen((M + M') / 2)[1])
+    last(hermitianEigen(hermitianPart(M))[1])

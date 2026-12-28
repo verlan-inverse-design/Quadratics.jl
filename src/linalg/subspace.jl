@@ -80,7 +80,7 @@ end
 function _rayleighRitz(V::AbstractMatrix,
                        AV::AbstractMatrix)::Tuple{Vector, Matrix}
     H = Array(multiply(V', AV))
-    return hermitianEigen((H + H') / 2)
+    return hermitianEigen(hermitianPart(H))
 end
 
 # Project the columns of V out of the span of the orthonormal block X
@@ -106,7 +106,7 @@ function _orthonormalColumns(Q::AbstractMatrix
     Q = Q[:, _indexSet(Q, nonzero)] ./ _deviceRow(Q, norms[nonzero])
     for pass in 1:2
         G = Array(multiply(Q', Q))
-        values, vectors = hermitianEigen((G + G') / 2)
+        values, vectors = hermitianEigen(hermitianPart(G))
         keep = findall(>(_dependenceThreshold(RealT) *
                          maximum(values; init = zero(RealT))), values)
         isempty(keep) && return nothing

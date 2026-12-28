@@ -80,7 +80,7 @@ function _restricted(q::Quadratic{T},
     F = _subtractEqualities!(_zerosLike(like, T, n, m), projector,
                              -Matrix{T}(I, m, m))
     Ginv = _gramSolve(projector, Matrix{T}(I, m, m))
-    Ginv = (Ginv .+ Ginv') ./ 2
+    Ginv = hermitianPart(Ginv)
     φ = _equalityOffsets(projector)
     shifted = any(!iszero, φ)
     x₀ = _subtractEqualities!(_zerosLike(like, T, n, 1), projector,
@@ -101,12 +101,12 @@ function _restricted(q::Quadratic{T},
     q.couplings === nothing || _applyCouplings!(BF, q, F)
     q.rules === nothing || _applyRules!(BF, q, F)
     FBF = Array(multiply(F', BF))
-    top = Ginv * ((FBF .+ FBF') ./ 2) * Ginv .+ σ .* Ginv
+    top = Ginv * hermitianPart(FBF) * Ginv .+ σ .* Ginv
     core = [top (-σ) .* Ginv; (-σ) .* Ginv zeros(T, m, m)]
     columns = _zerosLike(like, T, n, 2m)
     view(columns, :, 1:m) .= F
     view(columns, :, m+1:2m) .= BF ./ σ
-    push!(groups, LowRank(columns, onDevice((core .+ core') ./ 2)))
+    push!(groups, LowRank(columns, onDevice(hermitianPart(core))))
 
     # The linear part, Pb − Πg − Ξx₀ (with rule parts R, g less Rx₀ and
     # the last term (Ξ + R)x₀: a rule term has no offsets, as a coupling
@@ -402,7 +402,7 @@ function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
     onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
     MF = bare!(similar(F, TZ), F)
     gram = Array(multiply(F', MF))
-    gram = (gram .+ gram') ./ 2
+    gram = hermitianPart(gram)
     lengths = abs.(real.(diag(gram)))
     (all(isfinite, gram) && all(>(0), lengths)) || return nothing
     scaling = inv.(sqrt.(lengths))
