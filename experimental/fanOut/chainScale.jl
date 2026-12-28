@@ -37,13 +37,14 @@
 #     no eigenvalue lies above μ. On the dense matrix (the products by
 #     BLAS, the factorization by LAPACK and by the package's
 #     `isPositiveDefinite`) and on the band (BLAS's `sbmv`, LAPACK's
-#     `pbtrf`), with the c at which the factorization succeeds.
+#     `dpbtrf`), with the c at which the factorization succeeds.
 #
 # Nothing here changes the package: the ways beside its own are for the
 # cost of the number only. What the solve needs of it (a bound, or the
 # norm to the last place, which `normBound(q)` shares bit for bit) is the
 # package's to say.
 using LinearAlgebra, Printf, Random
+using LinearAlgebra: BlasInt
 using Quadratics: Quadratics, solve
 include(joinpath(@__DIR__, "..", "familyForms", "measureFast.jl"))
 BLAS.set_num_threads(4)
@@ -116,13 +117,19 @@ end
 function provenOnBand(band::Matrix{Float64}, kd::Int, μ::Float64)::Bool
     shifted = -band
     view(shifted, kd + 1, :) .+= μ
-    try
-        LAPACK.pbtrf!('U', kd, shifted)
-        return true
-    catch err
-        err isa Union{LAPACKException, PosDefException} || rethrow()
-        return false
-    end
+    return bandCholesky!(shifted, kd) == 0
+end
+
+# LAPACK's Cholesky factorization of a symmetric band in its upper storage
+# (`dpbtrf`, which LinearAlgebra does not wrap), in place: its `info`, zero
+# where the band is positive definite to the factorization's rounding.
+function bandCholesky!(band::Matrix{Float64}, kd::Int)::Int
+    info = Ref{BlasInt}(0)
+    ccall((BLAS.@blasfunc(dpbtrf_), BLAS.libblastrampoline), Cvoid,
+          (Ref{UInt8}, Ref{BlasInt}, Ref{BlasInt}, Ptr{Float64},
+           Ref{BlasInt}, Ptr{BlasInt}, Clong),
+          'U', size(band, 2), kd, band, size(band, 1), info, 1)
+    return Int(info[])
 end
 
 # One way of taking the number: its time (the least of `calls`) and how far
