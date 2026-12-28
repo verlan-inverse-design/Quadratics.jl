@@ -827,21 +827,6 @@ _checkRealified(q::Quadratic, X)::Bool =
         "the vectors of a mixed quadratic are real, each complex block " *
         "realified (see realified(q, z)); got element type $(eltype(X))"))
 
-# An array of the quadratic's, which says where it lives, or nothing when it
-# holds none (it then works with arrays on any device): a rule parameter's
-# only when it declares its arrays (parameterArrays).
-function _deviceArray(q::Quadratic)::Union{Nothing, AbstractArray}
-    q.b !== nothing && return q.b
-    q.D !== nothing && return q.D.diag
-    q.lowRank !== nothing && return first(q.lowRank).U
-    q.couplings !== nothing && return first(q.couplings).ξ
-    for term in something(q.rules, ())
-        array = _parameterArray(term.ϑ)
-        array === nothing || return array
-    end
-    return nothing
-end
-
 # The constant and linear part moved into the factor groups' offsets where
 # they complete a group's square (completed squares, in the docstring of
 # Quadratic): group by group, each on what the earlier ones left, the shift t

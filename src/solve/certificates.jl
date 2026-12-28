@@ -123,23 +123,3 @@ function _pointwiseErrors!(E::AbstractMatrix, q::Quadratic,
     q.couplings === nothing || _applyCouplings!(E, q, X, -1)
     return E
 end
-
-# The right-hand side b − UCβ of solve(q), formed explicitly (for the
-# iterative methods and the scale of the residual only), into `rhs`; from
-# `explicit`, b + Σₜ Dₜoₜ as `_explicitLinear(q)` gives it, when the caller
-# has formed that already.
-function _stationaryRightHandSide!(rhs::AbstractVector, q::Quadratic,
-                                   explicit = missing)::AbstractVector
-    if explicit === missing                   # b + Σₜ Dₜoₜ
-        _explicitLinear!(rhs, q)
-    else                       # the same, already formed by _explicitLinear
-        explicit === nothing ? fill!(rhs, 0) : copyto!(rhs, explicit)
-    end
-    if q.lowRank !== nothing
-        for group in q.lowRank
-            _addFactorProduct!(rhs, q.layout, group,
-                               multiply(group.C, group.β), -1)
-        end
-    end
-    return rhs
-end

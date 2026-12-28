@@ -300,3 +300,18 @@ function _warnDeviceCopy(operation::String, what::String)::Nothing
           "once per session." _id = Symbol("deviceCopy_", operation) maxlog = 1
     return nothing
 end
+
+# An array of the quadratic's, which says where it lives, or nothing when it
+# holds none (it then works with arrays on any device): a rule parameter's
+# only when it declares its arrays (parameterArrays).
+function _deviceArray(q::Quadratic)::Union{Nothing, AbstractArray}
+    q.b !== nothing && return q.b
+    q.D !== nothing && return q.D.diag
+    q.lowRank !== nothing && return first(q.lowRank).U
+    q.couplings !== nothing && return first(q.couplings).ξ
+    for term in something(q.rules, ())
+        array = _parameterArray(term.ϑ)
+        array === nothing || return array
+    end
+    return nothing
+end

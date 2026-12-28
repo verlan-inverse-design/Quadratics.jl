@@ -305,15 +305,6 @@ function _randomFill(X::AbstractMatrix, rng, proto, ::Type{T}, n::Integer,
     return X
 end
 
-# Project the columns of V out of the span of the orthonormal block X
-# (twice).
-function _projectOut(V, X)::AbstractMatrix
-    for pass in 1:2
-        V = V .- multiply(X, multiply(X', V))
-    end
-    return V
-end
-
 # The congruence F of a Lanczos run at the shift σ (σRun above): x = F x̃ and
 # N = Fᴴ(A − σ)F, with the residual mapped back by (A − σ)x = F⁻ᴴNx̃. Without
 # couplings F = M^(−1/2) is a diagonal, `scaling` (nothing for M = I), so

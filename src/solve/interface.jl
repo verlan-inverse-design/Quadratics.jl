@@ -35,7 +35,7 @@
 # compression.jl and bordered.jl, the iterative ones in iterative/, the
 # solve of given columns by the energy split (a Lagrangian's Hessian's) in
 # splitSolve.jl, the certificates of a result in certificates.jl and the
-# equalities' projector in equalities.jl.
+# equalities' projector in src/quadratic/equalities.jl.
 
 # =============================================================================
 # Entry points

@@ -189,8 +189,9 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   `quadratic/` holds the
   quadratic: its factored part (`factored.jl`), its constructors
   (`construct.jl`), its evaluations and the operator A (`operations.jl`),
-  the bounds on A (`bounds.jl`) and its dense homogeneous matrix
-  (`reference.jl`); its variable
+  the bounds on A (`bounds.jl`), its dense homogeneous matrix
+  (`reference.jl`) and the projector of the equalities it is held to
+  (`equalities.jl`); its variable
   splits into blocks (`blocks.jl`), smaller quadratics are placed into larger
   ones by weighted sums (`placement.jl`) and read back on some of their
   blocks (`retract.jl`), and `pointwise.jl` factors the

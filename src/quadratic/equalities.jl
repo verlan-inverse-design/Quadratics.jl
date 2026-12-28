@@ -1,7 +1,8 @@
 # The equalities a quadratic is held to (developer notes §2 and §6,
 # "Equalities"): the projector onto the directions of S, the columns'
 # measure and offsets, and a vector or a step brought onto S. The quadratic
-# restricted to S, for the methods by products, is in restricted.jl.
+# restricted to S, for the methods by products, is in
+# src/solve/restricted.jl.
 
 # The projector of q's equalities (`Equalities`), nothing without any:
 # their Gram matrix G = FᴴF, formed over the groups that share blocks and
@@ -207,4 +208,29 @@ function _onDirections(w::AbstractVector,
     _ontoEqualities!(_asMatrix(w), projector, false)
     w ./= norm(w)
     return w
+end
+
+# The equality columns of a compression's input must be independent: with
+# the columns `ranges` of the stacked Gram matrix scaled to unit norm, the
+# least eigenvalue of their Gram matrix exceeds `tolerance`. A zero column
+# and a set that spans less than its number are refused here, where the
+# bordered systems would be singular and their counts wrong by the columns
+# in excess.
+function _checkIndependent(gram::AbstractMatrix, ranges::AbstractVector,
+                           tolerance::Real)::Nothing
+    isempty(ranges) && return nothing
+    columns = reduce(vcat, collect.(ranges))
+    G = Array(gram)[columns, columns]
+    norms = sqrt.(real.(diag(G)))
+    all(ν -> ν > 0 && isfinite(ν), norms) || throw(ArgumentError(
+        "an equality (Equalities) has a zero column, or one that is not " *
+        "finite"))
+    scaled = G ./ norms ./ transpose(norms)
+    least = minimum(hermitianEigenvalues((scaled .+ scaled') ./ 2))
+    least > tolerance || throw(ArgumentError(
+        "the quadratic's equalities (Equalities) are not independent: the " *
+        "least eigenvalue of their columns' Gram matrix, columns of unit " *
+        "norm, is $(Float64(least)), within the tolerance $tolerance of " *
+        "zero. State each identity once"))
+    return nothing
 end

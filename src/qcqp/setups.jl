@@ -225,7 +225,6 @@ function _slotRestricted(L::Lagrangian, s::_EvalSlot,
     return s.restricted
 end
 
-
 # The columns from which a caller's `SolveSetup` keeps a slot's factor
 # groups' Gram matrix across its setups (`_keptGram!`). Comparing the
 # groups with the copies reads every entry of U twice, which at 32 columns
@@ -310,11 +309,6 @@ _sameShapes(kept::_KeptGram, groups)::Bool =
     all(size(U) == size(group.U) && typeof(U) == typeof(group.U) &&
         size(C) == size(group.C) && typeof(C) == typeof(group.C)
         for (group, U, C) in zip(groups, kept.U, kept.C))
-
-# The method with `statusCounts = false` and every other option as it is
-# (field by field, so that an option added to DirectSolve is kept too).
-_withoutStatusCounts(method::DirectSolve)::DirectSolve =
-    _withFields(method; statusCounts = false)
 
 _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.smallDiagonal == b.smallDiagonal &&

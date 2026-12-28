@@ -1,5 +1,5 @@
 # The types of a quadratic held to equalities in a solve
-# (src/solve/equalities.jl, src/solve/restricted.jl).
+# (src/quadratic/equalities.jl, src/solve/restricted.jl).
 
 """
     EqualityProjector

@@ -523,30 +523,6 @@ function _callerDirections(method::ConjugateGradient, q::Quadratic{T},
             θ = θ[kept], negative, products)
 end
 
-# An orthonormal basis of the span of the columns of Q, on its device: unit
-# columns (zero and non-finite ones dropped), then the Gram matrix's
-# eigenvectors twice, as in Cholesky QR's second step (developer notes §10),
-# dropping the directions dependent to `_dependenceThreshold`. Nothing for an
-# empty span.
-function _orthonormalColumns(Q::AbstractMatrix
-                             )::Union{Nothing, AbstractMatrix}
-    RealT = real(eltype(Q))
-    norms = _columnNorms(Q)
-    nonzero = findall(x -> isfinite(x) && x > 0, norms)
-    isempty(nonzero) && return nothing
-    Q = Q[:, _indexSet(Q, nonzero)] ./ _deviceRow(Q, norms[nonzero])
-    for pass in 1:2
-        G = Array(multiply(Q', Q))
-        values, vectors = hermitianEigen((G + G') / 2)
-        keep = findall(>(_dependenceThreshold(RealT) *
-                         maximum(values; init = zero(RealT))), values)
-        isempty(keep) && return nothing
-        Q = multiply(Q, _onDeviceOf(
-            Q, vectors[:, keep] ./ transpose(sqrt.(values[keep]))))
-    end
-    return Q
-end
-
 # Where a conjugate gradient iteration stops on a direction's curvature
 # pᴴAp, among the active columns: (:negativeCurvature, the unit direction)
 # where pᴴAp < −flat·‖p‖², which proves A indefinite to the products'
