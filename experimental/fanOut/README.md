@@ -2,7 +2,7 @@
 
 **Status: measured, 2026-12-27.** A study, not a design: benchmarks of the code as it is at `774b9b5` (the refactoring branch then; `main` since its merge as #39 that night, with the same `src/` and `test/`) on one desktop with one GPU, a prototype of one point of the fast form fanned out over runs of rows (`fanOut.jl`, with its tests), and what both say for the plan's §5.10 and §5.11. Nothing under `src/`, `test/` or `docs/` was changed; what looked wrong there is under *Found on the way*, with a reproducer. The brief that this answers is kept at the end.
 
-**Interim, 21:40 on 2026-12-27**: the four places marked `PENDING-…` await two runs that are still in the machine's queue, the playground's scripts as they are and the rest of the device tests. Everything else is as measured.
+**Interim, 01:40 on 2026-12-28**: the two places marked `PENDING-…` await the last of the playground's scripts as they are (`benchmarks.jl`, `threads.jl`), still in the machine's queue. Everything else is as measured.
 
 Read *In short*, then whichever of the sections it points to. Every number has its result file under `results/` (or the playground's `experiments/results/`), under the machine's sheet and the command that made it.
 
@@ -10,7 +10,7 @@ Read *In short*, then whichever of the sections it points to. Every number has i
 
 **The machine is one i9-12900K and one RTX 3090 Ti.** Nothing here is a measurement of several devices, or of a Blackwell; what is said of them is argued from these numbers and NVIDIA's published ones and marked as that.
 
-1. **The package's device path runs.** PENDING-HEADTESTS
+1. **The package's device path runs.** All 27 test files pass with CuArrays in the debugging tier, 88 489 tests at `774b9b5`, and so do the files that the two branches built since have touched (`d60e6e5`, `e082eba`): nothing fails on the GPU that JLArrays does not show. *Part 1*.
 
 2. **How a point is asked of the rows is worth more than the hardware it is asked of.** The same solve, one block of $10^{7}$ rows and 24 columns, the machine alone:
 
@@ -82,7 +82,15 @@ Quadratics' tests with `QUADRATICS_CUDA=true` in the debugging tier, at four Jul
 | `test_lagrangian.jl` | 6 013 | 6 013 | 30 m 42 s |
 | `test_stress.jl` | 62 | 62 | 19 m 41 s |
 
-All 39 843 pass; nothing failed, errored or was broken, so there is no failure on the GPU that JLArrays does not show. PENDING-MORETESTS
+All 39 843 pass; nothing failed, errored or was broken. The other 21 files, run the same way that night (`results/tests-cuda-more-774b9b5.txt`):
+
+| files | passed | of |
+|---|---|---|
+| `test_mixed.jl`, `test_mixedRules.jl`, `test_ruleFields.jl`, `test_ruleFamily.jl`, `test_equalities.jl`, `test_manual.jl` | 17 785 | 17 785 |
+| `test_blocks.jl`, `test_barrierModel.jl`, `test_underlying.jl`, `test_rules.jl`, `test_conformance.jl`, `test_retract.jl`, `test_heldLagrangian.jl` | 10 325 | 10 325 |
+| `test_pointwise.jl`, `test_linalg.jl`, `test_blockPlan.jl`, `test_lagrangianNeeds.jl`, `test_lifted.jl`, `test_ruleSolve.jl`, `test_ruleLagrangian.jl`, `test_ruleParameter.jl` | 20 536 | 20 536 |
+
+So all 27 test files, 88 489 tests, pass in the debugging tier with CuArrays at `774b9b5`: there is no failure on the GPU that JLArrays does not show. The same holds on the two branches built since for the files they touch: `test_columnBasis.jl` at `d60e6e5` (`claude/basis-by-distance`), 23 514 of 23 514 (`results/tests-cuda-d60e6e5.txt`); `test_solve.jl` and `test_quadratic.jl` at `e082eba` (the measurement in pieces), 7 292 of 7 292 and 1 680 of 1 680 (`results/tests-cuda-e082eba.txt`).
 
 ### How a point grows
 
@@ -1305,7 +1313,7 @@ Nothing under `src/` was changed. These are for Sean and for the session on the 
     | `solve(q, W)`, four sources, L0, $10^{6}$ | 35.2 | 40.5 |
     | `applyA!` on a vector; `evaluate`, L0, $10^{6}$ | 1.09; 0.85 | 1.15; 0.93 |
 
-    With no method of this study's in the way (`hostSolveLoss.jl package`, `results/hostSolveLoss-e082eba.txt`) the solve is not refined at any size to $10^{7}$ rows, with the multipliers drawn again too, and is within 0.11 to 0.55 ε of the exact solution. What is slower is what a piece costs where its product is small: on one column of $10^{6}$ rows a solve for four sources is 15% slower and a product with $\mathbf{A}$ or a value 6% to 9%; at $10^{7}$ rows none is, and the sweeps of Part 1 by rows and by columns on that branch are within their own spread of `main`'s (0.93 to 1.08 and 0.95 to 1.03 for the direct solve; `pointGrowth-0a695fa-Qe082eba-{rows,columns}.txt` in the playground). `evaluate` is off by $`4\times 10^{-6}`$ to $`3\times 10^{-3}`$ of the value up to $`3\times 10^{6}`$ rows and by $`2\times 10^{-2}`$ at $10^{7}$, on the device as on the host: its other sums over the rows are whole still, and the value needs more than a last place of each (*The steps in the package*, at its end). Not in pieces at that commit: a complex group of a mixed quadratic, which `_measureCoordinates` measures by one product (`src/mixed.jl:833`).
+    With no method of this study's in the way (`hostSolveLoss.jl package`, `results/hostSolveLoss-e082eba.txt`) the solve is not refined at any size to $10^{7}$ rows, with the multipliers drawn again too, and is within 0.11 to 0.55 ε of the exact solution. What is slower is what a piece costs where its product is small: on one column of $10^{6}$ rows a solve for four sources is 15% slower and a product with $\mathbf{A}$ or a value 6% to 9%; at $10^{7}$ rows none is, and the sweeps of Part 1 by rows and by columns on that branch are within their own spread of `main`'s (0.93 to 1.08 and 0.95 to 1.03 for the direct solve; `pointGrowth-0a695fa-Qe082eba-{rows,columns}.txt` in the playground). `evaluate` is off by $`4\times 10^{-6}`$ to $`3\times 10^{-3}`$ of the value up to $`3\times 10^{6}`$ rows and by $`2\times 10^{-2}`$ at $10^{7}$, on the device as on the host: its other sums over the rows are whole still, and the value needs more than a last place of each (*The steps in the package*, at its end). Not in pieces at that commit: a complex group of a mixed quadratic, which `_measureCoordinates` measures by one product (`src/mixed.jl:833`). On the device its tests pass: `test_solve.jl` 7 292 of 7 292 and `test_quadratic.jl` 1 680 of 1 680 with CuArrays in the debugging tier (`results/tests-cuda-e082eba.txt`).
 
 11. **A device solve under the sampling profile stopped once and never came back.** The first run of `pointGrowth.jl pairs gpu`, whose block plan's chunks are tasks of their own, stopped in its first solve, at 8 blocks, and stood for 43 minutes with every thread in a wait; `SIGUSR1` and `SIGQUIT` printed nothing, and it was killed (`deviceTests/logs/session-2026-12-27/logs/pairs-gpu-hang.txt`). The same command for the same 8 blocks, under the same profile, then ran in two minutes (`results/pointGrowth-33e5a88-Q774b9b5-pairs-gpu-profiled.txt` in the playground). I did not find the cause, and the profile is a suspect only: the device's sweeps by blocks were then run without it (`--noprofile`), under a time limit, and have no shares.
 12. **On a long chain two thirds to three quarters of the direct solve is one number, the factored part's scale.** The compression takes $\lVert\mathbf{A}\rVert$, whose factored term is $`\lVert\mathbf{U}\lvert\mathbf{C}\rvert\mathbf{U}^{\dagger}\rVert`$ (`_factoredScale`, `src/quadratic.jl:2432`): the largest eigenvalue of the stacked groups' Gram matrix balanced by their cores, which `_gramNorm²` (`src/quadratic.jl:2186`) takes from all of that matrix's eigenvalues (`hermitianEigenvalues`). A block plan takes it chunk by chunk, and `:auto` takes a chain as one chunk: the matrix is of the order of all the chain's columns, and its eigenvalues are a tridiagonalization of that order, on one thread with faer, at every solve.
@@ -1379,7 +1387,7 @@ In this folder:
 | `measureFanOut.jl` | the sets `kernels`, `point`, `scaling`, `precision`, `small`, `setup`, `beside`, `counts` |
 | `measureLevers.jl` | the sets `crossing`, `hosted`, `toggle`, `beyond`, `shared`, `hostPanels`, `scaled`, `rounds`, `cells`, `shapes`, `twice`, `runs`, `batched`, `triangle`, `streamed`, `partial`, `tasks`, `spread`, `cores`, `stages`, `widened`, `wide` |
 | `float32SmallSet.jl`, `hostSolveLoss.jl`, `chainScale.jl` | the reproducers of *Found on the way*, 1, 10 and 12; the second with the sum that is its cause, the third with the number's cost by other ways |
-| `results/` | every set's output, `<set>-774b9b5.txt`, each under its machine sheet and its command; `tests-cuda-774b9b5.txt`; the reproducers' outputs; `precision-d27c8b9.txt`, that set on the refactoring's `claude/basis-by-distance` |
+| `results/` | every set's output, `<set>-774b9b5.txt`, each under its machine sheet and its command; `tests-cuda-774b9b5.txt`, `tests-cuda-more-774b9b5.txt` and those of the two branches built since, `tests-cuda-d60e6e5.txt` and `tests-cuda-e082eba.txt`; the reproducers' outputs; `precision-d27c8b9.txt`, that set on the refactoring's `claude/basis-by-distance` |
 
 In the playground's `experiments/` (branch `claude/fan-out-study`), with their results in `experiments/results/`:
 

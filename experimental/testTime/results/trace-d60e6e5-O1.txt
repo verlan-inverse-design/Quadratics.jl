@@ -1,0 +1,153 @@
+# test_columnBasis.jl, standard tier, Quadratics d60e6e5 (claude/basis-by-distance), Julia 1.13.5, --startup-file=no --threads=4, no --check-bounds,
+# --trace-compile-timing; with -O1
+# Quadratics d60e6e5, logical CPUs 20-23, julia version 1.13.5, flags: -O1; started 2026-12-27 23:38:09
+# on efficiency cores of an i9-12900K (3.9 GHz) beside device tests on the performance cores and two or three runs like it
+# Quadratics | 4821 4821 25m19.6s
+# time 1523.607408481 s, compile_time 1359.661852074 s, recompile_time 0.576894076 s, gctime 48.774679364 s
+# process: 1524.15 s wall, 1696.39 s user, 15.86 s system, 4449676 kB at most
+# julia experimental/testTime/traceSummary.jl TRACE 30
+14345 instances, 1359.9 s in all
+
+by the module that owns the function called:
+    1082.3 s  79.6%   4607 instances, the dearest   16606 ms  Quadratics
+     177.7 s  13.1%   7169 instances, the dearest   17266 ms  Base
+      39.0 s   2.9%    437 instances, the dearest    1187 ms  Main
+      23.0 s   1.7%    770 instances, the dearest     263 ms  KernelAbstractions
+      13.6 s   1.0%    345 instances, the dearest     221 ms  KernelInterface
+      11.9 s   0.9%    367 instances, the dearest     352 ms  AcceleratedKernels
+       3.0 s   0.2%     62 instances, the dearest     805 ms  LinearAlgebra
+       2.5 s   0.2%     38 instances, the dearest     280 ms  GPUArrays
+       2.4 s   0.2%    148 instances, the dearest    1012 ms  GPUCompiler
+       1.7 s   0.1%    273 instances, the dearest      43 ms  (none)
+       1.0 s   0.1%     25 instances, the dearest     762 ms  LLVM
+       0.6 s   0.0%     14 instances, the dearest     159 ms  Test
+
+by the device among the argument types:
+     787.3 s  57.9%  10102 instances, the dearest   17266 ms  host
+     572.6 s  42.1%   4243 instances, the dearest   14682 ms  JLArray
+
+by the element type among the argument types:
+     344.2 s  25.3%   2824 instances, the dearest   13606 ms  Float32
+     326.5 s  24.0%   3121 instances, the dearest   14682 ms  ComplexF64
+     313.7 s  23.1%   3261 instances, the dearest   17266 ms  Float64
+     242.3 s  17.8%   2524 instances, the dearest   11856 ms  Double64
+     111.7 s   8.2%   1163 instances, the dearest    9505 ms  BigFloat
+      21.6 s   1.6%   1452 instances, the dearest    3338 ms  none
+
+by device and element type:
+     262.6 s  19.3%   1981 instances, the dearest   14682 ms  JLArray, ComplexF64
+     225.3 s  16.6%   2404 instances, the dearest   11856 ms  host, Double64
+     223.5 s  16.4%   2390 instances, the dearest   17266 ms  host, Float64
+     198.7 s  14.6%   1117 instances, the dearest   13606 ms  JLArray, Float32
+     145.5 s  10.7%   1707 instances, the dearest    9905 ms  host, Float32
+     110.3 s   8.1%   1133 instances, the dearest    9505 ms  host, BigFloat
+      90.2 s   6.6%    871 instances, the dearest    8973 ms  JLArray, Float64
+      63.9 s   4.7%   1140 instances, the dearest    2619 ms  host, ComplexF64
+      18.8 s   1.4%   1328 instances, the dearest    3338 ms  host, none
+      17.0 s   1.2%    120 instances, the dearest    1345 ms  JLArray, Double64
+       2.8 s   0.2%    124 instances, the dearest     352 ms  JLArray, none
+       1.4 s   0.1%     30 instances, the dearest     278 ms  JLArray, BigFloat
+
+by the function called:
+      94.6 s   7.0%     96 instances, the dearest   12814 ms  Quadratics._directSolve! (keywords) | host, Double64 18; host, Float32 18; JLArray, Float32 15; JLArray, ComplexF64 11; host, Float64 10
+      84.2 s   6.2%     47 instances, the dearest   13606 ms  Quadratics._onColumnBasis (keywords) | host, Float64 12; JLArray, ComplexF64 10; host, Double64 8; JLArray, Float64 5; host, Float32 5
+      46.3 s   3.4%     11 instances, the dearest   16606 ms  Quadratics._onColumnBasis | JLArray, ComplexF64 4; host, Float64 4; host, Double64 3
+      37.8 s   2.8%     20 instances, the dearest    5979 ms  Quadratics.solve | JLArray, ComplexF64 6; host, Float64 5; JLArray, Float32 3; host, Float32 3; host, Double64 2
+      37.3 s   2.7%     10 instances, the dearest   11164 ms  Quadratics._certifiedNegativeInertia | host, BigFloat 2; host, Double64 2; JLArray, Float32 2; JLArray, ComplexF64 1; host, Float64 1
+      31.0 s   2.3%     22 instances, the dearest    4599 ms  Quadratics._directSetup (body) | host, Float64 5; host, Double64 4; JLArray, ComplexF64 4; JLArray, Float32 3; host, BigFloat 2
+      30.9 s   2.3%     80 instances, the dearest    3437 ms  Quadratics._refineColumns! | host, Double64 23; host, BigFloat 21; JLArray, Double64 17; host, Float32 11; JLArray, Float32 8
+      30.6 s   2.3%     71 instances, the dearest   17266 ms  Base.all | host, Float64 15; host, Float32 14; JLArray, ComplexF64 13; host, Double64 9; host, none 6
+      29.5 s   2.2%     32 instances, the dearest    8416 ms  Quadratics._solvedInExtended | host, Float32 9; JLArray, Float32 7; host, Double64 6; JLArray, ComplexF64 5; host, Float64 4
+      29.0 s   2.1%     77 instances, the dearest    2812 ms  Quadratics._solve! (keywords) | JLArray, ComplexF64 18; host, Float64 17; host, Double64 14; host, Float32 10; JLArray, Float32 9
+      26.8 s   2.0%      8 instances, the dearest   14309 ms  Quadratics.definiteCheck | JLArray, ComplexF64 2; host, Float64 2; host, ComplexF64 1; host, Double64 1; JLArray, Float64 1
+      25.1 s   1.8%     79 instances, the dearest    5578 ms  Quadratics.solve (keywords) | host, Double64 19; JLArray, ComplexF64 19; host, Float64 19; JLArray, Float32 7; host, Float32 7
+      24.1 s   1.8%     44 instances, the dearest    2758 ms  Quadratics._directSetup (keywords) | host, Float64 9; host, Double64 8; JLArray, ComplexF64 8; host, Float32 7; JLArray, Float32 6
+      23.8 s   1.7%     14 instances, the dearest    3412 ms  Quadratics._foldedOnce | host, Double64 3; host, BigFloat 2; JLArray, ComplexF64 2; host, Float64 2; JLArray, Float64 2
+      21.4 s   1.6%     14 instances, the dearest    6626 ms  Quadratics._definiteCheck | JLArray, ComplexF64 4; host, Float64 4; host, Double64 3; host, Float32 2; JLArray, Float64 1
+      21.1 s   1.6%     31 instances, the dearest    5941 ms  Quadratics._checkedDefiniteCheck (keywords) | JLArray, ComplexF64 9; host, Float64 9; host, Double64 7; host, Float32 4; host, ComplexF64 1
+      20.6 s   1.5%    424 instances, the dearest     585 ms  Base.collect | JLArray, ComplexF64 92; host, Float64 70; host, Double64 49; host, Float32 48; host, none 42
+      19.0 s   1.4%    402 instances, the dearest     204 ms  Base.Broadcast.materialize | host, Double64 92; host, BigFloat 87; host, Float64 81; host, ComplexF64 62; host, Float32 54
+      19.0 s   1.4%    138 instances, the dearest     263 ms  KernelAbstractions.launch_tuple (keywords) | JLArray, ComplexF64 60; JLArray, Float64 39; JLArray, Float32 35; JLArray, none 4
+      19.0 s   1.4%     24 instances, the dearest    4762 ms  Quadratics._groupBasis! | JLArray, ComplexF64 10; JLArray, Float64 4; host, Float64 3; host, ComplexF64 2; host, Double64 2
+      18.4 s   1.4%     93 instances, the dearest    1621 ms  Quadratics._extended | host, Double64 54; host, BigFloat 26; host, Float32 4; host, Float64 3; JLArray, ComplexF64 2
+      18.4 s   1.4%     20 instances, the dearest    2651 ms  (::Type) Quadratics.Lagrangian (keywords) | JLArray, ComplexF64 7; host, Float64 7; host, Double64 3; host, Float32 2; JLArray, Float64 1
+      17.5 s   1.3%     24 instances, the dearest    8875 ms  Quadratics._checkedDefiniteCheck (body) | host, Double64 7; JLArray, ComplexF64 7; host, Float64 6; host, Float32 2; host, ComplexF64 1
+      17.4 s   1.3%     22 instances, the dearest    2909 ms  Quadratics._cgSolve! | host, Double64 6; JLArray, ComplexF64 5; host, Float64 5; JLArray, Float64 2; JLArray, Float32 2
+      15.9 s   1.2%     28 instances, the dearest    2577 ms  Quadratics._stiffHeldSolve! (keywords) | JLArray, ComplexF64 6; host, Float64 6; JLArray, Float32 4; host, Float32 4; host, ComplexF64 3
+      15.6 s   1.1%     30 instances, the dearest    3014 ms  Quadratics._solvedPlan | JLArray, ComplexF64 8; host, Float64 7; host, Float32 5; host, ComplexF64 3; host, Double64 3
+      15.1 s   1.1%    272 instances, the dearest     218 ms  Base.Broadcast.materialize! | host, Double64 73; host, Float64 64; JLArray, ComplexF64 31; host, Float32 30; host, BigFloat 29
+      14.9 s   1.1%    208 instances, the dearest    1081 ms  (::Type) Quadratics.Quadratic | host, Float64 43; host, Double64 42; host, ComplexF64 37; host, Float32 31; JLArray, ComplexF64 20
+      14.5 s   1.1%     27 instances, the dearest    1760 ms  Base.collect_similar | host, Double64 5; host, Float64 5; host, BigFloat 3; host, ComplexF64 3; host, Float32 3
+      14.2 s   1.0%     12 instances, the dearest    2697 ms  Quadratics._heldSolve! (body) | JLArray, ComplexF64 2; host, Double64 2; host, Float64 2; JLArray, Float64 2; JLArray, Float32 2
+
+the functions with the most instances:
+     743 instances  Base.Broadcast.broadcasted
+     539 instances  (::Type) Base.Generator
+     525 instances  KernelAbstractions.POCL.closure
+     446 instances  Base.collect_to_with_first!
+     424 instances  Base.collect
+     402 instances  Base.Broadcast.materialize
+     385 instances  Base.getproperty
+     335 instances  Base.indexed_iterate
+     272 instances  Base.Broadcast.materialize!
+     260 instances  Base.getindex
+     210 instances  Base.ntuple
+     208 instances  (::Type) Quadratics.Quadratic
+     189 instances  Base.Iterators.var"#IteratorSize##0#IteratorSize##1"
+     179 instances  (::Type) NamedTuple
+     171 instances  Base._array_for_inner
+     138 instances  KernelAbstractions.launch_tuple (keywords)
+     132 instances  Quadratics._collectArrays!
+     130 instances  (::Type) Base.Iterators.Zip
+     115 instances  Quadratics.closure
+     111 instances  Base.iterate
+     109 instances  (::Type) Quadratics.Quadratic (keywords)
+     102 instances  Main.exactly
+     102 instances  KernelAbstractions.Kernel (keywords)
+      96 instances  Quadratics._directSolve! (keywords)
+      96 instances  (::Type) Base.Iterators.Filter
+      93 instances  Quadratics._extended
+      91 instances  Base._all
+      88 instances  Base.merge
+      87 instances  KernelInterface.Kernel (keywords)
+      87 instances  KernelInterface.argument_types
+
+the dearest instances:
+     17266 ms  Base.all  <- typeof(Base.all), Base.Generator{Array{Quadratics.Quadratic{Float64, Float64, Array{Float64, 1}, LinearAlgebra.Diagonal{Float64, Array{Float
+     16606 ms  Quadratics._onColumnBasis  <- typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Float64, Float64, Array{Float64, 1}, LinearAlgebra.Diagonal{Float64, Array{Float64, 
+     14682 ms  Quadratics._onColumnBasis  <- typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArrays.JLArray{Base.Complex{Float64}, 1}, LinearAl
+     14309 ms  Quadratics.definiteCheck  <- typeof(Quadratics.definiteCheck), Quadratics.Quadratic{Float64, Float64, Array{Float64, 1}, LinearAlgebra.Diagonal{Float64, Array{Float64, 1
+     13606 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:holds, :kept), Tuple{Nothing, Nothing}}, typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Base.Comp
+     12814 ms  Quadratics._directSolve! (keywords)  <- typeof(Core.kwcall), NamedTuple{(:projector, :given, :accuracy), Tuple{Nothing, Quadratics.Quadratic{Base.Complex{Float32}, Float32, JLArray
+     11856 ms  Quadratics._onColumnBasis  <- typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{DoubleFloats.DoubleFloat{Float64}, DoubleFloats.DoubleFloat{Float64}, Array{DoubleFl
+     11658 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:holds, :kept), Tuple{Nothing, Nothing}}, typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Base.Comp
+     11164 ms  Quadratics._certifiedNegativeInertia  <- typeof(Quadratics._certifiedNegativeInertia), Array{Base.Complex{Float32}, 2}, Quadratics._Formation{Quadratics._Compressed{Float32, JLArray
+     11001 ms  Quadratics._directSolve! (keywords)  <- typeof(Core.kwcall), NamedTuple{(:projector, :given, :accuracy), Tuple{Nothing, Quadratics.Quadratic{Float32, Float32, JLArrays.JLArray{Floa
+     10138 ms  Quadratics._certifiedNegativeInertia  <- typeof(Quadratics._certifiedNegativeInertia), Array{Base.Complex{Float64}, 2}, Quadratics._Formation{Quadratics._Compressed{Float64, JLArray
+      9905 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:holds, :kept), Tuple{Nothing, Nothing}}, typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Float32, 
+      9781 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:leave, :holds, :kept), Tuple{Quadratics.var"#771#772"{Base.Set{Array{Int64, 1}}}, Nothing, Nothing}}, type
+      9505 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:holds, :kept), Tuple{Nothing, Nothing}}, typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Base.MPFR
+      9124 ms  Quadratics._onColumnBasis (keywords)  <- typeof(Core.kwcall), NamedTuple{(:holds, :kept), Tuple{Nothing, Nothing}}, typeof(Quadratics._onColumnBasis), Quadratics.Quadratic{Base.Comp
+      8973 ms  Quadratics._directSolve! (keywords)  <- typeof(Core.kwcall), NamedTuple{(:projector, :given, :accuracy), Tuple{Quadratics.EqualityProjector{Quadratics.LowRank{Float64, JLArrays.JLA
+      8875 ms  Quadratics._checkedDefiniteCheck (body)  <- Quadratics.var"##_checkedDefiniteCheck#789", Nothing, Nothing, Nothing, Nothing, Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArra
+      8416 ms  Quadratics._solvedInExtended  <- typeof(Quadratics._solvedInExtended), Quadratics.DirectSolve, Quadratics._DirectSetup{Quadratics._ShiftedSystems{Quadratics.Quadratic{Float6
+      7349 ms  Quadratics._foldedGroup!  <- typeof(Quadratics._foldedGroup!), Nothing, Quadratics.LowRank{Base.Complex{Float64}, JLArrays.JLArray{Base.Complex{Float64}, 2}, JLArrays.JL
+      6626 ms  Quadratics._definiteCheck  <- typeof(Quadratics._definiteCheck), Quadratics.DirectEigen, Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArrays.JLArray{Base.Comple
+      6186 ms  Quadratics._solvedInExtended  <- typeof(Quadratics._solvedInExtended), Quadratics.DirectSolve, Quadratics._DirectSetup{Quadratics._ShiftedSystems{Quadratics.Quadratic{Base.C
+      5979 ms  Quadratics.solve  <- typeof(Quadratics.solve), Quadratics.Quadratic{Base.Complex{Float32}, Float32, JLArrays.JLArray{Base.Complex{Float32}, 1}, LinearAlgebra.Dia
+      5941 ms  Quadratics._checkedDefiniteCheck (keywords)  <- typeof(Core.kwcall), NamedTuple{(:given, :plan), Tuple{Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArrays.JLArray{Base.Complex{Fl
+      5633 ms  Base.all  <- typeof(Base.all), Base.Generator{Array{Quadratics.Quadratic{Float32, Float32, Array{Float32, 1}, LinearAlgebra.Diagonal{Float32, Array{Float
+      5578 ms  Quadratics.solve (keywords)  <- typeof(Core.kwcall), NamedTuple{(:method,), Tuple{Quadratics.ConjugateGradient}}, typeof(Quadratics.solve), Quadratics.Quadratic{DoubleFloat
+      5541 ms  Base.all  <- typeof(Base.all), Base.Generator{Array{Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArrays.JLArray{Base.Complex{Float64}, 1}, Line
+      5475 ms  Quadratics._directSolve! (keywords)  <- typeof(Core.kwcall), NamedTuple{(:projector, :given, :accuracy), Tuple{Nothing, Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArray
+      5084 ms  Quadratics.definiteCheck  <- typeof(Quadratics.definiteCheck), Quadratics.Quadratic{Base.Complex{Float64}, Float64, JLArrays.JLArray{Base.Complex{Float64}, 1}, LinearAlg
+      4889 ms  Quadratics.solve (keywords)  <- typeof(Core.kwcall), NamedTuple{(:method, :wall), Tuple{Quadratics.ConjugateGradient, Nothing}}, typeof(Quadratics.solve), Quadratics.Quadra
+      4808 ms  Quadratics._checkedDefiniteCheck (keywords)  <- typeof(Core.kwcall), NamedTuple{(:given, :plan), Tuple{Quadratics.Quadratic{Float64, Float64, Array{Float64, 1}, LinearAlgebra.Diagonal{Floa
+
+bounds:
+  beyond the dearest instance of each function, device and element type: 557.1 s (41%)
+  beyond the dearest instance of each function: 1051.9 s (77%)
+  with a closure of the tests among the argument types: 541 instances, 62.6 s (4.6%)
+  50% of the time is in the 211 dearest instances (each over 1332 ms)
+  80% of the time is in the 1190 dearest instances (each over 153 ms)
+  90% of the time is in the 2727 dearest instances (each over 51 ms)

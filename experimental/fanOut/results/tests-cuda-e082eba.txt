@@ -1,0 +1,13 @@
+# Quadratics' test_solve.jl and test_quadratic.jl with CuArrays added (QUADRATICS_CUDA=true), debugging tier, at
+# e082eba (claude/epic-franklin-d2cv93: a group's measurement in pieces on the host), 2026-12-28 00:57 to 01:34 -0500,
+# two processes side by side (logical 0-7 and 8-15), as tests-cuda-774b9b5.txt says. The times are not timings.
+
+## cuda-E: test_solve.jl (exit 0 at 01:34:17)
+Test Summary:   | Pass  Total      Time
+Quadratics      | 7292   7292  36m48.9s
+  test_solve.jl | 7292   7292  36m48.9s
+
+## cuda-F: test_quadratic.jl (exit 0 at 01:08:23)
+Test Summary:       | Pass  Total      Time
+Quadratics          | 1680   1680  10m55.5s
+  test_quadratic.jl | 1680   1680  10m55.4s

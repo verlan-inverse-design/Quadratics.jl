@@ -1,0 +1,46 @@
+# Quadratics' tests with CuArrays added (QUADRATICS_CUDA=true), debugging tier: the 21 files beside the six of
+# tests-cuda-774b9b5.txt, at Quadratics 774b9b5 (which main has had since #39), 2026-12-27 22:59 to 2026-12-28 00:38 -0500.
+# Three processes side by side, each pinned to four logical processors of two performance cores (0-3, 4-7,
+# 8-11), with a fourth beside them on 12-15 (tests-cuda-d60e6e5.txt) and compile-time runs of this session on the
+# efficiency cores; each as tests-cuda-774b9b5.txt says. The times are not timings.
+# The machine, as that file's sheet has it:
+# CPU: 12th Gen Intel(R) Core(TM) i9-12900K; 24 logical processors: 2 cores at 5.2 GHz (logical 4-5,12-13), 6 cores at 5.1 GHz (logical 0-3,6-11,14-15), 8 cores at 3.9 GHz (logical 16-23)
+# caches: L1d 640 KiB (16 instances), L2 14 MiB (10 instances), L3 30 MiB (1 instance); vector units: avx2, fma
+# GPU (index, name, memory, used, driver, PCIe generation and width at most, °C, power limit): 0, NVIDIA GeForce RTX 3090 Ti, 24564 MiB, 260 MiB, 580.196.07, 4, 16, 44, 480.00 W
+# CUDA.jl 6.6.0: runtime 13.5.0, driver 13.5.0, 1 device(s)
+#   device 0: NVIDIA GeForce RTX 3090 Ti, capability 8.6.0, 23.54 GiB
+#   cuBLAS 13.10.0, cuSOLVER 12.4.1, GPUArrays 12.4.0
+# BLAS: libopenblas64_.so, 4 threads; Quadratics' CPU backend Quadratics.FaerBackend()
+
+## cuda-A: test_mixedRules.jl test_equalities.jl test_manual.jl test_ruleFields.jl test_ruleFamily.jl test_mixed.jl (exit 0 at 00:20:58)
+Test Summary:        |  Pass  Total      Time
+Quadratics           | 17785  17785  81m07.1s
+  test_mixed.jl      |  1556   1556  29m10.0s
+  test_mixedRules.jl |   981    981  15m19.1s
+  test_ruleFields.jl |    88     88   2m10.3s
+  test_ruleFamily.jl |   814    814   3m50.4s
+  test_equalities.jl | 14094  14094  25m39.5s
+  test_manual.jl     |   252    252   4m57.9s
+
+## cuda-B: test_rules.jl test_underlying.jl test_conformance.jl test_barrierModel.jl test_retract.jl test_heldLagrangian.jl test_blocks.jl (exit 0 at 00:30:04)
+Test Summary:            |  Pass  Total      Time
+Quadratics               | 10325  10325  90m14.1s
+  test_blocks.jl         |  2891   2891   8m11.7s
+  test_barrierModel.jl   |  2030   2030   7m57.2s
+  test_underlying.jl     |   329    329   2m37.0s
+  test_rules.jl          |   789    789   6m13.2s
+  test_conformance.jl    |   192    192  30m40.2s
+  test_retract.jl        |  2135   2135  19m50.9s
+  test_heldLagrangian.jl |  1959   1959  14m44.0s
+
+## cuda-C: test_ruleParameter.jl test_lifted.jl test_blockPlan.jl test_ruleSolve.jl test_lagrangianNeeds.jl test_ruleLagrangian.jl test_linalg.jl test_pointwise.jl (exit 0 at 00:38:37)
+Test Summary:             |  Pass  Total      Time
+Quadratics                | 20536  20536  98m46.9s
+  test_pointwise.jl       |  2404   2404   5m38.6s
+  test_linalg.jl          |  4449   4449   2m24.8s
+  test_blockPlan.jl       |  1438   1438   9m37.4s
+  test_lagrangianNeeds.jl |  2245   2245  13m11.4s
+  test_lifted.jl          |  1209   1209  14m55.2s
+  test_ruleSolve.jl       |  7656   7656  35m54.3s
+  test_ruleLagrangian.jl  |   628    628   8m54.0s
+  test_ruleParameter.jl   |   507    507   8m11.1s
