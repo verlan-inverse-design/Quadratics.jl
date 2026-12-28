@@ -59,6 +59,7 @@ include("rules/products.jl")        # their products in the operations,
 include("rules/realified.jl")       # complex rules on mixed quadratics,
 include("rules/reference.jl")       # the reference rules
 include("placement.jl")
+include("retract.jl")
 include("pointwise.jl")
 include("linalg/sparseLBL.jl")       # its sparse factorization by fronts
 include("blockPlan.jl")            # how the direct methods split blocks
@@ -172,7 +173,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public evaluate, pair, constantTerm, linearTerm
 
 # Combination: weighted sums (Lagrangians) and their plans, scaling, placement
-# into a larger set of blocks and retraction from one.     src/placement.jl
+# into a larger set of blocks (src/placement.jl) and retraction from one
+# (src/retract.jl).
 @compat public weightedSum, weightedSum!, sumPlan, SumPlan, scale, scale!,
                place, PlacedQuadratic, embed, retract
 

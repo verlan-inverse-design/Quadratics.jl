@@ -752,7 +752,7 @@ Many-to-one (Kronecker) couplings, as rules: the rule over variable fields, buil
 
 ## 4. Placement and weighted sums
 
-The code is `src/placement.jl`; `SumPlan` and `PlacedQuadratic` are in `src/types.jl`.
+The code is `src/placement.jl`, with retraction in `src/retract.jl`; `SumPlan` and `PlacedQuadratic` are in `src/types.jl`.
 
 - **Weighted sums.** `weightedSum(α, qs)` forms $\sum_{k}\alpha_{k}q_{k}$ in one pass, and `weightedSum!(dest, α, qs)` overwrites a destination of matching structure, for reassembling a Lagrangian at new multipliers.
   Weights are real and act on the cores only, so $\mathbf{U}$ and $\boldsymbol{\beta}$ are never rounded; factor groups on the same support concatenate, so ranks add.
