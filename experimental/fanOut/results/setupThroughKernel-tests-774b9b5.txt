@@ -1,0 +1,246 @@
+# The prototype's own tests (experimental/familyForms) through setupThroughKernel.jl: tests, testsForms asIs and
+# testsForms, 2026-12-28 04:45 to 04:59 -0500, on the efficiency cores beside device tests (tests, not timings);
+# Quadratics' src/ as of 774b9b5. The lines of each run's summaries, and the one failure in full.
+
+## julia --project=ENV --threads=4 experimental/fanOut/setupThroughKernel.jl tests
+# the testsets of experimental/familyForms/testsFast.jl with `_covered` and `_few!` taking R a by the package's product; Quadratics at 7d56fbf
+Test Summary:                                    | Pass  Total   Time
+the columns on the basis, to twice the precision |   25     25  17.6s
+Test Summary:                                         | Pass  Total   Time
+what the prototype solves, at its accuracy, w = 1.0e8 |   90     90  28.4s
+Test Summary:                                          | Pass  Total  Time
+what the prototype solves, at its accuracy, w = 1.0e15 |   90     90  0.1s
+Test Summary:                                              | Pass  Total  Time
+twice the precision where the terms cancel, and only there |    5      5  0.2s
+Test Summary:                                     | Pass  Total  Time
+a setup holds for other cores on the same columns |   11     11  0.5s
+Test Summary:                        | Pass  Total  Time
+fields, counts and a singular system |    5      5  1.1s
+Test Summary:                                | Pass  Total  Time
+blocks that no family joins are solved apart |    2      2  0.0s
+
+## julia --project=ENV --threads=4 experimental/fanOut/setupThroughKernel.jl testsForms asIs
+# the testsets of experimental/familyForms/tests.jl as they are; Quadratics at 7d56fbf
+Test Summary:                       | Pass  Total  Time
+a basis of the columns, T = Float32 |    3      3  3.0s
+Test Summary:                       | Pass  Total  Time
+a basis of the columns, T = Float64 |    3      3  2.0s
+Test Summary:                          | Pass  Total  Time
+a basis of the columns, T = ComplexF64 |    3      3  2.8s
+Test Summary:                       | Pass  Total  Time
+the same function of x, T = Float64 |    4      4  5.2s
+Test Summary:                          | Pass  Total  Time
+the same function of x, T = ComplexF64 |    4      4  4.5s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 1 |    1      1  1.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 2 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 3 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 4 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 5 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 6 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 7 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 8 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 9 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 10 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 11 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 12 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 13 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 14 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 15 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 16 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 17 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 18 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 19 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 20 |    1      1  0.0s
+a light family in the span of heavy ones, 2^30: Test Failed at SCRATCH/work/Quadratics.jl/experimental/fanOut/../familyForms/tests.jl:115
+  Expression: apart((solve(q)).x, x, Float64) > 10000.0
+   Evaluated: 0.9325590131813972 > 10000.0
+Test Summary:                                  | Pass  Fail  Total     Time
+a light family in the span of heavy ones, 2^30 |    3     1      4  2m21.7s
+Test Summary:                              | Pass  Total   Time
+one light row of the diagonal, T = Float32 |    3      3  16.9s
+Test Summary:                              | Pass  Total  Time
+one light row of the diagonal, T = Float64 |    3      3  0.1s
+Test Summary:      | Pass  Total  Time
+nothing to combine |    1      1  0.0s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled false, 1 |    5      5  1.0s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled true, 1 |    5      5  8.7s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled false, 1 |    5      5  0.1s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                              | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled false, 1 |    5      5  0.8s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled true, 1 |    5      5  6.8s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled false, 1 |    5      5  0.1s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                              | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                   | Pass  Total   Time
+across blocks, T = ComplexF64, equality false, coupled false, 1 |    5      5  14.2s
+Test Summary:                                                    | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled true, 1 |    5      5  6.9s
+Test Summary:                                                   | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled false, 1 |    5      5  0.2s
+Test Summary:                                                   | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled true, -1 |    5      5  0.0s
+# testsets that did not pass: 1
+
+## julia --project=ENV --threads=4 experimental/fanOut/setupThroughKernel.jl testsForms
+# the testsets of experimental/familyForms/tests.jl with `_covered` taking R a by the package's product; Quadratics at 7d56fbf
+Test Summary:                       | Pass  Total  Time
+a basis of the columns, T = Float32 |    3      3  3.3s
+Test Summary:                       | Pass  Total  Time
+a basis of the columns, T = Float64 |    3      3  2.2s
+Test Summary:                          | Pass  Total  Time
+a basis of the columns, T = ComplexF64 |    3      3  3.3s
+Test Summary:                       | Pass  Total  Time
+the same function of x, T = Float64 |    4      4  5.3s
+Test Summary:                          | Pass  Total  Time
+the same function of x, T = ComplexF64 |    4      4  4.4s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 1 |    1      1  1.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 2 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 3 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 4 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 5 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 6 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 7 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 8 |    1      1  0.0s
+Test Summary:                            | Pass  Total  Time
+products of the entries with one form, 9 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 10 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 11 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 12 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 13 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 14 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 15 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 16 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 17 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 18 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 19 |    1      1  0.0s
+Test Summary:                             | Pass  Total  Time
+products of the entries with one form, 20 |    1      1  0.0s
+a light family in the span of heavy ones, 2^30: Test Failed at SCRATCH/work/Quadratics.jl/experimental/fanOut/../familyForms/tests.jl:115
+  Expression: apart((solve(q)).x, x, Float64) > 10000.0
+   Evaluated: 0.9325590131813972 > 10000.0
+Test Summary:                                  | Pass  Fail  Total     Time
+a light family in the span of heavy ones, 2^30 |    3     1      4  2m22.3s
+Test Summary:                              | Pass  Total   Time
+one light row of the diagonal, T = Float32 |    3      3  17.2s
+Test Summary:                              | Pass  Total  Time
+one light row of the diagonal, T = Float64 |    3      3  0.1s
+Test Summary:      | Pass  Total  Time
+nothing to combine |    1      1  0.0s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled false, 1 |    5      5  1.0s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled true, 1 |    5      5  9.0s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled false, 1 |    5      5  0.1s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                              | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float32, equality true, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled false, 1 |    5      5  0.8s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled true, 1 |    5      5  6.9s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled false, 1 |    5      5  0.1s
+Test Summary:                                                | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                              | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                               | Pass  Total  Time
+across blocks, T = Float64, equality true, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                   | Pass  Total   Time
+across blocks, T = ComplexF64, equality false, coupled false, 1 |    5      5  14.3s
+Test Summary:                                                    | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled false, -1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled true, 1 |    5      5  7.0s
+Test Summary:                                                   | Pass  Total  Time
+across blocks, T = ComplexF64, equality false, coupled true, -1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled false, 1 |    5      5  0.2s
+Test Summary:                                                   | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled false, -1 |    5      5  0.0s
+Test Summary:                                                 | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled true, 1 |    5      5  0.0s
+Test Summary:                                                  | Pass  Total  Time
+across blocks, T = ComplexF64, equality true, coupled true, -1 |    5      5  0.0s
+# testsets that did not pass: 1
