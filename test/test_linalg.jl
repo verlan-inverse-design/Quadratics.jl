@@ -353,6 +353,14 @@ DEBUGGING &&
     @test eigenvalues ≈ values rtol = tol
     backend isa JuliaBackend && @test eigenvalues == values
     @test hermitianEigenvalues(backend, garbage) ≈ values rtol = tol
+    # With the sweeps' rotations recorded, whose product is the eigenvectors
+    # to the bit: for a caller that needs the vectors of some of its
+    # matrices only (the wall's span).
+    if backend isa JuliaBackend
+        recorded, rotations = Quadratics._recordedEigenvalues(H)
+        @test recorded == values
+        @test Quadratics._accumulatedVectors(rotations) == V
+    end
     # Diagonals whose product overflows still rotate (the Jacobi reference
     # had skipped every pair).
     huge, off = floatmax(real(T)) / 4, real(T)(0.1)

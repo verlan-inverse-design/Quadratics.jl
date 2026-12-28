@@ -53,6 +53,11 @@ DEBUGGING &&
     @test q.labels == labels
     labels[1, 1] = :rule
     @test q.labels[1, 1] === :matrix                     # copied
+    # Kept as the pairs labelled :rule, however many the blocks.
+    many = Quadratic(2000; blockSizes = fill(2, 1000))
+    @test size(many.labels) == (1000, 1000) &&
+          Base.summarysize(many.labels) < 1000 &&
+          many.labels[3, 7] === :matrix
     @test_throws ArgumentError Quadratic(4; blockSizes = [2, 2],
                                          labels = [:matrix :rule;
                                                    :matrix :matrix])

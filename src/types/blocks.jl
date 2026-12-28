@@ -48,6 +48,16 @@ struct BlockLayout
     end
 end
 
+# The rule labels of a quadratic's K blocks: a symmetric K × K matrix of
+# :matrix and :rule that stores the pairs labelled :rule alone, (k, l) with
+# k ≤ l, and reads :matrix everywhere else. A quadratic rarely has a rule,
+# and a matrix of symbols for every one of them was K² words each, 128 MB
+# at 4000 blocks (developer notes §9, "Nothing computed twice").
+struct _RuleLabels <: AbstractMatrix{Symbol}
+    blocks::Int
+    rule::Set{Tuple{Int, Int}}
+end
+
 """
     RuleUndefinedError(k, l, operation)
 

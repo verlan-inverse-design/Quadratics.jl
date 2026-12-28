@@ -237,8 +237,9 @@ The certificates of a solved evaluation slot of a [`Lagrangian`](@ref)
   second-order 2Re(ŵₖᴴŷₖ) − ŷₖᴴAŷₖ, below ŵₖᴴA⁻¹ŵₖ by rₖᴴA⁻¹rₖ.
 - `penalizedDual`: D̆ = q_λ(x̃) + R, from the raw dual.
 - `shor`: the Shor value P̆ = pair(q₀, x̃, Y), with Y = Ŷ diag(μ).
-- `gap`: the gap term λᵀe, the multipliers' inner product with the gradient
-  ([`gradient!`](@ref)).
+- `gap`: the gap term λᵀe, the multipliers' inner product with the gradient.
+- `gradient`: the gradient of D̆ in the M + M_ν global multipliers, as
+  [`gradient!`](@ref) writes it, which the gap term is formed from.
 - `pointErrors`: ‖e‖∞, the largest point error of the underlying constraints
   of every family.
 - `defect`: |D̆ − P̆ − λᵀe − 2R|, the defect of the identity
@@ -294,6 +295,7 @@ struct DualCertificates{R<:Real}
     penalizedDual::R
     shor::R
     gap::R
+    gradient::Vector{R}
     pointErrors::R
     defect::R
     displacement::R
