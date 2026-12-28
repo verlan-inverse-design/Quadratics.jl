@@ -99,7 +99,10 @@ include("rules/certified.jl")       # the check certified both ways,
 include("rules/conformance.jl")     # and the conformance kit
 include("qcqp/families.jl")          # the Lagrangian: constraint families,
 include("qcqp/lagrangian.jl")        # the type and its shared state,
-include("qcqp/evalSlots.jl")         # the operations on an evaluation slot,
+include("qcqp/slots.jl")             # the operations on an evaluation slot,
+include("qcqp/slotCertificates.jl")  # the bounds behind its certificates,
+include("qcqp/setups.jl")            # what a caller keeps of its solves,
+include("qcqp/assembly.jl")          # the assembly of the sums,
 include("qcqp/walls.jl")             # the wall sources' recombination and
                                      # Grams,
 include("qcqp/underlying.jl")        # the full dual's operations,
@@ -204,7 +207,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #                                                         src/qcqp/lagrangian.jl
 #   the operations on an evaluation slot: those below, and the methods of
 #   solve! and definiteCheck! (public above) for a slot, with
-#   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/evalSlots.jl
+#   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/slots.jl
 @compat public ConstraintFamily, DiagonalFamily, ProductFamily,
                ScalarConstraint, PointwiseFamily, RuleFamily, LiftedFamily,
                DefinitionFamily

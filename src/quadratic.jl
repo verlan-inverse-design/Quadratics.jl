@@ -1303,7 +1303,7 @@ end
 # An upper bound on ‖linearTerm(q)‖ = ‖b + Σ_t D_t o_t − Σ_g U_gC_gβ_g‖ that
 # forms no vector of length n, by the triangle inequality: ‖b‖ +
 # Σ_t ‖d_t ∘ o_t‖ + Σ_g ‖U_g‖_F‖C_gβ_g‖ (for the gradient's error bound in
-# the certificates, src/qcqp/evalSlots.jl).
+# the certificates, src/qcqp/slotCertificates.jl).
 function _linearTermBound(q::Quadratic)::Real
     RealT = real(eltype(q))
     bound = q.b === nothing ? zero(RealT) : RealT(norm(q.b))

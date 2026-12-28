@@ -1,7 +1,7 @@
 # The refinement of solutions in twice the working precision: of those whose
 # terms cancel (developer notes §6, "Terms that cancel"), and what it shares
-# with the certificates' (§1; src/qcqp/evalSlots.jl) and the wall's span
-# (src/solve/wall.jl): a solution's errors in the extended type
+# with the certificates' (§1; src/qcqp/slotCertificates.jl) and the wall's
+# span (src/solve/wall.jl): a solution's errors in the extended type
 # (src/linalg/extended.jl), and the polish that takes a residual's part
 # along the stiff directions out.
 

@@ -356,7 +356,7 @@ end
 # =============================================================================
 
 # What a Lagrangian's evaluation slot solves with its chunked setup
-# (src/qcqp/evalSlots.jl), chunk by chunk on the chunk's rows, in tasks: A⁻¹C
+# (src/qcqp/slots.jl), chunk by chunk on the chunk's rows, in tasks: A⁻¹C
 # by the energy split's bordered system (`_splitSolve!`). A is block
 # diagonal over the chunks, so the solve of a column is its chunks' side by
 # side. Each chunk's rows of C are copied into its run's workspace

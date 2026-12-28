@@ -325,7 +325,7 @@ function _setupCorrection!(Δ::AbstractMatrix, setup::_WallSetup, q::Quadratic,
 end
 
 # What a Lagrangian's evaluation slot reads of a setup with the span that
-# its solve made (src/qcqp/evalSlots.jl): the method of the held
+# its solve made (src/qcqp/slots.jl): the method of the held
 # quadratic's setup (the solve's, its status counts aside); the backward
 # error of its factorization of the pointwise part at 0; whether a later
 # call names the setup's span (`_sameSpan`: the same columns, bit for bit,
@@ -345,7 +345,7 @@ _sameSpan(setup::Union{_DirectSetup, _ChunkedSetup}, wall)::Bool =
     wall === nothing
 # The columns that a setup's span was named with, or nothing: the span
 # that the operations given the setup of a slot's solve take by default
-# (`SolveSetup`, src/qcqp/evalSlots.jl).
+# (`SolveSetup`, src/qcqp/setups.jl).
 _setupSpan(setup::_WallSetup)::AbstractMatrix = setup.span.columns
 _setupSpan(::Union{Nothing, _DirectSetup, _ChunkedSetup})::Nothing = nothing
 function _setupCheckStart(setup::_WallSetup, method, workspace::Workspace

@@ -4052,7 +4052,7 @@ Checked on 2026-11-28 and fixed: the widening of `DirectEigen`'s bracket, which 
 ## 10. The Lagrangian
 
 Decisions of the 2026-11-21 design discussion, revised on 2026-11-22 and in four review passes on 2026-11-23.
-The code is `src/qcqp/` (`families.jl`, `lagrangian.jl`, `evalSlots.jl`; since then also `walls.jl`, the wall sources' primitives, `barrierModel.jl` and `underlying.jl`, the full dual's operations), its structs in `src/types.jl`.
+The code is `src/qcqp/` (`families.jl`, `lagrangian.jl`, and the operations on an evaluation slot, `slots.jl`, which was `evalSlots.jl`, with the bounds behind its certificates in `slotCertificates.jl`, what a caller keeps of its solves in `setups.jl` and the assembly of the sums in `assembly.jl`; since then also `walls.jl`, the wall sources' primitives, `barrierModel.jl` and `underlying.jl`, the full dual's operations), its structs in `src/types.jl`.
 
 - **The model.** $\mathcal{L}(\boldsymbol{\lambda}, \boldsymbol{\nu}) = q_{0} + \sum_{f}\left(\lambda_{f}R_{f} + \nu_{f}Q_{f}\right)$.
   - The objective has weight one and is never folded or rescaled, so its offset form stays exact (§2).
@@ -4506,7 +4506,7 @@ The code is `src/qcqp/walls.jl` (the Lagrangian's primitives) and `src/qcqp/barr
 Two of these were changed on 2026-12-10 (Sean's direction; "A full model", below): packing is no longer one of the merges of every consolidation (decisions 3 and 4) but the compaction that a full model tries, and the memory is no longer fixed (decision 6): the model grows, on the program's call or by itself up to a limit, and a model that can do neither alerts the program, where the first design warned as the sources approached the memory's size.
 Decision 5's cluster dimension and the diagnosis of decision 6 were retired on 2026-12-22, the indicators and Pataki's bound staying ("Retired: the refresh, the cluster test and the budget's setter", below).
 
-**What the Lagrangian gained** (`walls.jl`; `errors!` in `evalSlots.jl`; the family protocol in `families.jl`).
+**What the Lagrangian gained** (`walls.jl`; `errors!` in `slots.jl`; the family protocol in `families.jl`).
 
 - `recombineWallSources!(L, T)`: $\mathbf{W}\leftarrow\mathbf{W}\mathbf{T}$, split into unit directions and magnitudes, and every solved slot's $`\hat{\mathbf{Y}}\leftarrow\hat{\mathbf{Y}}\,\mathrm{diag}(\boldsymbol{\mu})\mathbf{T}\mathrm{diag}(\boldsymbol{\mu}')^{-1}`$, on the device; stages, labels and kept setups stay ($`\mathbf{A}_{\boldsymbol{\lambda}}`$ does not change).
   Underneath, `_recombineSources!` acts on the unit sources with magnitude factors, so that a source kept as it is ($`\mathbf{e}_{k}`$ with the factor $\mu_{k}$) keeps its magnitude to the bit and a source of magnitude zero can be recombined; it returns the new columns' norms $\boldsymbol{\nu}$, which the model's coordinates need.

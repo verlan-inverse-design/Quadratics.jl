@@ -320,7 +320,7 @@ _setupCorrection!(Δ::AbstractMatrix, setup::Union{_DirectSetup, _ChunkedSetup},
     _setupSolve!(Δ, setup, q, E, false, workspace)
 
 # What a Lagrangian's evaluation slot reads of the setup its solve kept
-# (src/qcqp/evalSlots.jl): the method it was made with; the backward error
+# (src/qcqp/slots.jl): the method it was made with; the backward error
 # of its factorization of the pointwise part at σ = 0, which its solves use
 # (zero without couplings); and what a direct definite check of the same
 # quadratic with `method` starts from, the systems of a later call

@@ -109,7 +109,7 @@ _keptKeyword(method, kept)::NamedTuple = (;)
 _keptKeyword(::ConjugateGradient, kept::_CGKept)::NamedTuple = (; kept)
 
 # What a Lagrangian's evaluation slot reads of a kept set-up, as of a
-# direct solve's (src/qcqp/evalSlots.jl): its method; no span; and nothing
+# direct solve's (src/qcqp/slots.jl): its method; no span; and nothing
 # for a direct check to start from.
 _setupMethod(kept::_CGKept)::SolveMethod = kept.method
 _sameSpan(::_CGKept, wall)::Bool = wall === nothing

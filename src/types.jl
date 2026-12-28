@@ -17,7 +17,7 @@
 #   9. Constraint families         src/qcqp/families.jl
 #  10. The barrier model           src/qcqp/barrierModel.jl
 #  11. The Lagrangian              src/qcqp/lagrangian.jl,
-#                                  src/qcqp/evalSlots.jl, src/qcqp/walls.jl
+#                                  src/qcqp/slots.jl, src/qcqp/walls.jl
 
 # =============================================================================
 # 1. Linear algebra backends (src/linalg/)
@@ -2168,7 +2168,7 @@ end
 # negative eigenvalues and the status from the counts. The solve of a
 # Lagrangian's evaluation slot leaves its setup with the caller
 # (`SolveSetup`) for the slot's solves of a caller's right-hand sides and
-# its definite checks (src/qcqp/evalSlots.jl).
+# its definite checks (src/qcqp/slots.jl).
 struct _DirectSetup{SS<:_ShiftedSystems, F, C<:_Compressed, P<:_Partition,
                     B}
     systems::SS
@@ -2505,7 +2505,7 @@ end
 # `SolveSetup` keeps the Gram matrix and the term from one assembly to the
 # next with copies of the groups' columns and cores, which validate them bit
 # for bit with the rows that the groups stand on, their blocks of the layout
-# (`_sameColumns`; `_keptGram!`, src/qcqp/evalSlots.jl); the columns of a
+# (`_sameColumns`; `_keptGram!`, src/qcqp/setups.jl); the columns of a
 # basis that the `SolveSetup` holds itself (`_HeldBasis`) are kept as they
 # are, not copied, since nothing writes them.
 struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
@@ -2949,7 +2949,7 @@ mutable struct BarrierModel{MT<:Number, RealT<:Real}
 end
 
 # =============================================================================
-# 12. The Lagrangian (src/qcqp/lagrangian.jl, src/qcqp/evalSlots.jl)
+# 12. The Lagrangian (src/qcqp/lagrangian.jl, src/qcqp/slots.jl)
 # =============================================================================
 
 """
@@ -3000,7 +3000,7 @@ mutable struct SolveSetup
     setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup, _CGKept}
     # The quadratic the setup was made for and the count of its slot's
     # assemblies then (`_EvalSlot`'s `assembly`): the setup serves while
-    # both are the slot's (`_keptSetup`, src/qcqp/evalSlots.jl).
+    # both are the slot's (`_keptSetup`, src/qcqp/setups.jl).
     quadratic::Union{Nothing, Quadratic}
     assembly::Int
     # Valid while its copies match the quadratic's groups, whatever happens
@@ -3045,7 +3045,7 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # The wall direction found by a check or a solve of this slot at its
     # multipliers as they are, while hasWall: new multipliers drop it (a
     # program remembers it for its next check, `lastWall` of
-    # definiteCheck!, src/qcqp/evalSlots.jl).
+    # definiteCheck!, src/qcqp/slots.jl).
     const wall::V
     hasWall::Bool
     stationary::Union{Nothing, SolveResult}
@@ -3061,7 +3061,7 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # setups run (`_solvedForm`, src/solve/interface.jl: its columns' basis
     # and a mixed one's realification), formed at the first use after an
     # assembly and kept until the next (`_structural`,
-    # src/qcqp/evalSlots.jl); nothing until then.
+    # src/qcqp/setups.jl); nothing until then.
     solved::Union{Nothing, Quadratic}
     # The Gram matrix of that form's factor groups, once formed: the setups
     # and checks of this point share it (`_keptGram!`).
@@ -3069,7 +3069,7 @@ mutable struct _EvalSlot{RealT<:Real, Q<:Quadratic, V<:AbstractVector,
     # Held to equalities, the restricted quadratic of its assembled
     # quadratic, on which its solves and checks by products run: formed at
     # the first of them after an assembly and kept until the next
-    # (`_slotRestricted`, src/qcqp/evalSlots.jl); nothing until then.
+    # (`_slotRestricted`, src/qcqp/setups.jl); nothing until then.
     restricted::Union{Nothing, _Restricted}
 end
 
@@ -3118,7 +3118,7 @@ mutable struct Lagrangian{T<:Number, RealT<:Real, Q<:Quadratic, S<:_EvalSlot,
     const folded::Vector{Bool}           # ν_{f,j} active: Q_{f,j} folded into
     const into::Vector{Vector{Int}}      # where each family's blocks go
     # Each rule's norms that no parameter changes, by the rule object
-    # (`_RuleNorms`; src/qcqp/evalSlots.jl, `_lagrangianRuleNorms`).
+    # (`_RuleNorms`; `_lagrangianRuleNorms`, src/qcqp/slotCertificates.jl).
     const ruleNorms::IdDict{RulePart, _RuleNorms}
     const evalSlots::Vector{S}
     current::Int
