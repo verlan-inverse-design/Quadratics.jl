@@ -367,7 +367,7 @@ function _evaluationScale(q::Quadratic{T}, x::AbstractVector,
             ζ = _measure(q.layout, group, x) .+ group.β
             # On the host: r numbers each.
             z = _absMeasure(q.layout, group, x) .+ abs.(Array(group.β))
-            scale += 2 * RealT(sum(z .* abs.(Array(multiply(group.C, ζ))))) +
+            scale += 2 * RealT(sum(z .* abs.(_onHost(multiply(group.C, ζ))))) +
                      RealT(_sumOf(_absTerm, ζ,
                                   multiply(abs.(group.C), abs.(ζ))))
         end

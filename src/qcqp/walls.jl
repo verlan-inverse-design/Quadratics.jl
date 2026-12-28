@@ -463,9 +463,9 @@ function _wallGrams(L::Lagrangian{T},
     K = length(L.μ)
     K == 0 && return zeros(T, 0, 0), zeros(T, 0, 0), zeros(T, 0, 0)
     Ŵ, Ŷ = view(L.Ŵ, :, 1:K), view(s.Ŷ, :, 1:K)
-    return hermitianPart(Array(multiply(Ŵ', Ŷ))),
-           hermitianPart(Array(multiply(Ŷ', Ŷ))),
-           hermitianPart(Array(multiply(Ŵ', Ŵ)))
+    return hermitianPart(_onHost(multiply(Ŵ', Ŷ))),
+           hermitianPart(_onHost(multiply(Ŷ', Ŷ))),
+           hermitianPart(_onHost(multiply(Ŵ', Ŵ)))
 end
 
 # The pencil G c = θ M c on M's numerical range (`_gramRange`), reduced
@@ -525,8 +525,9 @@ function _wallRitz(L::Lagrangian{T, RealT}, s::_EvalSlot,
     P = workspaceArray(workspace, (:walls, :ritzImages), L.Ŵ, T, n, r)
     multiply!(Q, view(s.Ŷ, :, 1:K), first)
     multiply!(P, view(L.Ŵ, :, 1:K), first)
-    θ, Z, again = _ritzPencil(hermitianPart(Array(multiply(Q', P))),
-                              hermitianPart(Array(multiply(Q', Q))), tolerance)
+    θ, Z, again = _ritzPencil(hermitianPart(_onHost(multiply(Q', P))),
+                              hermitianPart(_onHost(multiply(Q', Q))),
+                              tolerance)
     r₂ = length(θ)
     r₂ == 0 && return θ, zeros(T, length(sources), 0), RealT[], r
     residuals || return θ, multiply(C₁, Z), RealT[], dependent + again
@@ -579,12 +580,12 @@ function _termCrossGrams(L::Lagrangian{T}, s::_EvalSlot, Y::AbstractMatrix,
                   L, s.multipliers)
     AY = workspaceArray(workspace, (:walls, :termProduct), Y, T, size(Y)...)
     applyA!(AY, Q, Y)
-    Hλ = Array(multiply(Y', AY))
+    Hλ = _onHost(multiply(Y', AY))
     objective || return hermitianPart(Hλ), zeros(T, 0, 0)
     AY = workspaceArray(workspace, (:walls, :objectiveProduct), Y, T,
                         size(Y)...)
     applyA!(AY, L.objective, Y)
-    H₀ = Array(multiply(Y', AY))
+    H₀ = _onHost(multiply(Y', AY))
     return hermitianPart(Hλ), hermitianPart(H₀)
 end
 
@@ -668,7 +669,7 @@ function _crossPairings!(P::AbstractMatrix, errors::_ScalarErrors, family,
     AY = workspaceArray(workspace, (:walls, :scalarProduct), Y,
                         promote_type(eltype(errors.q), eltype(Y)), size(Y)...)
     applyA!(AY, errors.q, Y)
-    H = Array(multiply(Y', AY))
+    H = _onHost(multiply(Y', AY))
     P .= abs.(real.(H .+ H')) ./ 2
     return P
 end
@@ -970,7 +971,7 @@ function _upperPairings!(P::AbstractArray, errors::_ScalarErrors, family,
                               1 + K))
     hMul!(Ĝ, q, Lifted(top, body))
     # Ẑ's top row is (1, 0, …, 0): it adds Q̂Ẑ's top row to H's first.
-    H = Array(multiply(body', Ĝ.body))
+    H = _onHost(multiply(body', Ĝ.body))
     view(H, 1, :) .+= Array(Ĝ.top)
     P .= _onDeviceOf(P, reshape(real.(H .+ H') ./ 2, 1, 1 + K, 1 + K))
     return P

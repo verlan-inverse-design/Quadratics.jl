@@ -279,7 +279,7 @@ function _coupledSystem(systems::_ShiftedSystems, factor, compressed, σᵦ, σ,
                                                  init = eltype(B)))}(B)
     for block in blocks
         s + p > 0 || break
-        correction = Array(multiply(block.W', block.Z))
+        correction = _onHost(multiply(block.W', block.Z))
         B .-= (correction .+ correction') ./ 2
     end
     equilibration = _equilibration(B, s)
@@ -485,7 +485,7 @@ function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
         end
         Y = similar(g, promote_type(eltype(g), eltype(block.Z)))
         ldiv!(Y, block.factorization, g)
-        isempty(smallRhs) || (smallRhs .-= Array(multiply(block.W', Y)))
+        isempty(smallRhs) || (smallRhs .-= _onHost(multiply(block.W', Y)))
         Y
     end
     return isempty(smallRhs) ? smallRhs : _smallSolve(system, smallRhs), solves

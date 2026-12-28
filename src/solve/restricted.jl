@@ -100,7 +100,7 @@ function _restricted(q::Quadratic{T},
     q.D === nothing || (BF .= q.D.diag .* F)
     q.couplings === nothing || _applyCouplings!(BF, q, F)
     q.rules === nothing || _applyRules!(BF, q, F)
-    FBF = Array(multiply(F', BF))
+    FBF = _onHost(multiply(F', BF))
     top = Ginv * hermitianPart(FBF) * Ginv .+ σ .* Ginv
     core = [top (-σ) .* Ginv; (-σ) .* Ginv zeros(T, m, m)]
     columns = _zerosLike(like, T, n, 2m)
@@ -401,7 +401,7 @@ function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
     RealT = real(T)
     onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
     MF = bare!(similar(F, TZ), F)
-    gram = Array(multiply(F', MF))
+    gram = _onHost(multiply(F', MF))
     gram = hermitianPart(gram)
     lengths = abs.(real.(diag(gram)))
     (all(isfinite, gram) && all(>(0), lengths)) || return nothing
@@ -412,7 +412,7 @@ function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
      count(<(0), values) == negativeCount) || return nothing
     inverse = vectors * Diagonal(inv.(values)) * vectors'
     V = multiply(MF, onDevice(inverse .* scaling .* scaling'))
-    FV = Array(multiply(F', V))
+    FV = _onHost(multiply(F', V))
     # FᴴV = I but for the rounding of G̃'s inverse: where it is far from
     # that, the inverse resolved nothing.
     (all(isfinite, FV) && opnorm(FV - I, 1) < 1 / 2) || return nothing

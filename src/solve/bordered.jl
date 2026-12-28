@@ -91,7 +91,7 @@ end
 function _weightedGram(compressed::_Compressed, work)::Matrix
     (; layout, groups, d) = compressed
     if length(groups) == 1 && size(only(groups).U, 1) == length(d)
-        return Array(multiply(only(groups).U', only(work)))
+        return _onHost(multiply(only(groups).U', only(work)))
     end
     p = length(compressed.Λhost)
     G = zeros(eltype(compressed.prototype), p, p)

@@ -21,7 +21,7 @@ function _orthonormalize(X::AbstractMatrix)::AbstractMatrix
         norms = _columnNorms(X)
         maximum(norms) > 0 || return X[:, 1:0]
         scaling = [ν > 0 ? inv(ν) : zero(ν) for ν in norms]
-        σ, Q = hermitianEigen(Array(multiply(X', X)) .* scaling .*
+        σ, Q = hermitianEigen(_onHost(multiply(X', X)) .* scaling .*
                               transpose(scaling))
         keep = findall(>(threshold * maximum(σ)), σ)
         X = multiply(X, _onDeviceOf(X, scaling .* Q[:, keep] ./
@@ -58,7 +58,7 @@ function _reprojected(V::AbstractMatrix,
     threshold = _dependenceThreshold(real(eltype(V)))
     for pass in 1:3
         size(new, 2) == 0 && break
-        overlaps = Array(multiply(V', new))
+        overlaps = _onHost(multiply(V', new))
         maximum(abs, overlaps; init = zero(threshold)) <= threshold && break
         pass == 3 && return new[:, findall(<=(threshold), vec(maximum(
             abs, overlaps; dims = 1)))]
@@ -79,7 +79,7 @@ end
 # projected matrix Vᴴ(AV), on the host.
 function _rayleighRitz(V::AbstractMatrix,
                        AV::AbstractMatrix)::Tuple{Vector, Matrix}
-    H = Array(multiply(V', AV))
+    H = _onHost(multiply(V', AV))
     return hermitianEigen(hermitianPart(H))
 end
 
@@ -105,7 +105,7 @@ function _orthonormalColumns(Q::AbstractMatrix
     isempty(nonzero) && return nothing
     Q = Q[:, _indexSet(Q, nonzero)] ./ _deviceRow(Q, norms[nonzero])
     for pass in 1:2
-        G = Array(multiply(Q', Q))
+        G = _onHost(multiply(Q', Q))
         values, vectors = hermitianEigen(hermitianPart(G))
         keep = findall(>(_dependenceThreshold(RealT) *
                          maximum(values; init = zero(RealT))), values)

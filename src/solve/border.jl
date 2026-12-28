@@ -175,7 +175,7 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
     # the realified one.)
     terms = [part.X === nothing ? nothing :
              _asBorder(plan.chunks[c], quadratics[c],
-                       Array(multiply(border.rows[c]', part.X)))
+                       _onHost(multiply(border.rows[c]', part.X)))
              for (c, part) in enumerate(parts)]
     system, own = _borderSystem(border, σ, limit, terms, workspace;
                                 pivot = method.smallPivot)
@@ -223,7 +223,7 @@ function _borderColumns!(X::AbstractMatrix, factor, compressed::_Compressed,
     Y .= system.inverseDiagonal .* Z
     G = _smallRightHandSide(Y, compressed, system.S, eltype(system.B), Z,
                             false)
-    P = Array(multiply(Z', Y))
+    P = _onHost(multiply(Z', Y))
     _fromSmallSolution!(Y, compressed, system,
                         isempty(G) ? G : _smallSolve(system, G), workspace)
     factor === nothing ||
@@ -403,11 +403,11 @@ function _composedSplit(setup::_ChunkedSetup, C::AbstractMatrix,
         # realified product.)
         _runsComplex(chunk, setup.quadratics[c]) ||
             (rhs[m .+ border.columns[c], :] .-=
-                 Array(multiply(Xc', view(C, chunk.rows, :)));
+                 _onHost(multiply(Xc', view(C, chunk.rows, :)));
              continue)
         Cc = _chunkIn(workspace, (:borderSplit, :chunkRows), C, chunk,
                       setup.quadratics[c])
-        rhs[m .+ border.columns[c], :] .-= real.(Array(multiply(Xc', Cc)))
+        rhs[m .+ border.columns[c], :] .-= real.(_onHost(multiply(Xc', Cc)))
     end
     solution = m + p == 0 ? rhs : _smallSolve(system, rhs)
     xS, η = solution[1:m, :], solution[m+1:m+p, :]

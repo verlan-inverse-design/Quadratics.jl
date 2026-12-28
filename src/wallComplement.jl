@@ -254,18 +254,18 @@ function _spanBlocks(Z::AbstractMatrix, V::AbstractMatrix,
                      AV::AbstractMatrix, unit::RealT, normA::RealT,
                      projector = nothing
                      )::Union{Nothing, NamedTuple} where {RealT <: Real}
-    ZV = Array(multiply(Z', V))
+    ZV = _onHost(multiply(Z', V))
     singular = sqrt(max(first(hermitianEigen(hermitianPart(ZV' * ZV))[1]),
                         zero(RealT)))
     singular >= 1 / 2 || return nothing
-    S = hermitianPart(Array(multiply(V', AV)))
-    G = hermitianPart(Array(multiply(V', V)))
+    S = hermitianPart(_onHost(multiply(V', AV)))
+    G = hermitianPart(_onHost(multiply(V', V)))
     E = _ontoEqualities!(AV .- multiply(Z, multiply(Z', AV)), projector,
                          false)
     P = V .- multiply(Z, _onDeviceOf(Z, ZV))
-    EE = hermitianPart(Array(multiply(E', E)))
-    EP = Array(multiply(E', P))
-    PP = hermitianPart(Array(multiply(P', P)))
+    EE = hermitianPart(_onHost(multiply(E', E)))
+    EP = _onHost(multiply(E', P))
+    PP = hermitianPart(_onHost(multiply(P', P)))
     g, U = hermitianEigen(G)
     minimum(g) > 0 || return nothing
     # Rayleigh–Ritz on Ṽ's span through G^(−1/2).

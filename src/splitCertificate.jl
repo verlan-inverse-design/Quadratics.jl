@@ -547,13 +547,13 @@ end
 # coupling and the bound's validity with it. On the host but for R's Gram.
 function _spaceModel(S::AbstractMatrix, AS::AbstractMatrix,
                      unit::RealT)::NamedTuple where {RealT <: Real}
-    H = Array(multiply(S', AS))
+    H = _onHost(multiply(S', AS))
     H = hermitianPart(H)
     R = AS .- multiply(S, _onDeviceOf(S, H))
     ρ = _columnNorms(R)
     ρ = ifelse.(ρ .> 0, ρ, one(eltype(ρ)))
     R = R ./ _deviceRow(R, ρ)
-    RR = Array(multiply(R', R))
+    RR = _onHost(multiply(R', R))
     Θ, Z = hermitianEigen(H)
     Λ, W = hermitianEigen(hermitianPart(RR))
     L = (sqrt.(max.(Λ, zero(RealT))) .* W') .* transpose(ρ)
@@ -632,8 +632,8 @@ function _splitBlocks(θ::AbstractVector, Q::AbstractMatrix,
                       AQ::AbstractMatrix, unit::Real)::NamedTuple
     δE = unit * sqrt(oftype(unit, length(θ)))
     B = AQ .- Q .* _deviceRow(Q, θ)
-    G = Array(multiply(Q', Q))
-    BB = _allowedGram(Array(multiply(B', B)), δE)
+    G = _onHost(multiply(Q', Q))
+    BB = _allowedGram(_onHost(multiply(B', B)), δE)
     return (; Q, AQ, θ, B, BB, G, δE)
 end
 
@@ -754,7 +754,7 @@ function _splitCorrection(split::NamedTuple, R::AbstractMatrix)::Vector
     schur = γ - b² / minimum(θlow)
     (minimum(θlow) > 0 && schur > 0 && isfinite(schur)) ||
         return fill(RealT(Inf), size(R, 2))
-    a = Array(multiply(Q', R))
+    a = _onHost(multiply(Q', R))
     ρ = _columnNorms(R .- multiply(Q, _onDeviceOf(Q, a)))
     slack = (size(Q, 2) + 1) * eps(RealT) .* _columnNorms(R)
     c = a ./ θlow

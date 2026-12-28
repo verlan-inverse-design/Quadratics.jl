@@ -312,7 +312,7 @@ function _twoPathCheck(method::TwoPathDavidson, q::Quadratic{T}, warmStart,
             # Deflated, the restart keeps the Ritz vector through the
             # border (CVᴴQ₁, Λ) of the projected problem.
             border = deflation === nothing ? nothing :
-                     (Array(multiply(CV', deflation[1])), deflation[2])
+                     (_onHost(multiply(CV', deflation[1])), deflation[2])
             # Under the complex span each kept vector brings its multiple by
             # i: at most `room` of them, so that the expansion fits (at
             # least one).
@@ -481,7 +481,7 @@ function _rayleighFunctionalRoot(H::Matrix, CV::AbstractMatrix, Qsystems, Qy,
         # σ on Q's spectrum, to rounding, or to its count's certificate
         # (developer notes §6, "Certified counts").
         (Z === nothing || !_isCertain(countQ)) && return nothing
-        M = H - σ * I - Array(multiply(CV', Z))
+        M = H - σ * I - _onHost(multiply(CV', Z))
         values, vectors = hermitianEigen(hermitianPart(M))
         countP = countQ.value + count(<(0), values)
         countP == 0 ? (lo = max(lo, σ)) : (hi = min(hi, σ))
@@ -529,7 +529,7 @@ function _deflatedRoot(H::Matrix, CV::AbstractMatrix, deflation, Qsystems,
     RealT = real(eltype(H))
     Q₁, Λ, Qd, Qdsystems = deflation
     k = size(H, 1)
-    b = Array(multiply(CV', Q₁))                       # CVᴴQ₁, k × r
+    b = _onHost(multiply(CV', Q₁))                       # CVᴴQ₁, k × r
     PCV = CV .- multiply(Q₁, _onDeviceOf(CV, Matrix(b')))
     work = _subWorkspace(workspace, :deflatedRoot)
     σ = min(RealT(upper), RealT(first(Λ)))
@@ -539,7 +539,7 @@ function _deflatedRoot(H::Matrix, CV::AbstractMatrix, deflation, Qsystems,
                                  belowOnly = true)
         (_noneBelow(count) && Z !== nothing) || return nothing
         Z .-= multiply(Q₁, multiply(Q₁', Z))           # P⊥
-        M = _borderedProjection(H - σ * I - Array(multiply(PCV', Z)), b, Λ,
+        M = _borderedProjection(H - σ * I - _onHost(multiply(PCV', Z)), b, Λ,
                                 σ)
         values, vectors = hermitianEigen(hermitianPart(M))
         g, c, α = RealT(values[1]), vectors[1:k, 1], vectors[k+1:end, 1]
@@ -698,7 +698,7 @@ function _packageCluster(Qy::Quadratic{T}, q₁::AbstractMatrix, r::Integer,
         Q₁ = hcat(Q₁, reshape(check.w, :, 1))
     end
     Q₁ = _orthonormalize(Q₁)
-    H = Array(multiply(Q₁', applyA(Qy, Q₁)))
+    H = _onHost(multiply(Q₁', applyA(Qy, Q₁)))
     Λ, X = hermitianEigen(hermitianPart(H))
     return multiply(Q₁, _onDeviceOf(Q₁, X)), real(T).(Λ)
 end
@@ -781,8 +781,8 @@ function _verificationPair(q::Quadratic, side, V, AV, H::Matrix,
                            Z::AbstractMatrix, θ::Real, deflation)::Tuple
     Q₁, Λ = deflation[1], deflation[2]
     k = size(H, 1)
-    b = Array(multiply(CV', Q₁))
-    M = _borderedProjection(H - θ * I - Array(multiply(PCV', Z)), b, Λ, θ)
+    b = _onHost(multiply(CV', Q₁))
+    M = _borderedProjection(H - θ * I - _onHost(multiply(PCV', Z)), b, Λ, θ)
     values, vectors = hermitianEigen(hermitianPart(M))
     j = _verificationIndex(vectors, k)
     μ₂, c₂, α₂ = real(values[j]), vectors[1:k, j], vectors[k+1:end, j]
@@ -913,7 +913,7 @@ end
 # (`_spanRestarted`).
 function _davidsonRestart(V, AV, H, CV, Z, θ, restartSize;
                           border = nothing, room::Int = typemax(Int))::Tuple
-    M = H - θ * I - (size(Z, 1) == 0 ? zero(H) : Array(multiply(CV', Z)))
+    M = H - θ * I - (size(Z, 1) == 0 ? zero(H) : _onHost(multiply(CV', Z)))
     k = size(M, 1)
     if border === nothing
         _, vectors = hermitianEigen(hermitianPart(M))
@@ -933,7 +933,7 @@ end
 # The projected problem's matrices over the basis: H = Vᴴ(A_xx V), not yet
 # symmetrized, and CV = CᴴV, the package rows of the products.
 function _projection(V::AbstractMatrix, AV::AbstractMatrix, side)::Tuple
-    return Array(multiply(V', _denseRows(AV, side.rules))),
+    return _onHost(multiply(V', _denseRows(AV, side.rules))),
            _denseRows(AV, side.package)
 end
 
@@ -1030,11 +1030,11 @@ end
 #
 # the rule rows of A·embed(iP) being i·AP + Δ; and CV = [CP CiP].
 function _projection(S::_ComplexSpan, ::Nothing, side)::Tuple
-    M = Array(multiply(S.P', S.AP))
+    M = _onHost(multiply(S.P', S.AP))
     H = [real(M) (-imag(M)); imag(M) real(M)]
     if S.Δ !== nothing
         k = size(M, 1)
-        N = Array(multiply(S.P', S.Δ))
+        N = _onHost(multiply(S.P', S.Δ))
         view(H, 1:k, k+1:2k) .+= real(N)
         view(H, k+1:2k, k+1:2k) .+= imag(N)
     end

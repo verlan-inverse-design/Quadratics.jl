@@ -109,7 +109,7 @@ function _columnQR(G::AbstractMatrix)::Tuple{AbstractMatrix, Matrix}
         original = only(_columnNorms(v))
         for pass in 1:(j > 1 ? 2 : 0)
             basis = view(Q, :, 1:j-1)
-            r = Array(multiply(basis', v))
+            r = _onHost(multiply(basis', v))
             v = v .- multiply(basis, _onDeviceOf(v, r))
             R[1:j-1, j] .+= vec(r)
         end

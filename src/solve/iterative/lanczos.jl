@@ -457,7 +457,7 @@ function _lanczosRun(applyN, X̃₀, method::PreconditionedLanczos,
     V = _orthonormalize(X̃₀)
     NV = applyN(V)
     products = size(V, 2)
-    projected = Array(multiply(V', NV))
+    projected = _onHost(multiply(V', NV))
     projected = hermitianPart(projected)
     newest = NV
     while true
@@ -501,8 +501,8 @@ function _lanczosRun(applyN, X̃₀, method::PreconditionedLanczos,
         end
         Nnext = applyN(next)
         products += size(next, 2)
-        VᴴNnext = Array(multiply(V', Nnext))
-        nextᴴNnext = Array(multiply(next', Nnext))
+        VᴴNnext = _onHost(multiply(V', Nnext))
+        nextᴴNnext = _onHost(multiply(next', Nnext))
         projected = [projected VᴴNnext;
                      VᴴNnext' hermitianPart(nextᴴNnext)]
         V = _appendColumns(workspace, :krylovBasis, V, next;

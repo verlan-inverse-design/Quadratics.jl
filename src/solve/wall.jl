@@ -912,7 +912,7 @@ end
 
 # VᴴC for columns C (n × N), on the host: what the span reads of them.
 _spanMeasure(setup::_WallSetup, C::AbstractMatrix)::Matrix =
-    Array(multiply(setup.V', C))
+    _onHost(multiply(setup.V', C))
 
 # A⁻¹C into X through a setup with the span, for a Lagrangian's slot
 # (`_splitSolve!`, src/solve/splitSolve.jl): the split solve of the held

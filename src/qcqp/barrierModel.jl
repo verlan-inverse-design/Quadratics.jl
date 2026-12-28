@@ -1404,7 +1404,7 @@ function _majorizerSlack(bm::BarrierModel, L::Lagrangian{T}, s::_EvalSlot,
     AŴ = workspaceArray(workspace, (:barrier, :slack), L.Ŵ, T,
                         L.objective.n, K)
     applyA!(AŴ, s.quadratic, Ŵ)
-    H = Array(multiply(Ŵ', AŴ))
+    H = _onHost(multiply(Ŵ', AŴ))
     G, _, N = _wallGrams(L, s)
     θ, D, _ = _ritzPencil(hermitianPart(H), N, bm.options.dependenceTolerance)
     ε = [real(dot(view(D, :, k), multiply(G, view(D, :, k))))
