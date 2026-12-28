@@ -51,12 +51,17 @@
 # in the same pieces: a method of `_measure` for host arrays that this
 # script defines for itself, after the lines above (nothing under `src/` is
 # touched, and nothing here is a proposal of where the pieces should go).
-# Then the same solves again, and one of 10⁷ rows, which the roofline has at
-# 282 s on the host.
+# Then the same solves again, and those of 3·10⁶ and 10⁷ rows, which the
+# roofline has at 282 s on the host.
+#
+# With `package` the script defines no method of its own, and those last
+# lines are the package's as it is: for a checkout that takes its
+# measurement in pieces itself (the first is `e082eba`, 2026-12-28).
 using LinearAlgebra, Printf, Random
 using Quadratics: Quadratics, DirectSolve, LowRank, Quadratic, evaluate,
                   multiply, multiply!, solve, weightedSum
 const DEVICE = "cuda" in ARGS
+const PACKAGE = "package" in ARGS
 DEVICE && @eval using CUDA, Adapt
 BLAS.set_num_threads(4)
 
@@ -181,19 +186,22 @@ end
 
 # The package's measurement of a host vector or matrix by a group that has
 # all the rows, in pieces as above; every other case as the package has it.
-function Quadratics._measure(layout::Quadratics.BlockLayout, group,
-                             X::StridedVecOrMat{Float64})::AbstractVecOrMat
-    U = group.U
-    asItIs() = invoke(Quadratics._measure,
-                      Tuple{Quadratics.BlockLayout, Any, AbstractVecOrMat},
-                      layout, group, X)
-    (U isa Matrix{Float64} && !Quadratics._onCoordinates(layout, group)) ||
-        return asItIs()
-    runs = Quadratics._sharedRuns(layout, group.support,
-                                  Quadratics._allBlocks(layout))
-    Quadratics._coversAll(runs, axes(U, 1), axes(X, 1)) || return asItIs()
-    Z = inPairs(U, reshape(X, size(X, 1), :), 1:size(U, 1))
-    return X isa AbstractVector ? vec(Z) : Z
+# (Not with `package`.)
+if !PACKAGE
+    function Quadratics._measure(layout::Quadratics.BlockLayout, group,
+                                 X::StridedVecOrMat{Float64})::AbstractVecOrMat
+        U = group.U
+        asItIs() = invoke(Quadratics._measure,
+                          Tuple{Quadratics.BlockLayout, Any, AbstractVecOrMat},
+                          layout, group, X)
+        (U isa Matrix{Float64} && !Quadratics._onCoordinates(layout, group)) ||
+            return asItIs()
+        runs = Quadratics._sharedRuns(layout, group.support,
+                                      Quadratics._allBlocks(layout))
+        Quadratics._coversAll(runs, axes(U, 1), axes(X, 1)) || return asItIs()
+        Z = inPairs(U, reshape(X, size(X, 1), :), 1:size(U, 1))
+        return X isa AbstractVector ? vec(Z) : Z
+    end
 end
 
 function inPieces(n::Int, again::Bool)::Nothing
@@ -215,12 +223,14 @@ function inPieces(n::Int, again::Bool)::Nothing
     return nothing
 end
 
-println("\nthe package's solve and `evaluate` with its measurement on the ",
-        "host ", PIECE, " rows at a time (a method of `_measure` of this ",
-        "script's)")
+println("\nthe package's solve and `evaluate` ", PACKAGE ?
+        "as this checkout has them (no method of this script's)" :
+        "with its measurement on the host $PIECE rows at a time (a " *
+        "method of `_measure` of this script's)")
 for (n, again) in ((262_144, false), (262_145, false), (270_000, false),
                    (270_000, true), (300_000, false), (300_000, true),
                    (1_000_000, false), (1_000_000, true),
-                   (10_000_000, false))
+                   (3_000_000, false), (3_000_000, true),
+                   (10_000_000, false), (10_000_000, true))
     Base.invokelatest(inPieces, n, again)
 end
