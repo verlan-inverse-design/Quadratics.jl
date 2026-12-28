@@ -234,9 +234,9 @@ end
 function _wallDiagonalized(span::_WallSpan, schur::NamedTuple,
                            ::Type{TX})::Tuple where {TX}
     RealT = real(eltype(span.Z))
-    (; S, V) = schur
+    (; V) = schur
     θ, VQ, stationary = _extended(RealT) do
-        values, vectors = hermitianEigen(JuliaBackend(), S)
+        values, vectors = _wallVectors(schur)
         VQ = V * vectors
         values, VQ, _stationaryMeasure(span, VQ)
     end
@@ -648,7 +648,7 @@ end
 function _wallReadings(schur::NamedTuple, μ::RealT,
                        δ::RealT)::Tuple{RealT, RealT} where {RealT<:Real}
     return _extended(RealT) do
-        values, vectors = hermitianEigen(JuliaBackend(), schur.S)
+        values, vectors = _wallVectors(schur)
         rate(k) = sum(abs2, schur.V * view(vectors, :, k))
         nearest = rate(argmin(abs.(values)))
         scale = _WALL_REACH_SCALE * length(values) * nearest
@@ -725,22 +725,27 @@ _boundedCount(value::Integer, low::Integer, high::Integer)::_Count =
 # held (`span.stiff`; by products, at μ = 0) Ṽ is lifted off them, to be
 # A-orthogonal to them as well: S̃ is then the Schur complement of A itself
 # (`_stiffInSpan`). From another `basis`, a Ṽ that rounds before have
-# corrected, Ṽ is that less P⊥Y. Returns S̃'s eigenvalues, ‖r‖²_F, an
-# allowance for the extended precision's rounding, S̃, Ṽ and r.
+# corrected, Ṽ is that less P⊥Y. Returns S̃'s eigenvalues with the
+# rotations that gave them (nothing for both without `eigen`, for parts of
+# which neither is read), ‖r‖²_F, an allowance for the extended precision's
+# rounding, S̃, Ṽ and r. S̃'s eigenvectors are the rotations'
+# (`_wallVectors`), for the parts that a reading or a setup takes them of:
+# S̃ is decomposed once.
 function _wallSchur(span::_WallSpan, Y::AbstractMatrix, μ::Real,
-                    basis::Matrix = span.basis)::NamedTuple
+                    basis::Matrix = span.basis;
+                    eigen::Bool = true)::NamedTuple
     (; Z, complement, stiff) = span
     TE = eltype(basis)
     return _extended(real(eltype(Z))) do
         V = basis .- _ontoEqualities!(TE.(Array(Y)), complement, false)
         stiff === nothing || (V .-= stiff.Ztilde * (stiff.lift * V))
-        return _wallParts(span, V, μ)
+        return _wallParts(span, V, μ; eigen)
     end
 end
 
 # The parts of `_wallSchur` at Ṽ, in the extended precision.
-function _wallParts(span::_WallSpan, V::Matrix{TE},
-                    μ::Real)::NamedTuple where {TE}
+function _wallParts(span::_WallSpan, V::Matrix{TE}, μ::Real;
+                    eigen::Bool = true)::NamedTuple where {TE}
     (; host, normA, byTerms, complement) = span
     RE = real(TE)
     AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
@@ -753,9 +758,16 @@ function _wallParts(span::_WallSpan, V::Matrix{TE},
     allowance = unit * abs(RE(μ)) * ν² +
                 (byTerms ? _termsRounding(host, V, unit) :
                            unit * RE(normA) * ν²)
-    return (; λ = hermitianEigenvalues(JuliaBackend(), St),
-            ρ² = sum(abs2, r), allowance, S = St, V, r)
+    λ, rotations = eigen ? _recordedEigenvalues(St) : (nothing, nothing)
+    return (; λ, rotations, ρ² = sum(abs2, r), allowance, S = St, V, r)
 end
+
+# S̃'s eigenvalues and eigenvectors, of the parts of `_wallSchur`: the
+# vectors accumulated from the rotations that gave the values, as
+# `hermitianEigen` returns the two to the bit. In the extended precision
+# (within `_extended`, as the parts are made).
+_wallVectors(schur::NamedTuple)::Tuple{Vector, Matrix} =
+    (schur.λ, _accumulatedVectors(schur.rotations))
 
 # The parts of `_wallSchur` for Y corrected from its residual
 # r = P⊥(A − μ)Ṽ, Y₀ = B_ν⁺ΠW being `solve`'s first solution (in the
@@ -797,7 +809,8 @@ function _wallRefined(span::_WallSpan, solve, Y₀::AbstractMatrix,
         least = _leastResidual!(steps, schur, plain, RealT)
         4 * sum(abs2, least.r) > schur.ρ² &&
             (least = _leastResidual!(steps, least,
-                                     _wallSchur(span, least.r, μ, least.V),
+                                     _wallSchur(span, least.r, μ, least.V;
+                                                eigen = false),
                                      RealT))
         next = _extended(() -> _wallParts(span, least.V, μ), RealT)
         within = next.ρ² * sum(abs2, next.V) <= next.allowance^2
@@ -859,7 +872,7 @@ function _wallVector(shifts::_WallShifts, span::_WallSpan, q::Quadratic,
     solve = last(_wallShifted(shifts, ν, true))
     Y = solve(span.ΠW)
     Y === nothing && (Y = zero(Z))
-    (; S, V) = _wallSchur(span, Y, λ)
+    (; S, V) = _wallSchur(span, Y, λ; eigen = false)
     values, vectors = hermitianEigen(JuliaBackend(), S)
     w = eltype(Z).(V * vectors[:, argmin(abs.(values))])
     w = _onDirections(_onDeviceOf(Z, w ./ norm(w)), equalities)

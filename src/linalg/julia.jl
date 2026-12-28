@@ -227,11 +227,47 @@ function hermitianEigenvalues(::JuliaBackend, A::AbstractMatrix;
     return sort!([real(H[i, i]) for i in 1:n])
 end
 
+# The eigenvalues alone, with the rotations that gave them: for a caller
+# that needs the eigenvectors of some of its matrices only, and learns which
+# from the eigenvalues. The vectors are the rotations' product
+# (`_accumulatedVectors`), `hermitianEigen`'s bit for bit, at the cost that
+# they add to the sweeps and without a second run of them.
+function _recordedEigenvalues(A::AbstractMatrix; maxSweeps::Integer = 100
+                              )::Tuple{Vector, _JacobiRotations}
+    n = _checkSquare(A)
+    H = _hermitianFromLower(A)
+    T = eltype(H)
+    rotations = _JacobiRotations(real(T)[], Tuple{Int, Int}[],
+                                 NTuple{4, T}[])
+    _jacobi!(H, nothing, maxSweeps, rotations)
+    append!(rotations.values, (real(H[i, i]) for i in 1:n))
+    return sort(rotations.values), rotations
+end
+
+# The eigenvectors that recorded rotations accumulate, in the order of the
+# sorted eigenvalues: each rotation on the columns (p, q) of the identity,
+# in the sweeps' order and with their operations.
+function _accumulatedVectors(rotations::_JacobiRotations{T}
+                             )::Matrix{T} where {T}
+    n = length(rotations.values)
+    V = Matrix{T}(I, n, n)
+    for ((p, q), (J11, J12, J21, J22)) in
+            zip(rotations.pairs, rotations.entries)
+        for k in 1:n
+            vp, vq = V[k, p], V[k, q]
+            V[k, p], V[k, q] = vp * J11 + vq * J21, vp * J12 + vq * J22
+        end
+    end
+    return V[:, sortperm(rotations.values)]
+end
+
 # The cyclic Jacobi sweeps of `hermitianEigen` (its docstring) on H in place,
-# with the rotations accumulated into V unless V is nothing, until a sweep
-# makes no rotation.
+# with the rotations accumulated into V unless V is nothing, and recorded in
+# `rotations` where given, until a sweep makes no rotation.
 function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
-                  maxSweeps::Integer)::Nothing
+                  maxSweeps::Integer,
+                  rotations::Union{Nothing, _JacobiRotations} = nothing
+                  )::Nothing
     n = size(H, 1)
     T = eltype(H)
     RealT = real(T)
@@ -258,6 +294,10 @@ function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
             c = inv(sqrt(1 + t^2))
             s = t * c
             J11, J12, J21, J22 = T(c), T(s), -s * conj(e), c * conj(e)
+            if rotations !== nothing
+                push!(rotations.pairs, (p, q))
+                push!(rotations.entries, (J11, J12, J21, J22))
+            end
             for k in 1:n                             # columns p, q of H and V
                 hp, hq = H[k, p], H[k, q]
                 H[k, p], H[k, q] = hp * J11 + hq * J21, hp * J12 + hq * J22

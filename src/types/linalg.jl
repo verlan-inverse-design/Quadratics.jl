@@ -116,3 +116,14 @@ struct _LBLtFactors{T, RealT}
     p::Vector{Int}
     inertia::NTuple{3, Int}
 end
+
+# Internal: the rotations of the Jacobi sweeps on a Hermitian matrix
+# (`_recordedEigenvalues`, src/linalg/julia.jl), from which its eigenvectors
+# are accumulated afterwards where they are asked for
+# (`_accumulatedVectors`): the eigenvalues as the sweeps leave them, each
+# rotation's pair (p, q), and its entries J₁₁, J₁₂, J₂₁, J₂₂.
+struct _JacobiRotations{T, RealT}
+    values::Vector{RealT}
+    pairs::Vector{Tuple{Int, Int}}
+    entries::Vector{NTuple{4, T}}
+end
