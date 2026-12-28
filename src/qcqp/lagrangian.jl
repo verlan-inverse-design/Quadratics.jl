@@ -19,7 +19,7 @@
 #
 # The type holds the storage and the operations; the policy (which multipliers
 # to try, when to check definiteness, when to fold, which representatives to
-# choose) belongs to the dual programs. The types are in src/types.jl.
+# choose) belongs to the dual programs. The types are in src/types/.
 
 """
     Lagrangian(objective, families; multipliers, instances = 1, stores = 1,

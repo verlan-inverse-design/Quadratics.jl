@@ -24,7 +24,7 @@ The manual (`docs/manual.md`) describes the interface; the developer notes
 (`docs/developer-notes.md`) the design and the measurements behind it. The
 conventions, in brief: maximization (q is maximized, the dual minimized);
 camelCase, with Greek letters and capitals for matrices as in the notes; every
-type and operation works with GPU arrays; every struct is in `src/types.jl`.
+type and operation works with GPU arrays; every struct is in `src/types/`.
 """
 module Quadratics
 
@@ -37,7 +37,30 @@ using LinearAlgebra
 using Random: AbstractRNG, Xoshiro, randn, randn!
 using SuiteSparse_jll: libamd
 
-include("types.jl")                  # every struct and abstract type
+# Every struct and abstract type, with its fields and the type aliases they
+# use, a file a layer in the order in which the types build on each other.
+# How each is built and used is documented with its constructors and
+# operations, in the source files named at the head of its file. Types
+# without a leading underscore are public; the others hold the internal
+# state of the algorithms.
+include("types/linalg.jl")           # the linear algebra backends
+include("types/workspace.jl")        # workspaces
+include("types/blocks.jl")           # blocks and couplings
+include("types/rules.jl")            # rule parts
+include("types/quadratic.jl")        # quadratics
+include("types/placement.jl")        # weighted sums
+include("types/pointwise.jl")        # the pointwise part
+include("types/blockPlan.jl")        # block plans
+include("types/methods.jl")          # the methods and their results
+include("types/equalities.jl")       # a quadratic held to equalities
+include("types/direct.jl")           # the direct methods' state
+include("types/wall.jl")             # the wall's span
+include("types/columnBasis.jl")      # the columns' basis
+include("types/iterative.jl")        # the state of the methods by products
+include("types/families.jl")         # constraint families
+include("types/barrierModel.jl")     # the barrier model
+include("types/lagrangian.jl")       # the Lagrangian
+
 include("linalg/backends.jl")        # the linear algebra pipelines
 include("linalg/inertiaCertificate.jl") # an LBLᴴ factorization's inertia,
 include("linalg/pivotedFactor.jl")   # a core's factorization
@@ -131,7 +154,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # to stay. They are declared public (`@compat public`, a no-op on Julia 1.10,
 # which has no `public`) rather than exported, so callers qualify them or
 # import what they use. The comment above each group names the file that
-# defines it; every type is in src/types.jl.
+# defines it; every type is in src/types/.
 
 # Quadratics and their parts.
 #   Quadratic, ComplexQuadratic, OffsetDiagonal  src/quadratic/construct.jl
@@ -293,7 +316,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   PointwiseStructure                                     src/pointwise.jl
 @compat public BlockLayout, RuleUndefinedError, PointwiseStructure
 
-# The abstract types of the methods.                       src/types.jl
+# The abstract types of the methods.               src/types/methods.jl
 @compat public SolveMethod, EigenMethod
 
 # The linear algebra pipelines, behind one interface.      src/linalg/

@@ -1,6 +1,6 @@
 # Quadratic functions with separately stored constant, linear, diagonal,
 # pointwise-coupled and factored parts (developer notes §2): the
-# constructors, copies and the parts' checks. The types are in src/types.jl;
+# constructors, copies and the parts' checks. The types are in src/types/;
 # the factored part is in factored.jl, the operations in operations.jl, the
 # norm and spectrum bounds in bounds.jl and the dense and trace forms in
 # reference.jl.
@@ -386,7 +386,7 @@ end
 # Construction: parts, element types, factor groups and couplings
 # -----------------------------------------------------------------------------
 
-# The parts of a new quadratic (`Quadratic{T}(n; …)`, src/types.jl), checked
+# The parts of a new quadratic (`Quadratic{T}(n; …)`, src/types/), checked
 # against each other and copied as T, on one device: that of the parts, or a
 # GPU when some are there and others on the host (with a warning).
 # `planned` is a quadratic that holds these couplings already, the same
@@ -613,7 +613,7 @@ function _explicitLinear!(b::AbstractVector{S}, q::Quadratic
 end
 
 # The parts of a new factored part (`LowRank{T}(U, β, C; support)`,
-# src/types.jl), checked and copied as T, on one device: that of the parts,
+# src/types/), checked and copied as T, on one device: that of the parts,
 # or a GPU when some are there and others on the host (with a warning).
 function _lowRankParts(::Type{T}, U::AbstractMatrix, β::AbstractVector,
                        C::AbstractMatrix, support)::NamedTuple where {T}
@@ -632,7 +632,7 @@ function _lowRankParts(::Type{T}, U::AbstractMatrix, β::AbstractVector,
     return (; U = Uc, β = βc, C = Cc, support)
 end
 
-# The parts of a lifted array (`Lifted(top, body)`, src/types.jl), checked
+# The parts of a lifted array (`Lifted(top, body)`, src/types/), checked
 # and on one device: the arrays themselves, not copies, when they are on one
 # already (`lift(x)` shares memory with x).
 function _liftedParts(top::AbstractVector, body::AbstractMatrix)::NamedTuple

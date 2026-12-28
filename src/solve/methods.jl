@@ -1,5 +1,5 @@
 # The methods of solve and definiteCheck: their options, defaults and
-# checks (developer notes §6 and §7). The types are in src/types.jl.
+# checks (developer notes §6 and §7). The types are in src/types/.
 
 # =============================================================================
 # Methods: options and defaults

@@ -1,5 +1,5 @@
 # Solving with A and checking its definiteness (developer notes §6 for the
-# direct methods, §7 for the iterative ones). The types are in src/types.jl.
+# direct methods, §7 for the iterative ones). The types are in src/types/.
 #
 # For a quadratic q(x) = c + 2 Re(bᴴx) − xᴴAx with A = D + Ξ + UCUᴴ:
 #

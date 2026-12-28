@@ -211,7 +211,7 @@ end
 _factorizable(A::AbstractMatrix)::AbstractMatrix =
     _faerView(A).conjugate ? copy(A) : A
 
-# Strided views (the type _FaerView is in src/types.jl).
+# Strided views (the type _FaerView is in src/types/).
 (_faerView(A::StridedMatrix{T})::_FaerView{T}) where {T} =
     _FaerView{T}(pointer(A), size(A, 1), size(A, 2), stride(A, 1),
                  stride(A, 2), false)

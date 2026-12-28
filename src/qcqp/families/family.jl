@@ -3,7 +3,7 @@
 # write into it, combine it with its compressed constraint and give the point
 # errors of the underlying constraints (developer notes §10). The types
 # (ConstraintFamily and the built-in structures' callable structs) are in
-# src/types.jl.
+# src/types/.
 #
 # A family f holds n_f underlying constraints q_{f,i}(x) ≥ 0 (or = 0). Its
 # representative R_f is one quadratic of the family's structure on the

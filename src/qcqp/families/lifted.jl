@@ -197,7 +197,7 @@ end
 
 # LiftedFamily: the representative for r is Σᵢ rᵢ times the pairing of the
 # family's two columns under Q̂ᵢ, written part by part (`_LiftedUpdate`,
-# src/types.jl): the linear part of the point's column, the diagonal or the
+# src/types/): the linear part of the point's column, the diagonal or the
 # couplings' values, the core that carries Σᵢ rᵢcᵢ and the written columns
 # r ∘ Bₖ; for complex data the complex lift's (`_writeComplexLifted!`).
 function (update::_LiftedUpdate)(R::Quadratic, r::AbstractVector)::Quadratic

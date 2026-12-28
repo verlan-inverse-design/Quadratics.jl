@@ -1,6 +1,6 @@
 # Block plans: how the direct methods split a quadratic's structure into
 # chunks (developer notes §6, "Block plans", with the design and its
-# reasons). The types are in src/types.jl.
+# reasons). The types are in src/types/.
 #
 # A plan is made once from the structure alone, like a SumPlan or a
 # PointwiseStructure one level up: its nodes are the blocks and the factor

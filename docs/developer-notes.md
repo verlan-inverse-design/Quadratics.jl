@@ -428,7 +428,7 @@ The ideas here are ported to dolphindes, whose dual solver motivated them:
 ## 2. The quadratic type
 
 Decisions of the second and third design discussions (2026-11-16 and 2026-11-17), with later additions dated.
-The code is `src/quadratic/` (`construct.jl`, with the factored part and the equalities in `factored.jl`, the operations in `operations.jl`, the norm and spectrum bounds in `bounds.jl` and the trace and dense forms in `reference.jl`); every struct is in `src/types.jl`.
+The code is `src/quadratic/` (`construct.jl`, with the factored part and the equalities in `factored.jl`, the operations in `operations.jl`, the norm and spectrum bounds in `bounds.jl` and the trace and dense forms in `reference.jl`); every struct is in `src/types/`, a file a layer.
 
 Every quadratic stores its parts separately,
 
@@ -752,7 +752,7 @@ Many-to-one (Kronecker) couplings, as rules: the rule over variable fields, buil
 
 ## 4. Placement and weighted sums
 
-The code is `src/placement.jl`, with retraction in `src/retract.jl`; `SumPlan` and `PlacedQuadratic` are in `src/types.jl`.
+The code is `src/placement.jl`, with retraction in `src/retract.jl`; `SumPlan` and `PlacedQuadratic` are in `src/types/placement.jl`.
 
 - **Weighted sums.** `weightedSum(α, qs)` forms $\sum_{k}\alpha_{k}q_{k}$ in one pass, and `weightedSum!(dest, α, qs)` overwrites a destination of matching structure, for reassembling a Lagrangian at new multipliers.
   Weights are real and act on the cores only, so $\mathbf{U}$ and $\boldsymbol{\beta}$ are never rounded; factor groups on the same support concatenate, so ranks add.
@@ -4052,7 +4052,7 @@ Checked on 2026-11-28 and fixed: the widening of `DirectEigen`'s bracket, which 
 ## 10. The Lagrangian
 
 Decisions of the 2026-11-21 design discussion, revised on 2026-11-22 and in four review passes on 2026-11-23.
-The code is `src/qcqp/` (`families/`, a file for the family and one for each built-in structure, `lagrangian.jl`, and the operations on an evaluation slot, `slots.jl`, which was `evalSlots.jl`, with the bounds behind its certificates in `slotCertificates.jl`, what a caller keeps of its solves in `setups.jl` and the assembly of the sums in `assembly.jl`; since then also `walls.jl`, the wall sources' primitives, `barrierModel.jl` and `underlying.jl`, the full dual's operations), its structs in `src/types.jl`.
+The code is `src/qcqp/` (`families/`, a file for the family and one for each built-in structure, `lagrangian.jl`, and the operations on an evaluation slot, `slots.jl`, which was `evalSlots.jl`, with the bounds behind its certificates in `slotCertificates.jl`, what a caller keeps of its solves in `setups.jl` and the assembly of the sums in `assembly.jl`; since then also `walls.jl`, the wall sources' primitives, `barrierModel.jl` and `underlying.jl`, the full dual's operations), its structs in `src/types/` (`families.jl`, `lagrangian.jl`).
 
 - **The model.** $\mathcal{L}(\boldsymbol{\lambda}, \boldsymbol{\nu}) = q_{0} + \sum_{f}\left(\lambda_{f}R_{f} + \nu_{f}Q_{f}\right)$.
   - The objective has weight one and is never folded or rescaled, so its offset form stays exact (§2).
@@ -4489,7 +4489,7 @@ Every result is bit for bit that of every column multiplied, and `hessian!` itse
 ### The barrier model (2026-11-30)
 
 Built on 2026-11-30 from the group's plan of that day; its theory is §1 ("The barrier model: what the sources are"), its interface the manual's §6.6, and what stays open is in `docs/plans/plan.md` (§6.3).
-The code is `src/qcqp/walls.jl` (the Lagrangian's primitives) and `src/qcqp/barrierModel.jl` (the model), the types in `src/types.jl`, the tests `test/test_barrierModel.jl`.
+The code is `src/qcqp/walls.jl` (the Lagrangian's primitives) and `src/qcqp/barrierModel.jl` (the model), the types in `src/types/barrierModel.jl`, the tests `test/test_barrierModel.jl`.
 
 **The decisions** (the group's, 2026-11-30).
 

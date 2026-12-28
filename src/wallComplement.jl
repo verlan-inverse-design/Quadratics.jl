@@ -2,7 +2,7 @@
 # wall's complement"): a lower bound on λ_min(A) from products with A alone,
 # for a check given the span of the wall's near-null space (`wall`), whose
 # directions the direct methods eliminate (src/solve/wall.jl). The type is
-# in src/types.jl.
+# in src/types/.
 
 """
     WallComplement(T = Float64; inner, solver, roundingUnits)

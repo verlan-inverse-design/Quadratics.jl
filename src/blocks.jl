@@ -1,6 +1,6 @@
 # Blocks of the variable, rule labels and pointwise couplings (developer
 # notes §3). The types (BlockLayout, RuleUndefinedError, PointwiseCoupling)
-# are in src/types.jl.
+# are in src/types/.
 #
 # The variable x splits into K blocks, one per optimization variable: the
 # design variable and its auxiliaries. x, b and D stay flat arrays and the

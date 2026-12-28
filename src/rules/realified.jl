@@ -3,7 +3,7 @@
 # complex rule produces, the widely-linear products with it, and the real
 # rule that a complex rule is in a mixed quadratic's realification. The
 # types (ImproperParameter, _RealifiedRule and what it returns) are in
-# src/types.jl.
+# src/types/.
 #
 # A complex rule on a complex block of m coordinates acts on the realified
 # rows of the block, 2m of them, interleaved: its realification gathers the

@@ -7,7 +7,7 @@
 # path 1. With a factorization of every rule (or without rule parts) the
 # solves are exact and each shift's factorization counts: a count at a
 # Rayleigh quotient less a resolved margin then closes a certified bracket.
-# The type (ShiftInvertDavidson) is in src/types.jl.
+# The type (ShiftInvertDavidson) is in src/types/.
 #
 # The costs, for a rule block with r ports coupled on port 2 (developer notes
 # §11, "Measurements"): one outer iteration is one product with A for the

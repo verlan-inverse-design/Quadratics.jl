@@ -3,7 +3,7 @@
 # near the wall, where a Lanczos run's bracket is resolved only relative to
 # ‖A‖; and the certificate carried from a nearby operator, whose
 # complement's bound moves down by no more than the operator does. The
-# types are in src/types.jl.
+# types are in src/types/.
 
 """
     SplitLanczos(T = Float64; lanczos, clusterRatio, augmentations, tightness,

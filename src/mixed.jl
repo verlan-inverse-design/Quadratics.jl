@@ -82,7 +82,7 @@ end
 # =============================================================================
 
 # The parts of a new mixed quadratic (`Quadratic{T}(n; fields, …)`,
-# src/types.jl), checked against each other and stored in their fields, on
+# src/types/), checked against each other and stored in their fields, on
 # one device, as `_quadraticParts` stores those of a quadratic of one field:
 # a vector or diagonal part given per coordinate or on the realified rows,
 # which its length tells apart (they coincide only without complex blocks,

@@ -2,7 +2,7 @@
 #
 #     P − σ = T D_T Tᴴ,   D_T real diagonal,   T nonsingular
 #
-# (developer notes §5). The types are in src/types.jl.
+# (developer notes §5). The types are in src/types/.
 #
 # Couplings join coordinates of different blocks into components; after a
 # permutation P is block diagonal, one block per component, and uncoupled

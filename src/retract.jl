@@ -83,7 +83,7 @@ function retract(q::Quadratic{T}, blocks::AbstractVector{<:Integer};
     (; pointwise, ruleStructure) = _quadraticStructures(
         parts.layout, labels, parts.lowRank, parts.couplings, parts.rules,
         like)
-    # Compiled for the parts that arrive (src/types.jl).
+    # Compiled for the parts that arrive (src/types/).
     build = Base.inferencebarrier(Quadratic{T})
     return build(_GivenParts(), parts.layout, labels, c, b, parts.D,
                  parts.offsets, parts.lowRank, parts.couplings, pointwise,

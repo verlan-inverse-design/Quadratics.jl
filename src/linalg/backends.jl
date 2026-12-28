@@ -1,5 +1,5 @@
 # The linear algebra pipelines: one interface, four implementations
-# (developer notes §8). The types are in src/types.jl.
+# (developer notes §8). The types are in src/types/.
 #
 #   FaerBackend    CPU arrays of Float32, Float64, ComplexF32 or ComplexF64:
 #                  faer, called from Rust (rust/, wrapped in faer.jl); the

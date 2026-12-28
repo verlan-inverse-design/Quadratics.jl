@@ -1,5 +1,5 @@
 # Placement and linear combinations of quadratics (developer notes §4). The
-# types (PlacedQuadratic and SumPlan) are in src/types.jl.
+# types (PlacedQuadratic and SumPlan) are in src/types/.
 #
 # A Lagrangian is assembled from smaller quadratics, each built on the blocks
 # it involves and placed into the Lagrangian's container: block k of a term
@@ -714,7 +714,7 @@ function _weightedSum(α, plan::SumPlan)::Quadratic
     (; pointwise, ruleStructure) = _quadraticStructures(
         plan.layout, labels, lowRank, couplings, rules,
         _meetingArray("weightedSum", b, D, lowRank, couplings, rules))
-    # Compiled for the parts that arrive (src/types.jl).
+    # Compiled for the parts that arrive (src/types/).
     build = Base.inferencebarrier(Quadratic{T})
     return build(_GivenParts(), plan.layout, labels, c, b, D, offsets,
                  lowRank, couplings, pointwise, rules, ruleStructure)

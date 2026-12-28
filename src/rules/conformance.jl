@@ -1,6 +1,6 @@
 # The conformance kit (developer notes §11): the checks every new rule runs
 # first, against references built from its own products. The type
-# (RuleReport) is in src/types.jl.
+# (RuleReport) is in src/types/.
 
 """
     checkRule(rule, ϑ; σ = 0, T = nothing, rng = Xoshiro(0), tolerance,

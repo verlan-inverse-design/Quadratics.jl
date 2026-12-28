@@ -185,7 +185,8 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   using Quadratics: Quadratic, solve        # or bring in what you use
   ```
 
-  `types.jl` holds every struct and abstract type. `quadratic/` holds the
+  `types/` holds every struct and abstract type, a file a layer.
+  `quadratic/` holds the
   quadratic: its factored part (`factored.jl`), its constructors
   (`construct.jl`), its evaluations and the operator A (`operations.jl`),
   the bounds on A (`bounds.jl`) and its dense homogeneous matrix

@@ -2,7 +2,7 @@
 # "Defaults by structure"): a search for λ_min from above, whose negative
 # Rayleigh quotient stands, then a certificate of the lower bound, by
 # default the split certificate from its own start. The type
-# (CertifiedDavidson) is in src/types.jl; the default definite check,
+# (CertifiedDavidson) is in src/types/; the default definite check,
 # chosen by the structure, is in src/solve/defaults.jl.
 
 """
