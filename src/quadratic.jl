@@ -2240,11 +2240,19 @@ end
 
 # ‖U‖₂² from the Gram matrix UᴴU of a stacked U (its lower triangle read):
 # its largest eigenvalue, from the eigenvalues alone, and at least zero; zero
-# for no columns. `_factoredScale` takes it of S UᴴU S, which normBound(q) and
-# the direct methods' ‖A‖ share, so they agree bit for bit.
+# for no columns. Past the order `_PROVEN_ORDER` it is a bound on that
+# eigenvalue, within a few thousand ε of it and proven by a factorization
+# (`_provenLargest`, src/linalg/largestEigenvalue.jl), where one is proven:
+# all the eigenvalues of a long chain's Gram matrix were most of its solve.
+# `_factoredScale` takes it of S UᴴU S, which normBound(q) and the direct
+# methods' ‖A‖ share, so they agree bit for bit.
 function _gramNorm²(gram::AbstractMatrix)::Real
     RealT = real(eltype(gram))
     isempty(gram) && return zero(RealT)
+    if size(gram, 1) > _PROVEN_ORDER
+        proven = _provenLargest(gram)
+        proven === nothing || return RealT(proven)
+    end
     return max(RealT(last(hermitianEigenvalues(gram))), zero(RealT))
 end
 
