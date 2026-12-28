@@ -1320,7 +1320,8 @@ struct ConjugateGradient <: SolveMethod
     stiffness::Float64
     coreTolerance::Float64
     # The factored part's columns that the preconditioner keeps beside the
-    # pointwise part (src/solve/iterative.jl, `_columnsPreconditioner`):
+    # pointwise part (`_columnsPreconditioner`,
+    # src/solve/iterative/preconditioners.jl):
     # :none, :positive, :stiff, or how many.
     preconditionerColumns::Union{Symbol, Int}
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
@@ -2305,7 +2306,7 @@ end
 # precision among them. `kept` is what the complement's solves share from
 # one to the next (`_CGKept`): the span's own solve made it. `stiff` is the
 # stiff columns' structure of the quadratic the setup was asked for
-# (`_stiffHeld`, src/solve/iterative.jl), where it has stiff columns to
+# (`_stiffHeld`, src/solve/iterative/stiff.jl), where it has stiff columns to
 # hold: the setup is then that of the quadratic which holds them, the span
 # on their directions, and a solve holds them first ("Stiff columns
 # first", src/solve/wall.jl); nothing otherwise.
@@ -2379,9 +2380,10 @@ end
 # Internal: conjugate gradients.
 
 # What the right-hand sides of a conjugate-gradient solve share (`_cgSetup`,
-# src/solve/iterative.jl): ‖A‖, the factorization of the pointwise part at
-# 0 (with couplings, for the preconditioner T⁻ᴴ|D_T|⁻¹T⁻¹; nothing
-# otherwise), the inverse entries of the diagonal preconditioner (nothing
+# src/solve/iterative/preconditioners.jl): ‖A‖, the factorization of the
+# pointwise part at 0 (with couplings, for the preconditioner
+# T⁻ᴴ|D_T|⁻¹T⁻¹; nothing otherwise), the inverse entries of the diagonal
+# preconditioner (nothing
 # without one), each rule block's rows and preconditioner (nothing without
 # rules or a preconditioner), the deflation space (nothing when there is
 # nothing to deflate), the products the setup took, on the restricted
@@ -2519,9 +2521,9 @@ struct _KeptGram{VU<:AbstractVector, VC<:AbstractVector, G<:AbstractMatrix,
 end
 
 # What conjugate gradients' solves of one quadratic share from one call to
-# the next, where a caller keeps it (`_cgKept`, src/solve/iterative.jl, "The
-# set-up kept"; a `SolveSetup` of a Lagrangian's evaluation slot, and a
-# setup with the wall's span, `_ComplementProducts`): the storage its
+# the next, where a caller keeps it (`_cgKept`, src/solve/iterative/kept.jl;
+# a `SolveSetup` of a Lagrangian's evaluation slot, and a setup with the
+# wall's span, `_ComplementProducts`): the storage its
 # set-up is made in, which no solve works in; the method it was made for
 # (`_servesCG`); the stiff columns' structure (`_stiffHeld`: nothing where
 # no column is stiff, once `asked`); the restricted quadratic of a
@@ -2549,10 +2551,11 @@ end
 # Internal: preconditioned Lanczos.
 
 # The congruence F of one Lanczos run at the shift σ: x = F x̃ and
-# N = Fᴴ(A − σ)F (src/solve/iterative.jl). On the restricted quadratic of
-# one held to equalities, `held` is an orthonormal basis of the scaled span
-# of the equalities' columns, Fᴴ times them, where the congruence is held
-# to their directions (`_heldCongruence`), and nothing otherwise.
+# N = Fᴴ(A − σ)F (src/solve/iterative/lanczos.jl). On the restricted
+# quadratic of one held to equalities, `held` is an orthonormal basis of
+# the scaled span of the equalities' columns, Fᴴ times them, where the
+# congruence is held to their directions (`_heldCongruence`), and nothing
+# otherwise.
 struct _Congruence{Q, F, S, RealT, H}
     q::Q
     factor::F                    # the factorization of P − σ, or nothing

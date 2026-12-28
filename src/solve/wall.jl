@@ -1091,7 +1091,7 @@ end
 # every product AṼ round at the column's scale (the direct methods take V
 # in the extended precision for this: developer notes §6, "A stiff
 # direction beside the span"). So where A has stiff columns to hold
-# (`_stiffHeld`, src/solve/iterative.jl), they are held first, as the
+# (`_stiffHeld`, src/solve/iterative/stiff.jl), they are held first, as the
 # solve without a span holds them, and the span is eliminated on the
 # quadratic that holds them, on their directions: the wall's vectors,
 # which have nothing along the stiff columns to rounding, lose nothing by

@@ -69,7 +69,11 @@ include("solve/direct/range.jl")   # and the range by powers of two,
 include("solve/columnBasis.jl")    # the factored part's columns' basis,
 include("solve/compression.jl")    # the direct methods' compression
 include("solve/bordered.jl")       # and bordered systems,
-include("solve/iterative.jl")      # the iterative methods,
+include("solve/iterative/cg.jl")   # the iterative methods: conjugate
+include("solve/iterative/kept.jl") # gradients, their set-up kept,
+include("solve/iterative/preconditioners.jl") # their preconditioners,
+include("solve/iterative/stiff.jl") # the stiff columns held,
+include("solve/iterative/lanczos.jl") # and preconditioned Lanczos,
 include("solve/hessian.jl")        # the solve of the Hessian's columns,
 include("solve/helpers.jl")        # the helpers they share,
 include("solve/refinement.jl")     # the refinement in extended precision,

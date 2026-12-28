@@ -32,7 +32,7 @@
 
 # This file holds the entry points and the checks they share; the
 # methods' options are in methods.jl, the direct methods in direct/,
-# compression.jl and bordered.jl, the iterative ones in iterative.jl, the
+# compression.jl and bordered.jl, the iterative ones in iterative/, the
 # solve of given columns by the energy split (a Lagrangian's Hessian's) in
 # hessian.jl and the helpers they share in helpers.jl.
 

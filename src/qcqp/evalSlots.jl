@@ -1895,7 +1895,7 @@ function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
 end
 
 # What conjugate gradients' solves of a slot without a span share of their
-# set-up (`_CGKept`, src/solve/iterative.jl), new, in the caller's
+# set-up (`_CGKept`, src/solve/iterative/kept.jl), new, in the caller's
 # `SolveSetup`, with the Gram matrix that it keeps from one assembly to the
 # next (`_keptGram!`): nothing without one.
 _newKept(method::ConjugateGradient, setup::SolveSetup,
