@@ -259,16 +259,20 @@ end
     # heavy one a = 4v₁ + 3v₂ + v₃: beside it v₃ is the farthest from the
     # span of those taken, then v₂, and v₁ leaves, where the first two as
     # they came would stay, with a at a fifth of its length from their span.
+    # With a = 6v₁ + 5v₂ + 5v₃ the three are within an eighth of each other's
+    # distance, and it is still v₁ that leaves.
     n = 12
     v = [T[2^10 * (i in rows) for i in 1:n] for rows in (1:4, 5:8, 9:12)]
-    a = 4 .* v[1] .+ 3 .* v[2] .+ v[3]
     C = Matrix{T}(Diagonal(T[2^20, 1, 1, 1]))
-    for family in ([1, 2, 3], [3, 1, 2], [2, 3, 1])
+    for (shares, apart) in (((4, 3, 1), 3 / 4), ((6, 5, 5), 3 / 5)),
+        family in ([1, 2, 3], [3, 1, 2], [2, 3, 1])
+
+        a = shares[1] .* v[1] .+ shares[2] .* v[2] .+ shares[3] .* v[3]
         U = hcat(a, v[family]...)
         basis = Quadratics._madeBasis(B.to(U), U' * U, C, zeros(T, 4))
         @test all(iszero, basis.rest)
         @test sort(basis.own) == [1; 1 .+ findall(in((2, 3)), family)]
-        @test apartness(big.(U[:, basis.own])) > 3 / 4
+        @test apartness(big.(U[:, basis.own])) > apart
     end
     # The runs of columns alike: within 16 of their first one's stiffness.
     @test Quadratics._alikeRuns([Inf, Inf, 100.0, 10.0, 1.0, 0.5, 0.0, 0.0]) ==
