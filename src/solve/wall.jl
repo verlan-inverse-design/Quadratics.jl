@@ -270,7 +270,8 @@ function _stationaryMeasure(span::_WallSpan, VQ::Matrix)::Vector
     return VQ' * R
 end
 
-# What _directSolve! reads of a setup with the span (src/solve/direct.jl):
+# What _directSolve! reads of a setup with the span
+# (src/solve/direct/solve.jl):
 # A's bound, the held quadratic's factorizations' backward error and core
 # rank (the span's columns among them), and the solve x = X_R + VΘ⁻¹VᴴR, X_R
 # from the held quadratic, which leaves it in range(Π) to rounding, and

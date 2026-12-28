@@ -262,7 +262,7 @@ function _refineCancelled!(X::AbstractMatrix, setup, method::DirectSolve,
     isempty(columns) && return nothing
     goesOn = !(spare && RealT <: BigFloat)
     # Compiled when a solve first comes to it and never inferred for a
-    # caller's, as `_countBelow` (src/solve/direct.jl): behind it is the
+    # caller's, as `_countBelow` (src/solve/direct/shifts.jl): behind it is the
     # whole solve in the extended type, which few solves need.
     refine = Base.inferencebarrier(_refineColumns!)
     return refine(X, setup, method, q, given, Wmatrix, workspace, accuracy,

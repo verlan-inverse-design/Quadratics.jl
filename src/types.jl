@@ -2029,7 +2029,8 @@ struct _Count
     reformed::Int
 end
 
-# The bracket of λ_min that a bisection on counts builds (src/solve/direct.jl):
+# The bracket of λ_min that a bisection on counts builds
+# (src/solve/direct/check.jl):
 # lo, below which a certified count found no eigenvalue, hi, below which one
 # found at least one, and the shifts between them whose counts were not
 # certified (developer notes §6, "Certified counts"). In the quadratic's
@@ -2042,7 +2043,7 @@ mutable struct _CountBracket{RealT<:Real}
 end
 
 # The shifted systems A − σ of one call of a direct method, with what does not
-# depend on the shift computed once (src/solve/direct.jl).
+# depend on the shift computed once (src/solve/direct/shifts.jl).
 struct _ShiftedSystems{Q, M, P, G, F, RealT, RS}
     q::Q
     method::M
@@ -2160,7 +2161,7 @@ struct _KrylovRuleSolve{R, P, M, RealT}
 end
 
 # What every right-hand side of a direct solve shares, at σ = 0
-# (src/solve/direct.jl): the shifted systems, the factorization of the
+# (src/solve/direct/solve.jl): the shifted systems, the factorization of the
 # pointwise part (nothing without couplings) and the compression in its factor
 # basis, the partition into S and S̄ and the bordered system, with the count of
 # negative eigenvalues and the status from the counts. The solve of a

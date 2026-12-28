@@ -446,8 +446,8 @@ function _negativeInertia(B::AbstractMatrix, formation = nothing,
         "scales of A's parts overflow in it, so no count can be trusted; " *
         "rescale the quadratic"))
     # Compiled for the matrices that arrive and never inferred for a
-    # caller's, as `_countBelow` (src/solve/direct.jl): the factorizations,
-    # the certificate and the formation's bound.
+    # caller's, as `_countBelow` (src/solve/direct/shifts.jl): the
+    # factorizations, the certificate and the formation's bound.
     count = Base.inferencebarrier(_certifiedNegativeInertia)
     return count(B isa Matrix ? B : Matrix(B), formation,
                  equilibration)::_Count

@@ -61,7 +61,11 @@ include("pointwise.jl")
 include("blockPlan.jl")            # how the direct methods split blocks
 include("solve/interface.jl")      # solve and definiteCheck: the entry points,
 include("solve/methods.jl")        # the methods' options,
-include("solve/direct.jl")         # the direct methods,
+include("solve/direct/solve.jl")   # the direct methods: the solve,
+include("solve/direct/check.jl")   # the minimum eigenvalue and the counts,
+include("solve/direct/shifts.jl")  # the shifted systems they share,
+include("solve/direct/noDiagonal.jl") # λ_min without a diagonal
+include("solve/direct/range.jl")   # and the range by powers of two,
 include("solve/columnBasis.jl")    # the factored part's columns' basis,
 include("solve/compression.jl")    # the direct methods' compression
 include("solve/bordered.jl")       # and bordered systems,

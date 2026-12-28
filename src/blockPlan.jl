@@ -272,7 +272,7 @@ function _chunkedSetup(method::DirectSolve, q::Quadratic{T},
                                 reformations[])
 end
 
-# What _directSolve! reads of a chunked setup (src/solve/direct.jl,
+# What _directSolve! reads of a chunked setup (src/solve/direct/solve.jl,
 # `_setupNormA` and the others): the whole quadratic's ‖A‖, and from the
 # chunks the largest backward error, the summed rank (the border's columns
 # included) and the promoted element type; and the solve, chunk by chunk on
@@ -299,7 +299,7 @@ _setupEltype(setup::_ChunkedSetup, E::AbstractArray)::Type =
                      _solveEltype(setup.border.compressed, E))
 
 # What a Lagrangian's evaluation slot reads of a chunked setup (as of a
-# setup, src/solve/direct.jl): the chunks' method, the largest of their
+# setup, src/solve/direct/solve.jl): the chunks' method, the largest of their
 # backward errors at σ = 0, and for a direct check the setup itself, from
 # whose chunks' systems the chunks' checks start (`_chunkedCheck`), where
 # every chunk's compression is shared; its solve of a caller's columns goes

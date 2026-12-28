@@ -31,7 +31,7 @@
 # Rayleigh–Ritz, and one scalar per column.
 
 # This file holds the entry points and the checks they share; the
-# methods' options are in methods.jl, the direct methods in direct.jl,
+# methods' options are in methods.jl, the direct methods in direct/,
 # compression.jl and bordered.jl, the iterative ones in iterative.jl, the
 # solve of given columns by the energy split (a Lagrangian's Hessian's) in
 # hessian.jl and the helpers they share in helpers.jl.
@@ -260,8 +260,8 @@ end
 
 # The quadratic that the solves and checks of q run on, the same function of
 # the same vectors, on S where q is held to equalities: q with the columns of
-# its factored part even (`_evenColumns`, src/solve/direct.jl; q itself where
-# they are), then on a rough basis of them (`_onColumnBasis`,
+# its factored part even (`_evenColumns`, src/solve/direct/range.jl; q itself
+# where they are), then on a rough basis of them (`_onColumnBasis`,
 # src/solve/columnBasis.jl; as they are where no column is near the others
 # and the equalities'), and of a mixed quadratic its realification
 # (src/mixed.jl). The mixed one's groups are brought to their bases in their
