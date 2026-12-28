@@ -298,6 +298,27 @@ struct _BorderedShift{RealT, B<:_BorderedSystem}
     count::_Count
 end
 
+# A quadratic's structure at the shifts of its counts (src/solve/shifts.jl):
+# the quadratic and the method, and either the shifted systems of the whole
+# quadratic or a block plan's parts (the plan, the chunks' quadratics and
+# shifted systems, the scales and the border), with the whole quadratic's
+# systems made, in `wholeWorkspace`, at the first shift that cannot be
+# composed; the workspace of the border's system; d_max, which is A's; and
+# how many of the counts' bordered matrices were formed again in the
+# extended precision (`reformations`). A check with a border holds one for
+# its call, and the counts with the wall's span one for the quadratic held
+# to the span's complement (`_wallQuadratic`, src/solve/wall.jl).
+struct _Shifts{TQ, TM, RealT<:Real}
+    quadratic::TQ
+    method::TM
+    whole::Base.RefValue{Any}
+    chunked::Any
+    dMax::RealT
+    wholeWorkspace::Workspace
+    borderWorkspace::Workspace
+    reformations::Base.RefValue{Int}     # of the counts taken through it
+end
+
 # What every right-hand side of a direct solve by a block plan's chunks
 # shares (src/solve/chunked.jl): the plan, each chunk's quadratic, setup and
 # workspace (a workspace per chunk, since a setup keeps storage in its

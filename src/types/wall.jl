@@ -42,24 +42,6 @@ struct _WallSpan{TZ<:AbstractMatrix, TB<:AbstractMatrix, TG<:AbstractMatrix,
     stiff::TS
 end
 
-# The complement's structure at the shifts of the counts with the wall's
-# span (src/solve/wall.jl): the quadratic held to the span's complement
-# (`_wallQuadratic`) and the method, and either the shifted systems of the
-# whole quadratic or a block plan's parts (the plan, the chunks' quadratics
-# and shifted systems, the scales, the border and its workspace), with the
-# whole quadratic's systems made where a shift cannot be composed; d_max,
-# which is A's; and how many of its counts' bordered matrices were formed
-# again in the extended precision (`reformations`).
-struct _WallShifts{TQ, TM, RealT<:Real}
-    quadratic::TQ
-    method::TM
-    whole::Base.RefValue{Any}
-    chunked::Any
-    dMax::RealT
-    workspace::Workspace
-    reformations::Base.RefValue{Int}     # of the counts taken through it
-end
-
 # The complement's solves by products, for a setup with the wall's span
 # (`_WallSetup`'s `inner` where the method is conjugate gradients;
 # src/solve/wallProducts.jl): the method; the
@@ -142,7 +124,7 @@ end
 # (`_setupCheckStart`, src/solve/wall.jl): the span and the complement's
 # structure at the shifts
 # for the check's method, sharing what the setup's own holds at every shift.
-struct _WallStart{TS<:_WallSpan, TW<:_WallShifts}
+struct _WallStart{TS<:_WallSpan, TW<:_Shifts}
     span::TS
     shifts::TW
 end

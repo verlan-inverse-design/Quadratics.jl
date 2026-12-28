@@ -119,7 +119,8 @@ include("solve/splitSolve.jl")       # and the solve of given columns
 include("chunks.jl")                 # the chunks of a block plan at a call,
 include("solve/chunked.jl")          # the direct methods by chunks,
 include("solve/border.jl")           # with a border: its system and solves,
-include("solve/borderCount.jl")      # its count
+include("solve/borderCount.jl")      # its count,
+include("solve/shifts.jl")           # the structure at a count's shifts
 include("solve/borderCheck.jl")      # and its checks,
 include("solve/wall.jl")             # and the wall's span eliminated
 
