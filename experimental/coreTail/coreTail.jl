@@ -30,7 +30,15 @@
 #   formed without rounding: for the columns that leave,
 #   `_remainders(U, basis, lost, J[gone], K, r[:, gone])`, its two parts
 #   summed, then the coefficients of its products with the columns taken,
-#   and no cut (it stays zero where r is zero).
+#   and no cut (it stays zero where r is zero);
+# - `whereInexact[:B]`: the remainder for those columns alone that leave
+#   with a coefficient that is not exact by its bits, and `lowr` as it is
+#   (zero) for the others. A coefficient is taken for exact where the last
+#   B bits of its mantissa are zero (half the mantissa without `:B`) and
+#   the cut dropped what the correction had beside it: a copy's 1 and a
+#   sum's ±1 are, the rounding of −8/287 is not (Sean's question of
+#   2026-12-28: whether the entries' exactness says where the remainder is
+#   needed).
 #
 # The sets:
 #
@@ -146,6 +154,37 @@ function projectedOff(how::String)::String
         _TAIL_SECONDS[] += (time_ns() - started) / 1e9
     end
 """)
+    elseif startswith(how, "whereInexact")
+        bits = length(how) > 12 ? parse(Int, how[14:end]) : -1
+        text = replace(text, LEFT_LINE => """
+    startedLeft = time_ns()
+""" * LEFT_LINE * """
+    _TAIL_LEFT[] += (time_ns() - startedLeft) / 1e9
+""")
+        return replace(text, GONE_LINE => GONE_LINE * """
+    # The remainder for the columns that leave with a coefficient that is
+    # not exact by its bits: one whose mantissa is not short, or whose lost
+    # part the cut kept. The others keep lowr as it is, zero.
+    zeroBits = $bits < 0 ? precision(real(T)) ÷ 2 : $bits
+    shortReal(x::Real)::Bool =
+        iszero(x) || isinteger(ldexp(significand(abs(x)),
+                                     precision(x) - 1 - zeroBits))
+    short(x)::Bool = shortReal(real(x)) && shortReal(imag(x))
+    needs = [gone[p] && any(a -> !iszero(r[a, p]) &&
+                                 (!short(r[a, p]) || !iszero(lowr[a, p])),
+                            eachindex(K)) for p in eachindex(J)]
+    _TAIL_COLUMNS .+= (count(gone), count(needs))
+    if any(needs)
+        started = time_ns()
+        high, low = _remainders(U, basis, lost, J[needs], K, r[:, needs])
+        products = zeros(T, length(K), length(J))
+        products[:, needs] .= view(_productsWith(U, own, basis.rest,
+                                                 basis.rests, high .+ low),
+                                   K, :)
+        lowr[:, needs] .= view(coefficients(products), :, needs)
+        _TAIL_SECONDS[] += (time_ns() - started) / 1e9
+    end
+""")
     end
     error("unknown --lowr: $how")
 end
@@ -207,6 +246,10 @@ end
 Core.eval(Quadratics, :(const _TAIL_NOTE = Ref{Any}($note)))
 Core.eval(Quadratics, :(const _TAIL_SECONDS = Ref(0.0)))
 Core.eval(Quadratics, :(const _TAIL_LEFT = Ref(0.0)))
+# The columns that left, and those of them whose remainder was formed
+# (`whereInexact`).
+const COLUMNS = zeros(Int, 2)
+Core.eval(Quadratics, :(const _TAIL_COLUMNS = $COLUMNS))
 define!(how::String)::Nothing =
     (how == "asIs" || Core.eval(Quadratics, Meta.parse(projectedOff(how)));
      nothing)
@@ -548,12 +591,17 @@ function costLines()::Nothing
             "threads, ", BLAS.get_num_threads(), " of BLAS, the backend ",
             Quadratics.cpuBackend())
     asItIs = [costOf(sizes, dense) for dense in (false, true)]
-    define!("remainder")
+    form = LOWR == "asIs" ? "remainder" : LOWR
+    define!(form)
+    COLUMNS .= 0
     with = [Base.invokelatest(costOf, sizes, dense) for dense in (false, true)]
+    form == "remainder" ||
+        println("with ", form, ": of ", COLUMNS[1], " columns that left, ",
+                COLUMNS[2], " had their remainder formed")
     for (i, name) in enumerate(("sums of two", "dense combinations"))
         println("the columns that leave are ", name, ": rows | columns | ",
-                "that leave | solve(q), ms: as it is | with the remainder ",
-                "| of that, its _remainders and their coefficients | the ",
+                "that leave | solve(q), ms: as it is | with ", form,
+                " | of that, its _remainders and their coefficients | the ",
                 "correction that is there today (_leftOver) | times as long")
         for ((n, p), (before, _, _), (after, own, left)) in
                 zip(sizes, asItIs[i], with[i])
@@ -577,6 +625,9 @@ println("# coreTail.jl at ", short(@__DIR__),
         ": lowr ", LOWR, "; Quadratics at ", short(pkgdir(Quadratics)),
         "; the backend ", Quadratics.cpuBackend())
 "cost" in SETS || (define!(LOWR); watchCancels!())
+atexit(() -> startswith(LOWR, "whereInexact") && !("cost" in SETS) &&
+             println("# of ", COLUMNS[1], " columns that left, ", COLUMNS[2],
+                     " had their remainder formed"))
 setprecision(BigFloat, 1024) do
     for set in SETS
         if set == "tails"
