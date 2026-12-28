@@ -547,15 +547,15 @@ end
 # coupling and the bound's validity with it. On the host but for R's Gram.
 function _spaceModel(S::AbstractMatrix, AS::AbstractMatrix,
                      unit::RealT)::NamedTuple where {RealT <: Real}
-    H = Array(multiply(S', AS))
-    H = (H + H') / 2
+    H = _onHost(multiply(S', AS))
+    H = hermitianPart(H)
     R = AS .- multiply(S, _onDeviceOf(S, H))
     ρ = _columnNorms(R)
     ρ = ifelse.(ρ .> 0, ρ, one(eltype(ρ)))
     R = R ./ _deviceRow(R, ρ)
-    RR = Array(multiply(R', R))
+    RR = _onHost(multiply(R', R))
     Θ, Z = hermitianEigen(H)
-    Λ, W = hermitianEigen((RR + RR') / 2)
+    Λ, W = hermitianEigen(hermitianPart(RR))
     L = (sqrt.(max.(Λ, zero(RealT))) .* W') .* transpose(ρ)
     return (; H, Θ, Z, L, allowance = 3 * unit * sqrt(RealT(size(S, 2))))
 end
@@ -587,12 +587,12 @@ function _carriedBound(model::NamedTuple, k₀::Integer, γ::RealT,
     if k > k₀
         N = k₀+1:k
         D = H[N, N] - γ′ * I
-        d, V = hermitianEigen((D + D') / 2)
+        d, V = hermitianEigen(hermitianPart(D))
         d[1] > 0 || return nothing
         Y = L[:, N] * V
         stiffness = (Y ./ transpose(d)) * Y'
         _largestEigenvalue(stiffness) <= 4 * normA || return nothing
-        corner += (stiffness + stiffness') / 2
+        corner += hermitianPart(stiffness)
     end
     bound = (; corner, LZ = L * Z, γ′, allowance, ceiling)
     return (; ℓ = _complementBound(bound, Θ, 0), bound...)
@@ -632,8 +632,8 @@ function _splitBlocks(θ::AbstractVector, Q::AbstractMatrix,
                       AQ::AbstractMatrix, unit::Real)::NamedTuple
     δE = unit * sqrt(oftype(unit, length(θ)))
     B = AQ .- Q .* _deviceRow(Q, θ)
-    G = Array(multiply(Q', Q))
-    BB = _allowedGram(Array(multiply(B', B)), δE)
+    G = _onHost(multiply(Q', Q))
+    BB = _allowedGram(_onHost(multiply(B', B)), δE)
     return (; Q, AQ, θ, B, BB, G, δE)
 end
 
@@ -651,7 +651,7 @@ _splitDetails(blocks::NamedTuple, γ::Real, rounds::Integer, start::Symbol;
 # on the cluster's Ritz values and 2δE on a residual's norm (developer
 # notes §7).
 function _allowedGram(BB::AbstractMatrix, δE::Real)::AbstractMatrix
-    BB = (BB + BB') / 2
+    BB = hermitianPart(BB)
     δB = 2 * δE
     largest = max(_largestEigenvalue(BB), zero(δE))
     return BB + (2 * sqrt(largest) * δB + δB^2) * I
@@ -754,7 +754,7 @@ function _splitCorrection(split::NamedTuple, R::AbstractMatrix)::Vector
     schur = γ - b² / minimum(θlow)
     (minimum(θlow) > 0 && schur > 0 && isfinite(schur)) ||
         return fill(RealT(Inf), size(R, 2))
-    a = Array(multiply(Q', R))
+    a = _onHost(multiply(Q', R))
     ρ = _columnNorms(R .- multiply(Q, _onDeviceOf(Q, a)))
     slack = (size(Q, 2) + 1) * eps(RealT) .* _columnNorms(R)
     c = a ./ θlow
@@ -775,8 +775,9 @@ function _unitFirstColumn(Q::AbstractMatrix)::AbstractVector
     return w ./ norm(w)
 end
 
-# The extreme eigenvalues of a small Hermitian matrix on the host.
+# The extreme eigenvalues of a small Hermitian matrix on the host, from its
+# eigenvalues alone: a bound's bisection asks for one at every step.
 _smallestEigenvalue(M::AbstractMatrix)::Real =
-    first(hermitianEigen((M + M') / 2)[1])
+    first(hermitianEigenvalues(hermitianPart(M)))
 _largestEigenvalue(M::AbstractMatrix)::Real =
-    last(hermitianEigen((M + M') / 2)[1])
+    last(hermitianEigenvalues(hermitianPart(M)))

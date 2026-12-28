@@ -64,8 +64,8 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     TZ = promote_type(T, eltype(compressed.prototype))
     columns = _factorTimes!(similar(compressed.prototype, TZ, q.n, k),
                             compressed, selection)
-    products = Array(multiply(columns', columns))
-    products = (products + products') / 2
+    products = _onHost(multiply(columns', columns))
+    products = hermitianPart(products)
     all(isfinite, products) || return (; refused = true)
     core = Matrix{TZ}(Diagonal(compressed.Λhost[stiff] ./ units .^ 2))
     (; U, gram, C, β, c, left) = _apartColumns(columns, products, core,
@@ -82,7 +82,7 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     gramZ = gram[held, held]
     # Columns that their own Gram matrix does not resolve would do harm: then
     # none is held.
-    values = abs.(hermitianEigen(gramZ)[1])
+    values = abs.(hermitianEigenvalues(gramZ))
     minimum(values) > method.coreTolerance * maximum(values) ||
         return (; refused = true)
     return (; Z = length(held) == length(soft) ? U : U[:, _indexSet(U, held)],
@@ -243,8 +243,8 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     rest = _withCouplingsOf(q; D = d,
                             lowRank = isempty(groups) ? nothing : groups)
     C = applyA!(similar(Ztilde), rest, Ztilde)
-    Eᵣ = Array(multiply(Ztilde', C))
-    Eᵣ = (Eᵣ + Eᵣ') / 2
+    Eᵣ = _onHost(multiply(Ztilde', C))
+    Eᵣ = hermitianPart(Eᵣ)
     E = Eᵣ + stiff.core
     all(isfinite, E) || return refused
     # Judged and inverted with its diagonal near one, since the stiff cores
@@ -300,7 +300,7 @@ function _addHeldSolution!(X::AbstractMatrix, held::NamedTuple,
     (; stiff, Ztilde, C, E, restricted) = held
     onDevice(A) = _onDeviceOf(stiff.Z, A)
     # The right-hand side of the held system, r − C E⁻¹Z̃ᴴr.
-    along = Array(multiply(Ztilde', R))
+    along = _onHost(multiply(Ztilde', R))
     Rheld = copyto!(_scratch(workspace, :stiffHeldRhs, R, eltype(R),
                              size(R)...), R)
     multiply!(Rheld, C, onDevice(E \ along), -1, true)
@@ -317,7 +317,7 @@ function _addHeldSolution!(X::AbstractMatrix, held::NamedTuple,
                         measured = measured === nothing ?
                                    _spanMeasure(wall, R) : measured)
     _ontoEqualities!(Y, restricted.projector, false)
-    t = E \ (along .- Array(multiply(C', Y)))
+    t = E \ (along .- _onHost(multiply(C', Y)))
     X .+= Y
     multiply!(X, Ztilde, onDevice(t), true, true)
     direction = inner.direction
@@ -328,7 +328,7 @@ function _addHeldSolution!(X::AbstractMatrix, held::NamedTuple,
         # stiff columns would weigh: `_heldResult` does the same).
         p = _ontoEqualities!(reshape(copy(direction), :, 1),
                              restricted.projector, false)
-        multiply!(p, Ztilde, onDevice(E \ Array(multiply(C', p))), -1, true)
+        multiply!(p, Ztilde, onDevice(E \ _onHost(multiply(C', p))), -1, true)
         direction = vec(p ./ sqrt(sum(abs2, p)))
     end
     return _withFields(inner; direction,

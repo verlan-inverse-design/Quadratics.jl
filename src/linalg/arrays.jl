@@ -26,6 +26,15 @@ end
 (_copyAs(::Type{T}, a::AbstractArray, like)::AbstractArray{T}) where {T} =
     _movedTo(like, _copyAs(T, a))
 
+"""
+    hermitianPart(H)
+
+(H + Hᴴ)/2, the Hermitian part of a square matrix, on its device: what a
+product that is Hermitian but for its rounding is taken as before its
+eigenvalues or its factorization.
+"""
+hermitianPart(H::AbstractMatrix)::AbstractMatrix = (H .+ H') ./ 2
+
 # The largest magnitude of the entries of v, zero when v is empty.
 _maxAbs(v)::Real = isempty(v) ? zero(real(eltype(v))) : maximum(abs, v)
 

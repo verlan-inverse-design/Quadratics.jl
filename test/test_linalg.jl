@@ -332,6 +332,23 @@ DEBUGGING &&
     tol = tolerance(T)
     M = rnd(rng, T, n, n)
     H = (M + M') / 2                                         # indefinite
+    @test hermitianPart(M) == H && hermitianPart(M) isa Matrix{T}
+    # The numerical range of a Gram matrix and the pencil on it: columns of
+    # lengths far apart, one of them the sum of two others.
+    X = rnd(rng, T, 2n, 4) .* real(T)[1 1e-3 1e3 1]
+    X = hcat(X, X[:, 1] .+ X[:, 2])
+    gram = hermitianPart(X' * X)
+    scale, B = gramRange(gram; tolerance = sqrt(tol))
+    Q = (X .* transpose(scale)) * B
+    @test size(B) == (5, 4) && norm(Q' * Q - I) <= 1e2 * tol
+    A = Diagonal(real(T).(1:2n))
+    θ, C, dropped = hermitianPencil(hermitianPart(X' * A * X), gram;
+                                    tolerance = sqrt(tol))
+    @test dropped == 1 && issorted(θ) && θ isa Vector{real(T)}
+    @test norm(C' * gram * C - I) <= 1e2 * tol
+    @test norm((X * C)' * A * (X * C) - Diagonal(θ)) <= 1e2 * tol * 2n
+    @test_throws ArgumentError hermitianPencil(fill(T(NaN), 5, 5), gram;
+                                               tolerance = sqrt(tol))
     values, V = hermitianEigen(backend, H)
     @test values isa Vector{real(T)}
     @test issorted(values)

@@ -1022,7 +1022,7 @@ end
 function _packWeights(C::AbstractMatrix{MT},
                       pack::AbstractVector)::Vector{MT} where {MT}
     gram = multiply(C', C)
-    λ, V = hermitianEigen((gram .+ gram') ./ 2)
+    λ, V = hermitianEigen(hermitianPart(gram))
     floor = sqrt(eps(real(MT))) * maximum(real, λ)
     inverse = [real(l) > floor ? inv(real(l)) : zero(real(MT)) for l in λ]
     return multiply(V, inverse .* multiply(V', multiply(C', pack)))
@@ -1095,7 +1095,7 @@ end
 # The ascending singular values of fields with the Gram YᴴY.
 function _singularValues(gram::AbstractMatrix)::Vector{Float64}
     isempty(gram) && return Float64[]
-    λ, _ = hermitianEigen((gram .+ gram') ./ 2)
+    λ = hermitianEigenvalues(hermitianPart(gram))
     return Float64.(sqrt.(max.(real.(λ), 0)))
 end
 
@@ -1404,9 +1404,9 @@ function _majorizerSlack(bm::BarrierModel, L::Lagrangian{T}, s::_EvalSlot,
     AŴ = workspaceArray(workspace, (:barrier, :slack), L.Ŵ, T,
                         L.objective.n, K)
     applyA!(AŴ, s.quadratic, Ŵ)
-    H = Array(multiply(Ŵ', AŴ))
+    H = _onHost(multiply(Ŵ', AŴ))
     G, _, N = _wallGrams(L, s)
-    θ, D, _ = _ritzPencil((H .+ H') ./ 2, N, bm.options.dependenceTolerance)
+    θ, D, _ = _ritzPencil(hermitianPart(H), N, bm.options.dependenceTolerance)
     ε = [real(dot(view(D, :, k), multiply(G, view(D, :, k))))
          for k in eachindex(θ)]
     return Float64(_share(bm) * sum(θ .* ε .- 1; init = 0.0))
@@ -1451,7 +1451,7 @@ function _deflationReport(bm::BarrierModel, L::Lagrangian{T, RealT},
         # The singular vectors of Y_u: YᴴY = diag(μ)M diag(μ) on the unpacked.
         gram = μ[unpacked] .* M[unpacked, unpacked] .*
                transpose(μ[unpacked])
-        λ, V = hermitianEigen((gram .+ gram') ./ 2)
+        λ, V = hermitianEigen(hermitianPart(gram))
         for j in axes(V, 2)
             t = zeros(T, K)
             t[unpacked] .= view(V, :, j)

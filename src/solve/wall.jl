@@ -750,7 +750,7 @@ function _wallParts(span::_WallSpan, V::Matrix{TE}, μ::Real;
     RE = real(TE)
     AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
     St = V' * AV
-    St = (St .+ St') ./ 2
+    St = hermitianPart(St)
     r = _ontoEqualities!(copy(AV), complement, false)
     n, held = size(V, 1), size(complement.gram, 1)
     unit = 8 * (n + held + 10) * eps(RE)
@@ -912,7 +912,7 @@ end
 
 # VᴴC for columns C (n × N), on the host: what the span reads of them.
 _spanMeasure(setup::_WallSetup, C::AbstractMatrix)::Matrix =
-    Array(multiply(setup.V', C))
+    _onHost(multiply(setup.V', C))
 
 # A⁻¹C into X through a setup with the span, for a Lagrangian's slot
 # (`_splitSolve!`, src/solve/splitSolve.jl): the split solve of the held
@@ -1129,7 +1129,7 @@ function _spanGram(host::Quadratic{T}, basis::Matrix)::Matrix where {T}
     return _extended(real(T)) do
         ZAZ = basis' * applyA!(zeros(eltype(basis), size(basis)...), host,
                                basis)
-        (ZAZ .+ ZAZ') ./ 2
+        hermitianPart(ZAZ)
     end
 end
 
@@ -1209,7 +1209,7 @@ function _stiffInSpan(host::Quadratic{T}, columns::NamedTuple, ::Type{TE}
         Z = TE.(Array(columns.Z))
         onS = _ontoEqualities!(copy(Z), along, false)
         G = Z' * onS
-        Ztilde = Matrix(solveLU((G .+ G') ./ 2, Matrix(onS'))')
+        Ztilde = Matrix(solveLU(hermitianPart(G), Matrix(onS'))')
         AZ = applyA!(zeros(TE, size(Z)...), host, Ztilde)
         E = Ztilde' * AZ
         point = _ontoEqualities!(zeros(TE, host.n, 1), along, true)
@@ -1222,7 +1222,7 @@ function _stiffInSpan(host::Quadratic{T}, columns::NamedTuple, ::Type{TE}
                                _joinRepeats!(group.C * arguments, group.U),
                                -1)
         end
-        (; Ztilde, lift = solveLU((E .+ E') ./ 2, Matrix(AZ')),
+        (; Ztilde, lift = solveLU(hermitianPart(E), Matrix(AZ')),
          errors = vec(errors))
     end
 end

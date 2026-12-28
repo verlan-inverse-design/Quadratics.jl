@@ -214,7 +214,7 @@ end
 # never pays for its eigenvalues (developer notes §6).
 function _normU²(compressed::_Compressed{RealT})::RealT where {RealT}
     gram₊ = compressed.gram₊
-    return RealT(_gramNorm²((gram₊ + gram₊') / 2))
+    return RealT(_gramNorm²(hermitianPart(gram₊)))
 end
 
 # Whether a group of a compression's input is an equality group: a factor

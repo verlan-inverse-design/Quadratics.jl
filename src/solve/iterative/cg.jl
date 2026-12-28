@@ -360,7 +360,7 @@ function _deflatedCGSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
     # that the iteration ends by its own tests rather than by an exception.
     coarseSolve(B)::Matrix = all(isfinite, B) ? solveLU(E, B) :
                              fill!(similar(B, float(eltype(B))), NaN)
-    coarse(R)::Matrix = coarseSolve(Array(multiply(Z', R)))
+    coarse(R)::Matrix = coarseSolve(_onHost(multiply(Z', R)))
     # The preconditioned residual V made A-orthogonal to Z, in place: V̂ = ΠV,
     # Π = I − Z E⁻¹(AZ)ᴴ (E is Hermitian: the Ritz values' diagonal), so
     # that (AZ)ᴴP = 0 after it. The recurrence's inner products are eᴴV̂, which
@@ -372,7 +372,7 @@ function _deflatedCGSolve!(Xout::AbstractVecOrMat, setup::_CGSetup,
     # step hundreds of times too long (developer notes §7).
     project!(V)::AbstractMatrix =
         multiply!(V, Z,
-                  _onDeviceOf(Z, coarseSolve(Array(multiply(AZ', V)))),
+                  _onDeviceOf(Z, coarseSolve(_onHost(multiply(AZ', V)))),
                   -1, true)
     # Where the coarse solve has left nothing outside Z, V and its part
     # along Z cancel to rounding, a direction that is no direction (its

@@ -455,13 +455,15 @@ Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's 
 
 ### Stage 3. The interface completed
 
+Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"): of RS11, `hermitianPart` at its sites and `_onHost` for `Array(multiply(…))`; of RS14, `gramRange` and `hermitianPencil`, with the walls' and the barrier model's callers; of RS15, the eigenvalues alone where the vectors were discarded. Left:
+
 | item | what | bits |
 |---|---|---|
-| **RS11** (**Q**) | `hermitianPart` at its 62 sites; `_onHost` for `Array(multiply(…))`; `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`); `multiply` for the plain products of the composition's count. | identical |
+| **RS11**, the rest (**Q**) | `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes: the bridge is rebuilt); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`, with the refinement's file); `multiply` for the plain products of the composition's count. | identical, but for faer's product in BLAS's place |
 | **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `_scaledCondition` and `_unitLowerInverse` (with it `_certifiedInverse`); those of `columnBasis.jl` wait for W27. | moves: faer for LAPACK in the last bits |
 | **RS13** (**Q**) | `hermitianProduct`, with the device's rule for XᴴX inside it; the Gram sites, `_weightedGram`, `_wallParts`. | moves where the triangular product rounds otherwise |
-| **RS14** (**Q**) | `linalg/subspace.jl`: `gramRange`, `hermitianPencil`, `orthonormalBasis`, `ritzPairs`, public, every threshold and scaling an argument; the walls' and the barrier model's callers first. | identical where the arguments reproduce each site |
-| **RS15** (**Q**) | Eigenvalues alone where the vectors are discarded: `_bisectedBound`, `rules/davidson.jl:216` (row 13, its first half). | moves: the last bits of two routines |
+| **RS14**, the rest (**Q**) | `orthonormalBasis` and `ritzPairs` public, every threshold an argument, with the dual solve's four sites (stage 5). | identical where the arguments reproduce each site |
+| **RS15**, second half (**Q**) | The bisection of `_bisectedBound` replaced (row 13, its second half): with RS27, in stage 6, whose re-measurement of the split certificate it needs. | moves: the bound itself, within its allowance |
 
 ### Stage 4. One home for each concept
 
@@ -474,6 +476,8 @@ Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's 
 | **RS20** (**Q**) | E, steps 1 and 2: a data struct and a file a structure, a generic `combine!`, one driver for the five operations. The aliases (`DiagonalFamily{T}`, `isa`) keep working. | identical but a signed zero |
 | **RS21** (**Q**) | I: one constructor, the shared "plan, then build" and merge by kind, the one walker of the energies; one conversion of a quadratic's element type, behind `Quadratic{T}(q)`. | identical |
 | **RS22** (**Q**) | J and K: one port product, the kit's `_checkMethods!`, one driver for independent tasks. | identical |
+
+**RS16 as the sites read after stage 1's moves** (2026-12-28, not built). Every site takes the same three steps: `_shifted(systems, σ)` for the factorization and the compression, `_solvingSystem` (or `_systemOrNothing`) for the bordered or coupled system, and then `_inertiaCount(compressed, system)` and a closure over `_shiftedSolve!`. They are the closures `structureAt` and `solverAt` of `solve/direct/check.jl`, `_directSetup` (`solve/direct/solve.jl`), a chunk's part in `_borderedShift` (`solve/border.jl`), the whole quadratic's fallback in `_wallShifted` (`solve/wall.jl`), `_packageSolve` (`rules/davidson.jl`) and `_shiftSystems` (`rules/shiftInvert.jl`, left out: §5, 10). So the first step is a struct for what those three steps return, `_Structure` (σ, factor, compressed, system), with `_structureAt(systems, σ[, workspace])` returning it or `nothing` at a rule block that is singular there, `_countOf(systems, structure)` for the count with its reformations tallied, and `_solveWith!(X, structure, q, rhs, offsets, workspace; again)`; each site then reads as two or three calls, and the count of a structure that was just solved with is its own, not a second one at the same shift (row 4 of §2.4). The second step is the provider above it: `_WallShifts` already holds the whole quadratic's systems or a plan's parts with the whole's made at the first shift that cannot be composed, and `_wallShifted(shifts, ν, solves)` returns the count and the solve of either. `_borderedCheck` (`solve/borderCheck.jl`) builds the same parts by hand with its own `shiftAt`, `below` and `wholeSystems`, and `_definiteCheck` on the whole quadratic is its case with no parts: with the provider as `_Shifts` (the wall's, renamed, with the bracket, the scales, the factorization error and the core's rank read through it), the two checks are one driver over `countAt` and `structureAt` (RS17's "one driver of a check"), and `_composedCount` no longer makes the chunks' systems again at every call. What stays apart: the eliminations themselves (`_composedSolve!` beside `_shiftedSolve!`), the status counts of `_directSetup`, which reuse the partition at 0, and the order in which the random start is drawn, on which the bits depend.
 
 ### Stage 5. The dual solve on the interface (**P**; *moves*, measured by `dualSolveMoves.jl`)
 
@@ -488,7 +492,7 @@ Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's 
 
 | item | what | bits |
 |---|---|---|
-| **RS27** | G: `_schurBound` for the split and the oblique bound (identical), then one generalized eigenvalue in place of the bisection (row 13, its second half). | the second step moves brackets within the split's resolution |
+| **RS27** | G: `_schurBound` for the split and the oblique bound (identical), then the bisection replaced (row 13, its second half). Measured on 2026-12-28, with the eigenvalues alone already taken (stage 3): the bisection is 0.26 of the 1.01 s of `sum21` by products and 0.14 of the 1.16 s of `cut32`, in 161 and 124 bounds, all of them `_splitBound`'s, of 56 and 60 evaluations in the median (74 at the most) at 19 to 30 µs each; the clusters have up to 20 and 30 Ritz values (20 in 96 of `sum21`'s bounds, 8 in 75 of `cut32`'s), so no closed form of a small order serves. The margin is concave and decreasing below γ, so a secant step with the Illinois rule between a point that is met and one that is not would take about ten evaluations to the bound's allowance and still return a point that is met; one generalized eigenvalue of order 2k would lose the small Ritz values' digits beside a large γ, and serves as a first guess at the most. | the second step moves brackets within the split's resolution |
 | **RS28** | F: `SearchSpace` for `_carryStages` and the Davidson loops, H formed whole (identical), then grown. | the growth moves rounding |
 | **RS29** | C, the rest: `_orthonormalColumns` and `_orthonormalize` on `orthonormalBasis` with `finiteOnly`, in this round only (§5, 5); `details.split` a documented struct. | moves the split's rounding |
 

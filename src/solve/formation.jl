@@ -272,8 +272,8 @@ function _absProductTimes(L::AbstractMatrix, R::AbstractMatrix,
     absL, absR = abs.(L), abs.(R)
     RealT = eltype(absL)
     zd = _onDeviceOf(absL, RealT.(z))
-    return Array(multiply(absL', multiply(absR, zd))) .+
-           Array(multiply(absR', multiply(absL, zd)))
+    return _onHost(multiply(absL', multiply(absR, zd))) .+
+           _onHost(multiply(absR', multiply(absL, zd)))
 end
 
 # The constants of the formation's rounding in the arithmetic of T, in units
