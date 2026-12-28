@@ -455,13 +455,15 @@ Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's 
 
 ### Stage 3. The interface completed
 
+Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"): of RS11, `hermitianPart` at its sites and `_onHost` for `Array(multiply(…))`; of RS14, `gramRange` and `hermitianPencil`, with the walls' and the barrier model's callers; of RS15, the eigenvalues alone where the vectors were discarded. Left:
+
 | item | what | bits |
 |---|---|---|
-| **RS11** (**Q**) | `hermitianPart` at its 62 sites; `_onHost` for `Array(multiply(…))`; `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`); `multiply` for the plain products of the composition's count. | identical |
+| **RS11**, the rest (**Q**) | `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes: the bridge is rebuilt); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`, with the refinement's file); `multiply` for the plain products of the composition's count. | identical, but for faer's product in BLAS's place |
 | **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `_scaledCondition` and `_unitLowerInverse` (with it `_certifiedInverse`); those of `columnBasis.jl` wait for W27. | moves: faer for LAPACK in the last bits |
 | **RS13** (**Q**) | `hermitianProduct`, with the device's rule for XᴴX inside it; the Gram sites, `_weightedGram`, `_wallParts`. | moves where the triangular product rounds otherwise |
-| **RS14** (**Q**) | `linalg/subspace.jl`: `gramRange`, `hermitianPencil`, `orthonormalBasis`, `ritzPairs`, public, every threshold and scaling an argument; the walls' and the barrier model's callers first. | identical where the arguments reproduce each site |
-| **RS15** (**Q**) | Eigenvalues alone where the vectors are discarded: `_bisectedBound`, `rules/davidson.jl:216` (row 13, its first half). | moves: the last bits of two routines |
+| **RS14**, the rest (**Q**) | `orthonormalBasis` and `ritzPairs` public, every threshold an argument, with the dual solve's four sites (stage 5). | identical where the arguments reproduce each site |
+| **RS15**, second half (**Q**) | One generalized eigenvalue in place of the bisection of `_bisectedBound` (row 13, its second half). | moves: the bound itself, within its allowance |
 
 ### Stage 4. One home for each concept
 

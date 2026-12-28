@@ -3677,6 +3677,25 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 
 (The times: the least of five, on four cores with other processes running.)
 
+**The interface completed, its first part** (2026-12-28; the restructuring's stage 3: of RS11, RS14 and RS15 of `docs/plans/restructure.md` as it stood, what moves no result on faer).
+
+- **What changes for existing code.** Three public routines more, beside the linear algebra's others (the manual's §3.5): `hermitianPart(H)`, `gramRange(M; tolerance)` and `hermitianPencil(G, M; tolerance)`. No result moves on faer: four dual solves by the direct methods and two by products (`sum21`, `cut32`, `knap12`, `lifted3`; `sum21` and `cut32` by products) end on the same bits of their multipliers and outcomes. On LAPACK the eigenvalues alone differ from a decomposition's by a few $\varepsilon$ (below), and what is read from them moves by as much.
+- **One name for $(\mathbf{H} + \mathbf{H}^{\dagger})/2$** (`hermitianPart`). Forty-eight places formed it by hand before an eigendecomposition or a factorization, and three had a local function for it. Left as they are: the updates in place that subtract such a part (`core .= .-(G .+ G') ./ 2` and its like, which form no matrix), the conformance kit and the reference rules, which stay independent of the package's helpers, and the columns' basis, which is rewritten with the form's next steps.
+- **A product brought to the host** (`_onHost`). Sixty-one places wrote `Array(multiply(…))` for a small product that the host's algebra takes next, which on the host copies the product once more; `_onHost` returns it as it is there.
+- **The eigenvalues alone** (`hermitianEigenvalues`) at the six places that took a decomposition for its values: the extreme eigenvalues that the split certificate's bound and the wall's complement bisect on (`_smallestEigenvalue`, `_largestEigenvalue`: up to some 400 a bound, 29 to 37 % of the samples of a dual solve by products), the two-path method's upper end, the singular values of the barrier model's fields, a factored bound's shift, and the stiff columns' own Gram matrix. A random Hermitian matrix, the least of 2000 calls:
+
+  | order | faer, with vectors | values alone | apart | LAPACK, with vectors | values alone | apart |
+  |---|---|---|---|---|---|---|
+  | 4 | 2.0 µs | 1.5 µs | 0 | 3.3 µs | 1.4 µs | $3.4\varepsilon$ |
+  | 8 | 5.5 µs | 4.5 µs | 0 | 9.0 µs | 3.6 µs | $10\varepsilon$ |
+  | 16 | 20 µs | 16 µs | 0 | 28 µs | 12 µs | $4.6\varepsilon$ |
+  | 32 | 87 µs | 67 µs | 0 | 98 µs | 41 µs | $7.8\varepsilon$ |
+  | 64 | 364 µs | 252 µs | 0 | 394 µs | 161 µs | $13\varepsilon$ |
+
+  (Float64; "apart" is the largest difference of an eigenvalue from the decomposition's, in $`\varepsilon\lVert\mathbf{H}\rVert`$; complex matrices are alike, 1.2 to 1.6 on faer.) `sum21` by products took 3.2 s for 3.7 on a machine with other processes running.
+- **The numerical range of a Gram matrix and the pencil on it** (`gramRange`, `hermitianPencil`, `src/linalg/subspace.jl`). They were the walls' own (`_gramRange`, `_ritzPencil`), and the dual solve writes the same out four times with LinearAlgebra's `eigen`. As public routines their threshold is a keyword; the walls' and the barrier model's Ritz pairs call them through a check of their own, which says what fields that are not finite mean there. The dual solve's sites move to them with its other algebra (the plan's stage 5), since faer's eigenvectors are not LAPACK's to the bit.
+- **Left of the stage**, each for a reason: `hermitianInertia` through the LBLᵀ factorization, which takes an export out of the Rust bridge; `isPositiveDefinite` at `_stiffNegative`, in the refinement's file, which waits with it; `multiply` for the plain products of a composition's count, where faer's product for BLAS's moves the last bits and wants its measurement; and RS12, RS13, the other two names of RS14 and the second half of RS15, as the plan has them.
+
 ### From the ground up (2026-11-28)
 
 `roofline.jl` times each primitive and core operation against its compulsory memory traffic at the machine's streaming bandwidth (11.8 GB/s for a triad on one core; a pass that only reads streams at 15 to 22 GB/s, so it can exceed 100%), at $n = 10^{6}$ (`results/roofline-9d4acd4.txt`, the code before the review's changes):
