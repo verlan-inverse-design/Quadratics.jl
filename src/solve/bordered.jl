@@ -131,14 +131,17 @@ end
 # of the coordinates with |dᵢ − center| ≤ threshold, those that fail the
 # pivot test at `pivot` (`_smallPivots`; none at 0), and those of `forced`
 # (a device mask, or nothing: the rows that keep a rule's reduced parameter
-# proper, src/rules/coupled.jl), with U's rows on S.
+# proper, src/rules/coupled.jl), with U's rows on S. With `among` (a
+# device mask), of the coordinates that it marks alone: a border's loose
+# ones (src/solve/border.jl).
 function _partition(compressed::_Compressed{RealT}, center::Real,
-                    threshold::Real; forced = nothing, pivot::Real = 0
-                    )::_Partition where {RealT}
+                    threshold::Real; forced = nothing, pivot::Real = 0,
+                    among = nothing)::_Partition where {RealT}
     (; d) = compressed
     small = abs.(d .- RealT(center)) .<= threshold
     pivot > 0 && (small .|= _smallPivots(compressed, center, pivot))
     forced === nothing || (small .|= forced)
+    among === nothing || (small .&= among)
     S = findall(small)
     isempty(S) && return _Partition(small, S,
                                     zeros(eltype(compressed.prototype), 0,
@@ -195,7 +198,7 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                          part::_Partition, workspace::Workspace = Workspace();
                          forSolving::Bool = true
                          )::_BorderedSystem where {RealT}
-    (; layout, d, groups, Λhost) = compressed
+    (; layout, d) = compressed
     T = eltype(compressed.prototype)
     σ = RealT(σ)
     inverseDiagonal = forSolving ?
@@ -205,42 +208,54 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                                               inv.(d .- σ)))
     # #{i ∈ S̄: dᵢ < σ}, as the count over all i less the count over S.
     negativeRest = count(<(σ), d) - count(<(σ), part.dS)
-    m, p = length(part.S), length(Λhost)
-    B = zeros(T, m + p, m + p)
-    for i in 1:m
-        B[i, i] = part.dS[i] - σ
-    end
-    magnitudes = nothing
-    if p > 0
-        B[1:m, m+1:m+p] .= part.US
-        B[m+1:m+p, 1:m] .= part.US'
-        # U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄ through the scratch blocks (D_S̄ − σ)⁻¹U_S̄.
-        work = [_scratch(workspace, (:weightedGroup, g), group.U,
-                         eltype(group.U), size(group.U)...)
-                for (g, group) in enumerate(groups)]
-        for (group, scratch) in zip(groups, work)
-            if forSolving
-                scratch .= _supportRows(inverseDiagonal, layout,
-                                        group.support) .* group.U
-            else
-                scratch .= ifelse.(_supportRows(part.small, layout,
-                                                group.support),
-                                   zero(T),
-                                   group.U ./ (_supportRows(d, layout,
-                                                            group.support)
-                                               .- σ))
-            end
-        end
-        core = _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
-        magnitudes = _coreMagnitudes(compressed, core, work)
-    end
-    equilibration = _equilibration(B, m, magnitudes)
+    m = length(part.S)
+    # (D_S̄ − σ)⁻¹U_g, zero on S.
+    weigh!(scratch, group)::AbstractMatrix =
+        forSolving ?
+        (scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
+                    group.U) :
+        (scratch .= ifelse.(_supportRows(part.small, layout, group.support),
+                            zero(T),
+                            group.U ./
+                            (_supportRows(d, layout, group.support) .- σ)))
+    B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, T)
+    equilibration = _equilibration(B, m, _coreMagnitudes(compressed, B, m,
+                                                         work))
     B .= equilibration .* B .* transpose(equilibration)
     return _BorderedSystem(inverseDiagonal, part.S, B, equilibration,
                            negativeRest,
                            _formation(compressed, σ, part.small, part.S,
                                       part.dS, nothing, workspace),
                            _noFactorization())
+end
+
+# The matrix of a bordered system at σ, before its equilibration, in the
+# element type TB: D_S − σ on the partition's small set, U_S beside it, and
+# the core −G (`_coreBlock!`) from the scratch blocks
+# work_g = (D_S̄ − σ)⁻¹U_g, which `weigh!(work_g, group)` writes: zero on S,
+# and on every coordinate that is not eliminated through the diagonal.
+# Returns the matrix and the blocks. It is the one assembly of the whole
+# quadratic's system, a chunk's (`_borderedSystem`) and a border's
+# (`_borderSystem`, src/solve/border.jl).
+function _borderedMatrix(weigh!, compressed::_Compressed, σ::Real,
+                         part::_Partition, workspace::Workspace,
+                         ::Type{TB})::Tuple{Matrix{TB}, Vector} where {TB}
+    (; groups, Λhost) = compressed
+    m, p = length(part.S), length(Λhost)
+    B = zeros(TB, m + p, m + p)
+    for i in 1:m
+        B[i, i] = part.dS[i] - σ
+    end
+    p > 0 || return B, Any[]
+    B[1:m, m+1:m+p] .= part.US
+    B[m+1:m+p, 1:m] .= part.US'
+    # U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄ through the scratch blocks (D_S̄ − σ)⁻¹U_S̄.
+    work = [_scratch(workspace, (:weightedGroup, g), group.U,
+                     eltype(group.U), size(group.U)...)
+            for (g, group) in enumerate(groups)]
+    foreach(weigh!, work, groups)
+    _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
+    return B, work
 end
 
 # The pieces of a bordered system's matrix (`_Formation`) at σ, with the
@@ -279,19 +294,22 @@ function _coreBlock!(core::AbstractMatrix, compressed::_Compressed,
     return core
 end
 
-# For the rows of the core that are zero within it, the magnitude of the
-# terms of their diagonal entry, |Λₖ⁻¹| + Σᵢ |Uᵢₖ|²/|dᵢ − σ| over the
-# eliminated coordinates, from the scratch blocks work_g = (D − σ)⁻¹U_g
-# (zero on the coordinates of S), over the stacked core on the host; zero
-# for the other rows, and nothing where no row of the core is zero. A row
-# whose terms cancel exactly (an equality's column over eliminated
-# coordinates whose dᵢ − σ have both signs) has their magnitude for its
-# scale, which is the scale of its formation's rounding
-# (`_equilibration`).
-function _coreMagnitudes(compressed::_Compressed{RealT},
-                         core::AbstractMatrix, work
+# For the rows of the core of a bordered matrix B (its rows after the first
+# m) that are zero within it, the magnitude of the terms of their diagonal
+# entry, |Λₖ⁻¹| + Σᵢ |Uᵢₖ|²/|dᵢ − σ| over the eliminated coordinates, from
+# the scratch blocks work_g = (D − σ)⁻¹U_g (zero on the coordinates of S),
+# over the stacked core on the host; zero for the other rows, and nothing
+# where no row of the core is zero. A row whose terms cancel exactly (an
+# equality's column over eliminated coordinates whose dᵢ − σ have both
+# signs) has their magnitude for its scale, which is the scale of its
+# formation's rounding (`_equilibration`). `others(rows)`: the magnitudes
+# of the other terms taken off those rows (a border's chunks'), added to
+# these.
+function _coreMagnitudes(compressed::_Compressed{RealT}, B::AbstractMatrix,
+                         m::Integer, work, others = nothing
                          )::Union{Nothing, Vector{RealT}} where {RealT}
     (; groups, Λhost) = compressed
+    core = view(B, m+1:size(B, 1), m+1:size(B, 2))
     zeroRows = [k for k in eachindex(Λhost) if all(iszero, view(core, k, :))]
     isempty(zeroRows) && return nothing
     magnitudes = zeros(RealT, length(Λhost))
@@ -304,6 +322,7 @@ function _coreMagnitudes(compressed::_Compressed{RealT},
                             sums[k - first(group.columns) + 1]
         end
     end
+    others === nothing || (magnitudes[zeroRows] .+= others(zeroRows))
     return magnitudes
 end
 

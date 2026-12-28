@@ -171,8 +171,10 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
              _asBorder(plan.chunks[c], quadratics[c],
                        _onHost(multiply(border.rows[c]', part.X)))
              for (c, part) in enumerate(parts)]
+    termSizes(c)::Vector = Array(vec(sum(
+        abs.(border.rows[c]) .* abs.(parts[c].X); dims = 1)))
     system, own = _borderSystem(border, σ, limit, terms, workspace;
-                                pivot = method.smallPivot)
+                                pivot = method.smallPivot, termSizes)
     arrow = _inRuns(c -> _arrowBlock(parts[c], border.columns[c], system),
                     plan)
     count = _arrowCount(border, system, own, arrow, quadratics, plan, false)
@@ -238,55 +240,60 @@ _asBorder(chunk::_PlanChunk, Q::Quadratic, term::Matrix)::Matrix =
 # `terms[c]` = Ũ_b,cᴴX_c (on the host, Hermitian to rounding, so taken as
 # its Hermitian part) taken off the core block at the chunk's columns; its
 # inverse diagonal is (dᵢ − σ)⁻¹ on S̄_L and zero elsewhere, so that the
-# chunks' rows keep their own solutions (`_composedSolve!`). Equilibrated as
-# every bordered system (`_equilibration`). It is what the solves go through;
-# with it, equilibrated as it is, the border's own block of the arrow
-# (`_arrowCount`), its matrix without the chunks' terms.
+# chunks' rows keep their own solutions (`_composedSolve!`). Assembled
+# (`_borderedMatrix`) and equilibrated (`_equilibration`) as every bordered
+# system, a core row that is zero once the chunks' terms are off scaled by
+# the magnitude of its terms: the border's own, and the chunks' where
+# `termSizes(c)` gives them for chunk c's columns, Σᵢ|Ũ_b,c|ᵢₖ|X_c|ᵢₖ. It is
+# what the solves go through; with it, equilibrated as it is, the border's
+# own block of the arrow (`_arrowCount`), its matrix without the chunks'
+# terms.
 function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
-                       workspace::Workspace; pivot::Real = 0
+                       workspace::Workspace; pivot::Real = 0,
+                       termSizes = nothing
                        )::Tuple{_BorderedSystem, NamedTuple}
     compressed = border.compressed
-    (; layout, d, groups, Λhost) = compressed
+    (; layout, d) = compressed
     RealT = eltype(d)
     T = eltype(compressed.prototype)
     σ = RealT(σ)
     loose = border.loose
-    small = loose .& (abs.(d .- σ) .<= threshold)
-    pivot > 0 && (small .|= loose .& _smallPivots(compressed, σ, pivot))
+    part = _partition(compressed, σ, threshold; pivot, among = loose)
+    (; small, S, dS) = part
     inverseDiagonal = _scratch(workspace, :inverseDiagonal, d, RealT,
                                length(d))
     inverseDiagonal .= ifelse.(loose .& .!small, inv.(d .- σ), zero(RealT))
-    S = findall(small)
-    dS = Array(d[S])
     negativeRest = count(loose .& .!small .& (d .< σ))
-    m, p = length(S), length(Λhost)
+    m = length(S)
     TB = mapreduce(term -> term === nothing ? T : eltype(term), promote_type,
                    terms; init = T)
-    B = zeros(TB, m + p, m + p)
-    for i in 1:m
-        B[i, i] = dS[i] - σ
-    end
-    if p > 0
-        if m > 0
-            US = _factorRows(compressed, S)
-            B[1:m, m+1:m+p] .= US
-            B[m+1:m+p, 1:m] .= US'
-        end
-        work = [_scratch(workspace, (:weightedGroup, g), group.U,
-                         eltype(group.U), size(group.U)...)
-                for (g, group) in enumerate(groups)]
-        for (group, scratch) in zip(groups, work)
-            scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
-                       group.U
-        end
-        _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
-    end
+    # (D_S̄_L − σ)⁻¹Ũ_g, zero off the loose coordinates and on S_L.
+    weigh!(scratch, group)::AbstractMatrix =
+        scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
+                   group.U
+    B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, TB)
     own = copy(B)
     for (columns, term) in zip(border.columns, terms)
         term === nothing && continue
         view(B, m .+ columns, m .+ columns) .-= (term .+ term') ./ 2
     end
-    equilibration = _equilibration(B, m)
+    # The magnitudes of the chunks' terms on core rows (`termSizes(c)`, over
+    # chunk c's columns), for a row that is zero once they are off.
+    function chunksSizes(rows::Vector{Int})::Vector{RealT}
+        sizes = zeros(RealT, length(rows))
+        termSizes === nothing && return sizes
+        for (c, columns) in enumerate(border.columns)
+            (terms[c] === nothing || !any(in(columns), rows)) && continue
+            ofChunk = termSizes(c)
+            for (i, k) in enumerate(rows)
+                j = findfirst(==(k), columns)
+                j === nothing || (sizes[i] += ofChunk[j])
+            end
+        end
+        return sizes
+    end
+    equilibration = _equilibration(B, m, _coreMagnitudes(compressed, B, m,
+                                                         work, chunksSizes))
     B .= equilibration .* B .* transpose(equilibration)
     own .= equilibration .* own .* transpose(equilibration)
     formation = _formation(compressed, σ, small, S, dS, loose, workspace)

@@ -363,6 +363,54 @@ end
     end
 end
 
+DEBUGGING &&
+@testset "a border's core row that is zero within the core: $(B.name), \
+          $T" for B in BACKENDS, T in B.eltypes
+    # Five blocks of two: groups of their own on the first three, a group
+    # over those three and an equality over the last two, which are loose,
+    # the last two groups the border. Of the equality's coordinates two are
+    # eliminated, with terms 1/dᵢ = 4 and −4 that cancel exactly, and two
+    # stay in the border's small set, |dᵢ| far below its threshold: the
+    # equality's row of the core is zero, its column meeting no other of
+    # the border's, and takes its scale from the terms that cancelled
+    # (developer notes §6, "The equilibration scales the core on its own").
+    # The composition's solve beside the whole quadratic's and the
+    # saddle-point system's in BigFloat, whose condition number is 1/|dᵢ|.
+    rng = Xoshiro(98)
+    RealT = real(T)
+    sizes = fill(2, 5)
+    n = sum(sizes)
+    for power in (3 / 4, 5 / 8)
+        tiny = RealT(Float64(ε(T))^power)
+        d = RealT.(1 .+ rand(rng, n))
+        d[7:10] .= RealT[1 // 4, -1 // 4, tiny, 3 * tiny]
+        own = [LowRank(rnd(rng, T, 2, 1), zeros(T, 1),
+                       fill(RealT(7 // 10), 1, 1); support = [k])
+               for k in 1:3]
+        over = LowRank(rnd(rng, T, 6, 1), zeros(T, 1),
+                       fill(RealT(3 // 10), 1, 1); support = [1, 2, 3])
+        held = Quadratics.Equalities(ones(T, 4, 1), T[1 // 4];
+                                     support = [4, 5])
+        q = B.to(Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d),
+                              lowRank = [own; over; held],
+                              blockSizes = sizes))
+        bordered = blockPlan(q; path = :blocks, border = [4, 5])
+        whole = blockPlan(q; path = :whole)
+        @test bordered.border == [4, 5] && bordered.loose == [4, 5]
+        x = onS(heldReference(q))
+        byBorder, byWhole = solve(q; plan = bordered), solve(q; plan = whole)
+        @test B.name == "CPU" || byBorder.x isa B.array
+        @test byBorder.status === byWhole.status
+        @test byBorder.negativeCount == byWhole.negativeCount
+        @test byBorder.residual <= 100 * ε(T)
+        @test relativeError(byBorder.x, x) <=
+              16 * max(relativeError(byWhole.x, x), Float64(ε(T)))
+        counts = definiteCheck(q; method = InertiaCount(T), plan = bordered)
+        @test counts.status ===
+              definiteCheck(q; method = InertiaCount(T), plan = whole).status
+    end
+end
+
 # Many small components (developer notes §6, "Many small chunks"): blocks
 # of one coordinate, as many as two and a half times the order the grouped
 # path merges up to, each with a group of rank one of its own, the first
