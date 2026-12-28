@@ -243,22 +243,17 @@ Three solvers of one problem, a convex quadratic on the cone of the inequality m
 
 ### 2.4 Work done twice, and work that scales badly
 
-**Bit for bit to remove.** Each of these changes no floating-point operation of a result; some change a count of products or reformations, which the harnesses then show.
+**Bit for bit to remove.** Each of these changes no floating-point operation of a result; some change a count of products or reformations, which the harnesses then show. Rows 1, 2, 9, 10 and 12 are built (2026-12-28; the notes' §9, "Nothing computed twice"), and have left the table.
 
 | | what | where | saving |
 |---|---|---|---|
-| 1 | S̃ is decomposed twice at a walled count: its eigenvalues in `_wallParts` (wall.jl:755), then values and vectors of the same matrix in `_wallReadings` (wall.jl:650). The two routines run the same Jacobi sweeps and return the same values to the bit (`linalg/julia.jl`'s comment). In `_wallRefined` the parts taken at wall.jl:799 have their eigenvalues computed and never read. | `solve/wall.jl` | on `sum21` up to half of 4 185 calls of `hermitianEigenvalues`, 1.11 s of a solve of 2.7 s (§2.1) [M] |
-| 2 | The gradient is formed twice an evaluation: `certificates` forms it for the gap term (evalSlots.jl:522) and drops it; the dual solve's `_readSlot!` then calls `gradient!`. | `qcqp/evalSlots.jl`, playground `state.jl:593` | one pass of pairs over every representative |
 | 3 | `certificates` runs in full at a point that has not changed, at several of its ten call sites in the dual solve (`_noteVerified!` calls it, then again with `refine`). After a check only the lower end of λ_min, the split's correction and the refinement differ. | playground `state.jl` 576, 596, 811, 815; `outerLoop.jl` 125, 207, 247, 304; `polish.jl` 137; `generators.jl` 50 | one product of 1 + K columns and the families' errors each time; `certificates` is 7 and 10 % of the samples on `knap12` and `lifted3` [M] |
 | 4 | A check after a solve counts again at shift 0: the setup's count is not handed on (`_WallStart` carries the span and the shifts only). | `solve/wall.jl`, `solve/direct.jl` | one structure and count a check |
 | 5 | A plain `solve(q)` forms the groups' Gram matrix twice (`_basisParts`, then `_compress`) and runs `_takeApart` twice for a group that folds; the equalities' Gram is formed twice; `_bracket` compresses from nothing. | `solve/columnBasis.jl`, `compression.jl`, `direct.jl` | a p × p Gram each. The columns' basis is what W27 replaces: its part waits (§4) |
 | 6 | A solve by products nested in equalities, a span and stiff columns takes a true-error certificate at each level (§2.3, D). | `solve/restricted.jl`, `wall.jl`, `iterative.jl` | 1 to 3 products a column |
 | 7 | One new wall source measures its coverage twice (`_seen`, then `updateBarrier!`), goes to the host three times and is orthogonalized against the memory twice; `_sharesSettable` forms three K × K Gram matrices to test a few diagonal entries, and `recentreWalls!` forms them again. | `qcqp/barrierModel.jl` 704, 1022, 1076, 1232; playground `wall.jl:435` | host transfers of size n; Gram matrices |
 | 8 | With rule parts every shift forms a Gram matrix that nothing reads (`_ruleCompression` omits `bracket = false`) and unstacks the groups by a product with the identity; `TwoPathDavidson` structures and counts its package twice at its first shift, and once to no use when deflated; a rule's product looks its method up by `which` at every call. | `rules/coupled.jl` 133, 237; `rules/davidson.jl` 218; `rules/interface.jl` 319 | per shift; per product |
-| 9 | `labels`, a K × K matrix of symbols, almost always all `:matrix`, is allocated and scanned in every quadratic. | `blocks.jl:261`, `quadratic.jl:1922` | 128 MB at K = 4 000 [M] |
-| 10 | `retract(q, …; at)` plans the pointwise structure again for a quadratic used for one product. | `placement.jl:1753` | 0.71 s of 0.89 s at 3 blocks of 10⁵ [M]; the dual solve passes no `at` |
 | 11 | A direct refinement ignores the caller's setup and factors anew, up to twice (`_refinementSetup` returns nothing unless the method is conjugate gradients). | `qcqp/evalSlots.jl:1854` | a factorization a refinement |
-| 12 | The margin's unit, `assemblyScale` (a direction quadratic assembled and its `spectrumBounds`), is computed at every `insideWall`: at a trial's check, at the same point's end check, and at the boundary; and again in `wallMargin`, for the barrier's floor. | playground `wall.jl` 30, 97, 550 | an assembly and a p × p eigenproblem each; 5 to 6 % of the samples on `knap12` and `lifted3` [M] |
 | 21 | A count through a composition (a block plan with a border) solves each chunk for the border's columns and forms the border's system with the chunks' terms, which only a solve through the composition reads: the count is the arrow's, from (Z, G, P) and the border's own block. `InertiaCount`'s counts, `_widen`'s, the counts around a settled quotient and `_composedCount` read the count alone. (The guard on ‖X_c‖ is the solves' too. The arrow takes its scaling from that system: a count without it scales by the border's own block, so that a certified count is the same number, and which counts are left open may differ.) | `blockPlan.jl:752` `_borderedShift`, 1298, 1322 | an LU of each chunk's bordered matrix, r solves and their n_c × r products, at each such shift [V; the saving I: #34 has a check beside a border at 1.17 to 1.27 of its time before, in the median] |
 
 **Moving results within rounding, or counts within a method's resolution.** Each needs its measurement, and a record in the notes' §9.
@@ -449,15 +444,14 @@ Built. The removals that were decided (RS34; §5, 10), on 2026-12-27, each a com
 
 ### Stage 2. Nothing computed twice (*identical*, or *counts*)
 
+Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's notes for RS10): RS4, $`\tilde{\mathbf{S}}`$ decomposed once a count; the first half of RS5, the gradient that `certificates` forms kept and read by the dual solve; RS9, the labels as the pairs labelled `:rule` and `_couplingsAlone` by the constructor that shares structures; RS10, the margin's unit kept with its point. Left:
+
 | item | what (the rows of §2.4) | bits |
 |---|---|---|
-| **RS4** (**Q**) | S̃ decomposed once a count; `_wallParts`' eigenvalues formed when read (row 1). | identical |
-| **RS5** (**Q**, **P**) | `certificates` keeps its gradient for `gradient!`, and is not run again at a point that has not changed: a stamp of (assembly, solves, magnitudes, the sources' changes), and the parts that a check changes taken apart (rows 2, 3). | identical; counts |
+| **RS5**, second half (**Q**, **P**) | `certificates` not run again at a point that has not changed: a stamp of (assembly, solves, magnitudes, the sources' changes, the check), and the parts that a check changes taken apart (row 3). Held: every way in which a slot changes must move the stamp, and a stale certificate is a wrong bound; what it saves is a part of the 7 and 10 % of `knap12`'s and `lifted3`'s samples that all of `certificates` took. | identical; counts |
 | **RS6** (**Q**) | `_bracket` from the compression at hand; the equalities' Gram once (row 5). The groups' Gram matrix formed once in a plain solve waits for W27, which replaces the basis that forms it. | identical |
-| **RS7** (**Q**, **P**) | A new source's coverage and host direction passed from `_seen` to `updateBarrier!`; the fresh sources' diagonal entries alone in `_sharesSettable` (row 7). | identical |
+| **RS7** (**Q**, **P**) | A new source's coverage and host direction passed from `_seen` to `updateBarrier!`; the fresh sources' diagonal entries alone in `_sharesSettable` (row 7). A source is added a few dozen times a solve: last of the stage. | identical |
 | **RS8** (**Q**) | Rule parts: `_ruleCompression`'s two keywords; the groups unstacked by a copy; `TwoPathDavidson`'s count handed on, and none when deflated; the guard at `_shiftSystems` (row 8; defect 1). | identical but a signed zero; counts |
-| **RS9** (**Q**) | `labels` stored only where a rule is undefined, behind an accessor; `_couplingsAlone` by the constructor that shares structures (rows 9, 10). | identical |
-| **RS10** (**P**) | The margin's unit kept with the point it was computed at (row 12). | identical |
 
 ### Stage 3. The interface completed
 

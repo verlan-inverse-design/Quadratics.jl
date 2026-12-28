@@ -310,7 +310,13 @@ _splitsFields(q::Quadratic, kept::Vector{Int})::Bool =
 
 # q's couplings and rule terms alone, on its layout (its parts shared): the
 # quadratic whose product with fixed values gives the couplings' products.
+# Without rule terms, on a layout of one field, the couplings' structure is
+# q's own and is not planned again (`_withCouplingsOf`): the plan's search
+# was most of a retraction at fixed values (developer notes §9, "Nothing
+# computed twice").
 function _couplingsAlone(q::Quadratic{T})::Quadratic{T} where {T}
+    q.rules === nothing && !isMixed(q.layout) &&
+        q.pointwise isa PointwiseStructure && return _withCouplingsOf(q)
     labels = _checkLabels(nothing, blockCount(q))
     (; pointwise, ruleStructure) = _quadraticStructures(
         q.layout, labels, nothing, q.couplings, q.rules, _deviceArray(q))

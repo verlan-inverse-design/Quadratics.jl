@@ -472,15 +472,14 @@ end
 # :rule in `labels` (which this writes), and the pointwise and rule
 # structures; the package's pointwise structure leaves the couplings that
 # touch rule blocks out.
-function _quadraticStructures(layout::BlockLayout, labels::Matrix{Symbol},
+function _quadraticStructures(layout::BlockLayout, labels::_RuleLabels,
                               lowRank, couplings, rules, like)::NamedTuple
     _checkPorts(layout, couplings, rules)
     # A mixed quadratic's: its realification's (src/mixed.jl), and the rule
     # structure of its coordinates, which its own products read.
     if isMixed(layout)
         rules === nothing ||
-            foreach(term -> (labels[term.blocks, term.blocks] .= :rule),
-                    rules)
+            foreach(term -> _labelRule!(labels, term.blocks), rules)
         ruleStructure = rules === nothing ? nothing :
             _ruleStructure(_coordinateLayout(layout), couplings, rules,
                            like === nothing ? Int[] : like)
@@ -494,7 +493,7 @@ function _quadraticStructures(layout::BlockLayout, labels::Matrix{Symbol},
                                         first(couplings).ξ)
         return (; pointwise, ruleStructure = nothing)
     end
-    foreach(term -> (labels[term.blocks, term.blocks] .= :rule), rules)
+    foreach(term -> _labelRule!(labels, term.blocks), rules)
     ruleStructure = _ruleStructure(layout, couplings, rules,
                                    like === nothing ? Int[] : like)
     return (; pointwise = _packagePointwise(layout, couplings, lowRank,
@@ -788,7 +787,7 @@ end
 # rule term for it (an undefined rule, or a label between two blocks, where no
 # rule can live) cannot be evaluated. Constructors, accessors, `copy`, `adapt`
 # and `show` do not call it. The block is found at construction: the labels
-# and the rule terms are fixed then, and the K² labels are not read again.
+# and the rule terms are fixed then.
 function _checkRules(q::Quadratic, operation::String)::Nothing
     rule = q.undefinedRule
     rule === nothing || throw(RuleUndefinedError(rule[1], rule[2], operation))
@@ -797,15 +796,19 @@ end
 
 # The first block (k, l), k ≤ l, labelled :rule without a rule term (the
 # terms `rules`, or nothing), or nothing: a term defines its blocks' pairs,
-# off the diagonal those of a rule over variable fields.
-function _firstUndefinedRule(labels::AbstractMatrix{Symbol},
+# off the diagonal those of a rule over variable fields. The first by k and
+# then by l, of the pairs labelled :rule alone.
+function _firstUndefinedRule(labels::_RuleLabels,
                              rules)::Union{Nothing, Tuple{Int, Int}}
+    isempty(labels.rule) && return nothing
     defined = Set{Tuple{Int, Int}}((k, l) for term in something(rules, ())
                                    for k in term.blocks for l in term.blocks)
-    for k in axes(labels, 1), l in k:size(labels, 2)
-        labels[k, l] === :rule && !((k, l) in defined) && return (k, l)
+    first = nothing
+    for pair in labels.rule
+        pair in defined && continue
+        (first === nothing || pair < first) && (first = pair)
     end
-    return nothing
+    return first
 end
 
 function _checkLength(q::Quadratic, x)::Bool

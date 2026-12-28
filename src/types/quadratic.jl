@@ -110,7 +110,7 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
     const lowRank::TL
     const layout::BlockLayout
     const couplings::TX
-    const labels::Matrix{Symbol}
+    const labels::_RuleLabels
     # nothing, or the couplings' PointwiseStructure (for a mixed quadratic
     # its realification's, a _MixedStructure)
     const pointwise::TP
@@ -161,7 +161,7 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
                             ruleStructure)
     end
     function Quadratic{T}(::_GivenParts, layout::BlockLayout,
-                          labels::Matrix{Symbol}, c::Real, b, D, offsets,
+                          labels::_RuleLabels, c::Real, b, D, offsets,
                           lowRank, couplings, pointwise, rules, ruleStructure
                           )::Quadratic{T} where {T<:Number}
         RealT = real(T)
