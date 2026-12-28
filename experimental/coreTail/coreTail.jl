@@ -49,10 +49,11 @@
 #   (1/8 is the least that the rule keeps), with a core of 2⁴⁰ that leaves
 #   2¹⁰: the form's distance from the stored quadratic;
 # - `cost`: what `remainder` costs. Quadratics of whole-number columns, a
-#   quarter of them sums of two others, at 10⁴ to 10⁶ rows and 4 to 96
-#   columns (`--rows=`, `--columns=`): `solve(q)` as it is and with
-#   `remainder`, and the seconds of its `_remainders` in that solve. Alone
-#   on the machine, four threads.
+#   quarter of them sums of two others or combinations of all the others,
+#   at 10⁴ to 10⁶ rows and 4 to 96 columns (`--rows=`, `--columns=`):
+#   `solve(q)` as it is and with `remainder`, the seconds of its
+#   `_remainders` in that solve, and those of the correction that is there
+#   today. Alone on the machine, four threads.
 using Quadratics, LinearAlgebra, Random, Printf
 
 # =============================================================================
@@ -95,6 +96,9 @@ const AS_IT_IS = """
 const GONE_LINE = """
     gone = off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
 """
+const LEFT_LINE = """
+    left, rounding = _leftOver(U, basis, lost, J, K[on], first_[on, :], norms)
+"""
 const LAST_LINE = "    return r, gone, lowr\n"
 
 # The package's text of `_projectedOff`, with `lowr` formed as `how` says.
@@ -102,7 +106,7 @@ function projectedOff(how::String)::String
     source = read(SOURCE, String)
     start = first(findfirst("function _projectedOff(", source))
     text = source[start:last(findnext("\nend\n", source, start))]
-    for lines in (AS_IT_IS, GONE_LINE, LAST_LINE)
+    for lines in (AS_IT_IS, GONE_LINE, LEFT_LINE, LAST_LINE)
         count(lines, text) == 1 ||
             error("_projectedOff is not as it was: ", strip(lines))
     end
@@ -125,6 +129,11 @@ function projectedOff(how::String)::String
 """)
     elseif how == "remainder"
         text = replace(text, AS_IT_IS => "    lowr = zeros(T, size(r)...)\n")
+        text = replace(text, LEFT_LINE => """
+    startedLeft = time_ns()
+""" * LEFT_LINE * """
+    _TAIL_LEFT[] += (time_ns() - startedLeft) / 1e9
+""")
         return replace(text, GONE_LINE => GONE_LINE * """
     if any(gone)
         started = time_ns()
@@ -197,6 +206,7 @@ end
 
 Core.eval(Quadratics, :(const _TAIL_NOTE = Ref{Any}($note)))
 Core.eval(Quadratics, :(const _TAIL_SECONDS = Ref(0.0)))
+Core.eval(Quadratics, :(const _TAIL_LEFT = Ref(0.0)))
 define!(how::String)::Nothing =
     (how == "asIs" || Core.eval(Quadratics, Meta.parse(projectedOff(how)));
      nothing)
@@ -258,8 +268,11 @@ function detailOf(P::NamedTuple)::NamedTuple
             dependence = Float64(maximum(abs, exact)))
 end
 
-# Which of three causes a form that is off has. `dropped`: the cut dropped
-# a lost part of a hundredth of itself or more (known with `noted` alone).
+# Which cause a form that is off has. `kept`: the dependence on the basis
+# is a half or more, which is z itself (whole numbers): the column that is
+# in the span of the others did not leave, and `lowr` has no part in it.
+# `dropped`: the cut dropped a lost part of a hundredth of itself or more
+# (known with `noted` alone).
 # `coefficient`: none was, and yet the dependence on the basis is off zero
 # by more than `dependenceOff` (2¹⁴ε², 1e-27 in Float64, where the extended
 # precision has it to 1e-29 or better; a core of weight w that leaves wτ
@@ -270,6 +283,7 @@ end
 # `other`: none of these.
 dependenceOff(::Type{T}) where {T} = Float64(2.0^14 * eps(T)^2)
 function kindOf(row::NamedTuple, limit::Float64)::String
+    row.dependence >= 0.5 && return "kept"
     row.largest >= 0.01 && return "dropped"
     row.dependence > limit && return "coefficient"
     return any(row.cancels) ? "other" : "working precision"
@@ -340,7 +354,7 @@ function tailLines(::Type{T}, seeds)::Nothing where {T}
     println("the forms off by more than 100 ε, by their cause: ",
             join(("$(count(==(kind), kinds)) $kind"
                   for kind in ("dropped", "coefficient", "working precision",
-                               "other")), ", "),
+                               "kept", "other")), ", "),
             LOWR == "noted" ? "" : " (a dropped part is known with " *
                                    "--lowr=noted alone)")
     println("  ε | seed | rows, columns, kept | the condition number of ",
@@ -356,16 +370,19 @@ function tailLines(::Type{T}, seeds)::Nothing where {T}
                 row.coefficient, kind)
     end
     println("the dependence on the basis, (R + lowR)z, by the condition ",
-            "number of the unit columns' Gram matrix: programs | the ",
+            "number of the unit columns' Gram matrix: programs | of them ",
+            "with the column kept (a half or more) | of the others, the ",
             "median | 99 of 100 under | the largest | over ",
-            round(limit; sigdigits = 2))
+            @sprintf("%.1e", limit))
     for (low, high) in ((1, 10), (10, 100), (100, 1000), (1000, Inf))
-        d = sort([row.dependence for row in rows
-                  if low <= row.condition < high])
-        isempty(d) && continue
-        @printf("  %5g to %5g | %6d | %8.2e | %8.2e | %8.2e | %d\n", low, high,
-                length(d), d[cld(end, 2)], d[cld(99 * end, 100)], last(d),
-                count(>(limit), d))
+        all_ = [row.dependence for row in rows
+                if low <= row.condition < high]
+        isempty(all_) && continue
+        d = sort(filter(<(0.5), all_))
+        isempty(d) && (d = [NaN])
+        @printf("  %5g to %5g | %6d | %5d | %8.2e | %8.2e | %8.2e | %d\n", low,
+                high, length(all_), count(>=(0.5), all_), d[cld(end, 2)],
+                d[cld(99 * end, 100)], last(d), count(>(limit), d))
     end
     return nothing
 end
@@ -477,16 +494,24 @@ numbers(name::String, default::Vector{Int})::Vector{Int} =
      [round(Int, parse(Float64, part)) for part in split(text, ",")])
 
 # n rows and p columns of whole numbers from −3 to 3, the last quarter of
-# them each the sum or difference of two of the others, under a positive
-# core and a diagonal of order one: nothing cancels, and p/4 columns leave.
-function costQuadratic(n::Int, p::Int)::Quadratic
+# them each in the span of the others, under a positive core and a
+# diagonal of order one: nothing cancels, and p/4 columns leave. A column
+# that leaves is the sum or difference of two of the others, or with
+# `dense` a combination of all of them by whole numbers from −2 to 2: the
+# remainders are formed one kept column after another, of those that some
+# column that leaves has a coefficient on.
+function costQuadratic(n::Int, p::Int, dense::Bool)::Quadratic
     rng = Xoshiro(n + p)
     kept = p - p ÷ 4
     U = zeros(n, p)
     U[:, 1:kept] .= rand(rng, -3:3, n, kept)
     for j in kept+1:p
-        a, b = rand(rng, 1:kept, 2)
-        U[:, j] .= view(U, :, a) .+ rand(rng, (-1, 1)) .* view(U, :, b)
+        if dense
+            U[:, j] .= view(U, :, 1:kept) * rand(rng, -2:2, kept)
+        else
+            a, b = rand(rng, 1:kept, 2)
+            U[:, j] .= view(U, :, a) .+ rand(rng, (-1, 1)) .* view(U, :, b)
+        end
     end
     B = randn(rng, p, p) ./ sqrt(p)
     return Quadratic{Float64}(n; b = ones(n), D = Diagonal(1 .+ rand(rng, n)),
@@ -495,18 +520,20 @@ end
 
 least(f)::Float64 = minimum(@elapsed(f()) for _ in 1:3)
 
-# The seconds of a warm `solve(q)` at each size, and of `remainder`'s own
-# part in one (zero as the package is).
-function costOf(sizes)::Vector{NTuple{2, Float64}}
-    seconds = NTuple{2, Float64}[]
+# The seconds of a warm `solve(q)` at each size, and in one such solve
+# those of `remainder`'s own part and of the correction that is there
+# today, `_leftOver` (both zero as the package is: neither is clocked).
+function costOf(sizes, dense::Bool)::Vector{NTuple{3, Float64}}
+    seconds = NTuple{3, Float64}[]
     for (n, p) in sizes
-        q = costQuadratic(n, p)
+        q = costQuadratic(n, p, dense)
         solve(q)
         whole = least(() -> solve(q))
-        Quadratics._TAIL_SECONDS[] = 0.0
+        Quadratics._TAIL_SECONDS[] = Quadratics._TAIL_LEFT[] = 0.0
         result = solve(q)
-        push!(seconds, (whole, Quadratics._TAIL_SECONDS[]))
-        n == first(first(sizes)) && p == last(first(sizes)) &&
+        push!(seconds, (whole, Quadratics._TAIL_SECONDS[],
+                        Quadratics._TAIL_LEFT[]))
+        (n, p) == first(sizes) &&
             println("(", n, " rows, ", p, " columns: ", result.status, ")")
         q = nothing
         GC.gc()
@@ -520,15 +547,20 @@ function costLines()::Nothing
     println("what the remainder costs: ", Threads.nthreads(), " Julia ",
             "threads, ", BLAS.get_num_threads(), " of BLAS, the backend ",
             Quadratics.cpuBackend())
-    asItIs = costOf(sizes)
+    asItIs = [costOf(sizes, dense) for dense in (false, true)]
     define!("remainder")
-    with = Base.invokelatest(costOf, sizes)
-    println("rows | columns | that leave | solve(q), ms: as it is | with ",
-            "the remainder | of that, its _remainders and their ",
-            "coefficients | times as long")
-    for ((n, p), (before, _), (after, own)) in zip(sizes, asItIs, with)
-        @printf("  %9d %4d %4d | %10.2f %10.2f %10.2f | %5.2f\n", n, p, p ÷ 4,
-                1e3 * before, 1e3 * after, 1e3 * own, after / before)
+    with = [Base.invokelatest(costOf, sizes, dense) for dense in (false, true)]
+    for (i, name) in enumerate(("sums of two", "dense combinations"))
+        println("the columns that leave are ", name, ": rows | columns | ",
+                "that leave | solve(q), ms: as it is | with the remainder ",
+                "| of that, its _remainders and their coefficients | the ",
+                "correction that is there today (_leftOver) | times as long")
+        for ((n, p), (before, _, _), (after, own, left)) in
+                zip(sizes, asItIs[i], with[i])
+            @printf("  %9d %4d %4d | %10.2f %10.2f %10.2f %10.2f | %5.2f\n",
+                    n, p, p ÷ 4, 1e3 * before, 1e3 * after, 1e3 * own,
+                    1e3 * left, after / before)
+        end
     end
     return nothing
 end
