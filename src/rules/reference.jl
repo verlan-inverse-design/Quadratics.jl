@@ -5,7 +5,7 @@
 # no witnesses), and can withhold their factorization, so that each route of
 # the coupled methods can be tested against them, and a new rule against
 # them in the conformance kit (src/rules/conformance.jl). The types are in
-# src/types.jl.
+# src/types/.
 
 # =============================================================================
 # DenseRule: R(ϑ) = w·R₀ + Diagonal(d)

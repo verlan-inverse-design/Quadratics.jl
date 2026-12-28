@@ -2,7 +2,7 @@
 # products, energies, norm bound and dense form of its rule operator, the sum
 # of its rule terms and of its couplings on rule ports. Plain couplings (port
 # 1 on both sides) are pointwise entries of A and stay with the couplings
-# (src/quadratic.jl).
+# (src/quadratic/operations.jl).
 
 # out += α·R_q·V for a vector or a matrix V over the flat x, R_q the rule
 # operator of q: each term's R(ϑ) on its block, and every coupling on a rule's

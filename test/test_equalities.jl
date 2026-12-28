@@ -1,4 +1,4 @@
-# Equalities (`Equalities`, src/quadratic.jl): the linear equalities a
+# Equalities (`Equalities`, src/quadratic/): the linear equalities a
 # quadratic is held to, Fᴴx + φ = 0, as equality groups among its factor
 # groups (developer notes §2, "Equalities"). The references: the quadratic
 # without them, whose function theirs is; the equalities' dense homogeneous

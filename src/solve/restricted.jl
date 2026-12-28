@@ -203,15 +203,15 @@ end
 # slot), is formed here when nothing; the results are the same either way,
 # its products with the pointwise part counted as when it is formed.
 # `kept`: what a caller keeps of conjugate gradients' set-up from one call
-# to the next (`_CGKept`, src/solve/iterative.jl), or nothing. `given`: the
-# quadratic whose solved form q is.
+# to the next (`_CGKept`, src/solve/iterative/kept.jl), or nothing. `given`:
+# the quadratic whose solved form q is.
 function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
                      restricted::Union{Nothing, _Restricted} = nothing,
                      kept::Union{Nothing, _CGKept} = nothing,
                      given::Quadratic = q)::SolveResult
     # The stiff columns are held with the equalities (`_stiffHeld`,
-    # src/solve/iterative.jl).
+    # src/solve/iterative/stiff.jl).
     stiff, made = method isa ConjugateGradient ?
                   _keptStiff!(kept, method, q, nothing) : (nothing, false)
     stiff === nothing ||
@@ -361,7 +361,7 @@ end
 # columns: the held quadratic's own search came first (`_heldSolve!`), and
 # the search would compress the group of the equalities' columns, 2m
 # columns on every row, to find none. Lanczos holds its congruence
-# (`_heldCongruence`, src/solve/iterative.jl; the split's first run is
+# (`_heldCongruence`, src/solve/iterative/lanczos.jl; the split's first run is
 # Lanczos's).
 _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
 _heldKeyword(::Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos},

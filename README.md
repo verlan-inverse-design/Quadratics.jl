@@ -185,14 +185,24 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   using Quadratics: Quadratic, solve        # or bring in what you use
   ```
 
-  `types.jl` holds every struct and abstract type. `quadratic.jl` holds the
-  quadratic's constructors, its evaluations and the operator A; its variable
+  `types/` holds every struct and abstract type, a file a layer.
+  `quadratic/` holds the
+  quadratic: its factored part (`factored.jl`), its constructors
+  (`construct.jl`), its evaluations and the operator A (`operations.jl`),
+  the bounds on A (`bounds.jl`), its dense homogeneous matrix
+  (`reference.jl`) and the projector of the equalities it is held to
+  (`equalities.jl`); its variable
   splits into blocks (`blocks.jl`), smaller quadratics are placed into larger
-  ones by weighted sums (`placement.jl`), and `pointwise.jl` factors the
+  ones by weighted sums (`placement.jl`) and read back on some of their
+  blocks (`retract.jl`), and `pointwise.jl` factors the
   pointwise part D + Ξ at the shifts the solvers need; `mixed.jl` holds
   the quadratics on real and complex blocks at once, and their
   realification. `solve/` holds the
-  solves and definiteness checks, direct and iterative, `blockPlan.jl` the
+  solves and definiteness checks: their interface, the direct methods
+  (`direct/`, with the bordered system, its formation and its refinement
+  beside it), the methods by products (`iterative/`), the columns' basis,
+  the wall's span and a block plan's border; `blockPlan.jl` and `chunks.jl`
+  hold the
   chunks of blocks the direct methods split their work into,
   `splitCertificate.jl` the split certificate of λ_min, `wallComplement.jl`
   the check on the wall's complement, `workspace.jl` the storage they
@@ -203,8 +213,10 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   `device.jl` the copies between host and device). `rules/` holds the rule
   parts: operators known only through their own code, such as Green functions,
   with their interface, solvers and conformance kit. `qcqp/` holds the
-  Lagrangian: constraint families (`families.jl`), the type and its shared state
-  (`lagrangian.jl`), the operations on an evaluation slot (`evalSlots.jl`), the
+  Lagrangian: constraint families (`families/`, a file a kind), the type and
+  its shared state (`lagrangian.jl`), the operations on an evaluation slot
+  (`slots.jl`, with the bounds behind its certificates, what a caller keeps
+  between calls and the assembly of its sums in files of their own), the
   wall sources' recombination (`walls.jl`), the full dual's operations in
   the underlying multipliers (`underlying.jl`) and the barrier model
   (`barrierModel.jl`).

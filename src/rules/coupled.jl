@@ -1,7 +1,7 @@
 # The direct methods with rule parts (developer notes §11): solves, counts
 # and the minimum eigenvalue of a quadratic whose rule blocks are coupled to
 # the package's parts, from the rules' own factorizations. The types
-# (_RuleBase, _RuleBlockSystem, _CoupledSystem) are in src/types.jl.
+# (_RuleBase, _RuleBlockSystem, _CoupledSystem) are in src/types/.
 #
 # With the package side y split at the shift σ into the small set S and the
 # rest S̄ as in §6, in the factor basis z = Tᴴy of its pointwise part, and a

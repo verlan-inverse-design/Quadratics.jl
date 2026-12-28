@@ -1,6 +1,6 @@
 # Workspaces: storage that the solvers and the maps of the pointwise
 # factorization reuse across calls instead of allocating arrays of size n
-# (developer notes §9). The type is in src/types.jl.
+# (developer notes §9). The type is in src/types/.
 
 """
     Workspace()

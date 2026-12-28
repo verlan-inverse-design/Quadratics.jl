@@ -1,7 +1,7 @@
 # The interface of rule parts (developer notes §11): what a rule provides,
 # what is optional, and the protocol of its parameter. The types (RulePart,
 # OperatorRule, PortRule, RuleParameter, DiagonalParameter, PortParameter,
-# RuleTerm) are in src/types.jl.
+# RuleTerm) are in src/types/.
 #
 # A rule is a family R(ϑ) of Hermitian operators on one block of x, linear in
 # its parameter ϑ. The package reaches a rule only through these functions:

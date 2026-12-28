@@ -677,7 +677,7 @@ end
 
 # LiftedFamily: the fields k and l pair under a copy as their homogeneous
 # columns do under Q̂ᵢ, half the first of each with the second of the other
-# (`_addLiftedPairings!`, src/qcqp/families.jl), summed into the columns
+# (`_addLiftedPairings!`, src/qcqp/families/lifted.jl), summed into the columns
 # l ≥ k of a workspace.
 function _crossPairings!(P::AbstractMatrix, errors::_LiftedErrors, family,
                          x::AbstractVector, Y::AbstractMatrix,
@@ -700,8 +700,8 @@ end
 
 # RuleFamily: the fields k and l pair under Q̂ᵢ through their ports'
 # values, from one product with each port on Y (`_addRulePairing!`,
-# src/qcqp/families.jl), summed into the columns l ≥ k of a workspace; and
-# a rule family's lifted copies through the ports' values of their two
+# src/qcqp/families/rule.jl), summed into the columns l ≥ k of a workspace;
+# and a rule family's lifted copies through the ports' values of their two
 # sides (`_addRuleLiftedPairings!`).
 function _crossPairings!(P::AbstractMatrix, errors::_RuleErrors, family,
                          x::AbstractVector, Y::AbstractMatrix,

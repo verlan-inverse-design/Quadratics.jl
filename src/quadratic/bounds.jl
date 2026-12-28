@@ -1,0 +1,321 @@
+# Bounds on a quadratic's operator (developer notes §2 and §6): `normBound`
+# and `spectrumBounds`, and the norms of the factored part that they and the
+# methods' scales are made of.
+
+"""
+    normBound(q)
+
+An upper bound on the spectral norm of A from its structure,
+`‖D + Ξ‖ + ‖U|C|Uᴴ‖`, plus the rule parts' bounds: the pointwise part by
+row sums, maxᵢ (|dᵢ| + Σ |ξ| over the couplings at i), which is max|dᵢ|
+without couplings; the factor groups by ‖U|C|Uᴴ‖ = λ_max(S UᴴU Sᴴ), with U
+the stacked columns and S the block-diagonal |C_g|^½, from the Gram matrix
+UᴴU and the cores on the host (equal to ‖UCUᴴ‖ for definite cores; a core
+with eigenvalues of both signs is taken on its columns scaled to unit norm,
+so that the bound is the same however a group's columns are scaled against
+its core); and for
+each rule part [`ruleNormBound`](@ref), plus max|ξ|·‖Lⱼ‖ for each coupling
+on its port j. The solvers use it as the scale ‖A‖ of their tolerances and
+residuals.
+
+Where the block plan splits q into chunks ([`blockPlan`](@ref)), the factor
+groups' term is the plan's, as the direct methods take it there: the
+largest chunk's ‖U|C|Uᴴ‖ plus the border groups', from Gram matrices of
+the chunks' columns alone. It equals the whole's up to rounding without a
+border, since groups in different chunks share no block, and is at most
+twice it with one; a quadratic the plan keeps whole, small ones among
+them, has the whole's.
+"""
+normBound(q::Quadratic)::Real =
+    isMixed(q) ? normBound(_realification(q)) :
+                 _normBound(q, _pointwiseNorm(q))
+
+# normBound(q) from the bound on its pointwise part, `_pointwiseNorm(q)`, for
+# the callers that need that bound too; and from its rule terms' norms
+# (`_ruleNorms(q)`) for those that need these as well: for a rule that gives
+# no bounds each is an estimate from fifteen Lanczos steps, to form once.
+# `norms`, each rule term's norms that no parameter changes (`_RuleNorms`),
+# spare those products to a caller that holds them (a Lagrangian,
+# `_keptNormBound`; `_rulesNormBound`). `plan`, a caller's block plan of q
+# (`_factoredNorm`), or nothing for q's own.
+function _normBound(q::Quadratic{T}, pointwiseNorm::Real,
+                    ruleNorms = nothing; norms = nothing,
+                    plan::Union{Nothing, BlockPlan} = nothing
+                    )::real(T) where {T}
+    _checkRules(q, "normBound")
+    bound = pointwiseNorm + _factoredNorm(q, plan)
+    q.rules === nothing && return bound
+    return bound + _rulesNormBound(q, ruleNorms; norms)
+end
+
+"""
+    spectrumBounds(q)
+
+Bounds (lower, upper) on the spectrum of A from its structure,
+lower·I ⪯ A ⪯ upper·I: the pointwise part by the Gershgorin intervals of
+its rows, minᵢ (dᵢ − Σ |ξ|) and maxᵢ (dᵢ + Σ |ξ|) over the couplings at i;
+the factored part by its extreme eigenvalues with zero between them, from
+the eigendecompositions on the host of the stacked U's Gram matrix balanced
+by the cores and of the cores' signs in its basis, widened by their
+rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns; and the rule parts
+by their bounds, as in [`normBound`](@ref), on both sides (for a rule that
+gives no norm bound they are an estimate's, as there, and bound nothing).
+
+They are sharper than ∓`normBound(q)`, which adds each group's |C_g| on its
+directions, where the cores' signs cancel or the spectrum is far from
+symmetric about zero; where the parts are semidefinite `normBound(q)` is
+the norm itself, and they can exceed it by their widening. For the change
+of an operator, such as a Lagrangian's `directionQuadratic!`, `-lower`
+bounds its largest decrease and `upper` its largest increase (developer
+notes §7, "The carried split").
+"""
+function spectrumBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+    _checkRules(q, "spectrumBounds")
+    isMixed(q) && return spectrumBounds(_realification(q))
+    lower, upper = _pointwiseBounds(q)
+    factorLower, factorUpper = _factorBounds(q)
+    rules = q.rules === nothing ? zero(real(T)) : _rulesNormBound(q)
+    return lower + factorLower - rules, upper + factorUpper + rules
+end
+
+"""
+    hasNormBound(q)
+
+Whether [`normBound`](@ref) and [`spectrumBounds`](@ref) bound A: true
+without rule parts, and with them when every rule gives its bounds
+([`operatorNormBound`](@ref), [`portNormBound`](@ref) for each of its
+ports, or a [`ruleNormBound`](@ref) of its own). The norm of a rule that
+gives none is estimated from products, and the two are then scales: what
+must hold as a bound, such as the change a carried certificate allows for
+([`CarriedSplit`](@ref)), cannot be taken from them.
+"""
+hasNormBound(q::Quadratic)::Bool = q.rules === nothing || _rulesBounded(q)
+
+# Gershgorin bounds of the pointwise part D + Ξ: the least of dᵢ − Σ |ξ| and
+# the most of dᵢ + Σ |ξ| over the rows, the sums over the couplings at i
+# (those on a rule's port count with the rule); zeros for no rows.
+function _pointwiseBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+    RealT = real(T)
+    (q.n == 0 || (q.D === nothing && q.couplings === nothing)) &&
+        return zero(RealT), zero(RealT)
+    d = q.D === nothing ? _zerosLike(_prototype(q), RealT, q.n) :
+        real.(q.D.diag)
+    q.couplings === nothing && return RealT(minimum(d)), RealT(maximum(d))
+    radii = _couplingRadii(q)
+    return RealT(minimum(d .- radii)), RealT(maximum(d .+ radii))
+end
+
+# Σⱼ|Ξᵢⱼ| for every row i, over the couplings not on a rule's port (those
+# count with the rule): the Gershgorin radii of the pointwise part.
+function _couplingRadii(q::Quadratic{T})::AbstractVector{real(T)} where {T}
+    radii = _zerosLike(_prototype(q), real(T), q.n)
+    for x in something(q.couplings, ())
+        _isPlain(x) || continue
+        view(radii, x.globalRows) .+= abs.(x.ξ)
+        view(radii, x.globalCols) .+= abs.(x.ξ)
+    end
+    return radii
+end
+
+# The extreme eigenvalues of the factored part Σ_g U_gC_gU_gᴴ = (USᴴ)J(USᴴ)ᴴ,
+# with zero between them: those of K = XᴴJX for the balanced Gram matrix
+# S UᴴU Sᴴ = XXᴴ (`_balancedGram`; X = WΛ^{1/2} from its eigendecomposition
+# on the host), which has the part's nonzero eigenvalues, widened by the
+# rounding of the two decompositions, of order rε‖U|C|Uᴴ‖ (‖J‖ ≤ 1; the
+# unbalanced Gram matrix's took rε‖C‖₂‖U‖₂² until 2026-12-12, developer
+# notes §2, "The norm bound"), and for a few columns more than that: up to
+# 86ε with LAPACK and 40ε with faer at any r from 3 to 8, 23ε at two. Zeros
+# when the part is absent, and the whole line for a core that is not finite.
+function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+    RealT = real(T)
+    (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
+        return zero(RealT), zero(RealT)
+    balanced = _balancedGram(q.lowRank, _stackedGram(q.layout, q.lowRank))
+    balanced === nothing && return RealT(-Inf), RealT(Inf)
+    M, signs = balanced
+    Λ, W = hermitianEigen(M)
+    Λ = max.(Λ, zero(RealT))
+    X = W .* transpose(sqrt.(Λ))
+    K = zeros(eltype(X), size(X, 2), size(X, 2))
+    for (J, columns) in zip(signs, _groupColumns(q.lowRank))
+        isempty(columns) && continue
+        K .+= X[columns, :]' * J * X[columns, :]
+    end
+    δ = hermitianEigen((K + K') / 2)[1]
+    r = length(Λ)
+    rounding = 8 * max(r, min(r^2, 16)) * eps(RealT) * RealT(last(Λ))
+    return min(RealT(first(δ)), zero(RealT)) - rounding,
+           max(RealT(last(δ)), zero(RealT)) + rounding
+end
+
+# The factored part's term of normBound(q): where the block plan keeps q
+# whole, ‖U|C|Uᴴ‖ of its stacked groups (`_wholeFactoredNorm`); where it
+# splits q into chunks, the plan's bound, the largest chunk's term plus the
+# border's (`_plannedFactoredNorm`), as the direct methods take it on the
+# block path, without the dense Gram matrix of every group's columns that
+# costs O(p²) memory and O(p³) time in their total rank p (developer notes
+# §6, "Block plans"). `plan` is a caller's plan of q (a whole one takes the
+# whole's term), or nothing for q's own, `blockPlan(q)`. Zero when the part
+# is absent.
+function _factoredNorm(q::Quadratic{T},
+                       plan::Union{Nothing, BlockPlan} = nothing
+                       )::real(T) where {T}
+    # A mixed quadratic's groups on its realification, where Π acts.
+    if isMixed(q)
+        realified = _realification(q)
+        return plan !== nothing && !_isChunked(plan) ?
+               _wholeFactoredNorm(realified) : _factoredNorm(realified)
+    end
+    RealT = real(T)
+    (q.lowRank === nothing || _rank(q.lowRank) == 0) && return zero(RealT)
+    plan === nothing && (plan = blockPlan(q))
+    _isChunked(plan) && return RealT(_plannedFactoredNorm(q, plan))
+    return _wholeFactoredNorm(q)
+end
+
+# ‖U|C|Uᴴ‖ of q's stacked groups (`_factoredScale`), from the Gram matrix of
+# all their columns: the factored part's term of a quadratic kept whole, and
+# of each chunk of a plan.
+function _wholeFactoredNorm(q::Quadratic{T})::real(T) where {T}
+    isMixed(q) && return _wholeFactoredNorm(_realification(q))
+    RealT = real(T)
+    (q.lowRank === nothing || _rank(q.lowRank) == 0) && return zero(RealT)
+    return RealT(_factoredScale(q.lowRank,
+                                _stackedGram(q.layout, q.lowRank)))
+end
+
+# ‖U|C|Uᴴ‖ = λ_max(S UᴴU Sᴴ) of factor groups (anything with fields U and
+# C), from the Gram matrix of their stacked U, S the block-diagonal |C_g|^½,
+# an indefinite core's on columns of unit norm (`_balancedGram`; developer
+# notes §2, "The norm bound"): a bound on ‖UCUᴴ‖ (−|C| ⪯ C ⪯ |C|) that
+# equals it for a definite core and exceeds it only by what the core's signs
+# cancel between columns of unit norm, where ‖C‖‖U‖² paired the largest core
+# value with the longest column whatever their own product. Zero for no
+# columns,
+# and infinite for a core that is not finite (which the direct methods then
+# refuse, on every backend, where the backends' eigensolvers fail each its
+# own way). normBound(q), the compression's ‖A‖ and its d_max without a
+# diagonal all take it, through a kept Gram matrix where there is one, whose
+# groups' it is (`_factoredTerm!`).
+function _factoredTerm!(kept::_KeptGram)::Real
+    kept.factored[] === nothing &&
+        (kept.factored[] = _factoredScale(
+             [(; U, C) for (U, C) in zip(kept.U, kept.C)], kept.gram))
+    return kept.factored[]
+end
+function _factoredScale(groups, gram::AbstractMatrix)::Real
+    RealT = real(eltype(gram))
+    isempty(gram) && return zero(RealT)
+    balanced = _balancedGram(groups, gram)
+    balanced === nothing && return RealT(Inf)
+    M = first(balanced)
+    isdiag(M) && return max(RealT(maximum(real, diag(M))), zero(RealT))
+    return RealT(_gramNorm²(M))
+end
+
+# The stacked groups' Gram matrix balanced by their cores, S UᴴU Sᴴ with S
+# block diagonal, S_g = |C_g|^½, and each core as S_gᴴ J_g S_g: J_g the signs
+# of a diagonal core, and otherwise V sign(Λ) Vᴴ from C_g = VΛVᴴ, Hermitian
+# and of norm at most one, so that UCUᴴ = (USᴴ) J (USᴴ)ᴴ. A diagonal core
+# scales its rows and columns by |cᵢ|^½, the diagonal itself being |cᵢ|·gᵢᵢ,
+# so that orthonormal columns under a diagonal core (an objective stored by
+# its eigendecomposition) give its |cᵢ| exactly; any other core by its
+# eigendecomposition. A core with eigenvalues of both signs is taken on
+# columns of unit norm, U_gC_gU_gᴴ = (U_gN⁻¹)(NC_gN)(U_gN⁻¹)ᴴ with N the
+# columns' norms: S_g = |NC_gN|^½N⁻¹ and J_g the signs of NC_gN, so that
+# the bound does not change when a column is scaled against the core
+# (developer notes §2, "The norm bound"); a diagonal core's term does not
+# either, and a definite core's is the norm itself. Returns (M, [J_g]), or
+# nothing for a core that is not finite.
+function _balancedGram(groups,
+                       gram::AbstractMatrix)::Union{Nothing, Tuple}
+    M = copy(gram)
+    signs = Matrix[]
+    # The cores on the host, read from a device in one transfer, each
+    # balanced by a function compiled for its type (`_allOnHost` returns
+    # `Array`s of no declared type, so the loop itself is not).
+    cores = _allOnHost([group.C for group in groups])
+    for (C, columns) in zip(cores, _groupColumns(groups))
+        _balanceByCore!(M, signs, gram, C, columns) || return nothing
+    end
+    return M, signs
+end
+
+# One group's part of `_balancedGram`: M's rows and columns of the group
+# balanced by its core C (on the host), and the core's signs pushed; false
+# where C is not finite.
+function _balanceByCore!(M::AbstractMatrix, signs::Vector{Matrix},
+                         gram::AbstractMatrix, C::AbstractMatrix,
+                         columns)::Bool
+    all(isfinite, C) || return false
+    if isdiag(C)
+        c = real.(diag(C))
+        s = sqrt.(abs.(c))
+        M[columns, :] .*= s
+        M[:, columns] .*= transpose(s)
+        for (j, column) in enumerate(columns)
+            M[column, column] = real(gram[column, column]) * abs(c[j])
+        end
+        push!(signs, Matrix{eltype(C)}(Diagonal(sign.(c))))
+    else
+        λ, V = hermitianEigen(C)
+        if first(λ) < 0 < last(λ)
+            # Eigenvalues of both signs: |C| changes with the scaling of
+            # the columns against the core, which leaves U C Uᴴ as it is,
+            # so the columns are scaled to unit norm first, by N.
+            ν = _gramColumnNorms(gram, columns)
+            NCN = ν .* C .* transpose(ν)
+            all(isfinite, NCN) || return false
+            λ, V = hermitianEigen((NCN + NCN') / 2)
+            S = (V * Diagonal(sqrt.(abs.(λ))) * V') ./ transpose(ν)
+            M[columns, :] .= S * M[columns, :]
+            M[:, columns] .= M[:, columns] * S'
+        else
+            S = V * Diagonal(sqrt.(abs.(λ))) * V'
+            M[columns, :] .= S * M[columns, :]
+            M[:, columns] .= M[:, columns] * S
+        end
+        push!(signs, V * Diagonal(sign.(λ)) * V')
+    end
+    return true
+end
+
+# The norms of the columns `columns` of a stacked U, from the diagonal of its
+# Gram matrix on the host; one for a zero column, which stays as it is.
+function _gramColumnNorms(gram::AbstractMatrix, columns)::Vector
+    RealT = real(eltype(gram))
+    function columnNorm(ν²)::RealT
+        ν = sqrt(max(RealT(real(ν²)), zero(RealT)))
+        return ν > 0 ? ν : one(RealT)
+    end
+    return [columnNorm(gram[column, column]) for column in columns]
+end
+
+# ‖C‖₂ = max_g ‖C_g‖₂ of factor groups (anything with a field C), on the
+# host: max |C_ii| for a diagonal core, exactly, and otherwise from the
+# eigenvalues of C_g alone; zero for no columns, and infinite for a core that
+# is not finite. The split certificate's lift takes its core from it
+# (normBound's factored term is `_factoredScale`).
+function _coreNorm(groups, ::Type{RealT})::RealT where {RealT}
+    normC = zero(RealT)
+    # The cores on the host, read from a device in one transfer, each one's
+    # norm by a function compiled for its type (as in `_balancedGram`).
+    for C in _allOnHost([group.C for group in groups])
+        normCore = _hostCoreNorm(C, RealT)
+        normCore === nothing && continue
+        normCore === missing && return RealT(Inf)
+        normC = max(normC, normCore)
+    end
+    return normC
+end
+
+# ‖C‖₂ of one core on the host, for `_coreNorm`: nothing for an empty core
+# and missing for one that is not finite.
+function _hostCoreNorm(C::AbstractMatrix,
+                       ::Type{RealT})::Union{Nothing, Missing,
+                                             RealT} where {RealT}
+    isempty(C) && return nothing
+    all(isfinite, C) || return missing
+    return RealT(isdiag(C) ? maximum(abs ∘ real, diag(C)) :
+                 maximum(abs, hermitianEigenvalues(C)))
+end

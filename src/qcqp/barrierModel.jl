@@ -17,7 +17,7 @@
 # events, a crash or a consolidation, and holds nothing that a decision does
 # not read: a consolidation keeps the span of the sources and of the packs'
 # constituents alone. The report's diagnostics are K × K Grams of the fields
-# on the device. The types are in src/types.jl.
+# on the device. The types are in src/types/.
 
 # The rows of the memory transformed at a time (`_transformMemory!`), the
 # product of a view into one buffer of this many rows: speed and the

@@ -1,4 +1,4 @@
-# The families of a lift along directions (src/qcqp/families.jl; developer
+# The families of a lift along directions (src/qcqp/families/; developer
 # notes §10, "Lifted copies"): the lifted copies of a pointwise structure's
 # constraints between two columns of the lift's moment (LiftedFamily) and
 # the definitions of a variable field (DefinitionFamily), against the copies

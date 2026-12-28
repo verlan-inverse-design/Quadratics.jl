@@ -406,8 +406,8 @@ end
 # LiftedFamily: a copy is the pairing of its two homogeneous columns ĥ_a and
 # ĥ_b of the factor's column under Q̂ᵢ, so its derivative along δẑ = (0, z)
 # is twice the pairing of the column with z (`_addLiftedPairings!`,
-# src/qcqp/families.jl): for the complex lift, the real and imaginary parts
-# of a complex copy's, each real-bilinear in the realified rows.
+# src/qcqp/families/lifted.jl): for the complex lift, the real and imaginary
+# parts of a complex copy's, each real-bilinear in the realified rows.
 function _errorsAlong!(dE::AbstractMatrix, errors::_LiftedErrors, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
@@ -460,7 +460,7 @@ end
 # RuleFamily: a point error is the pairing of the factor's column (1, x) or
 # (0, yₖ) with itself under Q̂ᵢ, so its derivative along δẑ = (0, z) is
 # twice the column's pairing with (0, z) (`_addRulePairing!`,
-# src/qcqp/families.jl), through the ports' values of [x Y] and of Z from
+# src/qcqp/families/rule.jl), through the ports' values of [x Y] and of Z from
 # one product with each port on both; and for a rule family's lifted
 # copies, twice the pairing of the factor's column with z under a copy
 # (`_addRuleLiftedPairings!`), as for a pointwise structure's.

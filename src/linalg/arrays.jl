@@ -235,3 +235,25 @@ _columnsOf(argument::AbstractMatrix, block::AbstractUnitRange)::AbstractMatrix =
 # magnitudes, |a||b|.
 _innerTerm(a::Number, b::Number)::Number = conj(a) * b
 _absTerm(a::Number, b::Number)::Real = abs(a) * abs(b)
+
+(_zerosLike(proto, ::Type{T}, dims...)::AbstractArray{T}) where {T} =
+    fill!(similar(proto, T, dims...), 0)
+
+_asMatrix(V::AbstractVector)::AbstractMatrix = reshape(V, :, 1)
+_asMatrix(V::AbstractMatrix)::AbstractMatrix = V
+
+# Column norms and column inner products, one scalar per column on the host.
+_columnNorms(X::AbstractMatrix)::Vector{<:Real} =
+    vec(Array(sqrt.(sum(abs2, _reducible(X); dims = 1))))
+_columnDots(X::AbstractMatrix, Y::AbstractMatrix)::Vector =
+    vec(Array(_columnSums(_innerTerm, X, Y)))
+
+# A host vector as a 1 × m row on the device of `like`, for scaling columns.
+_deviceRow(like, v::AbstractVector)::AbstractMatrix =
+    _onDeviceOf(like, reshape(collect(v), 1, :))
+
+# Random starting vectors: drawn on the host (in Float64, then converted, so
+# that every precision sees the same numbers) and copied to the device.
+(_randomBlock(rng, proto, ::Type{T}, n, k)::AbstractMatrix{T}) where {T} =
+    _onDeviceOf(proto, T.(randn(rng, T <: Complex ? ComplexF64 : Float64,
+                                n, k)))

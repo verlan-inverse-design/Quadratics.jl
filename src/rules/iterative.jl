@@ -2,7 +2,7 @@
 # preconditioned MINRES on a rule block, which stands in for the rule's
 # factorization in the elimination solve of src/rules/coupled.jl, and the
 # rule rows of the preconditioners and congruences of the iterative methods.
-# The types (_KrylovRuleSolve) are in src/types.jl.
+# The types (_KrylovRuleSolve) are in src/types/.
 
 # =============================================================================
 # The rule block solved by preconditioned MINRES

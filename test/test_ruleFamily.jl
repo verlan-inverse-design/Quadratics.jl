@@ -1,5 +1,5 @@
 # A rule family, the constraints on a port rule's ports one at each of its
-# pixels (RuleFamily, src/qcqp/families.jl), and its lifted copies (a
+# pixels (RuleFamily, src/qcqp/families/rule.jl), and its lifted copies (a
 # LiftedFamily of it, whose terms through the rule are a rule over variable
 # fields; developer notes §11, "A rule family and its lifted copies"),
 # against the copies formed densely from first principles in BigFloat, from

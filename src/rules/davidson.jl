@@ -1,7 +1,7 @@
 # The minimal eigenpair of a quadratic with rule parts from the rules'
 # products and preconditioners (developer notes §11): generalized Davidson
 # on the rule side with the package side eliminated exactly, its directions
-# from two preconditioners. The type (TwoPathDavidson) is in src/types.jl.
+# from two preconditioners. The type (TwoPathDavidson) is in src/types/.
 #
 # Write A = [A_xx C; Cᴴ Q] with x the rule blocks and Q the whole package
 # side (its pointwise part and the factor groups' rows there, which its own

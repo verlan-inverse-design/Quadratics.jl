@@ -2,7 +2,7 @@
 # wall's complement"): a lower bound on λ_min(A) from products with A alone,
 # for a check given the span of the wall's near-null space (`wall`), whose
 # directions the direct methods eliminate (src/solve/wall.jl). The type is
-# in src/types.jl.
+# in src/types/.
 
 """
     WallComplement(T = Float64; inner, solver, roundingUnits)
@@ -88,7 +88,7 @@ _definiteCheck(method::WallComplement, q::Quadratic, warmStart, rng,
 # its docstring says. `kept` is what a caller keeps of q, or nothing: its
 # restricted quadratic, for the inner check on A of a quadratic held to
 # equalities; or a setup of conjugate gradients with this span
-# (`_wallSetup`, src/solve/wall.jl), whose basis, held quadratic and
+# (`_wallSetup`, src/solve/wallProducts.jl), whose basis, held quadratic and
 # corrected span Ṽ the check then takes, with no solve of its own.
 #
 # On a quadratic held to equalities of its own everything is read on S:

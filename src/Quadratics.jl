@@ -24,7 +24,7 @@ The manual (`docs/manual.md`) describes the interface; the developer notes
 (`docs/developer-notes.md`) the design and the measurements behind it. The
 conventions, in brief: maximization (q is maximized, the dual minimized);
 camelCase, with Greek letters and capitals for matrices as in the notes; every
-type and operation works with GPU arrays; every struct is in `src/types.jl`.
+type and operation works with GPU arrays; every struct is in `src/types/`.
 """
 module Quadratics
 
@@ -37,49 +37,130 @@ using LinearAlgebra
 using Random: AbstractRNG, Xoshiro, randn, randn!
 using SuiteSparse_jll: libamd
 
-include("types.jl")                  # every struct and abstract type
-include("linalg/backends.jl")        # the linear algebra pipelines
-include("linalg/faer.jl")
-include("linalg/lapack.jl")
-include("linalg/julia.jl")
-include("linalg/device.jl")
-include("linalg/arrays.jl")          # array helpers: copies and lazy sums
-include("linalg/largestEigenvalue.jl") # a largest eigenvalue, proven
-include("workspace.jl")
-include("blocks.jl")
-include("quadratic.jl")
-include("mixed.jl")                  # mixed real and complex quadratics
-include("rules/interface.jl")       # rule parts: the interface,
-include("rules/structure.jl")       # how they meet the other parts,
-include("rules/products.jl")        # their products in the operations,
-include("rules/realified.jl")       # complex rules on mixed quadratics,
-include("rules/reference.jl")       # the reference rules
-include("placement.jl")
-include("pointwise.jl")
-include("blockPlan.jl")            # how the direct methods split blocks
-include("solve/interface.jl")      # solve and definiteCheck: the entry points,
-include("solve/methods.jl")        # the methods' options,
-include("solve/direct.jl")         # the direct methods,
-include("solve/columnBasis.jl")    # the factored part's columns' basis,
-include("solve/compression.jl")    # the direct methods' compression
-include("solve/bordered.jl")       # and bordered systems,
-include("solve/iterative.jl")      # the iterative methods,
-include("solve/hessian.jl")        # the solve of the Hessian's columns,
-include("solve/helpers.jl")        # the helpers they share,
-include("solve/refinement.jl")     # the refinement in extended precision,
-include("solve/restricted.jl")     # equalities by products,
-include("solve/wall.jl")           # and the wall's span eliminated
-include("splitCertificate.jl")       # the split certificate of λ_min,
+# Every struct and abstract type, with its fields and the type aliases they
+# use, a file a layer in the order in which the types build on each other.
+# How each is built and used is documented with its constructors and
+# operations, in the source files named at the head of its file. Types
+# without a leading underscore are public; the others hold the internal
+# state of the algorithms.
+include("types/linalg.jl")           # the linear algebra backends
+include("types/workspace.jl")        # workspaces
+include("types/blocks.jl")           # blocks and couplings
+include("types/rules.jl")            # rule parts
+include("types/quadratic.jl")        # quadratics
+include("types/placement.jl")        # weighted sums
+include("types/pointwise.jl")        # the pointwise part
+include("types/blockPlan.jl")        # block plans
+include("types/methods.jl")          # the methods and their results
+include("types/equalities.jl")       # a quadratic held to equalities
+include("types/direct.jl")           # the direct methods' state
+include("types/wall.jl")             # the wall's span
+include("types/columnBasis.jl")      # the columns' basis
+include("types/iterative.jl")        # the state of the methods by products
+include("types/families.jl")         # constraint families
+include("types/barrierModel.jl")     # the barrier model
+include("types/lagrangian.jl")       # the Lagrangian
+
+# The layers, each on those before it: the linear algebra pipelines, the
+# quadratic, the direct methods, their compositions (a block plan's chunks
+# and border, the wall's span), the methods by products, the rule parts,
+# and the Lagrangian. Rule parts are reached from the layers before them
+# through hooks that ask `q.rules === nothing` first (developer notes §11),
+# and the entry points of the solves dispatch to the compositions.
+
+# The linear algebra pipelines behind one interface.
+include("linalg/backends.jl")        # the interface and the backend's choice,
+include("linalg/faer.jl")            # faer,
+include("linalg/lapack.jl")          # LAPACK,
+include("linalg/julia.jl")           # plain Julia
+include("linalg/device.jl")          # and the devices,
+include("linalg/arrays.jl")          # array helpers: copies and lazy sums,
+include("linalg/extended.jl")        # twice the working precision,
+include("linalg/subspace.jl")        # orthonormal blocks, Rayleigh–Ritz,
+include("linalg/largestEigenvalue.jl") # a largest eigenvalue, proven,
+include("linalg/inertiaCertificate.jl") # an LBLᴴ factorization's inertia,
+include("linalg/pivotedFactor.jl")   # a core's factorization
+include("linalg/twoByTwo.jl")        # and the 2 × 2 kernels
+
+# The quadratic.
+include("workspace.jl")              # the storage the solvers reuse,
+include("blocks.jl")                 # blocks and couplings,
+include("quadratic/factored.jl")     # the factored part,
+include("quadratic/equalities.jl")   # the equalities' projector,
+include("quadratic/construct.jl")    # the constructors,
+include("quadratic/operations.jl")   # the value, the pairing, the products,
+include("quadratic/bounds.jl")       # the norm and spectrum bounds,
+include("quadratic/reference.jl")    # the trace and dense forms,
+include("mixed.jl")                  # mixed real and complex quadratics,
+include("placement.jl")              # weighted sums,
+include("retract.jl")                # retraction,
+include("pointwise.jl")              # the pointwise part's factorization,
+include("linalg/sparseLBL.jl")       # sparse by fronts from its layout,
+include("blockPlan.jl")              # and how the direct methods split blocks
+
+# The direct methods.
+include("solve/interface.jl")        # solve and definiteCheck, their entries,
+include("solve/methods.jl")          # the methods' options
+include("solve/defaults.jl")         # and the defaults by structure,
+include("solve/certificates.jl")     # what every result reports,
+include("solve/columnBasis.jl")      # the factored part's columns' basis,
+include("solve/compression.jl")      # the compression
+include("solve/bordered.jl")         # and the bordered systems,
+include("solve/formation.jl")        # the bound of their formation,
+include("solve/refinement.jl")       # the refinement in extended precision,
+include("solve/direct/shifts.jl")    # the shifted systems of a call,
+include("solve/direct/solve.jl")     # the solve,
+include("solve/direct/check.jl")     # the minimum eigenvalue and the counts,
+include("solve/direct/noDiagonal.jl") # λ_min without a diagonal,
+include("solve/direct/range.jl")     # the range by powers of two
+include("solve/splitSolve.jl")       # and the solve of given columns
+
+# Their compositions.
+include("chunks.jl")                 # the chunks of a block plan at a call,
+include("solve/chunked.jl")          # the direct methods by chunks,
+include("solve/border.jl")           # with a border: its system and solves,
+include("solve/borderCount.jl")      # its count
+include("solve/borderCheck.jl")      # and its checks,
+include("solve/wall.jl")             # and the wall's span eliminated
+
+# The methods by products.
+include("solve/iterative/cg.jl")     # conjugate gradients,
+include("solve/iterative/kept.jl")   # their set-up kept,
+include("solve/iterative/preconditioners.jl") # their preconditioners,
+include("solve/iterative/stiff.jl")  # the stiff columns held,
+include("solve/iterative/lanczos.jl") # preconditioned Lanczos,
+include("solve/restricted.jl")       # equalities by products,
+include("solve/wallProducts.jl")     # the wall's span by products,
+include("splitCertificate.jl")       # the split certificate of λ_min
 include("wallComplement.jl")         # and the check on the wall's complement
-include("rules/coupled.jl")         # the direct methods with rule parts,
-include("rules/iterative.jl")       # and for rules without factorizations,
-include("rules/davidson.jl")        # the two-path Davidson method,
-include("rules/shiftInvert.jl")     # shift-and-invert Davidson,
-include("rules/certified.jl")       # the check certified both ways,
-include("rules/conformance.jl")     # and the conformance kit
-include("qcqp/families.jl")          # the Lagrangian: constraint families,
+
+# Rule parts.
+include("rules/interface.jl")        # the interface,
+include("rules/structure.jl")        # how they meet the other parts,
+include("rules/products.jl")         # their products in the operations,
+include("rules/realified.jl")        # complex rules on mixed quadratics,
+include("rules/reference.jl")        # the reference rules,
+include("rules/placement.jl")        # the rule terms of a sum,
+include("rules/coupled.jl")          # the direct methods with rule parts,
+include("rules/iterative.jl")        # and for rules without factorizations,
+include("rules/davidson.jl")         # the two-path Davidson method,
+include("rules/shiftInvert.jl")      # shift-and-invert Davidson,
+include("rules/certified.jl")        # the check certified both ways,
+include("rules/norms.jl")            # a Lagrangian's kept rule norms
+include("rules/conformance.jl")      # and the conformance kit
+
+# The Lagrangian.
+include("qcqp/families/family.jl")   # constraint families
+include("qcqp/families/pointwise.jl") # and the built-in structures: the
+include("qcqp/families/product.jl")  # diagonal and pointwise families, the
+include("qcqp/families/scalar.jl")   # product and definition families, a
+include("qcqp/families/rule.jl")     # scalar constraint, the rule family
+include("qcqp/families/lifted.jl")   # and the lifted family,
 include("qcqp/lagrangian.jl")        # the type and its shared state,
-include("qcqp/evalSlots.jl")         # the operations on an evaluation slot,
+include("qcqp/slots.jl")             # the operations on an evaluation slot,
+include("qcqp/slotCertificates.jl")  # the bounds behind its certificates,
+include("qcqp/setups.jl")            # what a caller keeps of its solves,
+include("qcqp/assembly.jl")          # the assembly of the sums,
 include("qcqp/walls.jl")             # the wall sources' recombination and
                                      # Grams,
 include("qcqp/underlying.jl")        # the full dual's operations,
@@ -94,13 +175,14 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # to stay. They are declared public (`@compat public`, a no-op on Julia 1.10,
 # which has no `public`) rather than exported, so callers qualify them or
 # import what they use. The comment above each group names the file that
-# defines it; every type is in src/types.jl.
+# defines it; every type is in src/types/.
 
 # Quadratics and their parts.
-#   Quadratic, ComplexQuadratic, LowRank, OffsetDiagonal  src/quadratic.jl
+#   Quadratic, ComplexQuadratic, OffsetDiagonal  src/quadratic/construct.jl
+#   LowRank                                       src/quadratic/factored.jl
 #   the equalities a quadratic is held to: Equalities, isEquality,
 #   equalityCount, equalityErrors, equalityProjector,
-#   ontoEqualities!, EqualityProjector                    src/quadratic.jl
+#   ontoEqualities!, EqualityProjector           src/quadratic/factored.jl
 #   PointwiseCoupling                                     src/blocks.jl
 #   RuleTerm and the built-in rules' parameters           src/rules/interface.jl
 #   ImproperParameter                                     src/rules/realified.jl
@@ -144,11 +226,12 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # Evaluation: the value q(x), the pairing with the moment matrix of a point and
 # its fields, and the constant and linear coefficient of q as a polynomial,
-# whatever its storage.                                    src/quadratic.jl
+# whatever its storage.                        src/quadratic/operations.jl
 @compat public evaluate, pair, constantTerm, linearTerm
 
 # Combination: weighted sums (Lagrangians) and their plans, scaling, placement
-# into a larger set of blocks and retraction from one.     src/placement.jl
+# into a larger set of blocks (src/placement.jl) and retraction from one
+# (src/retract.jl).
 @compat public weightedSum, weightedSum!, sumPlan, SumPlan, scale, scale!,
                place, PlacedQuadratic, embed, retract
 
@@ -177,14 +260,14 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # of an objective and constraint families, each with one or more
 # representatives (its instances) and one or more compressed constraints (its
 # stores).
-#   the families and the built-in structures              src/qcqp/families.jl
+#   the families and the built-in structures              src/qcqp/families/
 #   the type, its accessors (blockPlan(L) among them, public above), the
 #   operations on its shared state, and embedding it into a larger layout
 #   and retracting it from one (embed and retract, above)
 #                                                         src/qcqp/lagrangian.jl
 #   the operations on an evaluation slot: those below, and the methods of
 #   solve! and definiteCheck! (public above) for a slot, with
-#   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/evalSlots.jl
+#   solve!(Z, L, k, G) for a caller's right-hand sides    src/qcqp/slots.jl
 @compat public ConstraintFamily, DiagonalFamily, ProductFamily,
                ScalarConstraint, PointwiseFamily, RuleFamily, LiftedFamily,
                DefinitionFamily
@@ -219,8 +302,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # Moving a quadratic, or any array, between host and device: Adapt.adapt,
 # reachable as Quadratics.adapt (the methods for this module's types are
-# with their code: src/quadratic.jl, src/blocks.jl, src/pointwise.jl,
-# src/rules/ and src/qcqp/families.jl).
+# with their code: src/quadratic/, src/blocks.jl, src/pointwise.jl,
+# src/rules/ and src/qcqp/families/).
 @compat public adapt
 
 # The double-double precision tier, DoubleFloats.jl's Double64.
@@ -239,13 +322,14 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 
 # The homogeneous form: lifted arrays, their pairing and the product with Q̂,
 # the trace inner product, and the dense Q̂ (tests and small examples only).
-#                                                          src/quadratic.jl
+#               src/quadratic/operations.jl and src/quadratic/reference.jl
 @compat public Lifted, lift, liftedFactor, hPair, hMul, hMul!, traceInner,
                homogeneousMatrix
 
 # The operator A, the primitive of the iterative methods, the bound on ‖A‖
 # that scales the tolerances, the bounds of its spectrum from its structure,
-# and whether they are bounds (with rule parts).           src/quadratic.jl
+# and whether they are bounds (with rule parts).
+#                  src/quadratic/operations.jl and src/quadratic/bounds.jl
 @compat public applyA, applyA!, normBound, spectrumBounds, hasNormBound
 
 # The structure behind blocks, rules and the pointwise part.
@@ -253,7 +337,7 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 #   PointwiseStructure                                     src/pointwise.jl
 @compat public BlockLayout, RuleUndefinedError, PointwiseStructure
 
-# The abstract types of the methods.                       src/types.jl
+# The abstract types of the methods.               src/types/methods.jl
 @compat public SolveMethod, EigenMethod
 
 # The linear algebra pipelines, behind one interface.      src/linalg/
