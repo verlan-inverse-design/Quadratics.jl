@@ -431,3 +431,35 @@ DEBUGGING &&
     cg = solve(q; method = ConjugateGradient())
     @test cg.status === :converged && norm(cg.x - x.x) <= 1e-8 * norm(x.x)
 end
+
+@testset "normBound of a chain past the order of all its eigenvalues" begin
+    # A chain of 181 blocks, three columns a link: 540 stacked columns, whose
+    # Gram matrix is a band, past the order where the factored term is a
+    # bound proven by a factorization (`_gramNorm²`; developer notes §9,
+    # "The scale of a long chain"). The bound against the largest eigenvalue
+    # of A formed densely from the parts, and the solve against that system.
+    rng = Xoshiro(38)
+    rows, links = 4, 180
+    n = rows * (links + 1)
+    d = 1 .+ rand(rng, n)
+    A = Matrix(Diagonal(d))
+    groups = map(1:links) do link
+        U, c = randn(rng, 2rows, 3), 1 .+ rand(rng, 3)
+        range = rows*(link-1)+1:rows*(link+1)
+        A[range, range] .+= U * Diagonal(c) * U'
+        LowRank(U, zeros(3), Matrix(Diagonal(c)); support = [link, link + 1])
+    end
+    b = randn(rng, n)
+    q = Quadratic(n; b, D = Diagonal(d), lowRank = groups,
+                  blockSizes = fill(rows, links + 1))
+    gram = Quadratics._stackedGram(q.layout, q.lowRank)
+    @test size(gram, 1) == 3 * links > Quadratics._PROVEN_ORDER
+    @test Quadratics._halfBand(gram) == 5
+    λ = eigmax(Hermitian(A .- Diagonal(d)))
+    scale = Quadratics._factoredScale(q.lowRank, gram)
+    @test λ * (1 - 1e-12) <= scale <= λ * (1 + 1e-10)
+    @test opnorm(A) * (1 - 1e-12) <= normBound(q) <= maximum(d) + scale
+    result = solve(q)
+    @test result.status === :converged
+    @test norm(A * result.x .- b) <= 1e-12 * norm(b)
+end
