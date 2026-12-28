@@ -592,6 +592,35 @@ end
     end
 end
 
+DEBUGGING &&
+@testset "the span's counts by inertia: the extended type of $T" for T in
+        (Float32, Float64, ComplexF32, ComplexF64)
+    # The number of S̃'s eigenvalues below a threshold, which is all that a
+    # count beside the wall reads of them, by the inertia of S̃ less the
+    # threshold, beside the eigenvalues' own count: at thresholds 64
+    # roundings of ‖S̃‖ to either side of every eigenvalue, on matrices of
+    # eigenvalues of both signs, of one scale and graded over twelve orders
+    # of magnitude, in the extended type that a count's S̃ has.
+    RX = Quadratics._extendedType(real(T))
+    X = T <: Complex ? Complex{RX} : RX
+    rng = Xoshiro(41)
+    for K in (1, 2, 5, 12), graded in (false, true)
+        Q = X.(Matrix(qr(randn(rng, T <: Complex ? ComplexF64 : Float64, K,
+                                 K)).Q))
+        values = graded ? [(-1)^k * exp10(-k) for k in 1:K] : randn(rng, K)
+        S = hermitianPart(Q * Diagonal(RX.(values)) * Q')
+        λ = hermitianEigenvalues(JuliaBackend(), S)
+        scale = maximum(abs, λ)
+        for θ in λ, s in (-64, 64)
+            t = θ + s * eps(RX) * scale
+            @test Quadratics._spanBelow(S, t) == count(<(t), λ)
+        end
+        @test Quadratics._spanBelow(S, 2 * scale) == K
+        @test Quadratics._spanBelow(S, -2 * scale) == 0
+    end
+    @test Quadratics._spanBelow(zeros(X, 0, 0), 0) == 0
+end
+
 @testset "direct methods: the wall's span eliminated: $T" for T in
         (Float64, ComplexF64)
     # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least
