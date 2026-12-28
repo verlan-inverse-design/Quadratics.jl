@@ -1,19 +1,20 @@
 # The dual solve under clocks
 
-**Status: measured, 2026-12-28.** Asked by the session on the solve, beside its sampling profile of a dual solve (the playground's `experiments/dualSolveProfile.jl`, whose samples in faer's kernels belong to no function): the seconds by entry point for every point of a solve, measured, and how each grows; what a call allocates at steady state, and which arrays of the rows' size are made again at every point; how often a held columns' basis is made again, and what a served point costs beside a made one. Nothing under `src/` is changed. The scripts are in the playground (`experiments/entryClocks.jl` and `dualSolveClocks.jl` on its branch `claude/fan-out-study`), their records in its `experiments/results/`, and this folder has what they say.
+**Status: measured, 2026-12-28.** Asked by the session on the solve, beside its sampling profile of a dual solve (the playground's `experiments/dualSolveProfile.jl`, whose samples in faer's kernels belong to no function): the seconds by entry point for every point of a solve, measured, and how each grows; what a call allocates at steady state, and which arrays of the rows' size are made again at every point; how often a held columns' basis is made again, and what a served point costs beside a made one. Nothing under `src/` is changed. The scripts are in the playground (`experiments/entryClocks.jl`, `dualSolveClocks.jl` and, for the question that the clocks left, `checkJacobi.jl`, on its branch `claude/fan-out-study`), their records in its `experiments/results/`, and this folder has what they say.
 
 Everything is of Quadratics' `claude/epic-franklin-d2cv93` at `52754e0` and the playground's `main` as of `ed27772`, `solveDual!` at the solver's defaults from a case's first start, on an i9-12900K, one process alone on the machine, four Julia and four BLAS threads. The cases are the profile's ten and larger ones of its two families: subset sum at level zero with 129, 257 and 513 variables (odd, as its 21 and 81 are) and with 128, 256 and 512 (even: another regime, since half of an even sum is a subset's sum), and level two with 6, 7 and 8, which converge after 302, 162 and 175 steps in 55, 42 and 145 s. A sum of 256 or 257 variables stops at the 300 outer steps that the profile's driver allows, unconverged, after 1 319 and 1 191 steps and 222 and 201 s; sums of 512 and 513 were not run, their families' last sizes foreseeing seven and three hours.
 
 ## What it shows
 
-1. **At level zero a dual solve is its definite checks**: `definiteCheck!` is 74% to 84% of the seconds from 21 to 257 variables. A check is the package's own arithmetic in the extended type, not kernels: 0% to 2% of it is inside faer, BLAS or LAPACK, and the sampling profile has `_jacobi!` at 59% and 60% of its samples.
-2. **The sampling profile does not miss faer**: its share of a whole solve inside the kernels is within five points of the clocks' at each of its ten cases.
-3. **At level two a solve is its solves of columns**, 35% to 60% of the seconds with 5 to 8 variables: a point asks for 920 to 3 400 right-hand sides, at 40 to 120 µs each.
-4. **A point's cost follows the walls' count K as much as the rows.** At level two it grows as the rows to the power 2.8, and 3.1 times from 7 variables to 8.
-5. **Half of the bytes are the five arrays that every product in twice the precision makes**, at both levels, and a check or a point allocates up to 69 and 50 MiB a call. But the collector has 2% to 8% of a check: the bytes are not where the seconds are.
-6. **A held basis is seldom served as it was** (0.4% to 15% of a group's points): at 76% to 90% the written columns join it, which costs what making one does. All of it is 4% to 10% of a point's `solve!` and 0.2% to 3% of a solve, so holding it better has little to give at these sizes.
+1. **At level zero a dual solve is its definite checks**: `definiteCheck!` is 74% to 84% of the seconds from 21 to 257 variables. A check is the package's own arithmetic in the extended type, not kernels: 0% to 2% of it is inside faer, BLAS or LAPACK.
+2. **A check is some fifty Hermitian eigenvalue problems in Double64**, the wall's, by Jacobi's rotations: 24% to 57% of a whole dual solve at level zero. A count solves the problem of its last matrix twice, the second time for two of its vectors (15% and 18% of a solve at 21 and 81 variables); the rotations take three sweeps for nine when they start from Float64's eigenvectors; and the counts read the eigenvalues only by how many lie below a threshold, which an inertia gives at a fiftieth of the cost. *Which checks are the dear ones*.
+3. **The sampling profile does not miss faer**: its share of a whole solve inside the kernels is within five points of the clocks' at each of its ten cases.
+4. **At level two a solve is its solves of columns**, 35% to 60% of the seconds with 5 to 8 variables: a point asks for 920 to 3 400 right-hand sides, at 40 to 120 µs each.
+5. **A point's cost follows the walls' count K as much as the rows.** At level two it grows as the rows to the power 2.8, and 3.1 times from 7 variables to 8.
+6. **Half of the bytes are the five arrays that every product in twice the precision makes**, at both levels, and a check or a point allocates up to 69 and 50 MiB a call. But the collector has 2% to 8% of a check: the bytes are not where the seconds are.
+7. **A held basis is seldom served as it was** (0.4% to 15% of a group's points): at 76% to 90% the written columns join it, which costs what making one does. All of it is 4% to 10% of a point's `solve!` and 0.2% to 3% of a solve, so holding it better has little to give at these sizes.
 
-What I would take from it, as a reading and no more: at level zero the seconds to go after are the check's extended arithmetic, and first which of its calls are the dear ones (a check's mean is three times its median); at level two the number of right-hand sides a point and the cost of one; a workspace for the twice-precision product is worth its bytes and a few percent of the seconds; the basis is not where a dual solve's time is.
+What I would take from it, as a reading and no more: at level zero the seconds to go after are the wall's eigenvalue problems, first the one that a count solves twice, then how the others are solved; at level two the number of right-hand sides a point and the cost of one; a workspace for the twice-precision product is worth its bytes and a few percent of the seconds; the basis is not where a dual solve's time is.
 
 ## How it was measured
 
@@ -89,9 +90,62 @@ Of a solve's seconds under the clocks; a point is a call of `solve!(L, slot)`:
 | own | 5% | 6% | 11% | 2.7% | 7.5% | 10% |
 | joint | 3% | 16% | 19% | 1.8% | 20.7% | 22% |
 
-- **The sampling profile's shares do not miss faer.** Its share of a whole solve inside faer, BLAS and LAPACK is within five points of the clocks' at each of its ten cases (2% for 4%, 15% for 17%, 49% for 44%, 52% for 51%); the clocks count the package's wrapper around a kernel with it, which a sample's innermost frame does not, and their shares are sums of rounded percentages. At level zero a check has 0% to 2% of its seconds inside the kernels and a point's `solve!` 2% to 3%. The time is the package's own Julia, which the profile on the same commit puts under `_extended` (86% and 92% of the samples of `sum21` and `sum81`, `_jacobi!` alone 59% and 60%): arithmetic in the extended type. At level two the kernels are 5% to 8% of a check, 10% to 15% of a point's `solve!` and 10% to 17% of the columns' (5 to 8 variables).
+- **The sampling profile's shares do not miss faer.** Its share of a whole solve inside faer, BLAS and LAPACK is within five points of the clocks' at each of its ten cases (2% for 4%, 15% for 17%, 49% for 44%, 52% for 51%); the clocks count the package's wrapper around a kernel with it, which a sample's innermost frame does not, and their shares are sums of rounded percentages. At level zero a check has 0% to 2% of its seconds inside the kernels and a point's `solve!` 2% to 3%. The time is the package's own Julia, which the profile on the same commit puts under `_extended` (86% and 92% of the samples of `sum21` and `sum81`, `_jacobi!` alone 59% and 60%; timed call by call it is 49% and 57% of those solves): arithmetic in the extended type. At level two the kernels are 5% to 8% of a check, 10% to 15% of a point's `solve!` and 10% to 17% of the columns' (5 to 8 variables).
 - **The kernels are most of a check only by products** (64% and 67% in the two cases solved by `ConjugateGradient` and `SplitLanczos`). They are a quarter to a half of the columns' solves at level zero (24% to 49%) and half of `certificates` at level two (47% to 60%, factorizations 28% to 44%).
 - **The collector is 0% to 22% of an entry point's seconds**, and 55% of the columns' solves in `own`. Of a check at level zero it is 2% to 8%.
+
+## Which checks are the dear ones: the eigenvalue problems in them
+
+The clocks leave a question: a check's mean is three times its median. A second probe answers it (`checkJacobi.jl`): every call of `_jacobi!`, the Hermitian eigenvalue problem by Jacobi's rotations that the wall takes in the extended type, is timed and put down to the entry point's call that it is in and to the line of the package that asks for it, with the two functions above that line. Six of the cases, each alone at four threads:
+
+| case | K | the checks, of the solve | of their seconds inside eigenvalue problems | problems a check | a point's `solve!`: of the solve, inside, problems | all the problems: number, of the solve | a check's ms: a quarter below, median, three quarters, nine tenths, most | checks with 65 problems or more: of all, their share of the checks' seconds |
+|---|---|---|---|---|---|---|---|---|
+| sum21 | 12 | 80% | 55% | 44 | 11%, 36%, 4.5 | 5 217, 49% | 0.6, 3.3, 9.8, 15.0, 65 | 29 of 107, 61% |
+| sum81 | 24 | 85% | 61% | 52 | 9%, 50%, 4.5 | 10 301, 57% | 5.0, 14.1, 58.4, 100.0, 559 | 64 of 183, 66% |
+| sum129 | 20 | 74% | 41% | 49 | 13%, 32%, 4.6 | 8 377, 35% | 3.4, 7.7, 25.4, 59.5, 160 | 51 of 156, 50% |
+| sum128 | 13 | 74% | 28% | 45 | 13%, 17%, 4.8 | 6 541, 24% | 1.2, 4.3, 12.0, 30.1, 125 | 30 of 132, 58% |
+| cut32 | 6 | 52% | 13% | 17 | 28%, 6%, 4.0 | 2 455, 8% | 0.8, 1.1, 1.3, 2.3, 12 | 3 of 120, 8% |
+| lifted5 | 7 | 27% | 24% | 29 | 9%, 10%, 4.0 | 4 437, 7% | 7.2, 10.3, 22.3, 29.0, 105 | 3 of 137, 6% |
+
+- **At level zero a check is some fifty eigenvalue problems**: 44 to 52 a check from 21 to 129 variables, of orders up to the walls' count and one (25 at 81 variables), each taking seven to ten sweeps of rotations in Double64: 0.2 ms at order 13 and 1.5 ms at order 25 for the eigenvalues alone, 0.3 and 2.1 ms with the vectors. They are 28% to 61% of a check's seconds and 24% to 57% of a whole dual solve. A point's `solve!` has four or five of them.
+- **The dear checks are those with many.** The checks that hold 65 problems or more, a quarter to a third of all (29 of 107, 64 of 183, 51 of 156, 30 of 132), have 50% to 66% of the checks' seconds. At 81 variables a check of nine to sixteen problems takes 6 ms and one of 65 or more 52 ms (medians).
+- **At level two and on the cut a check has fewer and smaller ones** (29 and 17 a check, of orders up to 13 and 6): 7% and 8% of the solve.
+
+Of a solve's seconds, the eigenvalue problems by the line that asks for them, and how many they are:
+
+| the line that asks | sum21 | sum81 | sum129 | sum128 | cut32 | lifted5 |
+|---|---|---|---|---|---|---|
+| `_wallReadings` (`wall.jl:650`), from `_wallCount:622`: with vectors | 15.3% in 1 520 | 18.4% in 3 112 | 10.0% in 2 470 | 6.8% in 1 829 | 2.9% in 731 | 2.7% in 1 363 |
+| `_wallParts` (`wall.jl:755`) from `_wallSchur`, from `_wallCount:602`: eigenvalues alone | 12.4% in 1 633 | 14.4% in 3 309 | 8.1% in 2 639 | 5.5% in 1 975 | 2.7% in 845 | 2.3% in 1 500 |
+| the same, from `_wallRefined:793` | 11.9% in 1 261 | 12.8% in 2 273 | 8.6% in 1 978 | 5.6% in 1 484 | 0.9% in 267 | 1.3% in 855 |
+| `_wallParts` from `_wallRefined:801` | 5.1% in 275 | 7.0% in 707 | 4.8% in 521 | 4.2% in 598 | 0.0% in 41 | 0.0% in 51 |
+| the others (`_wallDiagonalized:239`, `_wallVector:862` and its `_wallSchur`, `_wallInverse:224`, `_wallCheck:509`) | 4.0% in 528 | 4.4% in 900 | 3.5% in 769 | 1.8% in 655 | 2.0% in 571 | 1.0% in 668 |
+| all | 48.8% | 56.9% | 35.1% | 23.8% | 8.4% | 7.4% |
+
+- **A count's last matrix has its eigenvalue problem solved twice.** `_wallCount` takes the eigenvalues of S̃ through `_wallParts` (`wall.jl:755`: from its line 602, and from `_wallRefined`'s lines 793 and 801 where the count is refined), and then `_wallReadings` (`wall.jl:650`, from line 622) takes eigenvalues and vectors of the S̃ that the count ended with, whose eigenvalues `_wallParts` had taken. That second time is 15%, 18%, 10% and 7% of a solve at 21, 81, 129 and 128 variables. The eigenvalues of the two are the same bit for bit (`hermitianEigenvalues` is written to give `hermitianEigen`'s: `linalg/julia.jl`, above its definition), and of the vectors the readings use two: the least eigenvalue's, and that of the eigenvalue nearest zero (`rate(1)` and `rate(argmin(abs.(values)))`).
+- **The counts read the eigenvalues only by how many lie below a threshold**: `count(<(0), λ)`, and below ∓e in `counted` (`wall.jl:604` to `:614`); a refinement's rounds read them through `settled`, which is `counted` again. The eigenvalues taken for that are 29% and 34% of a solve at 21 and 81 variables, 22% and 15% at 129 and 128.
+
+**A trial on the matrices as they came**, and not a proposal of code: the first matrix of every order from six up, with vectors and without, 124 in all, each solved three ways in its own type (Double64): by the package's rotations from the matrix as it is; by the same rotations from the matrix turned first by the eigenvectors of its rounding to Float64 (LAPACK's, made orthonormal in Double64 by two steps of Newton and Schulz); and, for what a count reads, by the package's own inertia (`hermitianInertia`, Bunch and Kaufman's elimination in Double64). Each one's eigenvalues and vectors are put beside the same rotations in BigFloat:
+
+| case | order | vectors | as it comes: ms, sweeps | turned first: ms, sweeps | the inertia, ms | worst eigenvalue from BigFloat's by its own size: as it comes, turned first | vectors' residual | from orthonormal |
+|---|---|---|---|---|---|---|---|---|
+| sum81 | 13 | no | 0.224, 8 | 0.180, 3 | 0.004 | 1.1e-30, 4.4e-31 |  |  |
+| sum81 | 13 | yes | 0.303, 8 | 0.201, 3 | 0.005 | 1.2e-30, 2.3e-31 | 9.5e-31, 2.2e-32 | 3.6e-30, 9.3e-32 |
+| sum81 | 17 | no | 0.457, 9 | 0.288, 3 | 0.009 | 2.1e-30, 7.5e-32 |  |  |
+| sum81 | 17 | yes | 0.625, 9 | 0.335, 3 | 0.009 | 2.1e-30, 8.2e-32 | 1.2e-30, 2.9e-32 | 5.6e-30, 1.2e-31 |
+| sum81 | 21 | no | 0.916, 9 | 0.497, 3 | 0.017 | 2.5e-30, 6.4e-32 |  |  |
+| sum81 | 21 | yes | 1.269, 9 | 0.582, 3 | 0.017 | 2.4e-30, 6.4e-32 | 1.7e-30, 3.8e-32 | 9.1e-30, 1.6e-31 |
+| sum81 | 25 | no | 1.513, 9 | 0.786, 3 | 0.030 | 3.2e-30, 6.0e-32 |  |  |
+| sum81 | 25 | yes | 2.122, 9 | 0.930, 3 | 0.027 | 3.0e-30, 6.5e-32 | 2.1e-30, 6.0e-32 | 1.2e-29, 1.7e-31 |
+| sum129 | 21 | no | 0.994, 10 | 0.502, 3 | 0.017 | 2.2e-30, 4.1e-32 |  |  |
+| sum129 | 21 | yes | 1.382, 10 | 0.593, 3 | 0.016 | 2.4e-30, 6.8e-32 | 1.7e-30, 3.8e-32 | 8.7e-30, 1.5e-31 |
+| lifted5 | 13 | no | 0.236, 9 | 0.193, 3 | 0.006 | 3.9e-29, 1.6e-29 |  |  |
+| lifted5 | 13 | yes | 0.312, 9 | 0.213, 3 | 0.006 | 2.0e-29, 1.4e-29 | 8.5e-31, 4.7e-32 | 3.5e-30, 9.3e-32 |
+
+- **Started from Float64's eigenvectors the rotations take three sweeps where they take seven to ten**, at every order from 6 to 25. From order 16 a problem is 1.6 to 2.0 times faster for the eigenvalues alone and 1.9 to 2.3 times with the vectors (1.2 and 1.5 times at orders 12 to 14, and little or nothing below 10, where LAPACK's part and the two products are what the sweeps save).
+- **And its eigenvalues and vectors are nearer BigFloat's**, in each of the four measures on each of the 124 matrices: at 81 variables the worst eigenvalue by its own size is 4e-31 for 4e-30, the vectors' residual 6e-32 for 2e-30, their distance from orthonormal 2e-31 for 1e-29. Fewer sweeps round less.
+- **An inertia costs a fiftieth of the eigenvalues**: 0.03 ms for 1.5 at order 25, 40 to 60 times less from order 8. Three of them, for a count's three thresholds, are a seventeenth of one eigenvalue problem there. But none of the 124 matrices has a negative eigenvalue, by BigFloat's rotations or by the inertia: the trial shows what an inertia costs, and not that its counts are the wall's, which rest on the eigenvalues beside an allowance for S̃'s own rounding. Whether an elimination's count can stand in for them is the package's to say.
+- **What these would give**, by arithmetic on these tables and not by a solve that was run. The readings' second decomposition is 18% of a solve at 81 variables and 15% at 21: where a count settles at once the vectors could be kept from the first, and elsewhere two vectors are less than a decomposition; how much of it goes depends on how that is arranged. The vectors' problems started from Float64's, and the counts by inertia, would leave the eigenvalue problems about an eighth of the solve where they are 57%: a solve 1.8 times faster at 81 variables, and 1.5 at 21, where the orders are half as large.
 
 ## A point, and how it grows
 
@@ -160,7 +214,7 @@ Milliseconds a point by entry point, with the calls a point and a call's median 
 | lifted8 | 72 | 24 | 3 437 | 45.9 | 8.836, 5.217 | 118 |
 
 - **A point is not a function of the rows alone: the walls' count K sets it as much.** A check's median call is 12 ms at 81 rows and 52 ms at 257, both with K = 24: an exponent of 1.3 in the rows (of its mean, 40 and 120 ms, 1.0). At 128 and 129 rows it is 3.1 ms with K = 13 and 6.1 ms with K = 20: 1.5 in K. A point's `solve!` is 2.9 and 17.2 ms at 81 and 257 rows (1.6 in the rows) and 0.7 and 1.8 ms at K = 13 and 20 (2.3 in K). These are two points each, and no more than that.
-- **A check's mean is about three times its median in the converging sums** (2.7 to 3.4 times: 39.8 ms for 12.2 at 81 rows; 2.3 and 1.4 times in the two that do not converge), so that the dearer half of the calls holds five sixths of the checks' seconds or more. Which calls they are was not taken apart.
+- **A check's mean is about three times its median in the converging sums** (2.7 to 3.4 times: 39.8 ms for 12.2 at 81 rows; 2.3 and 1.4 times in the two that do not converge), so that the dearer half of the calls holds five sixths of the checks' seconds or more. They are the checks with the most eigenvalue problems in them (*Which checks are the dear ones*, above).
 - **An even sum is the odd one's twin where K is the same**: 256 and 257 variables, both K = 24, have a point within an eighth of each other in every column but the columns' solves (1.9 and 2.3 ms) and the check's median (88 and 52 ms, with means of 127 and 120).
 - **At level two a point grows as the rows to the power 2.8** from 3 to 8 variables (12 to 72 rows: 4.8, 71, 190, 229 and 721 ms), K growing from 2 to 24 with them: the columns' solves as 3.6, a check as 2.7, a point's `solve!` as 1.8, and `certificates`, `gradient!` and `hessianColumns!` as 1.1 to 1.3.
 - **The columns are the level-two cost, in their number and each one**: a point asks for 920 to 3 400 right-hand sides with 5 to 8 variables (350 and 400 at the largest sums), at 40 to 120 µs a column (2 to 6 µs at level zero). With 5 to 7 variables a call's mean is 17 to 47 times its median: few calls of many columns hold the seconds. The step from 7 to 8 variables, K = 24 at both, is the steepest of all, a point 3.1 times as long for 1.3 times the rows: the columns a point go from 1 830 to 3 440, each from 44 to 118 µs, and their calls from 12 to 46 a point with a median of 5.2 ms for 0.4. Why a column costs 2.7 times as much at 72 rows as at 56 was not taken apart; the profiled call at 8 variables has the twice-precision products first among its bytes (`_addTwiceTimes!` and `multiply!` of `linalg/julia.jl`, 6.4 of 12.6 MB), the one at 7 a quarter (0.9 of 3.5 MB).
@@ -333,7 +387,8 @@ Calls of `_groupBasis!` by class with the milliseconds of a call in brackets; th
 ## What is open
 
 - Sums of 512 and 513 variables: not run. The sums of 256 and 257 do not converge within the driver's 300 outer steps; why is the playground's to ask.
-- Which of a check's calls are the dear ones (its mean is about three times its median in the converging sums), and why a column of the level-two solves costs 2.7 times as much with 8 variables as with 7, were not taken apart.
+- Why a column of the level-two solves costs 2.7 times as much with 8 variables as with 7 was not taken apart.
+- The trial's three ways were timed on matrices and not built into a solve: what they give a dual solve is arithmetic here. Whether a count by inertia can stand where the wall counts eigenvalues beside an allowance is not looked at; nor is what is left of a check outside its eigenvalue problems (39% to 72% of it), which is the twice-precision products and the rest of the wall's arithmetic.
 - One call of each entry point was profiled for its allocations: the one check profiled with 7 variables is a dear one (279 MiB, where the later half's median is 38). The record has each call's functions by bytes as well as the lines above.
 - What making an array costs beside the collector's time was not measured, so the seconds a workspace would save are bounded from one side only.
 - On a device nothing was measured: these are host solves.
@@ -346,5 +401,7 @@ Calls of `_groupBasis!` by class with the milliseconds of a call in brackets; th
 | the playground's `experiments/entryClocks.jl` | the wrapping in layers, the entry points' clocks, the probes of a basis, the profiled call |
 | the playground's `experiments/dualSolveClocks.jl` | the cases, the tables of a solve, the growth of a family |
 | the playground's `experiments/callClocks.jl` | the clocks on faer's, BLAS's and LAPACK's entry points (the fan-out study's) |
+| the playground's `experiments/checkJacobi.jl` | the eigenvalue problems inside a solve's calls, by the line that asks; the trial on matrices as they came |
+| the playground's `experiments/results/checkJacobi-e167014-Q52754e0.txt` | its record (a first run, whose trial kept only the solve's first matrices, of orders one to five, is not in the repository) |
 | the playground's `experiments/results/dualSolveClocks-4364df7-Q52754e0.txt` | the record |
 | the playground's `experiments/results/dualSolveProfile-80fbf0f-Q52754e0.txt` | the session on the solve's own profile on the same commit and machine, without clocks |
