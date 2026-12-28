@@ -21,11 +21,14 @@
 #   coefficients are from the exact ones with what their rounding lost
 #   (`_ColumnBasis`, `lowR`) and without it, and the form's error.
 #
-# The errors of the tail are of one cause (2026-12-28): `_projectedOff`
-# keeps what the rounding of a coefficient lost only where it is above what
+# The errors of the tail were of one cause (2026-12-28): `_projectedOff`
+# kept what the rounding of a coefficient lost only where it was above what
 # the correction is taken to round, 100 ε times `_leftRounding` of the
-# column, and a small coefficient's lost part is below that. A core of
-# weight w then moves by w times what was dropped.
+# column, and a coefficient's lost part can be below that. A core of weight
+# w then moved by w times what was dropped. Since that day the lost parts
+# come from the column's remainder where a coefficient is not exact by its
+# bits (developer notes §6, "What a coefficient's rounding lost"), and
+# `tails` finds no form off by more than 300 ε.
 using Quadratics, LinearAlgebra, Random
 using Quadratics: LowRank, Quadratic, definiteCheck, solve
 
