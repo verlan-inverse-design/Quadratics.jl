@@ -345,10 +345,11 @@ end
 # (`_restRightHandSide!`), so that the stiff offsets enter no right-hand
 # side. The inner solve meets no stiff column (there is none left) and
 # deflates the caller's directions. With `wall`, the setup of the wall's
-# span eliminated on the held quadratic (`_wallSetup`, src/solve/wall.jl:
-# "Stiff columns first"), the inner solve is that elimination's
-# (`_spanSolve!`; for a refinement's `correction` its complement's part
-# alone), with what the setup keeps of its set-up, and `kept` is not read.
+# span eliminated on the held quadratic (`_wallSetup`,
+# src/solve/wallProducts.jl: "Stiff columns first"), the inner solve is
+# that elimination's (`_spanSolve!`; for a refinement's `correction` its
+# complement's part alone), with what the setup keeps of its set-up, and
+# `kept` is not read.
 # The span's coefficients are then read here, of q's own right-hand sides,
 # since the setup's V is A-orthogonal to the stiff columns (`_stiffInSpan`):
 # the caller's as they are given, and the stationary point's from the

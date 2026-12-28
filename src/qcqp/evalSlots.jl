@@ -162,8 +162,9 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
                                 projector = _slotProjector(L, s), wall = span,
                                 given = s.quadratic)
     elseif span !== nothing
-        # By products with the wall's span eliminated (src/solve/wall.jl):
-        # one setup for both solves, kept as a direct solve's is.
+        # By products with the wall's span eliminated
+        # (src/solve/wallProducts.jl): one setup for both solves, kept as a
+        # direct solve's is.
         deflation = _checkDeflation(q, deflation, "solve!")
         made = _wallSetup(method, q, span, storage,
                           isMixed(q) ? nothing : s.blockPlan;

@@ -11,7 +11,8 @@
 # src/solve/restricted.jl, which comes back here as `held` with that
 # quadratic for q where the method holds its preconditioner to the
 # equalities' directions. With the wall's span, `wall`, checked: the span
-# eliminated and its complement solved by products, src/solve/wall.jl.
+# eliminated and its complement solved by products,
+# src/solve/wallProducts.jl.
 # `kept`: what a caller keeps of these solves' set-up from one call to the
 # next, `_CGKept`, made for this method, or nothing (kept.jl). `given`: the
 # quadratic whose solved form q is.)
@@ -51,7 +52,7 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      given::Quadratic = q
                      )::Tuple{SolveResult, SolveResult}
     if wall !== nothing
-        # One setup with the span for both (src/solve/wall.jl).
+        # One setup with the span for both (src/solve/wallProducts.jl).
         setup = _wallSetup(method, q, wall, workspace, plan; deflation,
                            given)
         return _wallSolve!(x, setup, q, nothing, workspace;

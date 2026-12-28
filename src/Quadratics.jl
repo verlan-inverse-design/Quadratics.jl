@@ -83,7 +83,8 @@ include("solve/hessian.jl")        # the solve of the Hessian's columns,
 include("solve/helpers.jl")        # the helpers they share,
 include("solve/refinement.jl")     # the refinement in extended precision,
 include("solve/restricted.jl")     # equalities by products,
-include("solve/wall.jl")           # and the wall's span eliminated
+include("solve/wall.jl")           # the wall's span eliminated,
+include("solve/wallProducts.jl")   # and eliminated by products
 include("splitCertificate.jl")       # the split certificate of λ_min,
 include("wallComplement.jl")         # and the check on the wall's complement
 include("rules/coupled.jl")         # the direct methods with rule parts,

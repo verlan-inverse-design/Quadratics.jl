@@ -2292,7 +2292,7 @@ end
 
 # The complement's solves by products, for a setup with the wall's span
 # (`_WallSetup`'s `inner` where the method is conjugate gradients;
-# src/solve/wall.jl, "The span eliminated by products"): the method; the
+# src/solve/wallProducts.jl): the method; the
 # restricted quadratic of the quadratic held to the span's complement
 # (src/solve/restricted.jl), which the iterations run on; the caller's
 # directions for them to deflate (nothing for none); and of the span's own
@@ -2309,7 +2309,7 @@ end
 # (`_stiffHeld`, src/solve/iterative/stiff.jl), where it has stiff columns to
 # hold: the setup is then that of the quadratic which holds them, the span
 # on their directions, and a solve holds them first ("Stiff columns
-# first", src/solve/wall.jl); nothing otherwise.
+# first", src/solve/wallProducts.jl); nothing otherwise.
 struct _ComplementProducts{TM<:SolveMethod, TR<:_Restricted, TD, TV, TK, TS}
     method::TM
     restricted::TR
