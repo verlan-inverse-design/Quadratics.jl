@@ -3657,6 +3657,22 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 
   With the multipliers of the rows under one half drawn again (the study's second instance, whose roundings go either way): 0.55, 0.25 and 0.24 $\varepsilon$ at the last three sizes, unrefined, 9, 9 and 51 ms, where the solves were refined in 2.1, 3.9 and 13 s for solutions that needed nothing.
 
+**The product in twice the precision in pieces** (2026-12-28; `_addTwiceTimes!`, `_addTwiceRows!`, `_TWICE_ROWS`, `_TWICE_TERMS`; measured by the fan-out study, its README's question 6 and `results/twice-774b9b5.txt`).
+
+- **What changes for existing code.** No result: the bits of every product are those of before. The kernel's sums are independent row by row, and a row's sum takes its terms in the order of the columns whatever the other rows do. A product of $2^{20}$ terms or more (rows times columns times right-hand sides, about a millisecond) now takes its rows in pieces of 1024, all of a piece's sums before the next piece, on Julia's threads where there are several (`_forEachChunk`); a smaller one is one pass, as before.
+- **The bits.** Four products, of 900 to 100 000 rows by 24 and 96 columns with 3 to 16 right-hand sides, have the same bits on `main` and with the change, word for word; the test of the kernel holds a few rows taken alone against those rows of a product in pieces.
+- **The time**, by the study, with a copy of the kernel in its script on eight tasks of an i9-12900K (ms; the kernel as it was, in pieces on one task, on eight):
+
+  | $\mathbf{M}$ | as it was | in pieces, one task | eight tasks | times faster |
+  |---|---|---|---|---|
+  | $10^{5}\times 24$ | 3.34 | 3.13 | 1.31 | 2.5 |
+  | $10^{6}\times 24$ | 36.3 | 29.6 | 13.6 | 2.7 |
+  | $10^{7}\times 24$ | 465 | 346 | 192 | 2.4 |
+  | $10^{6}\times 96$ | 104 | 90.8 | 27.2 | 3.8 |
+  | $10^{5}\times 960$ | 81.8 | 83.6 | 18.2 | 4.5 |
+
+  What stays on one thread is the splitting of $\mathbf{Y}$ into its words and their sum at the end, passes of their own over the rows.
+
 ### From the ground up (2026-11-28)
 
 `roofline.jl` times each primitive and core operation against its compulsory memory traffic at the machine's streaming bandwidth (11.8 GB/s for a triad on one core; a pass that only reads streams at 15 to 22 GB/s, so it can exceed 100%), at $n = 10^{6}$ (`results/roofline-9d4acd4.txt`, the code before the review's changes):

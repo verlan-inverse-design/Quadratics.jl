@@ -200,6 +200,17 @@ end
             @test off(left, exact, terms) <= limit
         end
     end
+    # A product of 2²⁰ terms or more takes its rows in pieces, on the
+    # threads there are: a row's sum is the same bits whichever piece it is
+    # in, so those of a few rows taken alone are those rows of the whole.
+    M, X = randn(rng, 4100, 32), wide(randn(rng, 32, 8))
+    C = wide(randn(rng, 4100, 8))
+    @test length(M) * size(X, 2) >= Quadratics._TWICE_TERMS
+    whole = multiply!(JuliaBackend(), copy(C), M, X, 1, 1)
+    for rows in (1:3, 1020:1030, 3075:4100)
+        @test multiply!(JuliaBackend(), C[rows, :], M[rows, :], X, 1, 1) ==
+              whole[rows, :]
+    end
     @test_throws DimensionMismatch multiply!(
         JuliaBackend(), zeros(Double64, 9, 2), A, zeros(Double64, 4, 2), 1, 0)
 end
