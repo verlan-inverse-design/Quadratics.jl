@@ -644,6 +644,80 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "direct methods: a count beside an eigenvalue is the count of \
+          the structure held: $(B.name), $T" for B in BACKENDS,
+                                                 T in B.eltypes
+    # A count is certified for the compressed structure that the direct
+    # methods hold, d, U₊ and Λ as stored (developer notes §6, "What a
+    # certificate covers"): with an eigenvalue beside the shift it is that
+    # structure's exact count, whatever the quadratic as given has, and the
+    # given quadratic's too from a few roundings of the shifted diagonal's
+    # scale. Four families of two columns on 24 rows, their weights over
+    # ten decades and of either sign, in one group; an eigenvalue of the
+    # quadratic as given placed δ·max d from zero on either side, δ from
+    # √ε down to ε. The references are eigenvalues in BigFloat of the
+    # quadratic as given and of the structure, each from its stored
+    # numbers.
+    rng = Xoshiro(533)
+    RealT = real(T)
+    n, r, families = 24, 2, 4
+    negatives(M) = count(<(0), first(hermitianEigen(JuliaBackend(), M)))
+    # The structure as the solve compresses it, on the solve's own device.
+    function structureCount(q)
+        form = Quadratics._solvedForm(q)
+        c = Quadratics._compress(
+            form, 100 * eps(RealT);
+            pairs = blockPlan(form; path = :whole).pairs)
+        M = Matrix(Diagonal(big.(Array(c.d)))) .+ zero(big(T))
+        for g in c.groups
+            rows = Quadratics._globalRows(c.layout, g.support)
+            U = big.(Array(g.U))
+            M[rows, rows] .+= U * Diagonal(big.(c.Λhost[g.columns])) * U'
+        end
+        return negatives((M .+ M') ./ 2)
+    end
+    structures = given = 0
+    for trial in 1:4
+        d = 1 .+ rand(rng, n)
+        U = Matrix(qr(rnd(rng, T, n, r * families)).Q)[:, 1:r*families]
+        C = zeros(T, r * families, r * families)
+        for f in 1:families
+            G = rnd(rng, T, r, r)
+            weight = (f > 1 && rand(rng) < 0.5 ? -1 : 1) * 10.0^(10 * rand(rng))
+            block = (f-1)*r+1:f*r
+            C[block, block] .= weight .* (G * G' ./ 3 + I)
+        end
+        C[1:r, 1:r] .*= -1                    # one negative family at least
+        C = (C + C') / 2
+        b, β = rnd(rng, T, n), rnd(rng, T, r * families)
+        q = Quadratic{T}(n; b, D = d, lowRank = LowRank{T}(U, β, C))
+        λ = exactly(T) do
+            values = first(exactEigen(q))
+            below = filter(<(minimum(d) - 0.1), values)
+            below[argmin(abs.(below))]
+        end
+        for δ in (sqrt(eps(RealT)), 1e3 * eps(RealT), 30 * eps(RealT),
+                  eps(RealT)), side in (-1, 1)
+            σ = RealT(λ + side * δ * maximum(d))
+            qσ = B.to(Quadratic{T}(n; b, D = d .- σ,
+                                   lowRank = LowRank{T}(U, β, C)))
+            result = solve(qσ)
+            result.negativeCount === nothing && continue
+            @test result.negativeCount ==
+                  exactly(() -> structureCount(qσ), T)
+            structures += 1
+            gap = δ * maximum(d) / maximum(abs, d .- σ)
+            gap >= 64 * eps(RealT) || continue
+            @test result.negativeCount ==
+                  exactly(() -> negatives(exactSystem(qσ)[1]), T)
+            given += 1
+        end
+    end
+    # Counts came back, and some stood for the quadratic as given.
+    @test structures >= 24 && given >= 4
+end
+
+DEBUGGING &&
 @testset "direct methods with the wall's span: the counts' reformations \
           reported" begin
     # Two chains of squared differences at weight 10¹⁰, each with a soft
