@@ -305,10 +305,9 @@ end
                   held.support == group.support
             @test size(held.L) == (3, 3) && length(group.columns) == 3
             @test norm(held.β .- group.β) <= 16 * ε(T) * norm(group.β)
-            made = Quadratics._formedGroup(held)
-            @test norm(made.U .- group.U) <= 16 * ε(T) * norm(group.U)
+            made = Quadratics._storedColumns(held) * held.L
+            @test norm(made .- group.U) <= 16 * ε(T) * norm(group.U)
         end
-        @test !Quadratics._hasStored(Quadratics._formed(stored))
     end
     B.name == "CPU" || return
     # A group whose columns are each a factor stays as it is, and so does

@@ -408,29 +408,10 @@ _asColumns(group::_CompressedGroup)::_CompressedGroup = group
 _asColumns(group::_StoredGroup)::NamedTuple =
     (; support = group.support, U = group.stored)
 
-# A group on its stored columns with its factors formed, U₊ = stored·L, as
-# the compression would have rotated the columns itself; a formed group is
-# itself.
-_formedGroup(group::_CompressedGroup)::_CompressedGroup = group
-_formedGroup(group::_StoredGroup)::_CompressedGroup =
-    _CompressedGroup(group.support,
-                     multiply(group.stored, _onDeviceOf(group.stored, group.L)),
-                     group.β, group.columns)
-
 # Whether a compressed structure holds a group whose factors are not
-# formed, and the structure with every group's formed: for what reads the
-# groups' columns without the channel (developer notes §6, "Factors not
-# formed").
+# formed (developer notes §6, "Factors not formed").
 _hasStored(compressed::_Compressed)::Bool =
     any(group -> group isa _StoredGroup, compressed.groups)
-function _formed(compressed::_Compressed)::_Compressed
-    _hasStored(compressed) || return compressed
-    (; layout, d, prototype, pairs, Λ, Λhost, gram₊, normA, dMax,
-     remainder) = compressed
-    return _Compressed(layout, d, prototype,
-                       map(_formedGroup, compressed.groups), pairs, Λ, Λhost,
-                       gram₊, normA, dMax, remainder)
-end
 
 # Whether a group of a compression's input is an equality group: a factor
 # group's mark, or that of the tuple a caller made of one.
