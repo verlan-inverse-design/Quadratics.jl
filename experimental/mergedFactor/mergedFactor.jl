@@ -33,13 +33,17 @@
 # The guard is the comparison of the two pieces. A row is divided by its
 # dᵢ, and what that amplifies of a rounding is
 #
-#     ρᵢ = 1/(dᵢ(A⁻¹)ᵢᵢ) = 1/(1 − λᵢ),   λᵢ = q_EᵢᴴHq_Eᵢ/dᵢ,
-#     H = T_D⁻¹ diag(I, (I + Ŝ)⁻¹Ŝ) T_D⁻ᴴ
+#     ρᵢ = 1/(dᵢ(A⁻¹)ᵢᵢ) = 1/(1 − λᵢ),   λᵢ = vᵢᴴPvᵢ,   vᵢ = T_D⁻ᴴq_Eᵢ/√dᵢ,
+#     P = diag(I, (I + Ŝ)⁻¹Ŝ)
 #
-# (A⁻¹ the inverse on the equalities' subspace): the row of the held factor
-# against what the point's small system holds stiffly. Where |ρᵢ| exceeds
-# `amplification` (16) the row's dᵢ is raised (`raise`), D̂ = D + E_SΔE_Sᵀ,
-# and A = Â − E_SΔE_Sᵀ is solved by the small system of the rows raised,
+# (A⁻¹ the inverse on the equalities' subspace): the row of the held factor,
+# brought into the point's factor, against what the point's small system
+# holds stiffly. It is read as 1 − λᵢ = (1 − ‖vᵢ‖²) + vᵢ,loᴴ(I + Ŝ)⁻¹vᵢ,lo,
+# what the other rows leave of the row and what the cores leave soft
+# (`leftOf`), which is right to a few roundings however small the entry is
+# beside what holds its row. Where |ρᵢ| exceeds `amplification` (16) the
+# row's dᵢ is raised (`raise`), D̂ = D + E_SΔE_Sᵀ, and A = Â − E_SΔE_Sᵀ is
+# solved by the small system of the rows raised,
 #
 #     Ky = x⁰_S,   K = diag(dᵢ/(d̂ᵢδᵢ)) − G_SᴴM_S,   x_S = Δ⁻¹y,
 #     x = x⁰ + D̂⁻¹(E_S y + Q_E M_S y),
@@ -47,9 +51,13 @@
 # with G_S = Q_E,SᴴD̂_S⁻¹ and Q_E M_S what the point's solve makes of unit
 # loads on the rows. Which rows, and to what, is settled from the first
 # factorization's small matrices (`sweptRaise`: the raise is a change of low
-# rank), so that a point takes two Gram matrices at the most as a rule. No
-# row is removed; an entry dᵢ ≤ 0 is raised as any other, so D̂ ≻ 0 always
-# and the small system is I + Ŝ always.
+# rank), so that a point takes two Gram matrices as a rule (three at the
+# most on the programs measured; four is the limit). No row is removed. An
+# entry that is not positive starts at the
+# largest entry, and so does one that is not told from zero beside what
+# holds its row (`drowning`, before anything is factored; `unread`, where
+# the reading is within its own rounding of zero), so D̂ ≻ 0 always and the
+# small system is I + Ŝ always.
 #
 # Where the columns span half the rows or more the factored form has
 # nothing to gain, and neither has it on a quadratic of a few dozen rows:
@@ -70,7 +78,8 @@
 # multiplied out over the rows, where they would round the rest away.
 #
 # What is new here is the factor read off the basis, the equalities by
-# their coordinates, the guard, the rows raised and the factored errors.
+# their coordinates, the guard, the rows raised, the factored errors and
+# the dense solve on the equalities' subspace.
 # The rest is the package's and experimental/columnFactor's, called as it
 # is: the basis, held or made, and the form on it (`reducedForm`, which
 # calls `_groupBasis!`); W and f in the wide type (`wideCore`); the small
@@ -617,7 +626,8 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                                                                rhs),
                                      nothing, nothing) :
                         applyInverse(point,
-                                     factoredErrors(point, rhs, y, own)...)
+                                     factoredErrors(point, q, rhs, y,
+                                                    own)...)
             y, k, e = CS.refinedRounds(correction, x isa Vector ? x : x[:, j],
                                        CS.unitOf(T), rounds)
             x isa Vector ? (x = y) : (x[:, j] .= y)
@@ -1060,32 +1070,36 @@ function wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
     return Y
 end
 
-# The errors of a solution x for the right-hand side rhs, in factored form:
-# with a = Uᴴx the columns' arguments in the wide type and any ψ̄ on the
-# columns,
+# The errors of a solution x of q as stored, in factored form. The errors
+# themselves, r = rhs − Dx − Σ U_gC_g(U_gᴴx + β_g), are the package's, in the
+# wide type (`_refinedErrors`, as its own refinement forms them); and for
+# any σ on the columns,
 #
-#     rhs − Dx − U′(W a_U + f) = ρ₀ + F′ψ̄_F + U′σ,
-#     ρ₀ = rhs − Dx − Uψ̄,   σ = ψ̄_U − (W a_U + f),
+#     r = ρ₀ + F′σ_F + U′σ_U,   ρ₀ = r − [F′ U′]σ,
 #
-# exactly. ψ̄ = T_E⁻¹Q_Eᴴ(rhs − Dx) leaves ρ₀ small, the part of rhs − Dx
-# off the columns and what x's own rounding left: it is formed in the wide
-# type and rounded once, at its own size. σ stays in the wide type, for the
-# small system: multiplied out over the rows, the stiff columns' part would
-# round the rest of the errors away. (F′ψ̄_F is the equalities' to take.)
-# Returns ρ₀, the force −σ and the equalities' errors F′ᴴx + φ′ (`own`: for
-# the quadratic's own right-hand side, with f and φ′; else without).
-function factoredErrors(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
-                        x::AbstractVector{T}, own::Bool
+# exactly. σ = T_E⁻¹Q_Eᴴr leaves ρ₀ small, the part of r off the columns: it
+# is formed in the wide type and rounded once, at its own size. σ_U stays in
+# the wide type, for the small system: rounded with the rest over the rows,
+# the stiff columns' part would round the weak rows' errors away. (F′σ_F is
+# the equalities' to take.) The errors are those of the quadratic as
+# stored, not of its form on the basis: near a wall the two solutions
+# differ by more than a rounding, and the stored one is the reference.
+# Returns ρ₀, the force −σ_U and the equalities' errors F′ᴴx + φ′ (`own`:
+# for the quadratic's own right-hand side, with the groups' offsets and φ′;
+# else without).
+function factoredErrors(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
+                        rhs::Vector{T}, x::AbstractVector{T}, own::Bool
                         )::Tuple where {T, RealT, TW}
-    (; setup, small, d) = point
+    setup = point.setup
     p, k = setup.p, size(setup.QE, 2)
-    ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * (rhs .- d .* x))
-    ρ₀ = TW.(rhs) .- TW.(d) .* TW.(x) .- vec(wideTimes(setup.U, ψ̄))
-    a = vec(wideTimes(setup.Ut, TW.(x)))
-    forces = small.W * a[p+1:k]
-    own && (forces .+= point.f)
-    errors = own ? a[1:p] .+ setup.φ : a[1:p]
-    return T.(ρ₀), forces .- ψ̄[p+1:k], errors
+    wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
+    r = vec(first(Quad._refinedErrors(q, nothing, wide(x),
+                                      own ? nothing : wide(rhs))))
+    σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
+    ρ₀ = r .- vec(wideTimes(setup.U, σ))
+    errors = vec(wideTimes(setup.Ut[1:p, :], TW.(x)))
+    own && (errors .+= setup.φ)
+    return T.(ρ₀), .-σ[p+1:k], errors
 end
 
 # =============================================================================
