@@ -180,7 +180,7 @@ end
 
 DEBUGGING &&
 @testset "retracting a quadratic in the high-precision tiers \
-          ($T)" for T in (EXTENDED ? () : (Double64, BigFloat))
+          ($T)" for T in (EXTENDED ? () : (Twice64, BigFloat))
     rng = Xoshiro(7104)
     q = everyPart(rng, T)
     sizes, _, into = largerLayout(rng, q)

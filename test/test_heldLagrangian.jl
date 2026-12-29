@@ -439,8 +439,8 @@ DEBUGGING &&
           all(iszero, H[:, inactive]) && H == H'
     # Positive semidefinite, as the Hessian of a convex function: its least
     # eigenvalue in Float64 (LAPACK's), which resolves it to Float64's
-    # rounding whatever T is (in Double64 it was −1.2·10⁻¹⁶ on an
-    # i9-12900K, beyond the Double64 bound that CI's runners had met).
+    # rounding whatever T is (in Twice64 it was −1.2·10⁻¹⁶ on an
+    # i9-12900K, beyond the Twice64 bound that CI's runners had met).
     @test eigmin(Symmetric(Float64.(H[active, active]))) >=
           -1e3 * condition * max(ε(T), eps(Float64)) * HScale
     # The columns, and their solves at the slot: on S's directions,

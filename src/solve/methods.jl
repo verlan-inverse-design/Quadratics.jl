@@ -266,7 +266,7 @@ for its eigenvector. `negativeCount = count(0)` decides definiteness up to
 rounding in the formation of the small system, which the sign of a computed
 λ_min cannot: each count is certified against the rounding of its
 factorization, and where the working precision's is not, the same system is
-factored again in the extended one (Double64 for Float64; developer notes
+factored again in the extended one (`Twice64` for Float64; developer notes
 §6, "Certified counts"). A count that neither certifies moves neither end of
 the bracket: bisection closes the bracket on the shifts it could not decide,
 which can leave it wider than the tolerance, and `negativeCount` is then

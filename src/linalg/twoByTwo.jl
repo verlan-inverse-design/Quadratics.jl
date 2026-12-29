@@ -59,6 +59,16 @@ end
 # x/|x|, a complex phase loses orthogonality there (developer notes §8).
 _unitPhase(x::Real)::Real = sign(x)
 _unitPhase(z::Complex)::Complex = cis(angle(z))
+# In Float64's extended type, whose arctangent goes through BigFloat: the
+# quotient, of z brought to the scale of one by a power of two, where its
+# modulus is not subnormal.
+function _unitPhase(z::Complex{Twice64})::Complex{Twice64}
+    largest = max(abs(real(z)), abs(imag(z)))
+    (iszero(largest) || !isfinite(largest)) &&
+        return iszero(largest) ? one(z) : complex(Twice64(NaN))
+    w = _atScale(z, exponent(largest))
+    return w / abs(w)
+end
 
 # The exponent of the largest entry of [a ξ; conj(ξ) c] (ξ ≠ 0), and x·2⁻ᵉ,
 # exact unless it underflows.

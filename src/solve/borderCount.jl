@@ -202,8 +202,8 @@ function _eliminatedAgain(block::NamedTuple)::NamedTuple
         return merge(block, _eliminated(_formedIn(block, true)..., N))
     T = eltype(K)
     TE = _extendedType(T)
-    # The bounds are formed in Double64 or below: their own rounding is what
-    # the certificates' halves cover.
+    # The bounds are formed in Float64, or in a working type beyond it:
+    # their own rounding is what the certificates' halves cover.
     R = promote_type(Float64, real(T))
     V, KV = TE.(block.V), _formedTimes(formation, equilibration, block.V, TE)
     absV = R.(abs.(block.V))             # what K*V is summed of

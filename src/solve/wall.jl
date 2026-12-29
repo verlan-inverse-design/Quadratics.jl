@@ -608,7 +608,7 @@ function _wallCount(shifts::_Shifts, span::_WallSpan, μ::Real,
         _boundedCount(value, below.low, above.high + K)
     all(isfinite, schur.S) || return interlaced(above.value)
     (none || (above.low == above.high == below.low == below.high && δ > 0)) ||
-        return interlaced(above.value + _spanBelow(schur.S, 0))
+        return interlaced(above.value + _spanBelow(schur.S, 0, RealT))
     # S̃'s eigenvalues are read by how many lie below a threshold alone, the
     # inertia of S̃ less the threshold (`_spanBelow`); the count of the last
     # S̃ is kept, which is read where it settles and where it is returned.
@@ -619,9 +619,9 @@ function _wallCount(shifts::_Shifts, span::_WallSpan, μ::Real,
         e = ρ² / δ + allowance
         b = none ? 0 : above.value
         c = all(isfinite, S) && isfinite(e) ?
-            _Count(b + _spanBelow(S, 0),
-                   b + _spanBelow(S, none ? -allowance : -e),
-                   b + _spanBelow(S, e)) : interlaced(above.value)
+            _Count(b + _spanBelow(S, 0, RealT),
+                   b + _spanBelow(S, none ? -allowance : -e, RealT),
+                   b + _spanBelow(S, e, RealT)) : interlaced(above.value)
         kept[] = (S, c)
         return c
     end
@@ -642,12 +642,13 @@ end
 #
 # The quotient is the Rayleigh quotient of A at Ṽu, u S̃'s eigenvector of
 # its least eigenvalue θ: μ + θ/‖Ṽu‖², S̃ being Ṽᴴ(A − μ)Ṽ. It bounds λ_min
-# above whatever Ṽ, and is Newton's step for the least eigenvalue of S(μ),
-# S′ = −VᴴV. Below B's spectrum that eigenvalue is concave and falling in
-# μ, its root λ_min: the quotient of a shift above λ_min lies between the
-# two, so that the quotients fall to λ_min monotonically, at second order.
-# With eigenvalues of B below the shift it may be the root of another
-# eigenvalue of A, and the counts take none (`_wallCount`).
+# above whatever Ṽ and whatever u, and is Newton's step for the least
+# eigenvalue of S(μ), S′ = −VᴴV. Below B's spectrum that eigenvalue is
+# concave and falling in μ, its root λ_min: the quotient of a shift above
+# λ_min lies between the two, so that the quotients fall to λ_min
+# monotonically, at second order. With eigenvalues of B below the shift it
+# may be the root of another eigenvalue of A, and the counts take none
+# (`_wallCount`).
 #
 # The reach is how near μ the count decides an eigenvalue: S̃'s eigenvalue
 # nearest zero is undecided within e = ‖r‖²/δ + the allowance, and moves
@@ -657,15 +658,18 @@ end
 # another direction of Ṽ grows without bound, it says nothing of this
 # eigenvalue, and the reach is zero wherever ‖Ṽ‖_F² exceeds
 # `_WALL_REACH_SCALE`·K‖Ṽu‖².
+#
+# The two eigenpairs are `_wallPairs`'s: no other part of S̃'s
+# decomposition is read.
 function _wallReadings(schur::NamedTuple, μ::RealT,
                        δ::RealT)::Tuple{RealT, RealT} where {RealT<:Real}
     return _extended(RealT) do
-        values, vectors = _wallVectors(schur)
-        rate(k) = sum(abs2, schur.V * view(vectors, :, k))
-        nearest = rate(argmin(abs.(values)))
-        scale = _WALL_REACH_SCALE * length(values) * nearest
+        θ, u₁, u₀ = _wallPairs(schur, RealT)
+        rate(u) = sum(abs2, schur.V * u)
+        nearest = rate(u₀)
+        scale = _WALL_REACH_SCALE * length(u₀) * nearest
         bound = schur.ρ² / δ + schur.allowance
-        RealT(μ + values[1] / rate(1)),
+        RealT(μ + θ / rate(u₁)),
         sum(abs2, schur.V) <= scale ? _upperBound(RealT, bound / nearest) :
                                       zero(RealT)
     end
@@ -786,14 +790,112 @@ function _wallVectors(schur::NamedTuple)::Tuple{Vector, Matrix}
     return λ, _accumulatedVectors(rotations)
 end
 
+# The two eigenpairs of S̃ that a count's readings take (`_wallReadings`),
+# of the parts of `_wallSchur`: S̃'s least eigenvalue with a unit
+# eigenvector of it, and a unit eigenvector of S̃'s eigenvalue nearest
+# zero, in S̃'s type. From the working precision where its pairs stand
+# (`_pairsFromBelow`), and from the rotations of S̃ in its own type
+# (`_wallVectors`) otherwise.
+function _wallPairs(schur::NamedTuple, ::Type{RealT}
+                    )::Tuple{Real, AbstractVector, AbstractVector} where {RealT}
+    below = _pairsFromBelow(schur.S, RealT)
+    below === nothing || return below
+    values, vectors = _wallVectors(schur)
+    return values[1], view(vectors, :, 1),
+           view(vectors, :, argmin(abs.(values)))
+end
+
+# The pairs of `_wallPairs` from the working precision RealT (developer
+# notes §6, "The readings from below"): the eigenvectors of S̃ rounded to
+# it, by the CPU backend, and each of the two that are read made an
+# eigenvector of S̃ itself by a step of inverse iteration in S̃'s type
+# (`_sharpened`). A pair stands where its residual ‖S̃u − θu‖ is within
+# `_BELOW_ROUNDINGS`·K roundings of ‖S̃‖₁, as the rotations' pairs are, and
+# the least one where, besides, none of S̃'s eigenvalues lies twice that
+# below it, by the inertia (`_spanBelow`). Nothing where one does not
+# stand: beside two eigenvalues closer than the working precision
+# resolves, where a step lands on neither of them or on the upper one, and
+# where no factorization of the step holds. Nothing either for an S̃ of
+# order 1, which has nothing to decompose, and for a working type other
+# than Float64: single precision's vectors are no start on a graded S̃,
+# and the rotations of its extended type are the hardware's; the types
+# above Float64 keep the reference's rotations.
+function _pairsFromBelow(S::Matrix{TE}, ::Type{RealT}
+                         )::Union{Nothing, Tuple} where {TE, RealT}
+    K = size(S, 1)
+    (RealT === Float64 && K > 1) || return nothing
+    values, vectors = hermitianEigen((TE <: Complex ? Complex{RealT} :
+                                                     RealT).(S))
+    rounding = eps(real(TE)) * opnorm(S, 1)
+    tolerance = _BELOW_ROUNDINGS * K * rounding
+    k₁, k₀ = argmin(values), argmin(abs.(values))
+    least = _sharpened(S, view(vectors, :, k₁), rounding, tolerance)
+    least === nothing && return nothing
+    θ, u₁ = least
+    _spanBelow(S, θ - 2 * tolerance, RealT) == 0 || return nothing
+    k₀ == k₁ && return θ, u₁, u₁
+    nearest = _sharpened(S, view(vectors, :, k₀), rounding, tolerance)
+    nearest === nothing && return nothing
+    return θ, u₁, last(nearest)
+end
+
+# How many roundings of ‖S̃‖₁, for each of S̃'s K directions, the residual
+# of a pair from below may have (`_pairsFromBelow`): the pairs of the
+# rotations leave 1.4 at most and a step that has converged 1.2, on S̃ of
+# orders 2 to 24 with and without grading, and a step that has not leaves
+# 10⁷ or more (developer notes §6, "The readings from below").
+const _BELOW_ROUNDINGS = 8
+
+# The eigenpair of S nearest a vector of the working precision, `start`:
+# its Rayleigh quotient θ = uᴴSu in S's type, one step of inverse iteration
+# there, (S − θ)y = u by the reference's LU factorization, and the quotient
+# of u = y/‖y‖. θ's error is the square of the vector's, so that S − θ can
+# be singular to the last bit while the vector is right to the working
+# precision only: the step is then taken at θ moved by `_BELOW_NUDGE`
+# roundings of ‖S‖₁ (`rounding`), which is as near the eigenvalue for the
+# iteration. Returns the quotient and the unit vector, or nothing where no
+# factorization holds or the pair's residual ‖Su − θu‖ exceeds
+# `tolerance`.
+function _sharpened(S::Matrix{TE}, start::AbstractVector, rounding::Real,
+                    tolerance::Real)::Union{Nothing, Tuple} where {TE}
+    u = Vector{TE}(start)
+    u ./= norm(u)
+    θ = real(dot(u, S, u))
+    nudge = _BELOW_NUDGE * rounding
+    for shift in (θ, θ + nudge, θ - nudge)
+        y = try
+            solveLU(factorLU(JuliaBackend(), S - shift * I), u)
+        catch err
+            err isa SingularException || rethrow()
+            continue
+        end
+        scale = norm(y)
+        (isfinite(scale) && !iszero(scale)) || continue
+        y ./= scale
+        θ = real(dot(y, S, y))
+        return norm(S * y .- θ .* y) <= tolerance ? (θ, y) : nothing
+    end
+    return nothing
+end
+
+# By how many roundings of ‖S‖₁ a step's shift moves off a Rayleigh
+# quotient at which S − θ is singular (`_sharpened`).
+const _BELOW_NUDGE = 8
+
 # The number of S̃'s eigenvalues below t: the negative ones of S̃ − tI, by
 # the inertia of its Bunch–Kaufman factorization in S̃'s own type (the
 # reference backend's, `hermitianInertia`), which is all that a count reads
 # of them, at a fiftieth of a decomposition's cost (developer notes §6,
-# "The span's counts by inertia").
-function _spanBelow(S::Matrix{TE}, t::Real)::Int where {TE}
+# "The span's counts by inertia"). In the extended precision, as the parts
+# are made (within `_extended`, for the working type RealT: a BigFloat's
+# difference and its factorization round to the precision in force, and at
+# the working one the count would be that of S̃ rounded to it).
+function _spanBelow(S::Matrix{TE}, t::Real,
+                    ::Type{RealT})::Int where {TE, RealT}
     isempty(S) && return 0
-    return hermitianInertia(JuliaBackend(), S - real(TE)(t) * I)[2]
+    return _extended(RealT) do
+        hermitianInertia(JuliaBackend(), S - real(TE)(t) * I)[2]
+    end
 end
 
 # The parts of `_wallSchur` for Y corrected from its residual
