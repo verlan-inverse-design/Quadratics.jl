@@ -193,6 +193,14 @@ function Base.ldexp(x::Twice64, n::Integer)::Twice64
 end
 Base.significand(x::Twice64)::Twice64 =
     isfinite(x) && !iszero(x) ? ldexp(x, -exponent(x)) : x
+# x = f·2ᵉ on the first word's scale, as `exponent` reads it: ½ ≤ |f| < 1
+# but for a number just under a power of two whose first word is the power,
+# and f = ½ exactly for a power of two alone, which is what `ispow2` asks.
+function Base.frexp(x::Twice64)::Tuple{Twice64, Int}
+    (isfinite(x) && !iszero(x)) || return x, 0
+    e = frexp(_firstWord(x))[2]
+    return ldexp(x, -e), e
+end
 # The type's values are not at one spacing (any two Float64s that do not
 # overlap are one): the next value steps the second word by its own.
 Base.nextfloat(x::Twice64)::Twice64 =

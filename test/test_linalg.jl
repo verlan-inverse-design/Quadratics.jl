@@ -292,6 +292,15 @@ end
     @test trunc(Integer, -X(7) / 2) === -3 &&
           floor(Integer, -X(7) / 2) === -4 &&
           ceil(Integer, X(7) / 2) === 4 && round(Integer, X(7) / 2) === 4
+    # The fraction and the exponent, on the first word's scale, and through
+    # them whether a number is a power of two (a test of the columns' basis
+    # asks it of a scale).
+    @test frexp(X(8)) == (0.5, 4) && frexp(-X(3) / 4) == (-0.75, 0) &&
+          frexp(X(0)) == (0, 0) && isequal(frexp(X(Inf)), (X(Inf), 0)) &&
+          ispow2(X(2)^-70) && !ispow2(X(8) + X(2)^-70) &&
+          !ispow2(X(8) - X(2)^-70) && !ispow2(X(0))
+    f, e = frexp(X(8) - X(2)^-70)
+    @test ldexp(f, e) == X(8) - X(2)^-70 && e == 4 && f < 0.5
     M = X.(reshape(1:9, 3, 3)) ./ 7
     @test within(opnorm(M), opnorm(big.(M)); rtol = 64 * eps(X)) &&
           within(opnorm(M .+ im .* M'), opnorm(big.(M .+ im .* M'));
