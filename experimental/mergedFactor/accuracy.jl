@@ -87,7 +87,8 @@ function exactAny(q::Quadratic)::Tuple
     T, n = eltype(r), r.n
     setprecision(BigFloat, BITS) do
         B = T <: Complex ? Complex{BigFloat} : BigFloat
-        A = Matrix{B}(Diagonal(big.(Array(r.D.diag))))
+        A = r.D === nothing ? zeros(B, n, n) :
+            Matrix{B}(Diagonal(big.(Array(r.D.diag))))
         h = B.(r.b === nothing ? zeros(T, n) : Array(r.b))
         if r.offsets !== nothing
             for part in r.offsets
@@ -101,7 +102,7 @@ function exactAny(q::Quadratic)::Tuple
             end
         end
         F, φ = zeros(B, n, 0), B[]
-        for g in r.lowRank
+        for g in something(r.lowRank, ())
             rows = Quadratics._supportRows(collect(1:n), r.layout, g.support)
             U = B.(Array(g.U))
             if g.hard

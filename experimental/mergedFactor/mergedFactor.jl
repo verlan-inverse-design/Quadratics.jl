@@ -311,8 +311,8 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     why === nothing || return why
     q = working(q)
     free = freedom(q)
-    stored = sum(g -> g.hard ? 0 : size(g.U, 2), q.lowRank)
-    if dense && free <= _SMALL && stored >= free
+    stored = storedColumns(q)
+    if dense && free <= _SMALL && 0 < free <= stored
         point = reducedPoint(q)
         point === nothing || return point
     end
@@ -320,7 +320,6 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
         return wallPoint(q, wall; amplification, passes, byEntries, dense,
                          diagnose)
     form, one = formOf(q, held)
-    size(form.U′, 2) == 0 && return :unsupported
     setup = setupOf(held, form, one; passes)
     setup isa Symbol && return setup
     W, f = coreOf(form, setup, T; byEntries)
@@ -328,8 +327,8 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     # With couplings the pointwise part is P = D + Ξ = T D_T Tᴴ, and the
     # point is that of D_T with the columns in T's basis.
     pointwise = pointwiseAt(q)
-    d = Vector{real(T)}(Array(pointwise === nothing ? q.D.diag :
-                              pointwise.factor.d))
+    d = pointwise === nothing ? diagonalOf(q) :
+        Vector{real(T)}(Array(pointwise.factor.d))
     pointwise === nothing || (setup = inFactorBasis(setup, pointwise))
     point = pointFactor(setup, d, W, f; amplification, from, diagnose, form,
                         pointwise)
@@ -338,23 +337,29 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
         point === nothing &&
             (point = pointFactor(setup, d, W, f; amplification, from,
                                  diagnose, form, pointwise, most = q.n))
+    elseif point === :unsupported && dense && 0 < free <= _DENSE
+        # (No entry of the diagonal is positive: nothing to factor about.)
+        point = something(reducedPoint(q), :unsupported)
     end
     point isa PointFactor && held !== nothing && (held.point = point)
     return point
 end
 
-# The dimension of q's equalities' subspace.
+# The dimension of q's equalities' subspace, and the number of its stored
+# columns that are not equalities'.
 freedom(q::Quadratic)::Int =
-    q.n - sum(g -> g.hard ? size(g.U, 2) : 0, q.lowRank)
+    q.n - sum(g -> g.hard ? size(g.U, 2) : 0, something(q.lowRank, ());
+              init = 0)
+storedColumns(q::Quadratic)::Int =
+    sum(g -> g.hard ? 0 : size(g.U, 2), something(q.lowRank, ()); init = 0)
 
-# Why q is outside what this covers, or nothing: rule parts, and a quadratic
-# without a diagonal or without a factor group that is not an equality.
-function unsupported(q::Quadratic)::Union{Nothing, Symbol}
-    q.rules === nothing || return :rules
-    (q.D === nothing || q.lowRank === nothing ||
-     !any(g -> !g.hard && size(g.U, 2) > 0, q.lowRank)) && return :unsupported
-    return nothing
-end
+# q's diagonal on the host (zeros where it has none).
+diagonalOf(q::Quadratic{T}) where {T} =
+    q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
+
+# Why q is outside what this covers, or nothing: rule parts.
+unsupported(q::Quadratic)::Union{Nothing, Symbol} =
+    q.rules === nothing ? nothing : :rules
 
 # The quadratic that is solved: a mixed one's realification, the real
 # quadratic of the same form on its rows (`_realification`, as the
@@ -413,6 +418,7 @@ end
 # bases are dropped.
 function formOf(q::Quadratic{T}, held::Union{Nothing, Held} = nothing
                 )::Tuple{NamedTuple, Quadratic{T}} where {T}
+    storedColumns(q) == 0 && return bareForm(q), q
     one = asOneGroup(q)
     if held !== nothing
         hard = length(one.lowRank) > 1 ?
@@ -426,6 +432,30 @@ function formOf(q::Quadratic{T}, held::Union{Nothing, Held} = nothing
            one
 end
 
+# The form of a quadratic without a column that is not an equality's: no
+# columns and no core, beside its equalities' columns as stored (none: a
+# pointwise part alone), in the shape of `reducedForm`'s.
+function bareForm(q::Quadratic{T})::NamedTuple where {T}
+    TW = CS.wideType(T)
+    n = q.n
+    hard = [g for g in something(q.lowRank, ()) if g.hard]
+    p = sum(g -> size(g.U, 2), hard; init = 0)
+    F, φ = zeros(T, n, p), zeros(T, p)
+    at = 0
+    for g in hard
+        columns = at+1:at+size(g.U, 2)
+        F[Quad._supportRows(collect(1:n), q.layout, g.support), columns] .=
+            Array(g.U)
+        φ[columns] .= Array(g.β)
+        at = last(columns)
+    end
+    return (; U′ = zeros(T, n, 0), R̃ = zeros(TW, 0, 0), β̃ = zeros(TW, 0),
+            C = zeros(T, 0, 0), rows = collect(1:n), left = falses(0),
+            rounding = 0, basis = nothing, columns = nothing,
+            gram = Matrix(F' * F), full = nothing,
+            fullColumns = () -> nothing, F = p == 0 ? nothing : F, φ)
+end
+
 # The factor for a form: the caller's held one where it is of the same
 # columns, else made (and held); or why there is none. The same columns:
 # the package's own array of the held basis's unit columns, or, where the
@@ -435,6 +465,7 @@ end
 function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
                  one::Quadratic{T}; passes::Integer = 1
                  )::Union{Symbol, ColumnSetup} where {T}
+    size(form.U′, 2) == 0 && return columnSetup(form, one.n, T; passes)
     U = first(one.lowRank).U
     plain = form.columns === nothing && U isa Matrix{T} &&
             Quad._evenColumns(one) === one
@@ -466,6 +497,11 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
     TW = CS.wideType(T)
     m = size(form.U′, 2)
     p = form.F === nothing ? 0 : size(form.F, 2)
+    # (No column at all: a pointwise part alone.)
+    p + m == 0 && return ColumnSetup{T, real(T), TW}(
+        n, 0, Int[], zeros(T, n, 0), zeros(T, 0, n), zeros(T, n, 0),
+        zeros(T, 0, 0), zeros(TW, 0, 0), zeros(TW, 0), zeros(real(T), n),
+        nothing, given, :basis, nothing)
     found = basisFactor(form, T)
     if found === nothing
         p == 0 || return :equalities
@@ -529,8 +565,10 @@ function basisFactor(form::NamedTuple, ::Type{T}
         lengths = Quad._gramNorms(G)
         all(>(0), lengths) || return nothing
         own = G[p+1:end, p+1:end]
-        weights = Quad._columnWeights(own, form.C[keep, keep])
-        stiffest = sortperm(Quad._stiffnesses(weights, own); rev = true)
+        stiffest = isempty(keep) ? Int[] :
+                   sortperm(Quad._stiffnesses(
+                       Quad._columnWeights(own, form.C[keep, keep]), own);
+                            rev = true)
         taken = Quad._takeApart(G, lengths, Int[], zeros(T, 0, 0),
                                 [1:p; p .+ stiffest])
         order, L = taken.order, taken.L
@@ -552,6 +590,8 @@ end
 # (`coreByEntries`).
 function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T};
                 byEntries::Bool = false)::Tuple where {T}
+    TW = CS.wideType(T)
+    isempty(setup.order) && return zeros(TW, 0, 0), zeros(TW, 0)
     W, f = byEntries ? coreByEntries(form, T) : CS.wideCore(form, T)
     o = setup.order
     return W[o, o], f[o]
@@ -772,7 +812,7 @@ function asOneGroup(q::Quadratic{T})::Quadratic{T} where {T}
         push!(lowRank, Quad.Equalities(F, φ))
     end
     return Quadratic{T}(q.n; b = q.b === nothing ? nothing : Array(q.b),
-                        D = Array(q.D.diag), lowRank,
+                        D = diagonalOf(q), lowRank,
                         completeSquares = false)
 end
 
@@ -861,6 +901,7 @@ end
 # refinement does not reach.
 function solveSmall!(small::SmallSystem{T, TW}, v::AbstractVector{TW};
                      tight::Bool = false)::Vector{TW} where {T, TW}
+    isempty(v) && return Vector(v)
     times(y::Vector{TW})::Vector{TW} = timesSmall(small, y)
     if small.definite
         to = tight ? 2.0^10 * Float64(eps(real(TW))) : CS.unitOf(T) / 2
@@ -1154,6 +1195,7 @@ end
 function wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
                    )::Matrix{TW} where {T, TW}
     Y = zeros(TW, size(M, 1), size(X, 2))
+    isempty(M) && return Y
     Quad._addTimes!(Y, M, Matrix(reshape(X, size(X, 1), :)))
     return Y
 end
@@ -1364,12 +1406,13 @@ function reducedPoint(q::Quadratic; conditioned::Bool = true
     n = q.n
     rowsOf(g)::Vector{Int} =
         Quad._supportRows(collect(1:n), q.layout, g.support)
-    hard = [g for g in q.lowRank if g.hard]
+    groups = something(q.lowRank, ())
+    hard = [g for g in groups if g.hard]
     soft = [(rowsOf(g), Matrix{T}(Array(g.U)), TW.(Array(g.C)),
-             TW.(Array(g.β))) for g in q.lowRank if !g.hard]
+             TW.(Array(g.β))) for g in groups if !g.hard]
     p = sum(g -> size(g.U, 2), hard; init = 0)
     p < n || return nothing
-    d = TW.(Array(q.D.diag))
+    d = TW.(diagonalOf(q))
     N, origin = nothing, nothing
     if p > 0
         F, φ = zeros(T, n, p), zeros(T, p)
@@ -1433,7 +1476,7 @@ function reducedPoint(q::Quadratic; conditioned::Bool = true
         h[rows] .-= vec(wideTimes(U, along))
     end
     origin === nothing || (h .-= pointwise(origin))
-    r = sum(part -> size(part[2], 2), soft)
+    r = sum(part -> size(part[2], 2), soft; init = 0)
     bound = CS.γ(n + r + 4, CS.wideUnitOf(TW)) .* sizes
     return ReducedPoint{T, TW}(
         n, N, origin, A, F, vec(onN(h)), bound,

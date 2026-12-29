@@ -590,14 +590,61 @@ end
         end
     end
 
+    @testset "without a factor group, without a diagonal" begin
+        Q = Quadratics
+        rng = Xoshiro(3)
+        check(q) = begin
+            x, A = exactAny(q)
+            setprecision(BigFloat, BITS) do
+                found = mergedSolve(q; dense = false)
+                @test errorIn(found.x, x, Float64) <= 30
+                @test found.negativeCount == exactInertia(A)[1]
+                @test errorIn(mergedSolve(q; rounds = 1).x, x, Float64) <= 2
+                @test mergedSolve(q; count = :certified).negativeCount ==
+                      exactInertia(A)[1]
+            end
+        end
+        # A pointwise part alone, and one held to equalities: no column,
+        # no small system.
+        check(Quadratic{Float64}(8; b = randn(rng, 8), D = 1 .+ rand(rng, 8)))
+        check(Quadratic{Float64}(8; b = randn(rng, 8),
+                                 D = [1 .+ rand(rng, 7); -0.5]))
+        check(Quadratic{Float64}(8; b = randn(rng, 8), D = 1 .+ rand(rng, 8),
+                                 lowRank = [Q.Equalities(randn(rng, 8, 2),
+                                                         randn(rng, 2))]))
+        check(Quadratic{Float64}(8; b = randn(rng, 8), D = 2 .+ rand(rng, 8),
+                                 blockSizes = [4, 4],
+                                 couplings = Q.PointwiseCoupling(
+                                     1, 2, 0.5 .* randn(rng, 4))))
+        check(Quadratic{Float64}(
+            8; b = randn(rng, 8), blockSizes = [4, 4],
+            D = Q.OffsetDiagonal(2 .+ rand(rng, 8), randn(rng, 8)),
+            couplings = Q.PointwiseCoupling(1, 2, 0.5 .* randn(rng, 4)),
+            lowRank = [Q.Equalities(randn(rng, 8, 1), randn(rng, 1);
+                                    support = [1, 2])]))
+        # An entry of the diagonal at zero that a column holds.
+        check(Quadratic{Float64}(8; b = randn(rng, 8),
+                                 D = [0.0; 1 .+ rand(rng, 7)],
+                                 lowRank = [LowRank{Float64}(
+                                     randn(rng, 8, 2), randn(rng, 2),
+                                     Matrix(Diagonal([1e6, 1.0])))]))
+        # No diagonal: nothing for the factored form to stand on, and the
+        # dense solve takes the quadratic (up to 256 free rows).
+        bare = Quadratic{Float64}(6; b = randn(rng, 6),
+                                  lowRank = [LowRank{Float64}(
+                                      randn(rng, 6, 8), randn(rng, 8),
+                                      Matrix(Diagonal(1 .+ rand(rng, 8))))])
+        @test mergedSolve(bare; dense = false).done.declined === :unsupported
+        x, _ = exactAny(bare)
+        found = mergedSolve(bare)
+        @test found.done.factor === :dense
+        setprecision(BigFloat, BITS) do
+            @test errorIn(found.x, x, Float64) <= 2
+        end
+    end
+
     @testset "what it declines" begin
         rng = Xoshiro(9)
-        hard = Quadratic{Float64}(8; b = randn(rng, 8), D = Diagonal(ones(8)),
-                                  lowRank = [Quadratics.Equalities(
-                                      randn(rng, 8, 1), zeros(1))])
-        @test mergedSolve(hard).status === :unsupported
-        bare = Quadratic{Float64}(8; b = randn(rng, 8), D = Diagonal(ones(8)))
-        @test mergedSolve(bare).done.declined === :unsupported
         # Rule parts.
         ruled = Quadratic{Float64}(
             3; b = ones(3), D = ones(3),
