@@ -1,0 +1,316 @@
+median, 90th and 99th of 100, worst (errors of x in ε‖x‖; σ: the program's sensitivity; κ: the reduced columns' condition number at unit norms; condition: the notes' factors' Gram matrix)
+
+32 rows, 4 families: 300 programs, reduced columns 6 to 12 (median 12), remainders median 4, more columns than rows in 0, refined by solve(q) 0
+  solve        1.2 3.2 20 39
+  raw          1.3 5.2 46 100
+  second       0.69 1.1 2 3
+  forms        0.64 1.1 2.5 2.9
+  fast         0.73 1.6 3.7 6.7
+  exactForm    0.21 0.26 0.3 0.35
+  noLow        0.21 0.26 0.3 0.35
+  solvedForm   0.22 0.28 0.51 0.54
+  roundedW     0.27 0.47 1.7 5.6
+  form64       0.37 0.79 2 13
+  σAll         1.3 2.4 6.4 9.3
+  σU           1.1 2.4 6 9.7
+  house        1.2 2.3 5.1 12
+  houseX       1.2 2.2 5.1 12
+  chol2        1.1 1.6 2.8 3.6
+  chol1        1.3 5.3 47 110
+  rounded      1.4 3.1 8.6 12
+  chol2Rounded 1.3 2.4 5.3 12
+  refFormed    1.2 2.3 5.1 12
+  refProducts  1.2 2.3 5.1 12
+  chol2Refined 1.1 1.6 2.8 3.6
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   1.4 2.6 6.5 9.4
+  stored       4.4e+06 1.0e+12 7.6e+13 4.3e+14
+  κ            7 19 31 35
+  condition    39 345 891 1391
+  solve        over σ: 0.92 1.8 5.4 11; beyond 10σ in 1, beyond 100 ε in 0
+  raw          over σ: 1 2.2 8.7 18; beyond 10σ in 3, beyond 100 ε in 1
+  second       over σ: 0.51 0.7 0.95 1.2; beyond 10σ in 0, beyond 100 ε in 0
+  house        over σ: 0.89 1.3 1.8 3.4; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.75 1.1 1.4 1.9; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.75 1.1 1.4 1.9; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 8 families: 300 programs, reduced columns 14 to 24 (median 22), remainders median 10, more columns than rows in 0, refined by solve(q) 0
+  solve        2.1 7.7 54 134
+  raw          2.5 12 101 173
+  second       0.89 1.5 2.5 5
+  forms        0.82 1.5 4 15
+  fast         1 1.9 4.9 9.1
+  exactForm    0.21 0.26 0.33 0.42
+  noLow        0.22 0.27 0.39 0.76
+  solvedForm   0.23 0.37 1.2 2
+  roundedW     0.32 0.55 1.3 2.4
+  form64       0.45 1 3.4 8.6
+  σAll         1.7 3.6 8.2 15
+  σU           1.6 3.8 7.9 15
+  house        1.9 3.5 9.7 14
+  houseX       1.8 3.5 9.8 14
+  chol2        1.4 2.2 4.2 8.3
+  chol1        2.3 11 78 232
+  rounded      2.3 4.7 14 29
+  chol2Rounded 1.8 3.5 13 20
+  refFormed    1.9 3.5 9.7 14
+  refProducts  1.9 3.5 9.7 14
+  chol2Refined 1.4 2.2 4.2 8.3
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   2.2 4.2 11 21
+  stored       1.6e+10 1.5e+13 2.3e+14 3.6e+14
+  κ            23 44 76 96
+  condition    468 1771 4869 1.5e+04
+  solve        over σ: 1.3 2.7 8.1 24; beyond 10σ in 3, beyond 100 ε in 2
+  raw          over σ: 1.4 3.5 12 26; beyond 10σ in 5, beyond 100 ε in 4
+  second       over σ: 0.49 0.68 1 2.8; beyond 10σ in 0, beyond 100 ε in 0
+  house        over σ: 1 1.5 1.9 2.3; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.75 1.1 1.5 1.9; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.75 1.1 1.5 1.9; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 16 families: 300 programs, reduced columns 32 to 32 (median 32), remainders median 11, more columns than rows in 0, refined by solve(q) 1
+  solve        5.2 25 113 1112
+  raw          10 59 173 1112
+  second       1.4 3.2 9.7 48
+  forms        1.2 2.2 3.4 5.6
+  fast         1.4 2.5 6.3 11
+  exactForm    0.21 0.26 0.36 0.46
+  noLow        0.22 0.27 0.41 0.56
+  solvedForm   0.85 2.5 9.3 48
+  roundedW     0.37 0.68 1.9 10
+  form64       0.63 1.3 3.6 10
+  σAll         3 6.4 12 19
+  σU           2.9 6.6 12 22
+  house        3.4 6.5 11 27
+  houseX       3.3 6.4 11 27
+  chol2        2 3 5.2 8.7
+  chol1        10 50 276 669
+  rounded      4.1 8.6 18 28
+  chol2Rounded 2.8 4.9 15 25
+  refFormed    3.4 6.5 11 27
+  refProducts  3.4 6.5 11 27
+  chol2Refined 2 3 5.2 8.7
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   4.3 7.4 11 36
+  stored       3.1e+11 2.6e+13 1.3e+14 2.7e+14
+  κ            58 115 263 389
+  condition    2900 9923 3.0e+04 1.2e+05
+  solve        over σ: 2 5.6 17 59; beyond 10σ in 14, beyond 100 ε in 5
+  raw          over σ: 3.5 11 30 59; beyond 10σ in 33, beyond 100 ε in 15
+  second       over σ: 0.47 0.8 4.1 22; beyond 10σ in 1, beyond 100 ε in 0
+  house        over σ: 1.1 1.7 2.4 2.6; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.63 0.98 1.3 1.5; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.63 0.98 1.3 1.5; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 32 families: 300 programs, reduced columns 32 to 32 (median 32), remainders median 1, more columns than rows in 0, refined by solve(q) 4
+  solve        32 202 1108 1938
+  raw          106 521 2707 7825
+  second       4.6 11 43 202
+  forms        1.4 2.5 5.1 9
+  fast         1.6 2.6 5 14
+  exactForm    0.21 0.29 0.5 0.56
+  noLow        0.26 0.52 1.7 13
+  solvedForm   3.8 11 42 202
+  roundedW     0.6 1.9 5.5 21
+  form64       1.5 4.1 13 123
+  σAll         6.7 13 30 49
+  σU           6.7 14 27 38
+  house        7.1 14 21 48
+  houseX       7.1 14 21 48
+  chol2        3.1 5.5 10 16
+  chol1        112 535 2839 1.2e+04
+  rounded      8.3 16 40 82
+  chol2Rounded 4.7 10 40 90
+  refFormed    7.1 14 21 48
+  refProducts  7.1 14 21 48
+  chol2Refined 3.1 5.5 10 16
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   7.7 16 27 48
+  stored       3.2e+08 4.0e+12 9.8e+13 2.1e+14
+  κ            58 116 232 363
+  condition    3011 9370 4.2e+04 7.2e+04
+  solve        over σ: 4.3 28 106 146; beyond 10σ in 93, beyond 100 ε in 75
+  raw          over σ: 15 58 203 444; beyond 10σ in 208, beyond 100 ε in 157
+  second       over σ: 0.65 1.6 9.1 28; beyond 10σ in 3, beyond 100 ε in 1
+  house        over σ: 1.1 2 3.2 4.7; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.48 0.85 1.2 1.4; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.48 0.85 1.2 1.4; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 50 families: 300 programs, reduced columns 32 to 32 (median 32), remainders median 0, more columns than rows in 0, refined by solve(q) 8
+  solve        63 280 1857 3409
+  raw          110 640 3333 5510
+  second       5.1 14 34 53
+  forms        1.4 2.5 4 8
+  fast         1.6 2.8 8.6 19
+  exactForm    0.21 0.27 0.47 0.58
+  noLow        0.29 0.58 1.2 1.3
+  solvedForm   4.7 14 34 55
+  roundedW     0.67 1.9 8.6 14
+  form64       2.8 7.9 20 42
+  σAll         7 15 26 62
+  σU           7.2 15 25 53
+  house        7.2 14 25 34
+  houseX       7.2 14 25 34
+  chol2        3.2 6.3 13 19
+  chol1        115 740 3970 5722
+  rounded      8.7 17 53 84
+  chol2Rounded 5.5 14 27 97
+  refFormed    7.2 14 25 34
+  refProducts  7.2 14 25 34
+  chol2Refined 3.2 6.3 13 19
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   7.6 15 28 43
+  stored       2.0e+04 2.3e+07 8.7e+09 6.5e+12
+  κ            55 117 227 321
+  condition    2484 8977 2.8e+04 7.4e+04
+  solve        over σ: 8.4 39 111 169; beyond 10σ in 130, beyond 100 ε in 100
+  raw          over σ: 16 71 174 217; beyond 10σ in 213, beyond 100 ε in 159
+  second       over σ: 0.71 2.1 4.3 8.8; beyond 10σ in 0, beyond 100 ε in 0
+  house        over σ: 1 1.9 2.9 3.6; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.46 0.87 1.4 1.7; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.46 0.87 1.4 1.7; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 8 families: 200 programs, reduced columns 16 to 24 (median 22), remainders median 10, more columns than rows in 0, refined by solve(q) 0
+  solve        1.5 7.1 35 132
+  raw          1.5 8.8 132 208
+  second       0.64 1 2.2 3
+  forms        0.64 1.1 3.7 7.6
+  fast         0.71 1.5 4 6.2
+  exactForm    0.21 0.23 0.3 0.35
+  noLow        0.21 0.23 0.29 0.35
+  solvedForm   0.22 0.28 0.65 1.5
+  roundedW     0.25 0.4 1.2 2.9
+  form64       0.31 0.6 2.1 4
+  σAll         1.1 2.1 8.6 10
+  σU           0.77 2.1 8.5 9.3
+  house        1 2.4 9.5 14
+  houseX       1 2.4 9.5 14
+  chol2        1 1.6 3.4 3.8
+  chol1        1.4 8.5 127 256
+  rounded      1.2 3.1 9.9 16
+  chol2Rounded 1.2 1.9 3.7 5.4
+  refFormed    1 2.4 9.5 14
+  refProducts  1 2.4 9.5 14
+  chol2Refined 1 1.6 3.4 3.8
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   1.2 3.4 11 19
+  stored       9.0e+09 9.0e+12 2.0e+14 1.2e+15
+  κ            11 27 48 52
+  condition    98 532 1808 2076
+  solve        over σ: 1.3 4 13 23; beyond 10σ in 3, beyond 100 ε in 1
+  raw          over σ: 1.4 4.4 16 23; beyond 10σ in 5, beyond 100 ε in 3
+  second       over σ: 0.54 0.71 0.97 1.2; beyond 10σ in 0, beyond 100 ε in 0
+  house        over σ: 0.91 1.3 1.9 2.6; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.82 1.2 1.6 1.7; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.82 1.2 1.6 1.7; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 16 families: 200 programs, reduced columns 34 to 48 (median 42), remainders median 21, more columns than rows in 0, refined by solve(q) 0
+  solve        2.9 23 164 437
+  raw          3.6 35 279 363
+  second       0.93 1.5 3 25
+  forms        0.88 1.9 5.5 10
+  fast         1.1 2.4 6 13
+  exactForm    0.21 0.24 0.3 0.32
+  noLow        0.21 0.25 0.3 0.32
+  solvedForm   0.23 0.39 1.3 14
+  roundedW     0.29 0.51 4.9 9.1
+  form64       0.42 0.92 8.8 10
+  σAll         1.4 3.6 9.2 10
+  σU           1.3 3.8 8.9 9.5
+  house        1.7 4.4 10 18
+  houseX       1.6 4.4 11 18
+  chol2        1.5 2.4 3.8 4.5
+  chol1        3 41 234 315
+  rounded      2.1 5.3 21 321
+  chol2Rounded 1.9 3.2 8.6 321
+  refFormed    1.7 4.4 10 18
+  refProducts  1.7 4.4 10 18
+  chol2Refined 1.5 2.4 3.8 4.5
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   2.2 7 16 16
+  stored       5.6e+11 3.2e+13 3.9e+14 2.8e+15
+  κ            24 47 71 87
+  condition    468 1735 4120 4903
+  solve        over σ: 2.1 9.8 23 152; beyond 10σ in 20, beyond 100 ε in 4
+  raw          over σ: 2.4 12 31 51; beyond 10σ in 27, beyond 100 ε in 6
+  second       over σ: 0.6 0.82 1.5 16; beyond 10σ in 1, beyond 100 ε in 0
+  house        over σ: 1.2 1.6 2.5 4.5; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.93 1.3 1.7 1.8; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.93 1.3 1.7 1.8; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 32 families: 200 programs, reduced columns 72 to 94 (median 84), remainders median 42, more columns than rows in 0, refined by solve(q) 2
+  solve        7.6 40 132 494
+  raw          9.8 67 493 894
+  second       1.4 2.4 4.1 7.3
+  forms        1.3 2.9 7 8.8
+  fast         1.7 3.8 11 19
+  exactForm    0.22 0.27 0.33 0.34
+  noLow        0.22 0.28 0.36 0.54
+  solvedForm   0.26 0.54 1.4 2.4
+  roundedW     0.35 0.65 3.4 4.9
+  form64       0.53 1.4 3.1 4.8
+  σAll         2.1 4.8 10 11
+  σU           2.1 4.8 10 11
+  house        3 5.7 11 20
+  houseX       2.9 5.6 11 20
+  chol2        2.1 3.2 5.4 6.2
+  chol1        9.7 75 215 609
+  rounded      3.6 6.5 20 23
+  chol2Rounded 2.6 4.5 10 18
+  refFormed    3 5.7 11 20
+  refProducts  3 5.7 11 20
+  chol2Refined 2.1 3.2 5.4 6.2
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   4 8.8 19 22
+  stored       4.0e+12 1.4e+14 7.3e+14 4.8e+15
+  κ            53 85 121 160
+  condition    2515 6899 1.3e+04 3.4e+04
+  solve        over σ: 3.3 12 32 123; beyond 10σ in 30, beyond 100 ε in 4
+  raw          over σ: 4.1 17 86 123; beyond 10σ in 39, beyond 100 ε in 13
+  second       over σ: 0.64 0.87 1.6 2.6; beyond 10σ in 0, beyond 100 ε in 0
+  house        over σ: 1.4 1.9 2.3 4.7; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.97 1.3 1.8 1.9; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.97 1.3 1.8 1.9; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 50 families: 200 programs, reduced columns 114 to 128 (median 128), remainders median 65, more columns than rows in 0, refined by solve(q) 0
+  solve        14 99 820 2673
+  raw          21 128 894 2673
+  second       1.8 3.4 8.5 80
+  forms        1.9 4.3 6.6 17
+  fast         2.5 7 16 18
+  exactForm    0.22 0.28 0.33 0.35
+  noLow        0.22 0.29 0.34 0.52
+  solvedForm   0.7 1.9 6.6 80
+  roundedW     0.39 0.79 4.6 14
+  form64       0.61 1.5 7.8 15
+  σAll         2.7 6.2 9.8 17
+  σU           2.8 6.4 10 17
+  house        4.2 8.5 15 18
+  houseX       4.1 8.5 15 18
+  chol2        2.7 3.8 6 9.2
+  chol1        18 137 485 752
+  rounded      5 10 30 81
+  chol2Rounded 3.6 6.6 19 23
+  refFormed    4.2 8.5 15 18
+  refProducts  4.2 8.5 15 18
+  chol2Refined 2.7 3.8 6 9.2
+  refProductsIt 2 2 2 2
+  chol2RefinedIt 2 2 2 2
+  basisOrder   5.9 14 19 39
+  stored       1.2e+13 1.7e+14 1.2e+15 4.5e+15
+  κ            211 398 974 1217
+  condition    4.9e+04 2.0e+05 9.1e+05 1.2e+06
+  solve        over σ: 5.2 23 151 213; beyond 10σ in 55, beyond 100 ε in 19
+  raw          over σ: 6.5 29 162 213; beyond 10σ in 68, beyond 100 ε in 25
+  second       over σ: 0.66 0.98 3.4 14; beyond 10σ in 1, beyond 100 ε in 0
+  house        over σ: 1.6 2 2.5 4; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: 0.98 1.3 1.7 1.9; beyond 10σ in 0, beyond 100 ε in 0
+  chol2Refined over σ: 0.98 1.3 1.7 1.9; beyond 10σ in 0, beyond 100 ε in 0

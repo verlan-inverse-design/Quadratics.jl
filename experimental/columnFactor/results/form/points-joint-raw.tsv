@@ -1,0 +1,457 @@
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	3	2	0	2.59	0.474	0.305	0.8044	false	0.8044	1.343	0.7315
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	3	9	0	19.58	18.72	1.259e+30	1.259e+30	true	4.126e+30	4.126e+30	0.7051
+joint-1e-3.jls	0.001	3	10	0	0.3612	0.9185	6.908e+44	6.908e+44	true	7.815e+60	7.815e+60	0.328
+joint-1e-3.jls	0.001	3	11	0	0.7401	0.9723	1.436e+28	1.436e+28	true	1.217e+28	1.217e+28	0.4388
+joint-1e-3.jls	0.001	3	12	0	0.9534	1.09	8.497e+05	8.497e+05	false	8.497e+05	8.497e+05	0.5889
+joint-1e-3.jls	0.001	3	13	0	0.6354	0.4788	9.809e+05	9.809e+05	false	9.809e+05	9.809e+05	0.2677
+joint-1e-3.jls	0.001	3	14	0	0.8128	1.055	3.867e+07	3.867e+07	false	3.867e+07	3.867e+07	0.9552
+joint-1e-3.jls	0.001	3	15	0	0.3365	0.6217	8.031e+07	8.031e+07	false	8.031e+07	8.031e+07	0.605
+joint-1e-3.jls	0.001	3	16	0	0.3292	0.8434	9.822e+06	9.822e+06	false	9.822e+06	9.822e+06	0.3594
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	4	2	0	1.065	0.6652	0.2365	1.065	false	1.065	0.6652	0.4117
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-3.jls	0.001	4	14	0	0.8622	0.3675	0.236	0.4483	false	0.4483	0.3219	0.4797
+joint-1e-3.jls	0.001	4	15	0	0.8404	0.3785	0.2971	0.4107	false	0.4107	0.3878	0.5123
+joint-1e-3.jls	0.001	4	16	0	1.21	0.8667	0.306	0.9888	false	0.9888	0.7011	0.3557
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	5	2	0	1.468	0.6961	0.2959	1.468	false	1.468	0.6961	0.5846
+joint-1e-3.jls	0.001	5	3	0	1.993	0.758	0.2356	1.984	false	1.984	0.6563	0.4796
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	5	7	0	4.473	1.401	8.35e+30	8.35e+30	true	1.412e+31	1.412e+31	1.564
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	5	12	0	0.4185	0.5056	0.3121	0.4185	false	0.4185	0.5056	0.5805
+joint-1e-3.jls	0.001	5	13	0	1.94	0.7002	0.6488	0.716	false	0.716	1.019	0.4062
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	6	2	1	1.6	3.506	0.6482	0.3887	false	0.3887	0.4655	1.022
+joint-1e-3.jls	0.001	6	3	1	0.6088	0.7874	0.2722	1.056	false	1.056	0.8441	0.7409
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-3.jls	0.001	6	11	1	1.35	0.5245	0.2239	1.35	false	1.35	0.5245	0.9058
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+joint-1e-3.jls	0.001	6	13	1	1.137	0.4628	0.1757	1.137	false	1.137	0.4628	1.158
+joint-1e-3.jls	0.001	6	14	1	0.3669	1.826	0.1687	0.3669	false	0.3669	1.826	1.665
+joint-1e-3.jls	0.001	6	15	0	0.4659	0.5252	0.2428	0.4659	false	0.4659	0.5252	0.9994
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	7	2	0	0.7676	0.4209	0.2954	0.6257	false	0.6257	1.105	0.3149
+joint-1e-3.jls	0.001	7	3	0	0.6662	0.7091	0.1553	0.6084	false	0.6084	0.531	0.567
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	8	2	0	1.69	0.8578	0.3721	0.8267	false	0.8267	1.309	0.3721
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-3.jls	0.001	8	10	0	0.5942	1.27	0.1932	0.5942	false	0.5942	1.27	0.5382
+joint-1e-3.jls	0.001	8	11	0	0.3603	0.6674	0.2214	0.3603	false	0.3603	0.6674	0.4156
+joint-1e-3.jls	0.001	8	12	0	0.5996	0.652	0.3624	0.5996	false	0.5996	0.652	0.6306
+joint-1e-3.jls	0.001	8	13	0	0.5579	0.474	0.3006	0.5579	false	0.5579	0.474	0.4922
+joint-1e-3.jls	0.001	8	14	0	0.4631	0.7323	0.2279	0.4631	false	0.4631	0.7323	0.3507
+joint-1e-3.jls	0.001	8	15	0	0.7286	0.5527	0.2118	0.7286	false	0.7286	0.5527	0.4836
+joint-1e-3.jls	0.001	8	16	0	0.7269	0.5891	0.2125	0.7269	false	0.7269	0.5891	0.4811
+joint-1e-3.jls	0.001	8	17	0	0.7269	0.5891	0.2125	0.7269	false	0.7269	0.5891	0.4811
+joint-1e-3.jls	0.001	8	18	0	0.9753	0.8832	0.229	0.9753	false	0.9753	0.8832	0.4255
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	3	2	0	0.7768	0.4445	0.5994	1.719	false	1.719	1.263	0.7497
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	3	6	1	0.497	1.079	0.4091	1.132	false	1.132	0.447	1.404
+joint-1e-4.jls	0.0001	3	7	1	0.7561	1.272	0.4751	1.174	false	1.174	1.214	1.264
+joint-1e-4.jls	0.0001	3	8	1	1.338	1.099	0.496	1.999	false	34.21	1.38	1.399
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-4.jls	0.0001	3	10	0	2.613	1.423	0.438	2.613	false	2.613	1.423	1.218
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-4.jls	0.0001	3	12	0	1.854	1.093	0.4159	1.854	false	1.854	1.093	1.503
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-4.jls	0.0001	3	14	0	1.972	0.5875	0.4299	1.972	false	1.972	0.5875	1.662
+joint-1e-4.jls	0.0001	3	15	0	1.972	0.5875	0.4299	1.972	false	1.972	0.5875	1.662
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	4	2	0	0.5001	0.6975	0.2994	0.6877	false	0.6877	1.094	0.1979
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	4	12	0	0.2826	0.6421	0.3738	0.9413	false	0.9413	1.3	0.3607
+joint-1e-4.jls	0.0001	4	13	0	0.2483	1.154	0.3679	0.2483	false	0.2483	1.154	0.4574
+joint-1e-4.jls	0.0001	4	14	0	0.3655	0.9814	0.2123	0.3655	false	0.3655	0.9814	0.3441
+joint-1e-4.jls	0.0001	4	15	0	0.5451	0.4055	0.3697	0.5451	false	0.5451	0.4055	0.198
+joint-1e-4.jls	0.0001	4	16	0	0.5451	0.4055	0.3697	0.5451	false	0.5451	0.4055	0.198
+joint-1e-4.jls	0.0001	4	17	0	0.5451	0.4055	0.3697	0.5451	false	0.5451	0.4055	0.198
+joint-1e-4.jls	0.0001	4	18	0	0.2469	0.5246	0.2249	0.7317	false	0.7317	0.4197	0.3399
+joint-1e-4.jls	0.0001	4	19	0	1.29	0.593	2.102e+05	6.562e+04	false	6.562e+04	6.562e+04	0.2017
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	5	2	0	0.6306	0.5938	0.2199	0.8224	false	0.8224	0.8256	0.3805
+joint-1e-4.jls	0.0001	5	3	0	2.972	1.134	0.4352	2.408	false	2.408	2.079	0.9474
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	5	10	0	1.161	1.1	0.2431	1.161	false	1.161	1.144	0.6521
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	5	13	0	0.7493	0.3316	14.99	14.51	false	14.51	14.51	0.3573
+joint-1e-4.jls	0.0001	5	14	0	0.7985	0.9461	1.618	7.031	false	7.031	7.006	0.5013
+joint-1e-4.jls	0.0001	5	15	0	1.077	1.121	1.347e+06	9.318e+05	false	9.318e+05	9.318e+05	0.6445
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	6	2	1	1.312	0.8299	0.9327	0.4053	false	0.4053	2.84	1.067
+joint-1e-4.jls	0.0001	6	3	1	0.7294	1.622	0.3722	0.3732	false	0.3732	0.6617	0.5277
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-4.jls	0.0001	6	6	2	25.34	58.2	7.497e+59	7.497e+59	true	2.964e+60	2.964e+60	32.42
+joint-1e-4.jls	0.0001	6	7	2	121.8	139.1	3.164e+29	3.164e+29	true	2.095e+30	2.095e+30	3.161
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	6	9	1	41.66	41.9	3.583e+28	3.583e+28	true	4.829e+28	4.829e+28	0.5574
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-4.jls	0.0001	6	13	0	0.675	0.5064	0.2496	0.944	false	0.944	1.532	1.228
+joint-1e-4.jls	0.0001	6	14	0	2.014	0.7845	0.4263	1.323	false	1.323	0.5676	0.8321
+joint-1e-4.jls	0.0001	6	15	0	1.9	0.5916	0.252	0.9936	false	0.9936	0.4389	0.6764
+joint-1e-4.jls	0.0001	6	16	0	0.8738	0.6276	0.409	2.028	false	2.028	0.7364	0.5807
+joint-1e-4.jls	0.0001	6	17	0	1.415	0.6962	0.5497	1.415	false	1.415	0.6962	0.6625
+joint-1e-4.jls	0.0001	6	18	0	1.415	0.6962	0.5497	1.415	false	1.415	0.6962	0.6625
+joint-1e-4.jls	0.0001	6	19	0	0.9939	0.5828	0.3199	0.9939	false	0.9939	0.5828	1.056
+joint-1e-4.jls	0.0001	6	20	0	0.5178	0.3284	0.2305	0.8252	false	0.8252	0.5454	0.3983
+joint-1e-4.jls	0.0001	6	21	0	0.5178	0.3284	0.2305	0.8252	false	0.8252	0.5454	0.3983
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	7	2	0	0.435	0.9166	0.3177	0.834	false	0.834	1.049	0.4703
+joint-1e-4.jls	0.0001	7	3	0	0.3584	0.7749	0.3079	0.3276	false	0.3276	0.7276	0.6225
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 5
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 5
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 10
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	7	13	0	0.9339	0.6274	0.2149	0.9339	false	0.9339	0.4995	0.5804
+joint-1e-4.jls	0.0001	7	14	0	0.8292	0.6675	0.1958	0.7573	false	0.7573	0.4653	0.8298
+joint-1e-4.jls	0.0001	7	15	0	0.8292	0.6675	0.1958	0.7573	false	0.7573	0.4653	0.8298
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	8	2	0	0.4471	1.568	0.2403	0.4471	false	0.4471	1.568	0.8789
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+joint-1e-4.jls	0.0001	8	5	0	1.019	1.115	2.196e+28	2.196e+28	true	1.957e+26	1.957e+26	0.6967
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4.jls	0.0001	8	10	0	0.4381	0.8555	4.467e+28	4.467e+28	true	3.802e+28	3.802e+28	0.4846
+joint-1e-4.jls	0.0001	8	11	0	0.539	0.614	5.004	29.51	false	29.51	29.46	0.6538
+joint-1e-4.jls	0.0001	8	12	0	0.3354	0.557	0.345	0.3354	false	0.3354	0.557	0.48
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	3	2	0	0.6926	0.8335	0.6959	0.6926	false	0.6926	0.8335	0.6691
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	3	17	0	0.8426	0.6795	0.2237	0.8426	false	5.455	0.6795	0.7358
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	4	2	0	1.068	0.6641	0.1459	1.068	false	1.068	0.6641	0.472
+joint-1e-4-n20.jls	0.0001	4	3	0	1.393	1.254	0.261	2.077	false	2.077	0.7925	0.8068
+joint-1e-4-n20.jls	0.0001	4	4	0	0.4605	0.4828	0.7521	0.3091	false	0.3091	0.5939	1.075
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 6
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	5	2	0	0.604	0.9332	0.533	1.145	false	1.145	0.6823	0.5856
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	6	2	0	0.9836	1.26	0.3419	0.8288	false	0.8288	1.861	0.9482
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 8
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-4-n20.jls	0.0001	6	12	0	0.6403	0.627	0.2607	0.8368	false	0.8368	0.6923	1.226
+joint-1e-4-n20.jls	0.0001	6	13	0	0.475	0.448	0.1927	0.475	false	0.475	0.448	1.337
+joint-1e-4-n20.jls	0.0001	6	14	0	1.074	1.247	0.2741	1.074	false	1.074	1.247	0.8287
+joint-1e-4-n20.jls	0.0001	6	15	0	0.5347	0.5961	0.2741	0.5347	false	0.5347	0.5961	1.257
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	3	2	0	1.023	0.9647	0.3887	1.023	false	1.023	0.9647	0.6704
+joint-1e-5.jls	1e-05	3	3	0	0.5225	0.4773	0.3912	0.5405	false	0.5405	0.8934	0.9319
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-5.jls	1e-05	3	13	0	2.105	0.4852	0.409	2.105	false	2.105	0.4852	0.3697
+joint-1e-5.jls	1e-05	3	14	0	1.298	0.6828	0.445	2.07	false	2.07	0.672	0.2119
+joint-1e-5.jls	1e-05	3	15	0	0.4125	0.3632	0.2457	0.4125	false	0.4125	0.3632	1.497
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	4	2	0	0.4289	0.9209	0.2618	1.395	false	1.395	1.548	0.4978
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	4	15	0	0.7707	0.578	0.2002	0.7707	false	0.7707	0.578	0.6556
+joint-1e-5.jls	1e-05	4	16	0	0.4459	0.5207	0.2842	0.4459	false	0.4459	0.5207	0.3913
+joint-1e-5.jls	1e-05	4	17	0	0.4459	0.5207	0.2842	0.4459	false	0.4459	0.5207	0.3913
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	5	2	0	1	1.321	0.4963	1.266	false	1.266	1.299	0.5883
+joint-1e-5.jls	1e-05	5	3	0	2.438	0.6077	0.3262	2.438	false	2.438	0.6077	0.4729
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	6	2	1	0.5425	0.4944	0.3106	1.459	false	1.459	3.382	1.058
+joint-1e-5.jls	1e-05	6	3	1	1.94	1.547	0.4496	1.55	false	1.55	1.766	0.9512
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 5
+joint-1e-5.jls	1e-05	6	7	1	0.6033	0.8284	8.408e+58	8.408e+58	true	7.796e+58	7.796e+58	0.8796
+joint-1e-5.jls	1e-05	6	8	1	1.748	0.835	6.521e+30	6.521e+30	true	4.907e+30	4.907e+30	0.4694
+joint-1e-5.jls	1e-05	6	9	1	10.07	9.047	1.852e+30	1.852e+30	true	3.297e+30	3.297e+30	1.232
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	6	14	1	1.361	0.76	1.298e+07	1.298e+07	false	1.298e+07	1.298e+07	0.6361
+joint-1e-5.jls	1e-05	6	15	0	1.827	0.7915	1.255e+07	1.255e+07	false	1.255e+07	1.255e+07	1.119
+joint-1e-5.jls	1e-05	6	16	0	1.827	0.7915	1.255e+07	1.255e+07	false	1.255e+07	1.255e+07	1.119
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	7	2	0	0.6053	0.5377	0.2157	0.6053	false	0.6053	0.5377	0.7123
+joint-1e-5.jls	1e-05	7	3	0	0.6813	0.526	0.4272	0.6813	false	0.6813	0.4889	0.5002
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-5.jls	1e-05	7	6	0	13.56	13.84	1.795e+28	1.795e+28	true	1.827e+28	1.827e+28	0.6908
+joint-1e-5.jls	1e-05	7	7	0	0.8353	0.7048	1.084e+29	1.084e+29	true	1.403e+29	1.403e+29	0.6146
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 9
+joint-1e-5.jls	1e-05	7	9	0	0.4904	0.8421	5.116e+30	5.116e+30	true	2.618e+31	2.618e+31	0.5697
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-5.jls	1e-05	8	2	0	1.475	1.545	0.5668	1.018	false	1.018	0.5886	0.9913
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-5.jls	1e-05	8	4	0	59.45	20.96	7.116e+34	7.116e+34	true	4.407e+34	4.407e+34	7.591
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 9
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 6
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	3	2	0	0.2402	0.8404	0.4482	0.5586	false	0.5586	0.5251	0.7848
+joint-1e-6.jls	1e-06	3	3	0	2.521	1.434	0.4714	0.7295	false	0.7295	0.8677	0.733
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	3	8	0	3.005	2.652	3.547e+29	3.547e+29	true	6.935e+29	6.935e+29	0.5001
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	3	11	0	0.7693	0.6835	6.504e+29	6.504e+29	true	5.902e+29	5.902e+29	0.5818
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	4	2	0	0.5933	0.4431	0.3773	0.5933	false	0.5933	0.4431	0.4942
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	4	15	0	0.8978	0.5083	0.1963	0.8978	false	0.8978	0.5083	0.3034
+joint-1e-6.jls	1e-06	4	16	0	0.8978	0.5083	0.1963	0.8978	false	0.8978	0.5083	0.3034
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	5	2	0	0.3957	0.4017	0.8503	1.16	false	1.16	1.168	0.6015
+joint-1e-6.jls	1e-06	5	3	0	3.965	0.9122	0.3218	3.965	false	3.965	0.9122	0.7584
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	5	6	0	4.992	3.669	8.944e+28	8.944e+28	true	6.539e+30	6.539e+30	1.51
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	5	12	0	1.606	1.037	3.734e+56	3.734e+56	false	3.734e+56	3.734e+56	0.3717
+joint-1e-6.jls	1e-06	5	13	0	0.5902	0.7691	5.281e+49	5.281e+49	false	5.281e+49	5.281e+49	0.639
+joint-1e-6.jls	1e-06	5	14	0	0.7599	0.8604	3.337e+27	3.337e+27	false	3.337e+27	3.337e+27	0.6162
+joint-1e-6.jls	1e-06	5	15	0	0.9546	0.7205	1.011e+26	1.011e+26	false	1.011e+26	1.011e+26	0.5504
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	6	2	1	1.533	0.6778	0.5004	0.4813	false	0.4813	2.262	1.137
+joint-1e-6.jls	1e-06	6	3	1	1.382	1.107	0.2663	1.419	false	1.419	0.7379	0.8378
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	6	8	1	13.69	15.32	2.387e+32	2.387e+32	true	1.529e+32	1.529e+32	7.599
+joint-1e-6.jls	1e-06	6	9	1	3.152	8.999	4.214e+28	4.214e+28	true	9.798e+28	9.798e+28	4.399
+joint-1e-6.jls	1e-06	6	10	1	1.167	2.891	6.845e+29	6.845e+29	true	2.02e+30	2.02e+30	3.294
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 10
+joint-1e-6.jls	1e-06	6	12	1	1.062	0.5877	9.279e+31	9.279e+31	true	5.925e+31	5.925e+31	1.612
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	7	2	0	1.619	0.532	0.2911	1.619	false	1.619	0.4863	0.7249
+joint-1e-6.jls	1e-06	7	3	0	1.295	0.4849	0.3405	1.295	false	1.295	0.4849	0.3007
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 4
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 5
+joint-1e-6.jls	1e-06	7	7	0	41.06	12.36	9.5e+29	9.5e+29	true	8.314e+30	8.314e+30	67.94
+joint-1e-6.jls	1e-06	7	8	0	219.6	14.95	7.798e+31	7.798e+31	true	2.319e+32	2.319e+32	21.45
+joint-1e-6.jls	1e-06	7	9	0	3.309	0.7233	8.63e+30	8.63e+30	true	2.017e+31	2.017e+31	2.384
+joint-1e-6.jls	1e-06	7	10	0	0.932	1.047	1.219e+30	1.219e+30	true	2.515e+30	2.515e+30	0.9411
+joint-1e-6.jls	1e-06	7	11	0	1.153	0.7114	7.989e+31	7.989e+31	false	7.989e+31	7.989e+31	1.172
+joint-1e-6.jls	1e-06	7	12	0	0.8365	0.7863	4.635e+30	4.635e+30	false	4.635e+30	4.635e+30	1.088
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+joint-1e-6.jls	1e-06	7	16	0	0.9355	0.8731	4.006e+12	4.006e+12	false	4.006e+12	4.006e+12	1.087
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+joint-1e-6.jls	1e-06	8	2	0	0.3652	0.4625	0.7203	1.68	false	1.68	1.691	0.4279
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 3
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2
+# threw SingularException: matrix is singular; factorization failed. Zero pivot found at index 2

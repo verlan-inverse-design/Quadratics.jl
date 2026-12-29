@@ -1,0 +1,320 @@
+== signed-32-8.tsv: 200 programs, A indefinite in 178
+  solve          2.5 8.3 81 113
+  raw            3.2 21 140 258
+  second         1 2.6 13 69
+  exactForm      1.5e-07 0.00065 0.19 0.24
+  house          2.4 5 14 28
+  chol2          1.6 3.2 10 12
+  chol2Rounded   1.6e+11 7.4e+13 1.4e+15 1.0e+16
+  chol2Refined   1.6 7.7 1.1e+19 1.0e+32
+  chol2RefinedIt 4 10 10 10
+  houseRefined   2.6 9.2 9.4e+19 8.0e+26
+  κ              21 41 93 141
+  m              22 24 24 24
+  remainders     9 14 17 22
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 14 (A indefinite in 14)
+  houseRefined beyond 100 ε: 13 (A indefinite in 13)
+  beyond 100 ε: solve 1, second 0, house 0, chol2 0
+== signed-32-32.tsv: 200 programs, A indefinite in 199
+  solve          32 322 2527 6336
+  raw            140 1102 8851 1.7e+04
+  second         5.7 25 226 761
+  exactForm      1.5e-06 0.18 0.69 0.92
+  house          7.6 18 93 754
+  chol2          3.6 7.7 26 583
+  chol2Rounded   2.5e+09 3.9e+13 1.7e+15 4.0e+15
+  chol2Refined   3.7 12 6.2e+10 8.0e+19
+  chol2RefinedIt 3 8 10 10
+  houseRefined   7.9 25 3.4e+14 2.8e+18
+  κ              58 140 226 616
+  m              32 32 32 32
+  remainders     0 3 8 14
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 14 (A indefinite in 14)
+  houseRefined beyond 100 ε: 12 (A indefinite in 12)
+  beyond 100 ε: solve 55, second 7, house 2, chol2 1
+== signed-128-50.tsv: 40 programs, A indefinite in 40
+  solve          22 122 604 604
+  raw            30 240 604 604
+  second         2.8 8.6 46 46
+  exactForm      0.00052 0.1 0.23 0.23
+  house          6.5 14 72 72
+  chol2          4.8 11 84 84
+  chol2Rounded   7.3e+13 5.6e+14 6.1e+15 6.1e+15
+  chol2Refined   16 1.3e+12 5.4e+21 5.4e+21
+  chol2RefinedIt 10 10 10 10
+  houseRefined   17 8.6e+13 4.0e+33 4.0e+33
+  κ              209 510 699 699
+  m              128 128 128 128
+  remainders     65 74 85 85
+  counts: exact 40; the package right 40, not certified 0; I + S right 40
+  chol2Refined beyond 100 ε: 16 (A indefinite in 16)
+  houseRefined beyond 100 ε: 16 (A indefinite in 16)
+  beyond 100 ε: solve 5, second 0, house 0, chol2 0
+== cancel-32-8.tsv: 200 programs, A indefinite in 23
+  solve          2.2 7.1 62 172
+  raw            2.4 12 109 188
+  second         0.98 2 9.2 26
+  exactForm      2.1e-11 0.00013 0.18 0.28
+  house          1.7 3.4 10 18
+  chol2          1.3 2 4.3 6.6
+  chol2Rounded   2 4.8e+05 2.4e+13 8.1e+13
+  chol2Refined   1.3 2 4.3 6.6
+  chol2RefinedIt 2 2 8 10
+  houseRefined   1.7 3.4 10 18
+  κ              12 35 69 74
+  m              16 20 24 24
+  remainders     6 11 15 16
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 2, second 0, house 0, chol2 0
+== cancel-32-32.tsv: 200 programs, A indefinite in 64
+  solve          8.3 63 428 647
+  raw            36 191 940 4473
+  second         2.3 6.9 28 225
+  exactForm      1.4e-08 0.075 0.23 0.67
+  house          5.2 10 18 21
+  chol2          2.2 4 10 17
+  chol2Rounded   6.3 4.3e+11 6.6e+13 2.6e+14
+  chol2Refined   2.2 4.1 17 2.7e+05
+  chol2RefinedIt 2 5 10 10
+  houseRefined   5.2 11 21 6.2e+05
+  κ              51 103 178 212
+  m              32 32 32 32
+  remainders     2 11 20 23
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 2 (A indefinite in 2)
+  houseRefined beyond 100 ε: 2 (A indefinite in 2)
+  beyond 100 ε: solve 14, second 2, house 0, chol2 0
+== cancel-128-32.tsv: 40 programs, A indefinite in 10
+  solve          3.6 16 376 376
+  raw            4 26 376 376
+  second         1.3 2.4 21 21
+  exactForm      1e-08 0.029 0.089 0.089
+  house          2.3 4.5 8.7 8.7
+  chol2          1.6 2.6 5 5
+  chol2Rounded   2.2 4.0e+11 2.0e+14 2.0e+14
+  chol2Refined   1.7 3.4 2.4e+04 2.4e+04
+  chol2RefinedIt 2 5 10 10
+  houseRefined   2.4 4.7 3.0e+05 3.0e+05
+  κ              38 70 80 80
+  m              58 69 77 77
+  remainders     31 40 47 47
+  counts: exact 40; the package right 40, not certified 0; I + S right 40
+  chol2Refined beyond 100 ε: 1 (A indefinite in 1)
+  houseRefined beyond 100 ε: 2 (A indefinite in 2)
+  beyond 100 ε: solve 1, second 0, house 0, chol2 0
+== signedCancel-32-16.tsv: 200 programs, A indefinite in 189
+  solve          3.5 14 94 173
+  raw            5.1 36 302 678
+  second         1.3 3.1 44 65
+  exactForm      5.1e-09 0.00051 0.11 0.21
+  house          3.1 6.8 21 84
+  chol2          1.8 3.9 16 41
+  chol2Rounded   3.9e+11 7.9e+13 4.0e+14 4.8e+14
+  chol2Refined   1.9 25 3.1e+07 4.2e+11
+  chol2RefinedIt 5 10 10 10
+  houseRefined   3.4 26 4.4e+10 1.2e+11
+  κ              46 106 254 330
+  m              30 32 32 32
+  remainders     13 19 23 25
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 17 (A indefinite in 17)
+  houseRefined beyond 100 ε: 16 (A indefinite in 16)
+  beyond 100 ε: solve 2, second 0, house 0, chol2 0
+== signedCancel-128-32.tsv: 40 programs, A indefinite in 40
+  solve          4.6 11 57 57
+  raw            4.6 18 57 57
+  second         1.3 2.8 16 16
+  exactForm      1e-08 0.03 0.051 0.051
+  house          2.7 4.6 17 17
+  chol2          2 3.2 36 36
+  chol2Rounded   2.4e+12 1.3e+14 1.7e+16 1.7e+16
+  chol2Refined   2.1 1.6e+04 3.6e+26 3.6e+26
+  chol2RefinedIt 7 10 10 10
+  houseRefined   2.9 1874 1.5e+23 1.5e+23
+  κ              38 70 80 80
+  m              58 69 77 77
+  remainders     31 40 47 47
+  counts: exact 40; the package right 40, not certified 0; I + S right 40
+  chol2Refined beyond 100 ε: 5 (A indefinite in 5)
+  houseRefined beyond 100 ε: 5 (A indefinite in 5)
+  beyond 100 ε: solve 0, second 0, house 0, chol2 0
+== complex-32-8.tsv: 200 programs, A indefinite in 0
+  solve          3.1 8.4 116 346
+  raw            4.2 21 116 346
+  second         1.1 2 4.2 45
+  exactForm      8.7e-07 0.0013 0.19 0.21
+  house          2.2 3.8 7.9 8
+  chol2          1.6 2.3 3.2 3.9
+  chol2Rounded   2 3.2 7.7 22
+  chol2Refined   1.6 2.3 3.2 3.9
+  chol2RefinedIt 2 2 2 2
+  houseRefined   2.2 3.8 7.9 8
+  κ              20 42 64 67
+  m              22 24 24 24
+  remainders     10 15 18 18
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 3, second 0, house 0, chol2 0
+== complex-32-32.tsv: 100 programs, A indefinite in 0
+  solve          45 494 1036 7193
+  raw            169 770 4769 7193
+  second         6.4 13 17 23
+  exactForm      7e-07 0.13 0.25 0.46
+  house          8.6 15 21 24
+  chol2          3.4 6 12 12
+  chol2Rounded   5.5 10 38 70
+  chol2Refined   3.4 6 12 12
+  chol2RefinedIt 2 2 2 2
+  houseRefined   8.6 15 21 24
+  κ              59 138 215 493
+  m              32 32 32 32
+  remainders     0 2 6 8
+  counts: exact 100; the package right 100, not certified 0; I + S right 100
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 32, second 0, house 0, chol2 0
+== complex-128-32.tsv: 40 programs, A indefinite in 0
+  solve          7.6 64 339 339
+  raw            11 68 339 339
+  second         1.8 2.5 4.9 4.9
+  exactForm      0.00025 0.1 0.18 0.18
+  house          3.6 6.9 13 13
+  chol2          2.5 3.5 4.6 4.6
+  chol2Rounded   3 6.2 15 15
+  chol2Refined   2.5 3.5 4.6 4.6
+  chol2RefinedIt 2 2 2 2
+  houseRefined   3.6 6.9 13 13
+  κ              50 88 161 161
+  m              84 90 94 94
+  remainders     43 53 65 65
+  counts: exact 40; the package right 40, not certified 0; I + S right 40
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 2, second 0, house 0, chol2 0
+== single-32-8.tsv: 200 programs, A indefinite in 0
+  solve          3.2 9.4 72 113
+  raw            3.2 9.4 72 113
+  second         1.3 2.4 12 24
+  exactForm      0.19 0.33 0.53 0.69
+  house          2.4 3.4 6.9 15
+  chol2          1.3 2 3.7 11
+  chol2Rounded   2.5 6.1 43 60
+  chol2Refined   1.3 2 3.7 11
+  chol2RefinedIt 2 2 2 2
+  houseRefined   2.4 3.4 6.9 15
+  κ              20 43 66 118
+  m              22 24 24 24
+  remainders     10 14 19 21
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 1, second 0, house 0, chol2 0
+== single-32-32.tsv: 200 programs, A indefinite in 0
+  solve          104 511 2174 2300
+  raw            111 615 2300 1.1e+04
+  second         4.4 11 51 313
+  exactForm      0.022 0.24 1.2 75
+  house          6.6 12 19 76
+  chol2          3 5.1 18 75
+  chol2Rounded   5.1 18 75 228
+  chol2Refined   3 5.1 18 75
+  chol2RefinedIt 2 2 2 2
+  houseRefined   6.6 12 19 76
+  κ              57 130 236 459
+  m              32 32 32 32
+  remainders     1 5 11 20
+  counts: exact 200; the package right 200, not certified 0; I + S right 200
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 103, second 1, house 0, chol2 0
+== single-128-32.tsv: 60 programs, A indefinite in 0
+  solve          6.9 22 40 40
+  raw            6.9 22 40 40
+  second         1.9 3.4 4.9 4.9
+  exactForm      0.22 0.39 0.63 0.63
+  house          3.5 4.4 5.4 5.4
+  chol2          1.8 2.5 3.8 3.8
+  chol2Rounded   3.5 14 36 36
+  chol2Refined   1.8 2.5 3.8 3.8
+  chol2RefinedIt 2 2 2 2
+  houseRefined   3.5 4.4 5.4 5.4
+  κ              45 68 87 87
+  m              84 90 92 92
+  remainders     42 54 61 61
+  counts: exact 60; the package right 60, not certified 0; I + S right 60
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 0, second 0, house 0, chol2 0
+== large-1000-40.tsv: 10 programs, A indefinite in 0
+  solve          3.1 6.5 7.1 7.1
+  raw            3.1 6.5 37 37
+  second         0.73 0.89 2.2 2.2
+  exactForm      - - - -
+  house          1.2 2.1 8.2 8.2
+  chol2          1 1.4 3.4 3.4
+  chol2Rounded   1 1.9 3.6 3.6
+  chol2Refined   1 1.4 3.4 3.4
+  chol2RefinedIt 2 2 2 2
+  houseRefined   1.2 2.1 8.2 8.2
+  κ              32 53 90 90
+  m              104 110 110 110
+  remainders     56 65 66 66
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 0, second 0, house 0, chol2 0
+== large-1000-115.tsv: 5 programs, A indefinite in 0
+  solve          14 58 58 58
+  raw            14 58 58 58
+  second         1.9 3.1 3.1 3.1
+  exactForm      - - - -
+  house          3 5.9 5.9 5.9
+  chol2          2.4 6.8 6.8 6.8
+  chol2Rounded   4 12 12 12
+  chol2Refined   2.4 6.8 6.8 6.8
+  chol2RefinedIt 2 2 2 2
+  houseRefined   3 5.9 5.9 5.9
+  κ              70 189 189 189
+  m              303 311 311 311
+  remainders     161 180 180 180
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 0, second 0, house 0, chol2 0
+== large-4000-115.tsv: 3 programs, A indefinite in 0
+  solve          6.5 139 139 139
+  raw            6.5 139 139 139
+  second         1.5 2.3 2.3 2.3
+  exactForm      - - - -
+  house          2 5.7 5.7 5.7
+  chol2          1.6 4.4 4.4 4.4
+  chol2Rounded   1.7 4 4 4
+  chol2Refined   1.6 4.4 4.4 4.4
+  chol2RefinedIt 2 2 2 2
+  houseRefined   2 5.7 5.7 5.7
+  κ              88 121 121 121
+  m              297 303 303 303
+  remainders     162 183 183 183
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 1, second 0, house 0, chol2 0
+== large-20000-38.tsv: 2 programs, A indefinite in 0
+  solve          2.1 19 19 19
+  raw            2.1 19 19 19
+  second         0.47 1 1 1
+  exactForm      - - - -
+  house          0.83 4.5 4.5 4.5
+  chol2          0.42 1.4 1.4 1.4
+  chol2Rounded   0.44 1.5 1.5 1.5
+  chol2Refined   0.42 1.4 1.4 1.4
+  chol2RefinedIt 2 2 2 2
+  houseRefined   0.83 4.5 4.5 4.5
+  κ              33 47 47 47
+  m              92 98 98 98
+  remainders     50 59 59 59
+  chol2Refined beyond 100 ε: 0 (A indefinite in 0)
+  houseRefined beyond 100 ε: 0 (A indefinite in 0)
+  beyond 100 ε: solve 0, second 0, house 0, chol2 0

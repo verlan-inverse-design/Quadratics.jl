@@ -1,0 +1,97 @@
+median, 90th and 99th of 100, worst (errors of x in ε‖x‖; σ: the program's sensitivity; κ: the reduced columns' condition number at unit norms; condition: the notes' factors' Gram matrix)
+
+32 rows, 16 families: 100 programs
+  solve          5.6 22 76 151
+  second         1.4 3.1 13 19
+  chol2          2 2.9 5.2 5.3
+  onForm         5.5 22 77 185
+  onFormExact    0.3 0.59 3.7 3.8
+  onFormRaw      9 62 181 185
+  onFormRefined  0 0 0 1
+  onFormSecond   1.5 2.8 5.3 9
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 1
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 32 families: 100 programs
+  solve          34 175 689 1237
+  second         4.4 11 25 84
+  chol2          3.1 5.2 8.5 10
+  onForm         33 247 724 3838
+  onFormExact    0.32 0.59 1 2
+  onFormRaw      102 406 1105 5575
+  onFormRefined  0 0 0 1
+  onFormSecond   3.6 8.9 16 20
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 26
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+32 rows, 50 families: 100 programs
+  solve          69 306 1616 1951
+  second         5.2 11 29 31
+  chol2          3.2 6.1 9.4 13
+  onForm         63 300 1882 2480
+  onFormExact    0.34 0.53 0.67 0.7
+  onFormRaw      136 656 2480 3579
+  onFormRefined  0 0 1 1
+  onFormSecond   3.2 7.4 13 23
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 35
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 32 families: 40 programs
+  solve          11 65 99 99
+  second         1.4 2.4 3.7 3.7
+  chol2          2.1 2.8 3.7 3.7
+  onForm         13 59 211 211
+  onFormExact    0.24 0.37 0.77 0.77
+  onFormRaw      13 80 211 211
+  onFormRefined  0 0 0 0
+  onFormSecond   1.4 2 2.9 2.9
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+128 rows, 50 families: 40 programs
+  solve          21 182 543 543
+  second         1.9 3.6 80 80
+  chol2          2.7 3.7 5.6 5.6
+  onForm         15 180 502 502
+  onFormExact    0.33 0.53 14 14
+  onFormRaw      25 237 502 502
+  onFormRefined  0 0 0 0
+  onFormSecond   1.9 3.6 30 30
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 7
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+######## the dual-solve points (joint)
+median, 90th and 99th of 100, worst (errors of x in ε‖x‖; σ: the program's sensitivity; κ: the reduced columns' condition number at unit norms; condition: the notes' factors' Gram matrix)
+
+12 rows, 0 families: 139 programs
+  solve          0.9 3.3 122 220
+  second         0.72 2.9 58 139
+  chol2          0.63 1.6 32 68
+  negativeD      0 1 2 2
+  onForm         1.4 5.1e+30 8.4e+58 7.5e+59
+  onFormExact    0.43 5.1e+30 8.4e+58 7.5e+59
+  onFormRaw      1.4 8.3e+30 3.0e+60 7.8e+60
+  onFormRefined  0 1 1 1
+  onFormSecond   1.1 8.3e+30 3.0e+60 7.8e+60
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 2
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 1
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+
+20 rows, 0 families: 11 programs
+  solve          0.69 1.1 1.4 1.4
+  second         0.68 1.3 1.3 1.3
+  chol2          0.83 1.3 1.3 1.3
+  negativeD      0 0 0 0
+  onForm         0.84 1.1 2.1 2.1
+  onFormExact    0.27 0.7 0.75 0.75
+  onFormRaw      0.84 2.1 5.5 5.5
+  onFormRefined  0 0 0 0
+  onFormSecond   0.68 1.2 1.9 1.9
+  solve        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  second       over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0
+  chol2        over σ: - - - -; beyond 10σ in 0, beyond 100 ε in 0

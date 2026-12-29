@@ -1,0 +1,5 @@
+logs/
+results/trial/
+results/*/trial/
+results/discarded/
+results/lines-firstRun/

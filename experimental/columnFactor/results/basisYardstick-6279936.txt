@@ -1,0 +1,10 @@
+errors of x in ε, median, 99th of 100 and worst: solve(q) | with a second pass | the condition number of the factors' Gram matrix, median and largest | refined by solve(q)
+ 32 rows,  4 families,  11 columns |   1.19    11.1     26.1 |   0.70     1.9      2.0 |      38      1202 |   0
+ 32 rows,  8 families,  21 columns |   2.17   100.7    134.0 |   0.92     2.1      2.3 |     413      4840 |   0
+ 32 rows, 16 families,  42 columns |   5.58    76.5    150.9 |   1.42    12.8     18.8 |    2371     25164 |   1
+ 32 rows, 32 families,  84 columns |  34.13   688.7   1236.9 |   4.36    24.5     83.8 |    3011     41706 |   1
+ 32 rows, 50 families, 131 columns |  68.71  1616.3   1950.9 |   5.21    29.0     31.2 |    2549     30576 |   4
+128 rows,  8 families,  22 columns |   1.39    21.0     21.0 |   0.63     1.5      1.5 |      88      2045 |   0
+128 rows, 16 families,  43 columns |   3.82    56.6     56.6 |   0.97    25.2     25.2 |     562      4903 |   0
+128 rows, 32 families,  84 columns |  11.45    98.6     98.6 |   1.36     3.7      3.7 |    3002     13492 |   0
+128 rows, 50 families, 131 columns |  21.12   542.9    542.9 |   1.91    80.5     80.5 |   53567    707484 |   0

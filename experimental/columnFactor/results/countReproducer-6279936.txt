@@ -1,0 +1,5 @@
+F  8 seed 38 δ  1e-11: λ = -110824, gap 1.8e-16 of max|d − σ|; exact count 2, of the basis form 2; solve: negativeCount 1, status notConcave
+F  8 seed 29 δ -1e-13: λ = -1386.43, gap 1.4e-16 of max|d − σ|; exact count 2, of the basis form 2; solve: negativeCount 3, status notConcave
+F  8 seed 42 δ  1e-04: λ = -1.58011e+12, gap 1.3e-16 of max|d − σ|; exact count 3, of the basis form 2; solve: negativeCount 2, status notConcave
+F 16 seed 26 δ  1e-14: λ = -163.439, gap 1.2e-16 of max|d − σ|; exact count 14, of the basis form 13; solve: negativeCount 13, status notConcave
+F 16 seed 32 δ -1e-12: λ = -22233.9, gap 9.0e-17 of max|d − σ|; exact count 7, of the basis form 8; solve: negativeCount 8, status notConcave

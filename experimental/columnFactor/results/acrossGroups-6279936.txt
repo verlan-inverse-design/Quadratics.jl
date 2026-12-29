@@ -1,0 +1,23 @@
+== n = 12: 392 points; refined by solve 135
+   solve   0.57 9.9 554 1.4e+04; beyond 100 ε 12
+   house   5.2 305 2.9e+04 2.3e+06; beyond 100 ε 64
+   round1  0.21 0.27 0.54 5.8; beyond 100 ε 0
+   round2  0.21 0.27 0.31 0.33; beyond 100 ε 0
+   round3  0.21 0.27 0.31 0.54; beyond 100 ε 0
+   round4  0.21 0.27 0.33 0.66; beyond 100 ε 0
+== n = 20: 63 points; refined by solve 12
+   solve   1.2 46 319 319; beyond 100 ε 3
+   house   2.5 69 2241 2241; beyond 100 ε 6
+   round1  0.21 0.26 0.29 0.29; beyond 100 ε 0
+   round2  0.21 0.26 0.29 0.29; beyond 100 ε 0
+   round3  0.21 0.26 0.29 0.29; beyond 100 ε 0
+   round4  0.21 0.26 0.29 0.29; beyond 100 ε 0
+
+######## own-now.jls (72 points more)
+== n = 12: 72 points; refined by solve 24
+   solve   0.4 5.8 79 79; beyond 100 ε 0
+   house   4.6 59 1175 1175; beyond 100 ε 5
+   round1  0.2 0.26 0.3 0.3; beyond 100 ε 0
+   round2  0.2 0.26 0.3 0.3; beyond 100 ε 0
+   round3  0.2 0.26 0.3 0.3; beyond 100 ε 0
+   round4  0.2 0.26 0.3 0.3; beyond 100 ε 0

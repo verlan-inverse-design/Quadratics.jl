@@ -1,0 +1,4 @@
+case	n	F	seed	r	m	remainders	κ	refined	status	solve	raw	second	exactForm	house	chol2	chol2Rounded	chol2Refined	chol2RefinedIt	houseRefined	negatives	smallestPivot	packageCount	smallCount	smallUnresolved	seconds
+large	4000	115	1	303	303	183	121.1	false	converged	1.562	1.562	1.071	NaN	1.09	0.9781	1.042	0.9781	2	1.09	-1	NaN	0	-1	-1	193.9
+large	4000	115	2	287	287	162	68.17	false	converged	6.452	6.452	1.506	NaN	2.032	1.626	1.657	1.626	2	2.032	-1	NaN	0	-1	-1	80.7
+large	4000	115	3	297	297	159	87.77	false	converged	139.3	139.3	2.28	NaN	5.732	4.375	3.956	4.375	2	5.732	-1	NaN	0	-1	-1	92.82

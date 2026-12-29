@@ -1,0 +1,170 @@
+== joint, n = 12: 392 points; refined by solve 0; D of both signs in 54; A indefinite in 0; the second pass ran on 392
+   m              6 11 12 12
+   κ              8.2 35 174 1105
+   solve          0.95 7.9 220 542
+   raw            0.96 8.1 220 542
+   second         0.85 6.2 154 542
+   forms          0.74 2.7 49 384
+   fast           0.85 3.4 93 483
+   exactForm      0.21 0.28 0.84 4.2
+   noLow          0.22 2.2 743 3210
+   solvedForm     0.51 5.5 136 534
+   roundedW       5.8 4884 1.5e+07 5.6e+07
+   form64         18 1.5e+06 1.0e+08 1.7e+08
+   σAll           1.5 9.2 136 472
+   house          0.73 2.9 29 375
+   chol2          0.6 2.2 32 68
+   chol1          0.66 3 31 49
+   rounded        2.8 1226 1.4e+06 3.2e+06
+   chol2Rounded   2.7 1064 1.4e+06 5.7e+06
+   chol2Refined   0.6 2.2 32 68
+   chol2RefinedIt 2 2 2 2
+   stored         1631 2.0e+08 8.5e+08 1.3e+09
+   solve: beyond 100 ε 7, beyond 10σ 9
+   second: beyond 100 ε 5, beyond 10σ 8
+   house: beyond 100 ε 1, beyond 10σ 0
+   chol2: beyond 100 ε 0, beyond 10σ 0
+   chol2Refined: beyond 100 ε 0, beyond 10σ 0
+   counts: exact 392; the package right 392; I + S right 392, values left unresolved in 39
+== joint, n = 20: 65 points; refined by solve 0; D of both signs in 7; A indefinite in 0; the second pass ran on 65
+   m              7 12 13 13
+   κ              14 48 80 80
+   solve          1.1 4.4 26 26
+   raw            1.3 5.8 27 27
+   second         0.95 4.2 38 38
+   forms          0.87 2.9 19 19
+   fast           1.1 6.4 25 25
+   exactForm      0.21 0.27 0.35 0.35
+   noLow          0.21 0.28 4.6 4.6
+   solvedForm     0.61 2.6 34 34
+   roundedW       45 2.5e+04 1.4e+07 1.4e+07
+   form64         276 1.4e+07 1.5e+08 1.5e+08
+   σAll           1.8 7.8 55 55
+   house          1.1 5 32 32
+   chol2          0.83 3.4 32 32
+   chol1          1 3.4 27 27
+   rounded        24 3.8e+04 1.3e+07 1.3e+07
+   chol2Rounded   23 4.4e+04 1.3e+07 1.3e+07
+   chol2Refined   0.83 3.4 32 32
+   chol2RefinedIt 2 2 2 2
+   stored         1133 1.6e+08 2.2e+09 2.2e+09
+   solve: beyond 100 ε 0, beyond 10σ 0
+   second: beyond 100 ε 0, beyond 10σ 0
+   house: beyond 100 ε 0, beyond 10σ 0
+   chol2: beyond 100 ε 0, beyond 10σ 0
+   chol2Refined: beyond 100 ε 0, beyond 10σ 0
+   counts: exact 65; the package right 65; I + S right 65, values left unresolved in 7
+== own, n = 12: 392 points; refined by solve 135; D of both signs in 51; A indefinite in 0; the second pass ran on 24
+   m              7 13 15 15
+   κ              1.8e+16 5.6e+16 1.1e+18 7.4e+18
+   solve          0.57 9.9 554 1.4e+04
+   raw            8.8 7563 1.1e+07 7.7e+09
+   second         0.36 0.43 0.43 0.43
+   forms          0.77 6.1 177 489
+   fast           0.85 3.6 61 1126
+   exactForm      0.21 0.28 2.2 3.1
+   noLow          0.22 0.29 25 373
+   solvedForm     1.3 108 9435 4.2e+05
+   roundedW       5.6 3199 7.1e+05 9.4e+05
+   form64         35 7.0e+05 9.1e+07 1.7e+08
+   σAll           10 483 8.6e+04 4.4e+06
+   house          5.2 305 2.9e+04 2.3e+06
+   chol2          Inf Inf Inf Inf
+   chol1          Inf Inf Inf Inf
+   rounded        17 3236 8.5e+05 2.3e+06
+   chol2Rounded   Inf Inf Inf Inf
+   chol2Refined   Inf Inf Inf Inf
+   chol2RefinedIt 0 2 2 2
+   stored         - - - -
+   solve: beyond 100 ε 12, beyond 10σ 4
+   second: beyond 100 ε 0, beyond 10σ 0
+   house: beyond 100 ε 64, beyond 10σ 0
+   chol2: beyond 100 ε 249, beyond 10σ 239
+   chol2Refined: beyond 100 ε 249, beyond 10σ 239
+   counts: exact 392; the package right 392; I + S right 392, values left unresolved in 42
+== own, n = 20: 63 points; refined by solve 12; D of both signs in 11; A indefinite in 0; the second pass ran on 4
+   m              7 13 15 15
+   κ              2.0e+16 4.5e+16 1.5e+17 1.5e+17
+   solve          1.2 46 319 319
+   raw            4.7 466 1.2e+06 1.2e+06
+   second         0.4 0.56 0.56 0.56
+   forms          1.1 3.4 29 29
+   fast           0.89 4.7 54 54
+   exactForm      0.21 0.28 0.34 0.34
+   noLow          0.21 0.28 0.34 0.34
+   solvedForm     0.78 22 380 380
+   roundedW       13 3.7e+04 6.0e+05 6.0e+05
+   form64         15 3.7e+04 6.7e+05 6.7e+05
+   σAll           4.5 61 8739 8739
+   house          2.5 69 2241 2241
+   chol2          Inf Inf Inf Inf
+   chol1          Inf Inf Inf Inf
+   rounded        20 1.7e+04 5.4e+05 5.4e+05
+   chol2Rounded   Inf Inf Inf Inf
+   chol2Refined   Inf Inf Inf Inf
+   chol2RefinedIt 0 2 2 2
+   stored         - - - -
+   solve: beyond 100 ε 3, beyond 10σ 1
+   second: beyond 100 ε 0, beyond 10σ 0
+   house: beyond 100 ε 6, beyond 10σ 0
+   chol2: beyond 100 ε 36, beyond 10σ 35
+   chol2Refined: beyond 100 ε 36, beyond 10σ 35
+   counts: exact 63; the package right 63; I + S right 63, values left unresolved in 9
+
+######## extra files (first, joint-now, own-now)
+== joint, n = 12: 135 points; refined by solve 0; D of both signs in 18; A indefinite in 0; the second pass ran on 135
+   m              4 10 11 11
+   κ              4.1 32 62 72
+   solve          0.87 2.9 42 122
+   raw            0.93 3.5 42 122
+   second         0.86 2.7 58 139
+   forms          0.69 1.6 17 23
+   fast           0.67 1.6 5.5 67
+   exactForm      0.21 0.28 0.32 1.1
+   noLow          0.22 0.28 3.5 7.6
+   solvedForm     0.46 2.3 47 136
+   roundedW       0.51 30 1711 1735
+   form64         0.66 904 4.7e+07 6.4e+07
+   σAll           1.5 3.7 38 84
+   house          0.69 1.5 6.4 29
+   chol2          0.57 1.5 3.2 32
+   chol1          0.6 1.9 6 28
+   rounded        1.2 26 469 678
+   chol2Rounded   1.1 21 761 843
+   chol2Refined   0.57 1.5 3.2 32
+   chol2RefinedIt 2 2 2 2
+   stored         1148 3.1e+08 8.0e+08 8.5e+08
+   solve: beyond 100 ε 1, beyond 10σ 1
+   second: beyond 100 ε 1, beyond 10σ 1
+   house: beyond 100 ε 0, beyond 10σ 0
+   chol2: beyond 100 ε 0, beyond 10σ 0
+   chol2Refined: beyond 100 ε 0, beyond 10σ 0
+   counts: exact 135; the package right 135; I + S right 135, values left unresolved in 10
+== own, n = 12: 72 points; refined by solve 24; D of both signs in 11; A indefinite in 0; the second pass ran on 4
+   m              5 12 14 14
+   κ              2.3e+16 1.5e+17 1.4e+18 1.4e+18
+   solve          0.4 5.8 79 79
+   raw            5.1 1118 6.6e+05 6.6e+05
+   second         0.36 0.43 0.43 0.43
+   forms          0.7 3.3 65 65
+   fast           0.85 2.7 198 198
+   exactForm      0.21 0.27 2.9 2.9
+   noLow          0.21 0.27 25 25
+   solvedForm     0.9 18 254 254
+   roundedW       0.93 373 7.8e+05 7.8e+05
+   form64         3.1 9.4e+06 7.7e+07 7.7e+07
+   σAll           6.9 152 6781 6781
+   house          4.6 59 1175 1175
+   chol2          Inf Inf Inf Inf
+   chol1          Inf Inf Inf Inf
+   rounded        7.4 190 3236 3236
+   chol2Rounded   Inf Inf Inf Inf
+   chol2Refined   Inf Inf Inf Inf
+   chol2RefinedIt 0 2 2 2
+   stored         - - - -
+   solve: beyond 100 ε 0, beyond 10σ 1
+   second: beyond 100 ε 0, beyond 10σ 0
+   house: beyond 100 ε 5, beyond 10σ 0
+   chol2: beyond 100 ε 45, beyond 10σ 45
+   chol2Refined: beyond 100 ε 45, beyond 10σ 45
+   counts: exact 72; the package right 72; I + S right 72, values left unresolved in 8

@@ -1,0 +1,12 @@
+  32 rows,  32 families, seed 1: ‖x_dense − x_Woodbury‖/‖x‖ = 6.53e-63
+  32 rows,  32 families, seed 2: ‖x_dense − x_Woodbury‖/‖x‖ = 2.23e-63
+  32 rows,  32 families, seed 3: ‖x_dense − x_Woodbury‖/‖x‖ = 9.98e-66
+ 128 rows,  32 families, seed 1: ‖x_dense − x_Woodbury‖/‖x‖ = 1.72e-62
+ 128 rows,  32 families, seed 2: ‖x_dense − x_Woodbury‖/‖x‖ = 4.31e-63
+ 128 rows,  32 families, seed 3: ‖x_dense − x_Woodbury‖/‖x‖ = 1.86e-63
+ 128 rows,  50 families, seed 1: ‖x_dense − x_Woodbury‖/‖x‖ = 1.63e-62
+ 128 rows,  50 families, seed 2: ‖x_dense − x_Woodbury‖/‖x‖ = 5.05e-62
+ 128 rows,  50 families, seed 3: ‖x_dense − x_Woodbury‖/‖x‖ = 5.91e-63
+ 300 rows,  60 families, seed 1: ‖x_dense − x_Woodbury‖/‖x‖ = 1.13e-62
+ 300 rows,  60 families, seed 2: ‖x_dense − x_Woodbury‖/‖x‖ = 2.82e-63
+ 300 rows,  60 families, seed 3: ‖x_dense − x_Woodbury‖/‖x‖ = 4.37e-63
