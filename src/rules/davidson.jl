@@ -576,13 +576,12 @@ _clusterCombination(Q₁::AbstractMatrix, α::AbstractVector)::AbstractMatrix =
 function _packageSolve(systems::_ShiftedSystems, Qy::Quadratic,
                        B::AbstractMatrix, σ::Real, workspace::Workspace;
                        belowOnly::Bool = false)::Tuple
-    factor, compressed, σᵦ = _shifted(systems, σ, workspace)
-    system = _solvingSystem(systems, factor, compressed, σᵦ, σ)
-    count = _inertiaCount(compressed, system)
+    structure = _structureAt(systems, σ, workspace)
+    count = _inertiaCount(structure)
     (belowOnly && !_noneBelow(count)) && return count, nothing
-    Z = similar(B, _shiftedEltype(factor, compressed, B))
+    Z = similar(B, _shiftedEltype(structure, B))
     try
-        _shiftedSolve!(Z, factor, compressed, system, Qy, B, false, workspace)
+        _shiftedSolve!(Z, structure, Qy, B, false, workspace)
     catch err
         err isa SingularException || rethrow()
         return count, nothing

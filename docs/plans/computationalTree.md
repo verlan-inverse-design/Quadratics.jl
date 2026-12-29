@@ -108,7 +108,7 @@ q(x) = c + 2Re(bᴴx) − xᴴAx with A = D + Ξ + Σ_g U_g C_g U_gᴴ + rule pa
 | `_Partition` | the small set S (rows where D − σ is small) and its complement S̄ | `_partition` | `_borderedSystem` |
 | `_BorderedSystem`, `_Formation` | the bordered matrix B of order \|S\| + p, its scaling, the rounding of its formation, its LU once a solve asked | `_borderedSystem`; `_borderSystem` (block plan); `_arrowBlock` (a chunk with the border's columns on it, for a composition's count); `_coupledSystem` (rules) | counts, solves |
 | `_Count`, `_CountBracket` | the number of eigenvalues below a shift with its certified lower and upper ends; a bracket of λ_min by counts | `_inertiaCount`, `_wallCount`, `_arrowCount`; the searches | the searches, a solve's status |
-| `_DirectSetup`, `_ChunkedSetup` (`_BorderedShift`), `_WallSetup` (`_WallSpan`, `_WallShifts`) | a factored A at shift 0, whole, by chunks, or with the wall's span eliminated | `_directSetup`, `_chunkedSetup`, `_wallSetup` | `_directSolve!`; kept in a `SolveSetup` |
+| `_DirectSetup`, `_ChunkedSetup` (`_BorderedShift`), `_WallSetup` (`_WallSpan`, `_Shifts`) | a factored A at shift 0, whole, by chunks, or with the wall's span eliminated | `_directSetup`, `_chunkedSetup`, `_wallSetup` | `_directSolve!`; kept in a `SolveSetup` |
 | `_Restricted` | q held to equalities as an operator of its own, PAP + σΠ | `_restricted` | conjugate gradients and the checks by products on a held quadratic |
 | `_CGSetup`, `_CGKept`, `_ColumnsPreconditioner`, `_HeldPreconditioner` | the iteration's norm, preconditioner and deflation space; what is kept of them from solve to solve | `_cgSetup`, `_cgKept` | `_cgSolve!` |
 

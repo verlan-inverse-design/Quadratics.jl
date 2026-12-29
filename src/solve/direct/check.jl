@@ -222,14 +222,13 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
     # coupled to nothing, say, whose eigenvalue the Rayleigh quotient
     # reached to the last bit).
     function structureAt(σ)::Union{Nothing, Tuple}
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        system === nothing && return nothing
+        structure = _structureOrNothing(systems, σ)
+        structure === nothing && return nothing
         solve(w)::AbstractMatrix = _shiftedSolve!(
             _otherIterate(workspace, :rayleighIterate, w,
-                          _shiftedEltype(factor, compressed, w)),
-            factor, compressed, system, q, w, false, workspace)
-        return _tallied(systems, _inertiaCount(compressed, system)), solve
+                          _shiftedEltype(structure, w)),
+            structure, q, w, false, workspace)
+        return _tallied(systems, _inertiaCount(structure)), solve
     end
     w = _randomBlock(rng, _prototype(q), T, q.n, 1)
     w ./= norm(w)
@@ -362,19 +361,6 @@ end
 _negativeCount(atZero::_Count, lo::Real)::Union{Int, Nothing} =
     _isCertain(atZero) ? atZero.value : lo >= 0 ? 0 : nothing
 
-# The system for solving at the shift σ (`_solvingSystem`), or nothing where
-# it has none: with rule parts, where a rule block is singular at σ and its
-# factorization's solve throws a SingularException.
-function _systemOrNothing(systems::_ShiftedSystems, factor, compressed, σᵦ,
-                          σ)::Union{Nothing, _BorderedSystem, _CoupledSystem}
-    try
-        return _solvingSystem(systems, factor, compressed, σᵦ, σ)
-    catch err
-        err isa SingularException || rethrow()
-        return nothing
-    end
-end
-
 # A step of inverse iteration read from its solve y = (A − σ)⁻¹w of a unit
 # column w: y is scaled to a unit column, in place, and its Rayleigh
 # quotient σ + Re(yᴴw)/‖y‖² returned, from the solve rather than a product
@@ -474,13 +460,12 @@ function _inverseIteration(systems::_ShiftedSystems, λ, lo, hi, rng;
     # The solve at σ, into the other of two workspace arrays; nothing
     # where a rule block is singular at σ, and the ladder goes on.
     function solverAt(σ)::Union{Nothing, Function}
-        factor, compressed, σᵦ = _shifted(systems, σ)
-        system = _systemOrNothing(systems, factor, compressed, σᵦ, σ)
-        system === nothing && return nothing
+        structure = _structureOrNothing(systems, σ)
+        structure === nothing && return nothing
         return w -> _shiftedSolve!(
             _otherIterate(workspace, :inverseIterate, w,
-                          _shiftedEltype(factor, compressed, w)),
-            factor, compressed, system, q, w, false, workspace)
+                          _shiftedEltype(structure, w)),
+            structure, q, w, false, workspace)
     end
     product(w)::AbstractMatrix =
         applyA!(_scratch(workspace, :product, w, promote_type(T, eltype(w)),

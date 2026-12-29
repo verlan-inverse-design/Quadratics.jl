@@ -1,0 +1,36 @@
+
+#### sum21: 1638 readings, orders 1 to 14
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |   1244 |     36 |   1.9e+07 | 0, 36, 0 |    377 |        46 |      0 |     93
+  below, one step   |   1638 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1638
+  below, two steps  |   1638 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1638
+
+#### sum81: 2694 readings, orders 1 to 25
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |   1547 |    248 |   1.1e+10 | 0, 248, 0 |   1026 |   8.6e+02 |      0 |    315
+  below, one step   |   2694 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   2693
+  below, two steps  |   2694 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   2694
+
+#### sum129: 1968 readings, orders 1 to 16
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |   1271 |    186 |   4.7e+09 | 0, 186, 0 |    581 |   3.4e+02 |      0 |    321
+  below, one step   |   1968 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1961
+  below, two steps  |   1968 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1968
+
+#### sum128: 2872 readings, orders 1 to 21
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |   1564 |    222 |   5.7e+08 | 0, 222, 0 |   1201 |   2.9e+02 |      0 |    428
+  below, one step   |   2872 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   2872
+  below, two steps  |   2872 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   2872
+
+#### cut32: 753 readings, orders 1 to 6
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |    671 |     33 |   1.3e+08 | 0, 33, 0 |     61 |         4 |      0 |     73
+  below, one step   |    753 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |    753
+  below, two steps  |    753 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |    753
+
+#### lifted5: 1671 readings, orders 1 to 13
+way | both readings the rotations', to the bit | the quotient differs | by at most, in its last places | where it differs: this way is the reference's, the rotations are, neither | the reach differs | by at most | not bounded by the inertia | bounded within a hundredth of the quotient's last place
+  below, no step    |   1464 |     38 |   1.4e+07 | 0, 38, 0 |    180 |        26 |      0 |     86
+  below, one step   |   1671 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1671
+  below, two steps  |   1671 |      0 |         0 | 0, 0, 0 |      0 |         0 |      0 |   1671

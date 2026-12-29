@@ -60,8 +60,9 @@ function _chunkedSetup(method::DirectSolve, q::Quadratic{T},
     shift = _borderedShift(border, quadratics, plan, method, scales,
                            zero(RealT), c -> setups[c].systems,
                            _subWorkspace(workspace, :border), workspaces;
-                           at = c -> (setups[c].factor, setups[c].compressed,
-                                      setups[c].system))
+                           at = c -> _Structure(setups[c].factor,
+                                                setups[c].compressed,
+                                                setups[c].system))
     shift === nothing &&
         return _directSetup(method, q, workspace, blockPlan(q; path = :whole);
                             scales)
@@ -141,19 +142,13 @@ function _setupSolve!(X::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
     setup.border === nothing ||
         return _composedSolve!(X, setup.shift, setup.border, quadratics, plan,
                                q, rhs, offsets, workspaces, workspace; again)
-    _inRuns(plan) do c
-        chunk, chunkSetup, chunkWorkspace = plan.chunks[c], setups[c],
-                                            workspaces[c]
-        chunkRhs = _chunkIn(chunkWorkspace, :chunkRhs, rhs, chunk,
-                            quadratics[c])
-        chunkX = _scratch(chunkWorkspace, :chunkSolution, chunkRhs,
-                          _setupEltype(chunkSetup, chunkRhs), size(chunkRhs)...)
-        _setupSolve!(chunkX, chunkSetup, quadratics[c], chunkRhs, offsets,
+    solutionType(c, rows)::Type = _setupEltype(setups[c], rows)
+    return _onChunks!(X, plan, quadratics, rhs, workspaces,
+                      (:chunkRhs, :chunkSolution),
+                      solutionType) do chunkX, c, chunkRhs, chunkWorkspace
+        _setupSolve!(chunkX, setups[c], quadratics[c], chunkRhs, offsets,
                      chunkWorkspace; again)
-        _chunkOut!(X, chunk, quadratics[c], chunkX)
-        nothing
     end
-    return X
 end
 
 # The solve of complex columns through a chunked setup of a real quadratic
@@ -370,20 +365,25 @@ function _splitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup, q::Quadratic,
         return _complexColumnsSplitSolve!(Z, setup, q, C, workspace)
     setup.border === nothing ||
         return _composedSplitSolve!(Z, setup, q, C, workspace)
+    return _chunksSplitSolve!(Z, setup, C, workspace)
+end
+
+# Each chunk's split solve of its rows of C into its rows of Z, in its
+# run's workspace (`_runWorkspaces`): the chunks' part of a chunked setup's
+# split solve, without a border and with one (`_composedSplitSolve!`,
+# src/solve/border.jl).
+function _chunksSplitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup,
+                            C::AbstractMatrix,
+                            workspace::Workspace)::AbstractMatrix
     (; plan, quadratics, setups) = setup
-    runWorkspace = _runWorkspaces(plan, workspace)
-    _inRuns(plan) do c
-        chunk, chunkWorkspace = plan.chunks[c], runWorkspace[c]
-        chunkC = _chunkIn(chunkWorkspace, :splitRows, C, chunk, quadratics[c])
-        chunkZ = _scratch(chunkWorkspace, :splitSolution, chunkC,
-                          _chunkSide(chunk, quadratics[c], eltype(Z)),
-                          size(chunkC)...)
+    solutionType(c, rows)::Type = _chunkSide(plan.chunks[c], quadratics[c],
+                                             eltype(Z))
+    return _onChunks!(Z, plan, quadratics, C, _runWorkspaces(plan, workspace),
+                      (:splitRows, :splitSolution),
+                      solutionType) do chunkZ, c, chunkC, chunkWorkspace
         _splitSolve!(chunkZ, setups[c], quadratics[c], chunkC, chunkWorkspace;
                      overwrite = true)
-        _chunkOut!(Z, chunk, quadratics[c], chunkZ)
-        nothing
     end
-    return Z
 end
 
 # The chunks' quadratics and the whole quadratic's scales: made at this call

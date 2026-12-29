@@ -121,6 +121,28 @@ function _inRuns(work, plan::BlockPlan)::Vector
     return [result for result in results]
 end
 
+# An operation on columns, chunk by chunk in the plan's runs: for each chunk
+# c its rows of A as its quadratic takes them (`_chunkIn`, in
+# `workspaces[c]` under `roles[1]`), `work!(out, c, rows, workspaces[c])`
+# into an array of theirs of element type `outType(c, rows)` (under
+# `roles[2]`), and that array into the chunk's rows of X (`_chunkOut!`).
+# A and X are on the whole quadratic's rows, and A is not changed; the rows
+# outside the chunks are the caller's.
+function _onChunks!(work!, X::AbstractMatrix, plan::BlockPlan, quadratics,
+                    A::AbstractMatrix, workspaces, roles::Tuple{Any, Any},
+                    outType)::AbstractMatrix
+    _inRuns(plan) do c
+        chunk, workspace = plan.chunks[c], workspaces[c]
+        rows = _chunkIn(workspace, roles[1], A, chunk, quadratics[c])
+        out = _scratch(workspace, roles[2], rows, outType(c, rows),
+                       size(rows)...)
+        work!(out, c, rows, workspace)
+        _chunkOut!(X, chunk, quadratics[c], out)
+        nothing
+    end
+    return X
+end
+
 # The quadratic of each chunk of the plan at this call, in the plan's runs,
 # and the whole quadratic's scales from them (`_chunkScales`), with the
 # border's factored norm where there is a border.

@@ -35,7 +35,7 @@
 function _arrowBlock(part::NamedTuple, columns, border::_BorderedSystem
                      )::Union{_Count, NamedTuple}
     part.X === nothing && return part.count
-    _, compressed, system = part.structure
+    (; compressed, system) = part.structure
     (; Z, G, P, workspace) = part.columns
     (; σ, small, S, dS) = system.formation
     at = length(border.S) .+ columns

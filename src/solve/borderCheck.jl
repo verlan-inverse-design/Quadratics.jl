@@ -9,15 +9,13 @@
 function _composedCount(border::_Border, quadratics, plan::BlockPlan, method,
                         scales::NamedTuple, σ::Real, systemsOf,
                         workspace::Workspace, q::Quadratic)::_Count
-    shifted = [_ShiftedSystems(systemsOf(c), method,
+    systems = [_ShiftedSystems(systemsOf(c), method,
                                _subWorkspace(workspace, (:chunk, c)))
                for c in eachindex(plan.chunks)]
-    shift = _borderedShift(border, quadratics, plan, method, scales, σ,
-                           c -> shifted[c], workspace)
-    shift === nothing || return shift.count
-    whole = _ShiftedSystems(q, method, _subWorkspace(workspace, :whole),
-                            blockPlan(q; path = :whole); scales)
-    return _countBelow(whole, σ)
+    return _countBelow(
+        _Shifts(q, method, Ref{Any}(nothing),
+                (; plan, quadratics, scales, systems, border), scales.dMax,
+                _subWorkspace(workspace, :whole), workspace, Ref(0)), σ)
 end
 
 # InertiaCount and DirectEigen with a border: the counts composed at each
@@ -47,42 +45,23 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                             blockPlan(quadratics[c]; path = :whole); scales) :
             _ShiftedSystems(kept.setups[c].systems, method, workspaces[c])
     end
-    borderWorkspace = _subWorkspace(workspace, :border)
-    whole = Ref{Union{Nothing, _ShiftedSystems}}(nothing)
-    function wholeSystems()::_ShiftedSystems
-        whole[] === nothing && (whole[] = _ShiftedSystems(
-            q, method, _subWorkspace(workspace, :borderWhole),
-            blockPlan(q; path = :whole); scales))
-        return whole[]
-    end
-    shiftAt(σ)::Union{Nothing, _BorderedShift} =
-        _borderedShift(border, quadratics, plan, method, scales, σ,
-                       c -> systems[c], borderWorkspace)
-    reformations = Ref(0)      # of the counts below, as each is taken
-    function below(σ)::_Count
-        shift = shiftAt(σ)
-        c = shift === nothing ? _countBelow(wholeSystems(), σ) : shift.count
-        reformations[] += c.reformed
-        return c
-    end
-    factorizationError()::Float64 = max(
-        maximum(s -> s.factorizationError[], systems; init = 0.0),
-        whole[] === nothing ? 0.0 : whole[].factorizationError[])
-    coreRank()::Int = sum(c -> _realDimension(plan.chunks[c], quadratics[c]) *
-                               max(systems[c].coreRank[], 0),
-                          eachindex(systems); init = 0) +
-                      length(border.compressed.Λhost)
+    shifts = _Shifts(q, method, Ref{Any}(nothing),
+                     (; plan, quadratics, scales, systems, border),
+                     scales.dMax, _subWorkspace(workspace, :borderWhole),
+                     _subWorkspace(workspace, :border), Ref(0))
+    below(σ)::_Count = _countBelow(shifts, σ)
     if method isa InertiaCount
         if iszero(scales.dMax)               # A = 0: every eigenvalue is zero
             return EigenResult(nothing, nothing, NaN, :singular, 0, 0, 0,
-                               factorizationError(), coreRank(),
+                               _shiftsError(shifts), _shiftsRank(shifts),
                                (zero(RealT), zero(RealT)))
         end
         counts, status, bracket, negativeCount =
             _inertiaVerdict(below, _countShifts(method, scales.dMax))
         return EigenResult(nothing, nothing, NaN, status, counts, 0,
-                           negativeCount, factorizationError(), coreRank(),
-                           bracket, (;), reformations[])
+                           negativeCount, _shiftsError(shifts),
+                           _shiftsRank(shifts), bracket, (;),
+                           shifts.reformations[])
     end
     tolerance = RealT(method.tolerance)
     countAtZero = Ref{Union{Nothing, _Count}}(nothing)
@@ -90,10 +69,6 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                          countAtZero[] !== nothing ? countAtZero[] :
                          (countAtZero[] = below(σ))
     resolution(x...)::Real = tolerance * max(maximum(abs, x), scales.dMax)
-    solveAt(rhs, shift)::AbstractMatrix =
-        _composedSolve!(similar(rhs, T, size(rhs)...), shift, border,
-                        quadratics, plan, q, rhs, false, workspaces,
-                        borderWorkspace)
     lo, hi = _borderBracket(q, scales)
     step = max(tolerance * scales.dMax, floatmin(RealT))
     lo = _widen(lo, -step, σ -> !_noneBelow(counted(σ)))
@@ -108,10 +83,11 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
     # neither end, and the search bisects the parts of the bracket beside
     # such shifts (`_nextShift`; developer notes §6, "Certified counts").
     function structureAt(σ)::Tuple
-        shift = shiftAt(σ)
-        c = shift === nothing ? _countBelow(wholeSystems(), σ) : shift.count
-        reformations[] += c.reformed
-        return c, shift === nothing ? nothing : rhs -> solveAt(rhs, shift)
+        shift = _composition(shifts, σ)
+        shift === nothing &&
+            return _tallied(shifts, _countBelow(_wholeSystems(shifts), σ)),
+                   nothing
+        return _tallied(shifts, shift.count), _composedSolver(shifts, shift)
     end
     w = _randomBlock(rng, _prototype(q), T, q.n, 1)
     w ./= norm(w)
@@ -125,40 +101,40 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
     # is taken there, as on the whole path (`_inverseIteration`).
     projector = _equalityProjector(q)
     w, residual, products = _composedInverseIteration(
-        q, method, scales, λ, lo, hi, rng, shiftAt, solveAt, wholeSystems;
-        start = w, projector)
+        shifts, λ, lo, hi, rng; start = w, projector)
     details = projector === nothing ? (;) :
               (; equalityError = _equalityError(reshape(w, :, 1), projector,
                                                 false))
     return EigenResult(λ, w, residual, status, bisections, products,
-                       negativeCount, factorizationError(), coreRank(),
-                       (lo, hi), details, reformations[])
+                       negativeCount, _shiftsError(shifts),
+                       _shiftsRank(shifts), (lo, hi), details,
+                       shifts.reformations[])
 end
 
 # Inverse iteration with the shift σ just below the bracket, through the
-# composition at σ (`shiftAt`, `solveAt(rhs, shift)`), on the ladder of
+# composition at σ (`_composition`, `_composedSolver`), on the ladder of
 # shifts of `_inverseIteration` (`_ladderIteration`), from `start` (the
 # bisection's last vector); where the composition cannot be trusted at a
-# shift, the whole quadratic's iteration takes over (`wholeSystems`), from
+# shift, the whole quadratic's iteration takes over (`_wholeSystems`), from
 # the same start. With equalities (`projector`, that of q's, in the
 # border): the iterate on S's directions, where the composed solves leave
 # it to rounding, and the residual projected onto them, as
 # `_inverseIteration` has them.
-function _composedInverseIteration(q::Quadratic, method::DirectEigen,
-                                   scales::NamedTuple, λ, lo, hi, rng,
-                                   shiftAt, solveAt, wholeSystems;
+function _composedInverseIteration(shifts::_Shifts, λ, lo, hi, rng;
                                    start::AbstractMatrix,
-                                   projector = _equalityProjector(q)
+                                   projector = _equalityProjector(
+                                       shifts.quadratic)
                                    )::Tuple{AbstractVector, Float64, Int}
+    q, scales = shifts.quadratic, shifts.chunked.scales
     function solverAt(σ)::Union{Nothing, Function}
-        shift = shiftAt(σ)
-        return shift === nothing ? nothing : w -> solveAt(w, shift)
+        shift = _composition(shifts, σ)
+        return shift === nothing ? nothing : _composedSolver(shifts, shift)
     end
     return _ladderIteration(
-        q, method, scales.dMax, scales.normA, λ, lo, hi, start, projector;
-        solverAt, product = w -> applyA(q, w),
-        otherwise = () -> _inverseIteration(wholeSystems(), λ, lo, hi, rng;
-                                            start, projector))
+        q, shifts.method, scales.dMax, scales.normA, λ, lo, hi, start,
+        projector; solverAt, product = w -> applyA(q, w),
+        otherwise = () -> _inverseIteration(_wholeSystems(shifts), λ, lo, hi,
+                                            rng; start, projector))
 end
 
 # A bracket of λ_min of the whole quadratic from its structure: below, the

@@ -124,9 +124,10 @@ function _borderRows(layout::BlockLayout, compressed::_Compressed,
 end
 
 # The composition at the shift σ (`_BorderedShift`): each chunk's structure
-# at σ, from its shifted systems `systemsOf(c)` in their workspace, or given
-# by `at(c)` (a solve's setup at 0), with the border's columns on it
-# (`_borderColumns!`), in tasks; the border's system in `workspace`; and the
+# at σ (`_structureAt`), from its shifted systems `systemsOf(c)` in their
+# workspace, or given by `at(c)` (a solve's setup at 0), with the border's
+# columns on it (`_borderColumns!`), in tasks; the border's system in
+# `workspace`; and the
 # count (`_arrowCount`), taken again in the extended precision where the
 # working precision leaves it open (`_arrowCountAgain`) and no bordered
 # matrix that is formed again for it is above `_REFORMED_ORDER`: the
@@ -144,24 +145,17 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
     limit = RealT(method.smallDiagonal) * scales.dMax
     parts = _inRuns(plan) do c
         systems = systemsOf(c)
-        structure = if at === nothing
-            factor, compressed, σᵦ = _shifted(systems, σ)
-            (factor, compressed,
-             _solvingSystem(systems, factor, compressed, σᵦ, σ))
-        else
-            at(c)
-        end
+        structure = at === nothing ? _structureAt(systems, σ) : at(c)
         rows = border.rows[c]
         rows === nothing &&
             return (; structure, X = nothing, columns = nothing,
-                    count = _inertiaCount(structure[2:3]...), ok = true)
+                    count = _inertiaCount(structure), ok = true)
         ws = workspaces === nothing ? systems.workspace : workspaces[c]
         X = _scratch(ws, :borderSolution, rows,
-                     _shiftedEltype(structure[1:2]..., rows), size(rows)...)
+                     _shiftedEltype(structure, rows), size(rows)...)
         columns = nothing
         ok = try
-            columns = _borderColumns!(X, structure..., quadratics[c], rows,
-                                      ws)
+            columns = _borderColumns!(X, structure, quadratics[c], rows, ws)
             norms, scale = _columnNorms(X), _columnNorms(rows)
             all(isfinite, norms) && all(norms .* limit .<= scale)
         catch err
@@ -177,8 +171,10 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
              _asBorder(plan.chunks[c], quadratics[c],
                        _onHost(multiply(border.rows[c]', part.X)))
              for (c, part) in enumerate(parts)]
+    termSizes(c)::Vector = Array(vec(sum(
+        abs.(border.rows[c]) .* abs.(parts[c].X); dims = 1)))
     system, own = _borderSystem(border, σ, limit, terms, workspace;
-                                pivot = method.smallPivot)
+                                pivot = method.smallPivot, termSizes)
     arrow = _inRuns(c -> _arrowBlock(parts[c], border.columns[c], system),
                     plan)
     count = _arrowCount(border, system, own, arrow, quadratics, plan, false)
@@ -192,7 +188,8 @@ function _borderedShift(border::_Border, quadratics, plan::BlockPlan, method,
         end::_Count
     end
     if !_isCertain(count)
-        whole = sum(part -> length(part.structure[2].Λhost), parts) +
+        whole = sum(part -> length(part.structure.compressed.Λhost),
+                    parts) +
                 length(border.compressed.Λhost)
         whole <= _REFORMED_ORDER && return nothing
     end
@@ -207,10 +204,10 @@ end
 # with Y = (D − σ)⁻¹Z on the coordinates eliminated through the diagonal,
 # zero on the others, the right-hand side G of the chunk's small system and
 # P = ZᴴY.
-function _borderColumns!(X::AbstractMatrix, factor, compressed::_Compressed,
-                         system::_BorderedSystem, q::Quadratic,
-                         rows::AbstractMatrix, workspace::Workspace
-                         )::NamedTuple
+function _borderColumns!(X::AbstractMatrix, structure::_Structure,
+                         q::Quadratic, rows::AbstractMatrix,
+                         workspace::Workspace)::NamedTuple
+    (; factor, compressed, system) = structure
     Z, Y = rows, X
     if factor !== nothing
         Z = _transform!(_scratch(workspace, :factorBasisRhs, rows,
@@ -243,55 +240,60 @@ _asBorder(chunk::_PlanChunk, Q::Quadratic, term::Matrix)::Matrix =
 # `terms[c]` = Ũ_b,cᴴX_c (on the host, Hermitian to rounding, so taken as
 # its Hermitian part) taken off the core block at the chunk's columns; its
 # inverse diagonal is (dᵢ − σ)⁻¹ on S̄_L and zero elsewhere, so that the
-# chunks' rows keep their own solutions (`_composedSolve!`). Equilibrated as
-# every bordered system (`_equilibration`). It is what the solves go through;
-# with it, equilibrated as it is, the border's own block of the arrow
-# (`_arrowCount`), its matrix without the chunks' terms.
+# chunks' rows keep their own solutions (`_composedSolve!`). Assembled
+# (`_borderedMatrix`) and equilibrated (`_equilibration`) as every bordered
+# system, a core row that is zero once the chunks' terms are off scaled by
+# the magnitude of its terms: the border's own, and the chunks' where
+# `termSizes(c)` gives them for chunk c's columns, Σᵢ|Ũ_b,c|ᵢₖ|X_c|ᵢₖ. It is
+# what the solves go through; with it, equilibrated as it is, the border's
+# own block of the arrow (`_arrowCount`), its matrix without the chunks'
+# terms.
 function _borderSystem(border::_Border, σ::Real, threshold::Real, terms,
-                       workspace::Workspace; pivot::Real = 0
+                       workspace::Workspace; pivot::Real = 0,
+                       termSizes = nothing
                        )::Tuple{_BorderedSystem, NamedTuple}
     compressed = border.compressed
-    (; layout, d, groups, Λhost) = compressed
+    (; layout, d) = compressed
     RealT = eltype(d)
     T = eltype(compressed.prototype)
     σ = RealT(σ)
     loose = border.loose
-    small = loose .& (abs.(d .- σ) .<= threshold)
-    pivot > 0 && (small .|= loose .& _smallPivots(compressed, σ, pivot))
+    part = _partition(compressed, σ, threshold; pivot, among = loose)
+    (; small, S, dS) = part
     inverseDiagonal = _scratch(workspace, :inverseDiagonal, d, RealT,
                                length(d))
     inverseDiagonal .= ifelse.(loose .& .!small, inv.(d .- σ), zero(RealT))
-    S = findall(small)
-    dS = Array(d[S])
     negativeRest = count(loose .& .!small .& (d .< σ))
-    m, p = length(S), length(Λhost)
+    m = length(S)
     TB = mapreduce(term -> term === nothing ? T : eltype(term), promote_type,
                    terms; init = T)
-    B = zeros(TB, m + p, m + p)
-    for i in 1:m
-        B[i, i] = dS[i] - σ
-    end
-    if p > 0
-        if m > 0
-            US = _factorRows(compressed, S)
-            B[1:m, m+1:m+p] .= US
-            B[m+1:m+p, 1:m] .= US'
-        end
-        work = [_scratch(workspace, (:weightedGroup, g), group.U,
-                         eltype(group.U), size(group.U)...)
-                for (g, group) in enumerate(groups)]
-        for (group, scratch) in zip(groups, work)
-            scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
-                       group.U
-        end
-        _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
-    end
+    # (D_S̄_L − σ)⁻¹Ũ_g, zero off the loose coordinates and on S_L.
+    weigh!(scratch, group)::AbstractMatrix =
+        scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
+                   group.U
+    B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, TB)
     own = copy(B)
     for (columns, term) in zip(border.columns, terms)
         term === nothing && continue
         view(B, m .+ columns, m .+ columns) .-= (term .+ term') ./ 2
     end
-    equilibration = _equilibration(B, m)
+    # The magnitudes of the chunks' terms on core rows (`termSizes(c)`, over
+    # chunk c's columns), for a row that is zero once they are off.
+    function chunksSizes(rows::Vector{Int})::Vector{RealT}
+        sizes = zeros(RealT, length(rows))
+        termSizes === nothing && return sizes
+        for (c, columns) in enumerate(border.columns)
+            (terms[c] === nothing || !any(in(columns), rows)) && continue
+            ofChunk = termSizes(c)
+            for (i, k) in enumerate(rows)
+                j = findfirst(==(k), columns)
+                j === nothing || (sizes[i] += ofChunk[j])
+            end
+        end
+        return sizes
+    end
+    equilibration = _equilibration(B, m, _coreMagnitudes(compressed, B, m,
+                                                         work, chunksSizes))
     B .= equilibration .* B .* transpose(equilibration)
     own .= equilibration .* own .* transpose(equilibration)
     formation = _formation(compressed, σ, small, S, dS, loose, workspace)
@@ -325,18 +327,12 @@ function _composedSolve!(X::AbstractMatrix, shift::_BorderedShift,
         # read before it is written (a new X of BigFloat holds undefined
         # entries).
         X .= system.inverseDiagonal .* rhs
-        _inRuns(plan) do c
-            chunk, ws = plan.chunks[c], workspaces[c]
-            factor, chunkCompressed, chunkSystem = shift.chunks[c]
-            chunkRhs = _chunkIn(ws, :chunkRhs, rhs, chunk, quadratics[c])
-            chunkX = _scratch(ws, :chunkSolution, chunkRhs,
-                              _shiftedEltype(factor, chunkCompressed,
-                                             chunkRhs), size(chunkRhs)...)
-            _shiftedSolve!(chunkX, factor, chunkCompressed, chunkSystem,
-                           quadratics[c], chunkRhs, offsets === true, ws;
-                           again)
-            _chunkOut!(X, chunk, quadratics[c], chunkX)
-            nothing
+        solutionType(c, rows)::Type = _shiftedEltype(shift.chunks[c], rows)
+        _onChunks!(X, plan, quadratics, rhs, workspaces,
+                   (:chunkRhs, :chunkSolution),
+                   solutionType) do chunkX, c, chunkRhs, ws
+            _shiftedSolve!(chunkX, shift.chunks[c], quadratics[c], chunkRhs,
+                           offsets === true, ws; again)
         end
         smallRhs = _smallRightHandSide(
             X, compressed, S, promote_type(eltype(X), eltype(system.B)), rhs,
@@ -426,22 +422,11 @@ end
 function _composedSplitSolve!(Z::AbstractMatrix, setup::_ChunkedSetup,
                               q::Quadratic, C::AbstractMatrix,
                               workspace::Workspace)::AbstractMatrix
-    (; plan, quadratics, setups, border, shift) = setup
+    (; shift) = setup
     (; C′, xS) = _composedSplit(setup, C, workspace)
     # The loose rows first, as in `_composedSolve!`.
     Z .= shift.system.inverseDiagonal .* C′
-    runWorkspace = _runWorkspaces(plan, workspace)
-    _inRuns(plan) do c
-        chunk, chunkWorkspace = plan.chunks[c], runWorkspace[c]
-        chunkC = _chunkIn(chunkWorkspace, :splitRows, C′, chunk, quadratics[c])
-        chunkZ = _scratch(chunkWorkspace, :splitSolution, chunkC,
-                          _chunkSide(chunk, quadratics[c], eltype(Z)),
-                          size(chunkC)...)
-        _splitSolve!(chunkZ, setups[c], quadratics[c], chunkC, chunkWorkspace;
-                     overwrite = true)
-        _chunkOut!(Z, chunk, quadratics[c], chunkZ)
-        nothing
-    end
+    _chunksSplitSolve!(Z, setup, C′, workspace)
     isempty(shift.system.S) ||
         (view(Z, shift.system.S, :) .= _onDeviceOf(Z, xS))
     return Z
