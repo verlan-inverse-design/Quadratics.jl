@@ -55,6 +55,7 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
          column = best(() -> columnSolve(q; count = false)),
          columnPlain = best(() -> columnSolve(q; count = false, rounds = 0)),
          merged = best(() -> mergedSolve(q; count = false)),
+         certified = best(() -> mergedSolve(q; count = :certified)),
          mergedPoint = best(() -> mergedSolve(q; held, count = false)),
          mergedEntries = best(() -> mergedSolve(q; held, count = false,
                                                 byEntries = true)),
@@ -82,6 +83,7 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
     line("columnSolve, rounds as it has them", t.column)
     line("columnSolve, no rounds", t.columnPlain)
     line("merged, all made at the call", t.merged)
+    line("merged with the count certified, made at the call", t.certified)
     line("merged at a point, basis and factor held", t.mergedPoint)
     line("  the basis, made (reducedForm)", t.basis)
     line("  the basis, held and checked", t.basisHeld)
@@ -134,7 +136,7 @@ function pointsFile(file::String)::Nothing
     for r in records
         push!(get!(Vector{Any}, solves, (r.w, r.seed)), r)
     end
-    total = zeros(11)
+    total = zeros(13)
     worst = zeros(3)
     points, made, served, declined = 0, 0, 0, 0
     for key in sort(collect(keys(solves)); by = string)
@@ -148,20 +150,26 @@ function pointsFile(file::String)::Nothing
                              heldBases, k)
         total[3] += each(q -> columnSolve(q; count = false))
         total[4] += each(q -> columnSolve(q; count = false, rounds = 0))
-        total[5] += each(q -> mergedSolve(q; count = false))
+        total[5] += each(q -> mergedSolve(q; count = false, dense = false))
         total[6] += sequence((i, held) -> mergedSolve(qs[i]; held,
-                                                      count = false),
+                                                      count = false,
+                                                      dense = false),
                              MF.Held, k)
         total[9] += sequence((i, held) -> mergedSolve(qs[i]; held,
                                                       count = false,
+                                                      dense = false,
                                                       byEntries = true),
                              MF.Held, k)
-        total[10] += each(q -> mergedSolve(q; count = false, rounds = 1))
+        total[10] += each(q -> mergedSolve(q; count = false, rounds = 1,
+                                           dense = false))
         total[11] += sequence((i, held) -> mergedSolve(qs[i]; held,
                                                        count = false,
                                                        rounds = 1,
+                                                       dense = false,
                                                        byEntries = true),
                               MF.Held, k)
+        total[12] += each(q -> mergedSolve(q; count = false))
+        total[13] += each(q -> mergedSolve(q))
         total[7] += each(q -> Quad._solvedForm(q))
         total[8] += sequence((i, bases) -> Quad._solvedForm(qs[i], bases),
                              heldBases, k)
@@ -170,7 +178,8 @@ function pointsFile(file::String)::Nothing
         for q in qs
             x, _ = exactDense(q; bits = 320)
             fresh = mergedSolve(q)
-            kept = mergedSolve(q; held, rounds = 1, byEntries = true)
+            kept = mergedSolve(q; held, rounds = 1, byEntries = true,
+                               dense = false)
             worst[1] = max(worst[1], errorIn(fresh.x, x, Float64))
             worst[2] = max(worst[2], errorIn(kept.x, x, Float64))
             worst[3] = max(worst[3], errorIn(solve(q).x, x, Float64))
@@ -190,15 +199,17 @@ function pointsFile(file::String)::Nothing
     line("  of which the basis, held", total[8])
     line("columnSolve, rounds as it has them", total[3])
     line("columnSolve, no rounds", total[4])
-    line("merged, all made at the call", total[5])
-    line("merged at a point, basis and factor held", total[6])
-    line("merged at a point, W by its entries", total[9])
-    line("merged with one round, all made at the call", total[10])
-    line("merged with one round at a point, W by entries", total[11])
+    line("factored form, all made at the call", total[5])
+    line("factored form at a point, basis and factor held", total[6])
+    line("factored form at a point, W by its entries", total[9])
+    line("factored form with one round, made at the call", total[10])
+    line("factored form, one round, held, W by entries", total[11])
+    line("merged as it chooses (dense here), no count", total[12])
+    line("merged as it chooses (dense here), with its count", total[13])
     @printf("  merged point / package point: %.2f; the factor made %d times, %s",
             total[6] / total[2], made, "served $served\n")
-    @printf("  worst error in ε: merged, no round %.2f; held, one round, %s",
-            worst[1], @sprintf("W by its entries %.2f; solve(q) %.3g; ",
+    @printf("  worst error in ε: merged as it chooses %.2f; factored, held, %s",
+            worst[1], @sprintf("one round %.2f; solve(q) %.3g; ",
                                worst[2], worst[3]))
     println("columnSolve declined ", declined)
     flush(stdout)

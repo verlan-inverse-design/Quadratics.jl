@@ -12,10 +12,13 @@
 #
 # Columns: what the merged solve took (the rows raised, the sweeps, the
 # Gram matrices, the largest amplification left, κN and κK), what the sum
-# that forms x cancels, and the errors: merged (no rounds), merged with one
-# round and with four, the column factor as it is (its rounds, its guard by
-# the diagonal's spread: NaN where it declines), the same with every entry
-# divided by, and the package's solve.
+# that forms x cancels, and the errors: merged by the factored form (no
+# rounds), with one round and with four, the column factor as it is (its
+# rounds, its guard by the diagonal's spread: NaN where it declines), the
+# same with every entry divided by, and the package's solve; then the
+# merged solve as it chooses its path, with one round (`auto`, and the path:
+# held, dense), and the factored form's certified count (-1 where the
+# certificate does not hold).
 include(joinpath(@__DIR__, "..", "columnFactor", "cases.jl"))
 include(joinpath(@__DIR__, "mergedFactor.jl"))
 using .ColumnSolve: ColumnSolve, columnSolve
@@ -53,6 +56,45 @@ function signsProgram(kind::Symbol, n::Int, F::Int, few::Int, seed::Int
                               lowRank = collect(q.lowRank))
 end
 
+# The exact solution of q on its equalities' subspace, with A (BigFloat:
+# the saddle-point system of A and the equalities' columns).
+function exactHeld(q::Quadratic)::Tuple
+    x, A = exactDense(q; bits = BITS)
+    hard = [g for g in q.lowRank if g.hard]
+    isempty(hard) && return x, A
+    n = q.n
+    F = zeros(BigFloat, n, sum(g -> size(g.U, 2), hard))
+    φ, at = BigFloat[], 0
+    for g in hard
+        rows = Quadratics._supportRows(collect(1:n), q.layout, g.support)
+        F[rows, at+1:at+size(g.U, 2)] .= big.(Array(g.U))
+        append!(φ, big.(Array(g.β)))
+        at += size(g.U, 2)
+    end
+    p = size(F, 2)
+    return ([A F; F' zeros(BigFloat, p, p)] \ [A * x; -φ])[1:n], A
+end
+
+# A program with a wall: six columns of moderate cores on a diagonal in
+# [1, 2], and a seventh, the eigenvector of the least eigenvalue λ, with
+# the core θ − λ, which leaves θ of it. With the quadratic: that vector,
+# moved by `off` of its length (a span need not be the wall's own).
+function wallProgram(n::Int, θ::Real, seed::Int; off::Real = 1e-6)::Tuple
+    rng = Xoshiro(seed)
+    U = randn(rng, n, 6) ./ sqrt(n)
+    C = Matrix(Diagonal(1 .+ 9 .* rand(rng, 6)))
+    d = 1 .+ rand(rng, n)
+    values, vectors = eigen(Symmetric(Matrix(Diagonal(d)) .+ U * C * U'))
+    v = vectors[:, 1]
+    q = Quadratic{Float64}(n; b = randn(rng, n), D = Diagonal(d),
+                           lowRank = [LowRank{Float64}(U, randn(rng, 6), C),
+                                      LowRank{Float64}(reshape(v, :, 1),
+                                                       [0.0],
+                                                       fill(θ - values[1],
+                                                            1, 1))])
+    return q, reshape(v .+ off .* randn(rng, n), :, 1)
+end
+
 function programs(set::String)::Vector
     set == "spread" && return [
         ((kind, n, F, s), seed -> spreadProgram(kind, n, F, s, seed))
@@ -85,10 +127,14 @@ function measure(q::Quadratic{Float64})::NamedTuple
         err(found) = found === nothing || found.x === nothing ? NaN :
                      errorIn(found.x, x, Float64)
         exactCount = exactInertia(A)[1]
-        merged, why = attempt(() -> mergedSolve(q; diagnose = true))
+        merged, why = attempt(() -> mergedSolve(q; diagnose = true,
+                                                dense = false))
         merged === nothing && println(stderr, "merged threw: ", why)
-        one, _ = attempt(() -> mergedSolve(q; rounds = 1))
-        four, _ = attempt(() -> mergedSolve(q; rounds = 4))
+        one, _ = attempt(() -> mergedSolve(q; rounds = 1, dense = false))
+        four, _ = attempt(() -> mergedSolve(q; rounds = 4, dense = false))
+        auto, _ = attempt(() -> mergedSolve(q; rounds = 1))
+        sure, _ = attempt(() -> mergedSolve(q; count = :certified,
+                                            dense = false))
         done = merged === nothing ? nothing : merged.done
         read(name, default) = done === nothing || !haskey(done, name) ?
                               default : getfield(done, name)
@@ -109,7 +155,12 @@ function measure(q::Quadratic{Float64})::NamedTuple
          package = err(package),
          packageCount = package === nothing ||
                         package.negativeCount === nothing ? -1 :
-                        package.negativeCount)
+                        package.negativeCount,
+         auto = err(auto),
+         autoKind = auto === nothing || auto.x === nothing ? :none :
+                    auto.done.factor,
+         certified = sure === nothing || sure.negativeCount === nothing ?
+                     -1 : sure.negativeCount)
     end
 end
 

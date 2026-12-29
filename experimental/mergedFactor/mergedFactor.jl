@@ -1229,7 +1229,14 @@ function wallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                               Quad._wallSchur(span, XW, zero(RealT)),
                               zero(RealT), settled)
     schur === nothing && return :singular
-    V, θ, stationary = Quad._wallDiagonalized(span, schur, T)
+    # (As `_wallDiagonalized`, the span's vectors, values and coefficients
+    # left in the extended precision: a caller's columns are measured
+    # along the vectors there too.)
+    θ, V, stationary = Quad._extended(RealT) do
+        values, vectors = Quad._wallVectors(schur)
+        VQ = schur.V * vectors
+        values, VQ, Quad._stationaryMeasure(span, VQ)
+    end
     all(x -> isfinite(x) && !iszero(x), θ) || return :singular
     done = merge(inner.done, (; span = size(span.Z, 2),
                               coupling = sqrt(Float64(schur.ρ²))))
@@ -1241,24 +1248,28 @@ end
 # (its rounds correct that part alone, as the package's do: developer notes
 # §6, "Refinement leaves the span alone"), taken off the span, and the
 # span's from its coefficients, for q's own right-hand side those that the
-# extended precision read (`stationary`).
+# extended precision read (`stationary`), and for a caller's columns their
+# measures along V taken there as well: in the working precision a column
+# nearly orthogonal to the wall's vectors has its measure to ε of its own
+# length, which Θ⁻¹ multiplies. The sum is rounded once.
 function solveAt(point::WallPoint, q::Quadratic{T},
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
                  )::Tuple where {T}
     (; inner, held, span, V, θ) = point
+    TW = eltype(V)
     if w === nothing
         x, taken = solveAt(inner, held; rounds, residual)
         X = reshape(x, :, 1)
         Quad._offSpan!(X, span.Z)
-        return vec(X) .+ V * (point.stationary ./ θ), taken
+        return T.(TW.(vec(X)) .+ V * (point.stationary ./ θ)), taken
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    y = (V' * C) ./ θ
+    y = (V' * TW.(C)) ./ θ
     X, taken = solveAt(inner, held, Quad._offSpan!(copy(C), span.Z);
                        rounds, residual)
     Quad._offSpan!(X, span.Z)
-    X .+= V * y
+    X = T.(TW.(X) .+ V * y)
     return w isa AbstractMatrix ? X : vec(X), taken
 end
 

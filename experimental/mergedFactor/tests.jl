@@ -4,15 +4,16 @@
 #     julia --project=ENV experimental/mergedFactor/tests.jl
 #
 # Errors are ‖x̂ − x‖/(ε‖x‖) against BigFloat solutions of the quadratics as
-# stored (experimental/columnFactor/cases.jl's `exactDense`, `errorIn`);
-# the bounds are several times the worst measured (README.md).
+# stored (experimental/columnFactor/cases.jl's `exactDense`, `errorIn`;
+# accuracy.jl's `exactHeld` with equalities); the bounds are several times
+# the worst measured (README.md). `dense = false` holds the solve to the
+# factored form where the dense one would take a quadratic this small.
 using Test
 include(joinpath(@__DIR__, "accuracy.jl"))
 
 errorOfMerged(q::Quadratic; o...)::Float64 =
     setprecision(BigFloat, BITS) do
-        errorIn(mergedSolve(q; o...).x, first(exactDense(q; bits = BITS)),
-                Float64)
+        errorIn(mergedSolve(q; o...).x, first(exactHeld(q)), Float64)
     end
 
 # Two blocks of 12 rows with a family on each and a third across both,
@@ -32,6 +33,20 @@ function acrossProgram(seed::Int)::Quadratic{Float64}
                               blockSizes = [12, 12], lowRank = groups)
 end
 
+# `grown` families held to p equalities, the first nearly along a stiff
+# column of the families'.
+function heldProgram(n::Int, F::Int, p::Int, seed::Int)::Quadratic{Float64}
+    rng = Xoshiro(seed)
+    base = grown(F; n)(rng)
+    g = only(base.lowRank)
+    columns = randn(rng, n, p)
+    columns[:, 1] .= g.U[:, 1] .+ 1e-3 .* randn(rng, n)
+    return Quadratic{Float64}(n; b = Array(base.b),
+                              D = Diagonal(Array(base.D.diag)),
+                              lowRank = [g, Quadratics.Equalities(
+                                  columns, randn(rng, p))])
+end
+
 @testset "the merged solve" begin
     @testset "the factor is the basis's own" begin
         for (n, F) in ((32, 8), (64, 16), (32, 50)), seed in 1:3
@@ -40,13 +55,14 @@ end
             setup = MF.columnSetup(form, one.n, Float64)
             @test setup.rung === :basis
             @test form.basis !== nothing
-            U′ = form.U′[:, setup.order]
-            @test opnorm(setup.QE * setup.TE - U′) <= 1e-13 * opnorm(U′)
+            @test setup.U == form.U′[:, setup.order]
+            @test opnorm(setup.QE * setup.TE - setup.U) <=
+                  1e-13 * opnorm(setup.U)
             @test opnorm(setup.QE' * setup.QE - I) <= 1e-10
             @test istriu(setup.TE)
             two = MF.columnSetup(form, one.n, Float64; passes = 2)
             @test opnorm(two.QE' * two.QE - I) <= 1e-13
-            @test opnorm(two.QE * two.TE - U′) <= 1e-13 * opnorm(U′)
+            @test opnorm(two.QE * two.TE - two.U) <= 1e-13 * opnorm(two.U)
         end
         # A group that the package folds nothing of: the same factorization
         # of its columns' Gram matrix.
@@ -62,15 +78,16 @@ end
         setup = MF.columnSetup(form, one.n, Float64)
         @test setup.rung === :basis
         @test opnorm(setup.QE' * setup.QE - I) <= 1e-12
-        @test errorOfMerged(q) <= 30
+        @test errorOfMerged(q; dense = false) <= 30
     end
 
     @testset "flat diagonals" begin
         for (n, F) in ((32, 8), (64, 16), (32, 50), (128, 32)), seed in 1:3
             q = grown(F; n)(Xoshiro(seed))
-            found = mergedSolve(q)
+            found = mergedSolve(q; dense = false)
             @test found.status === :solved
             @test found.negativeCount == 0
+            @test errorOfMerged(q; dense = false) <= 30
             @test errorOfMerged(q) <= 30
         end
     end
@@ -78,16 +95,34 @@ end
     @testset "the guard on a spread diagonal" begin
         for (kind, s) in ((:down, 8), (:down, 16), (:up, 16)), seed in 1:2
             q = spreadProgram(kind, 32, 8, s, seed)
-            found = mergedSolve(q)
-            @test found.done.left <= 16 || found.done.sweeps == 6
-            @test errorOfMerged(q) <= 100
+            found = mergedSolve(q; dense = false)
+            @test found.done.left <= 16 || found.done.sweeps == 3
+            @test found.done.grams <= 4
+            @test errorOfMerged(q; dense = false) <= 100
         end
         # Without it the sum that forms x cancels (README, the law of the
         # loss): the rows it raises are what keeps the error.
         q = spreadProgram(:down, 32, 8, 16, 1)
-        @test mergedSolve(q).done.raised > 0
-        @test errorOfMerged(q; amplification = Inf) > 1e3
-        @test errorOfMerged(q) <= 100
+        @test mergedSolve(q; dense = false).done.raised > 0
+        @test errorOfMerged(q; amplification = Inf, dense = false) > 1e3
+        @test errorOfMerged(q; dense = false) <= 100
+    end
+
+    @testset "rounds on the errors in factored form" begin
+        # Under a spread downward the errors multiplied out round the weak
+        # part away, and their rounds are refused; in factored form they
+        # are kept.
+        for seed in 1:3
+            q = spreadProgram(:down, 32, 8, 8, seed)
+            found = mergedSolve(q; rounds = 1, dense = false)
+            @test found.done.rounds == 1 || errorOfMerged(q; dense = false) <= 1
+            @test errorOfMerged(q; rounds = 1, dense = false) <= 2
+        end
+        q = spreadProgram(:down, 32, 8, 8, 1)
+        @test mergedSolve(q; rounds = 1, residual = :given,
+                          dense = false).done.rounds == 0
+        @test errorOfMerged(q; rounds = 1, dense = false) <
+              errorOfMerged(q; rounds = 1, residual = :given, dense = false)
     end
 
     @testset "entries of the diagonal that are not positive" begin
@@ -95,7 +130,7 @@ end
             q = signsProgram(kind, 32, 8, 2, seed)
             setprecision(BigFloat, BITS) do
                 x, A = exactDense(q; bits = BITS)
-                found = mergedSolve(q)
+                found = mergedSolve(q; dense = false)
                 @test errorIn(found.x, x, Float64) <= 100
                 @test found.negativeCount == exactInertia(A)[1]
             end
@@ -107,8 +142,30 @@ end
             q = acrossProgram(seed)
             form, _ = MF.formOf(q)
             @test size(form.U′, 2) <= 9          # (nine columns, six apart)
-            @test errorOfMerged(q) <= 30
+            @test errorOfMerged(q; dense = false) <= 30
         end
+    end
+
+    @testset "equalities" begin
+        for (n, F, p, seed) in ((32, 8, 2, 1), (32, 8, 5, 2), (64, 16, 3, 3),
+                                (128, 16, 6, 5))
+            q = heldProgram(n, F, p, seed)
+            found = mergedSolve(q; dense = false)
+            hard = q.lowRank[2]
+            @test found.done.setup === :basis
+            @test maximum(abs, hard.U' * found.x .+ hard.β) <=
+                  1e-11 * maximum(abs, found.x)
+            @test errorOfMerged(q; dense = false) <= 30
+            @test errorOfMerged(q; rounds = 1, dense = false) <= 2
+            @test errorOfMerged(q) <= 30
+            @test found.negativeCount == 0
+        end
+        # Columns on the equalities' directions.
+        q = heldProgram(32, 8, 3, 6)
+        at = MF.pointOf(q; dense = false)
+        G = randn(Xoshiro(5), 32, 2)
+        Y, _ = MF.solveAt(at, q, G)
+        @test maximum(abs, q.lowRank[2].U' * Y) <= 1e-11 * maximum(abs, Y)
     end
 
     @testset "held from point to point" begin
@@ -123,7 +180,8 @@ end
             q = point(g.C .* (1 + k / 8))
             setprecision(BigFloat, BITS) do
                 x, _ = exactDense(q; bits = BITS)
-                @test errorIn(mergedSolve(q; held).x, x, Float64) <= 30
+                @test errorIn(mergedSolve(q; held, dense = false).x, x,
+                              Float64) <= 30
             end
         end
         @test held.made == 1
@@ -135,30 +193,103 @@ end
         q = point(g.C, U)
         setprecision(BigFloat, BITS) do
             x, _ = exactDense(q; bits = BITS)
-            @test errorIn(mergedSolve(q; held).x, x, Float64) <= 30
+            @test errorIn(mergedSolve(q; held, dense = false).x, x,
+                          Float64) <= 30
         end
         @test held.made + held.served == 5
     end
 
     @testset "columns of right-hand sides" begin
         q = spreadProgram(:down, 32, 8, 8, 2)
-        form, one = MF.formOf(q)
-        setup = MF.setupOf(nothing, form, one)
-        W, f = MF.coreOf(form, setup, Float64)
-        at = MF.pointFactor(setup, Vector(q.D.diag), W, f)
+        at = MF.pointOf(q; dense = false)
+        @test at isa MF.PointFactor
         G = randn(Xoshiro(5), 32, 3)
         Y, _ = MF.solveAt(at, q, G)
+        Y1, _ = MF.solveAt(at, q, G; rounds = 1)
         setprecision(BigFloat, BITS) do
             _, A = exactDense(q; bits = BITS)
             exact = A \ big.(G)
             for j in 1:3
                 @test errorIn(Y[:, j], exact[:, j], Float64) <= 100
+                @test errorIn(Y1[:, j], exact[:, j], Float64) <= 2
                 # (A column alone goes through other products of the
                 # same sums: equal to their rounding, not bit for bit.)
                 y, _ = MF.solveAt(at, q, G[:, j])
                 @test isapprox(y, Y[:, j]; rtol = 1e-10)
             end
         end
+    end
+
+    @testset "the wall's span" begin
+        for (θ, seed) in ((1e-9, 1), (1e-11, 2), (1e-7, 3))
+            q, Z = wallProgram(24, θ, seed)
+            setprecision(BigFloat, BITS) do
+                x, A = exactDense(q; bits = BITS)
+                e(found) = errorIn(found.x, x, Float64)
+                walled = mergedSolve(q; wall = Z, dense = false)
+                @test walled.done.span == 1
+                @test e(walled) <= 100
+                @test e(mergedSolve(q; wall = Z, rounds = 1, dense = false)) <=
+                      10
+                # Without the span the wall's own conditioning shows.
+                @test e(mergedSolve(q; dense = false)) > 100 * e(walled)
+                @test walled.negativeCount == 0
+                # A caller's columns: any, and one nearly orthogonal to the
+                # wall's vector, whose measure along it the working
+                # precision would have to ε of the column's length.
+                at = MF.pointOf(q; wall = Z, dense = false)
+                @test at isa MF.WallPoint
+                w = randn(Xoshiro(seed), 24)
+                G = [randn(Xoshiro(seed + 10), 24) Float64.(A * big.(w))]
+                Y, _ = MF.solveAt(at, q, G)
+                exact = A \ big.(G)
+                @test errorIn(Y[:, 1], exact[:, 1], Float64) <= 100
+                @test errorIn(Y[:, 2], exact[:, 2], Float64) <= 100
+            end
+        end
+    end
+
+    @testset "the dense solve in the wide type" begin
+        # A quadratic of a few dozen rows is solved densely where its
+        # condition number allows, with a wall or without.
+        q, Z = wallProgram(24, 1e-9, 1)
+        found = mergedSolve(q)
+        @test found.done.factor === :dense
+        @test errorOfMerged(q) <= 2
+        @test errorOfMerged(q; wall = Z) <= 2
+        @test MF.pointOf(q; wall = Z) isa MF.ReducedPoint
+        held = heldProgram(32, 50, 4, 4)
+        @test errorOfMerged(held) <= 2
+        # Not where the wide type's own rounding would show: a family of
+        # weight 1e15 beside a diagonal of ones.
+        rng = Xoshiro(2)
+        stiff = Quadratic{Float64}(16; b = randn(rng, 16),
+                                   D = Diagonal(ones(16)),
+                                   lowRank = [LowRank{Float64}(
+                                       randn(rng, 16, 2), zeros(2),
+                                       Matrix(Diagonal([1e15, 1e15])))])
+        @test MF.reducedPoint(stiff) === nothing
+        @test mergedSolve(stiff).done.factor === :held
+        @test errorOfMerged(stiff) <= 30
+    end
+
+    @testset "the count's certificate" begin
+        q = spreadProgram(:flat, 32, 8, 0, 1)
+        sure = mergedSolve(q; count = :certified, dense = false)
+        @test sure.status === :converged
+        @test sure.negativeCount == 0
+        @test sure.done.τ < 1e-6
+        for seed in 1:3
+            q = signsProgram(:cores, 32, 8, 2, seed)
+            setprecision(BigFloat, BITS) do
+                _, A = exactDense(q; bits = BITS)
+                sure = mergedSolve(q; count = :certified, dense = false)
+                @test sure.status === :notConcave
+                @test sure.negativeCount == exactInertia(A)[1]
+            end
+        end
+        q, _ = wallProgram(24, 1e-9, 1)
+        @test mergedSolve(q; count = :certified).status === :converged
     end
 
     @testset "what it declines" begin
