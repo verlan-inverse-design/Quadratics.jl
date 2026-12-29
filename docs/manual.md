@@ -527,7 +527,7 @@ Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Twice64
 - **!** `solveLU` throws `SingularException` only on an exactly zero pivot or a non-finite solution: it does not estimate the condition number.
 - **!** `factorLU` of a singular matrix does not throw; the solves with its factorization do. A right-hand side must convert to the factorization's element type: a complex one needs the matrix factored as complex.
 - **!** `hermitianInertia` of a matrix with an entry that is not finite is whatever each backend's pivots give, three different answers for one matrix: check that the matrix is finite first, as the solvers' counts do.
-- **!** The reference pipeline is slow by design (written for clarity): a Twice64 eigendecomposition of order 100 takes about 0.3 s.
+- **!** The reference pipeline is slow by design (written for clarity): a Twice64 eigendecomposition of order 100 takes about 0.2 s.
 
 ## 4. Blocks, couplings and placement
 
