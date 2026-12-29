@@ -3,3 +3,7 @@ results/trial/
 results/*/trial/
 results/discarded/
 results/lines-firstRun/
+results/dual/*.sample.jls
+results/dual/*-factor-*.guard.tsv.gz
+results/dual/*-guarded-*.guard.tsv.gz
+results/dual/*-jitter-*.guard.tsv.gz

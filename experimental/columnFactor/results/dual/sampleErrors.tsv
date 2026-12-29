@@ -1,0 +1,124 @@
+file	label	n	spread	factor	path	rounds	status	solve	dualX	rounded	estimate
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	5.23e-05	2.19e-59	gmres	1	uncertified	0.1843	0.8517	2.19e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	5.29e-05	7.169e-60	gmres	1	uncertified	0.1242	0.4547	7.169e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	5.29e-05	9.347e-60	gmres	1	uncertified	0.1111	0.3889	9.347e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	2.62e-05	2.589e-59	gmres	1	uncertified	0.1571	0.3727	2.589e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.36e-05	5.309e-60	gmres	1	uncertified	0.1361	0.6503	5.309e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.36e-05	5.309e-60	gmres	1	uncertified	0.1361	0.4006	5.309e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.55e-05	1.303e-59	gmres	1	uncertified	0.1667	0.8407	1.303e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.55e-05	1.202e-59	gmres	1	uncertified	0.1757	0.4339	1.202e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	5.74e-05	1.84e-59	gmres	1	uncertified	0.2003	1.832	1.84e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	2.04e-05	7.727e-60	refined	1	uncertified	0.1925	0.4157	7.727e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	2.04e-05	7.727e-60	refined	1	uncertified	0.1925	0.4006	7.727e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.67e-05	1.23e-59	refined	1	uncertified	0.2152	0.3333	1.23e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.67e-05	1.276e-59	refined	1	uncertified	0.2291	0.5611	1.276e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	9.93e-06	3.16e-59	refined	1	uncertified	0.1843	0.5638	3.16e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	9.93e-06	3.16e-59	refined	1	uncertified	0.1843	0.6211	3.16e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	2.69e-05	2.138e-60	refined	1	uncertified	0.2079	0.4513	2.138e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.48e-05	2.279e-59	refined	1	uncertified	0.2003	0.4648	2.279e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.21e-05	1.168e-59	refined	1	uncertified	0.1667	0.4082	1.168e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.21e-05	1.167e-59	refined	1	uncertified	0.1843	0.5358	1.167e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	5.35e-05	2.187e-59	gmres	1	uncertified	0.1757	1.133	2.187e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.75e-05	1.54e-59	refined	1	uncertified	0.2222	0.4194	1.54e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.75e-05	1.54e-59	refined	1	uncertified	0.2222	0.3849	1.54e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.75e-05	1.54e-59	refined	1	uncertified	0.2222	0.3849	1.54e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.96e-05	2.139e-59	refined	1	uncertified	0.147	0.3287	2.139e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.96e-05	8.469e-60	refined	1	uncertified	0.1571	0.441	8.469e-60	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	6.87e-05	2.172e-59	refined	1	uncertified	0.2003	0.4339	2.172e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	6.96e-05	1.268e-59	refined	1	uncertified	0.2003	0.4615	1.268e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	6.96e-05	1.492e-59	refined	1	uncertified	0.1925	0.4479	1.492e-59	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	7.64e-06	3.486e-58	gmres	1	uncertified	0.2222	0.4938	3.486e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	7.64e-06	3.842e-58	gmres	1	uncertified	0.2152	0.6431	3.842e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	2.05e-05	3.21e-58	refined	1	uncertified	0.2152	0.4157	3.21e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.44e-05	2.301e-58	refined	1	uncertified	0.1925	0.3093	2.301e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	1.44e-05	2.279e-58	refined	1	uncertified	0.2003	0.4581	2.279e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.92e-05	7.729e-58	gmres	1	uncertified	0.1843	1.585	7.729e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	8.09e-05	2.667e-58	refined	1	uncertified	0.1843	0.53	2.667e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	8.09e-05	2.667e-58	refined	1	uncertified	0.1843	0.4339	2.667e-58	0
+clocks-shipped-all.tsv.sample.jls	sum81/1	81	4.44e-05	7.537e-58	refined	1	uncertified	0.1757	0.4303	7.537e-58	0
+clocks-shipped-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-shipped-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-shipped-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-shipped-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-factor-all.tsv.sample.jls	sum21/1	21	2.33e-05	3.913e-60	refined	1	uncertified	0.189	1.129	3.913e-60	0
+clocks-factor-all.tsv.sample.jls	sum21/1	21	2.33e-05	3.913e-60	refined	1	uncertified	0.189	0.3086	3.913e-60	0
+clocks-factor-all.tsv.sample.jls	sum21/1	21	5.64e-05	3.993e-60	gmres	1	uncertified	0.189	1.296	3.993e-60	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	7.03e-06	1.146e-59	gmres	1	uncertified	0.2079	1.537	1.146e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	5.62e-05	5.364e-59	refined	1	uncertified	0.1757	1.23	5.364e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.13e-05	2.135e-59	refined	1	uncertified	0.2546	0.3643	2.135e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.13e-05	2.315e-59	refined	1	uncertified	0.2485	0.4045	2.315e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	7e-05	2.685e-59	gmres	1	uncertified	0.2152	0.4231	2.685e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	8.07e-05	2.05e-59	refined	1	uncertified	0.2485	0.3928	2.05e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	8.07e-05	2.05e-59	refined	1	uncertified	0.2485	0.4339	2.05e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	8.4e-05	1.952e-59	refined	1	uncertified	0.1843	0.6359	1.952e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	8.84e-05	1.897e-59	refined	1	uncertified	0.2222	0.4938	1.897e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	8.84e-05	1.695e-59	refined	1	uncertified	0.2152	0.4045	1.695e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.75e-05	3.987e-59	refined	1	uncertified	0.2291	0.4513	3.987e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.75e-05	3.987e-59	refined	1	uncertified	0.2291	0.4547	3.987e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.61e-05	1.895e-59	refined	1	uncertified	0.1843	0.6086	1.895e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	9.61e-05	1.877e-59	refined	1	uncertified	0.1667	0.3768	1.877e-59	0
+clocks-factor-all.tsv.sample.jls	sum81/1	81	7.8e-05	1.505e-58	gmres	1	uncertified	0.147	0.572	1.505e-58	0
+clocks-factor-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-factor-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-factor-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+clocks-factor-all.tsv.sample.jls	lifted5/1	no reference: equality groups
+joint-shipped-w4w6.tsv.sample.jls	joint12s10w1.0e-6/1	12	6.37e-05	0.212	refined	2	uncertified	0.917	0.4484	0.212	0.212
+joint-shipped-w4w6.tsv.sample.jls	joint12s12w1.0e-6/1	12	4.75e-05	0.1567	gmres	2	uncertified	30.63	3.744	0.1567	0.157
+joint-shipped-w4w6.tsv.sample.jls	joint12s12w1.0e-6/1	12	5.92e-05	0.253	gmres	1	uncertified	60.73	0.693	0.253	0.253
+parts-shipped-w4w6.tsv.sample.jls	zero12s3w1.0e-6/2	12	5.47e-05	0.2274	refined	2	uncertified	1.714	0.7435	0.2274	0.227
+parts-shipped-w4w6.tsv.sample.jls	zero12s3w1.0e-6/2	12	5.47e-05	0.2274	refined	2	uncertified	1.714	1.03	0.2274	0.227
+parts-shipped-w4w6.tsv.sample.jls	parts12s7w1.0e-6/1	12	2.23e-05	0.1891	refined	2	uncertified	80.35	2.037	0.1891	0.189
+own-factor-w1e-5.tsv.sample.jls	own12s17w1.0e-5/1	12	1.18e-05	0.1678	refined	2	uncertified	0.1678	0.1678	0.1678	0.168
+sampler-own-shipped.tsv.sample.jls	own12s3w1.0e-5/1	12	5.02e-05	0.1776	refined	2	uncertified	0.1776	0.1776	0.1776	0.178
+sampler-own-shipped.tsv.sample.jls	own12s8w1.0e-5/2	12	4.74e-05	0.2391	refined	2	uncertified	0.2391	0.2391	0.2391	0.239
+sampler-joint-shipped.tsv.sample.jls	joint12s3w1.0e-6/2	12	5.03e-05	0.168	gmres	2	uncertified	6.475	0.5483	0.168	0.168
+sampler-joint-shipped.tsv.sample.jls	joint12s3w1.0e-6/2	12	4.35e-06	0.2374	refined	2	uncertified	67.41	1.958	0.2374	0.237
+sampler-joint-shipped.tsv.sample.jls	joint12s3w1.0e-6/2	12	4.35e-06	0.1785	refined	2	uncertified	52.41	1.116	0.1785	0.179
+sampler-joint-shipped.tsv.sample.jls	joint12s10w1.0e-6/1	12	6.37e-05	0.212	refined	2	uncertified	0.917	0.4484	0.212	0.212
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	6.35e-05	0.1142	refined	2	uncertified	114.8	0.6719	0.1142	0.114
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	2.67e-06	0.2059	gmres	2	uncertified	403.8	0.2059	0.2059	0.206
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	4.75e-05	0.1567	gmres	2	uncertified	30.63	3.744	0.1567	0.157
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	7.67e-05	0.2069	gmres	2	uncertified	90.14	0.7232	0.2069	0.207
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	9.31e-05	0.1579	gmres	2	uncertified	53.22	0.6706	0.1579	0.158
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	9.95e-05	0.2476	gmres	2	uncertified	26.49	0.5444	0.2476	0.248
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	9.79e-05	0.1789	gmres	2	uncertified	21.49	0.8438	0.1789	0.179
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	8.99e-05	0.1922	gmres	2	uncertified	37.47	0.3853	0.1922	0.192
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	7.67e-05	0.162	gmres	2	uncertified	25.35	0.5496	0.162	0.162
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	5.92e-05	0.253	gmres	1	uncertified	60.73	0.693	0.253	0.253
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	3.82e-05	0.2533	gmres	1	uncertified	33.17	1.098	0.2533	0.253
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	1.43e-05	0.1728	gmres	2	uncertified	43.21	1.128	0.1728	0.173
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	1.21e-05	0.2299	refined	2	uncertified	15.38	0.2299	0.2299	0.23
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	4.06e-05	0.08962	refined	2	uncertified	52.55	0.4506	0.08962	0.0896
+sampler-joint-shipped.tsv.sample.jls	joint12s12w1.0e-6/1	12	7.08e-05	0.1774	refined	2	uncertified	25.09	0.5781	0.1774	0.177
+sampler-own-factor.tsv.sample.jls	own12s4w1.0e-6/1 change 4.835511192240841e-12	12	0.0133	0.1329	refined	2	uncertified	3.072e+05	2.178e+04	0.1329	0.133
+sampler-own-factor.tsv.sample.jls	own12s4w1.0e-6/2 change 8.27530885736488e-12	12	0.0023	3.727e+04	gmres	0	uncertified	0.1399	0.1399	0.1399	4.57e+04
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 19 estimate 2.1676060847573322e-8	12	0.307	3.138e+07	refined	0	column	NaN	1.487e+07	0.1123	9.76e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 29 estimate 1.1333098002839164e-12	12	0.307	1280	refined	0	column	NaN	0.1164	0.1164	5.1e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 31 estimate 1.459038094001571e-12	12	0.307	1506	refined	0	column	NaN	0.177	0.177	6.57e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 46 estimate 1.7373786099333695e-12	12	0.307	1751	refined	2	column	NaN	8.708e+06	0.2114	7.82e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 65 estimate 1.565162029171158e-8	12	0.307	2.597e+07	refined	0	column	NaN	3.284e+06	0.2366	7.05e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 89 estimate 8.869032916596911e-9	12	0.307	2.604e+07	refined	0	column	NaN	2.182e+06	0.298	3.99e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 92 estimate 3.344993278388268e-10	12	0.307	2.613e+05	refined	1	column	NaN	7.401e+06	0.2096	1.51e+06
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 111 estimate 1.6917102061317143e-8	12	0.307	2.277e+07	refined	0	column	NaN	3.07e+06	0.3218	7.62e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 112 estimate 8.336089229309141e-12	12	0.307	3.162e+04	refined	1	column	NaN	4.503e+06	0.2933	3.75e+04
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 120 estimate 2.263260752331638e-12	12	0.307	2075	refined	0	column	NaN	0.1503	0.1503	1.02e+04
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 121 estimate 1.0349744358047074e-12	12	0.307	1390	refined	0	column	NaN	0.1912	0.1912	4.66e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 135 estimate 8.686258595070188e-11	12	0.307	1.001e+05	refined	1	column	NaN	3.967e+06	0.219	3.91e+05
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 138 estimate 1.6946772285358143e-8	12	0.307	2.576e+07	refined	0	column	NaN	9.626e+06	0.2866	7.63e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 154 estimate 1.1726759911808161e-12	12	0.307	764.1	refined	0	column	NaN	0.2334	0.2334	5.28e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 156 estimate 1.1726759911808161e-12	12	0.307	764.1	refined	0	column	NaN	0.2334	0.2334	5.28e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 158 estimate 6.967283417202438e-9	12	0.307	1.147e+07	refined	0	column	NaN	5.076e+06	0.2265	3.14e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 161 estimate 1.2683198861441396e-12	12	0.307	1220	refined	2	column	NaN	9.386e+06	0.2476	5.71e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 167 estimate 1.0156337791994994e-12	12	0.307	823.2	refined	0	column	NaN	0.1662	0.1662	4.57e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 181 estimate 2.4699271722134095e-11	12	0.307	2.625e+04	refined	1	column	NaN	9.948e+05	0.2033	1.11e+05
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 191 estimate 1.4068092505648694e-12	12	0.307	1235	refined	0	column	NaN	0.224	0.224	6.34e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 198 estimate 1.0441214835930408e-12	12	0.307	1019	refined	0	column	NaN	0.2048	0.2048	4.7e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 199 estimate 1.2191474779817269e-12	12	0.307	862.1	refined	0	column	NaN	0.1713	0.1713	5.49e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 203 estimate 3.0279889635929855e-11	12	0.307	4.432e+04	refined	1	column	NaN	6.591e+06	0.1865	1.36e+05
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 204 estimate 1.2548583904005238e-8	12	0.307	1.81e+07	refined	0	column	NaN	2.024e+06	0.1149	5.65e+07
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 228 estimate 1.0486699711988201e-12	12	0.307	1219	refined	0	column	NaN	0.1723	0.1723	4.72e+03
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 230 estimate 3.566738424100129e-11	12	0.307	2.433e+04	refined	1	column	NaN	6.796e+06	0.214	1.61e+05
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 23 estimate 8.25166021486929e-11	12	0.365	1.465e+05	refined	1	column	NaN	1.764e+07	0.1302	3.72e+05
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 42 estimate 1.3210986564757677e-11	12	0.365	3.457e+04	refined	1	column	NaN	4.06e+06	0.1455	5.95e+04
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 66 estimate 4.370036535156313e-8	12	0.365	3.004e+07	refined	0	column	NaN	7.353e+06	0.2437	1.97e+08
+sampler-guarded.tsv.sample.jls	own12s5w1.0e-6/2 column 69 estimate 2.036328640577362e-8	12	0.365	1.516e+08	refined	0	column	NaN	2.171e+07	0.1317	9.17e+07

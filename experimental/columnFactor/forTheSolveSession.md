@@ -1,21 +1,39 @@
 From the fan-out session, for the session on the solve. The proposal "The
 columns' basis after PR 45" (Sean's chat agent's note and its notebook on
 cost), checked on the package at PR 45's head, 6279936, by a research
-sub-agent of this session at Sean's request, in two rounds: the proposal
+sub-agent of this session at Sean's request, in three rounds: the proposal
 against exact references (Part II below), then, at Sean's word ("This will
 be a substantial new add for the restructuring agent; complete the work
 needed for implementation as far as you can", and of how: "wherever
 possible we want to reuse existing code"), a reference implementation that
-calls the package's own functions where they serve (Part I). Nothing under
-src/, test/ or docs/ is touched.
+calls the package's own functions where they serve (Part I), then that
+implementation inside the playground's dual solves (Part III). Nothing
+under src/, test/ or docs/ is touched.
 
 SEAN'S WORD ON IT (2026-12-28, evening): "The column factor looks somewhat
 promising, but I don't like the guard degeneration, or fact that it's
 bringing new cost. We would need to check if the improved accuracy
 manifests itself in actual dual runs." So it is NOT for building now: it
-stays in experimental/ as a studied option, and a third round, the factor
-inside the playground's dual solves, is under way. I.4 is the guard, I.3
-and II.9 the cost.
+stays in experimental/ as a studied option. I.4 is the guard, I.3 and
+II.9 the cost.
+
+THE THIRD ROUND, WHICH HIS LAST SENTENCE ASKED FOR, IS DONE (Part III, at
+the end). With the factor taking the slot solves it covers inside the
+playground's dual solves (288 solves of the dependent sets, and the
+clocks' six small cases), no solve ends better, and no certified dual,
+gap or residual improves. Its x is the exact solution rounded where the
+package's has up to 3.7 eps, and nothing that was counted in the solves
+moves by more than a change of rounding moves it. With the diagonal's
+spread as its guard it let one x through that was 3.7e4 eps off; with its
+rounds' own estimate as the guard nothing bad was seen. As it was joined
+(after the package's solve, without the span) it doubles a dual solve's
+seconds at twelve variables. The sub-agent's recommendation, which I
+share after checking: not to hand it over.
+AND ONE THING FOUND IN CHECKING THAT IS YOURS WHATEVER BECOMES OF THE
+FACTOR (III.4): on main's source the dual solves of these sets turn on
+the BLAS threads. One solve of the playground's own set does not
+converge at the playground's own four threads and converges in 147 steps
+at one; another takes 5279 steps at one thread and 212 at four.
 
 WHERE
   Quadratics, claude/fan-out-study from 89569aa on:
@@ -36,6 +54,15 @@ WHERE
     experimental/columnFactor/columnFactor.jl       the first round's
                                   prototype (module ColumnFactor)
     experimental/columnFactor/results/              the records
+    experimental/columnFactor/dualSolves.jl         the third round: the
+                                  factor in the playground's dual solves
+                                  (with dualSolveErrors.jl, dualSolveCase.jl
+                                  and dualSummary.py; records in
+                                  results/dual/, the control at four BLAS
+                                  threads in results/dual/blas4/)
+  Playground, claude/fan-out-study:
+    experiments/pathByBlasThreads.jl                III.4's reproducer, with
+                                  ten records pathByBlasThreads-*.txt
   The scripts run at 6279936 (they call _evenColumns, _basisParts,
   _groupBasis!, _onUnitColumns, _leftRounding, _addTwiceTimes!,
   _refinedErrors, _countWithin), not on the branch's own base.
@@ -66,6 +93,32 @@ WHAT I CHECKED MYSELF, BESIDE READING IT
   - Not run again by me: the 1414 certified counts, the shifted points,
     the own points, the timings. Not read line by line: columnSolve.jl's
     359 new lines.
+  Third round:
+  - Its table recomputed from the records by a parser of my own: every
+    end, sum and count agrees (two medians of the control differ in the
+    second digit, by how its solves that did not converge are counted).
+    Its paired step changes by width, its counts and refinements and the
+    guard's 22 declines of 34157: recomputed, as it has them.
+  - Seven of its runs again: own12s5 at 1e-6 as shipped, with the factor
+    and guarded; joint12s13 at 1e-6 with the factor; joint12s12 at 1e-6
+    as shipped: identical to its records in every field but the seconds,
+    the best certified dual to all its digits. The control on joint12s12
+    gives 91 and 100 steps for its 93 and 95: its noise is drawn in the
+    order of a process's solves.
+  - columnSolveTests.jl after its change of columnSolve.jl: 209 of 209
+    pass (297 s).
+  - The exact errors of its 93 slot samples computed again
+    (dualSolveErrors.jl on its serialized samples): identical.
+  - Its shipped mode against the playground's own script: the same to
+    the last digit at the same BLAS threads, and not at the round's one
+    thread against the playground's four, which is how III.4 was found.
+    Then the shipped mode at four BLAS threads on all 294 solves, as a
+    second control (III.3, 3), and the three solves of III.4 by the
+    playground's script alone, on main's source and on stage 3's.
+  - Not run again by me: the 30 column samples' errors, the guard's
+    statistics over the 41176 quadratics, the cost's split. Not read
+    line by line: dualSolves.jl's 422 lines (its hooks were read, and
+    its shipped mode tested as above).
 
 PART I. THE REFERENCE IMPLEMENTATION (second round)
 
@@ -295,7 +348,238 @@ II.9 COST (one program a size, one thread, efficiency cores: ratios only)
    proposal buys accuracy at about no cost, and the basis itself, two
    thirds to four fifths of a solve, is untouched by it.
 
-NOT TESTED IN EITHER ROUND
+PART III. IN DUAL SOLVES (third round)
+
+III.1 WHAT WAS RUN (dualSolves.jl; records in results/dual/)
+  The sets of the playground's experiments/dependentConstraints.jl as that
+  script solves them: own and joint at its three widths, seeds 3 to 20,
+  both starts (108 solves a set); parts (72); and the clocks' six small
+  cases at their first start. Quadratics at 6279936, the playground at
+  e9b3623. One Julia thread and ONE BLAS THREAD a process, where the
+  playground's scripts set four (III.4), up to eight processes at once on
+  the efficiency cores: seconds are ratios at best.
+  The package's two slot solves, solve!(L, slot) and solve!(Z, L, slot, G),
+  are defined again from their own text, as faceSources.jl's hooks are.
+  After the package's solve the factor solves the slot's quadratic as
+  given, wherever it covers it, and overwrites x, the wall's fields
+  Y^ = A^-1 W^ and the caller's Z = A^-1 G (the Hessian's and Newton's
+  columns). The setup, the counts, the status and the checks stay the
+  package's; the dual solve never asks the factor for a count.
+  Four modes:
+    shipped   the hooks note the quadratics and change nothing
+    factor    as above
+    guarded   the factor declines a solve where its rounds' own estimate
+              of the error (the last correction formed, relative to |x|)
+              is above 4 eps, and the package's solution stands
+    jitter    a control: the package's solutions moved by 1e-14 relative
+              in each entry (45 eps; the factor's own changes to an x are
+              5e-15 at the median)
+
+III.2 THE TABLE (sums over a set's solves; the gap's median in units of the
+  gap asked; "counts": points decided by a count under the margin;
+  "refines": the certificates' refinements)
+                    ends                   steps checks counts refines  gap
+   own    shipped   108 converged          11977  13641     75       7 0.56
+          factor    107; 1 in the polish   11346  12738    104       1 0.56
+          guarded   108 converged          11321  12678     76       2 0.56
+          jitter    108 converged          12303  13791     83      53 0.55
+   joint  shipped   108 converged          17281  19179    526      29 0.56
+          factor    107; 1 in the polish   11306  13146    229       8 0.56
+          guarded   108 converged          11297  13033    159       5 0.56
+          jitter    107; 1 at resolution   13006  14970    154      72 0.55
+   parts  shipped   72 converged            8182   9017     93       7 0.61
+          factor    72 converged            8685   9523    102       6 0.78
+          guarded   72 converged            8682   9490     87       6 0.72
+          jitter    72 converged            8118   8964     91      56 0.68
+   clocks shipped   6 converged              592    740      0       0 0.46
+          factor    6 converged              622    792      0       0 0.46
+          guarded   6 converged              622    792      0       0 0.46
+          jitter    4; 1 `rounding`,         464    685      0       0    -
+                    1 `stalled`
+  joint's shipped line holds one solve of 5279 steps and 379 counts
+  (joint12s12 at the width 1e-6, first start), which each other mode takes
+  in 91 to 96 steps: III.4. Without it the line is 12002 steps and 147
+  counts, and the comparisons below leave it out.
+
+III.3 WHAT IT SHOWS
+  1. No solve ends better with the factor, and two end worse. The factor
+     ends own12s5 and joint12s13 (both at 1e-6, second start) in the
+     polish with a moment that failed (residuals 1.7e-7 and 5.0e-8), where
+     shipped converges; its largest change to an x in those two solves was
+     2e-15 and 6e-15, rounding's size. The control fails one other solve
+     of the dependent sets and two of the clocks' six, and the shipped
+     solve itself fails one at four BLAS threads (III.4): ends at the
+     rate of one in a hundred turn on rounding here, whatever its
+     source. Guarded, all 294 converge.
+  2. The certified dual and the gap do not improve. The best certified
+     dual moves by about 1e-10 relative at the median under the factor
+     and as much under the control (the sub-agent's figure, not
+     recomputed); the gap's medians are the table's; the kept moments'
+     residuals are under the feasibility tolerance in every mode.
+  3. Steps, paired solve by solve against shipped, the control in
+     brackets:
+                  all widths        1e-4            1e-5            1e-6
+       own      -5.3% (+2.7%)   -4.8% (-0.1%)   -4.0% (-1.8%)   -6.8% (+9.1%)
+       joint    -6.6% (+7.6%)   +1.3% (+6.4%)   -6.2% (-0.3%)  -13.5% (+15.6%)
+       parts    +6.1% (-0.8%)   -0.1% (+0.3%)  +19.4% (-0.0%)   -0.8% (-2.5%)
+     (parts' +19.4% is one solve, zero12s5 at 1e-5, second start: 112
+     steps to 492; without it parts is +1.5%.) The clocks' six: 622 steps
+     for 592. Fewer steps in 65 solves of own and more in 38; 58 and 44
+     in joint; 31 and 35 in parts. With the guard the same to a few
+     tenths of a per cent.
+     A second control changes nothing in the code: the same shipped
+     solves at four BLAS threads, the playground's setting, in place of
+     the round's one (III.4; results/dual/blas4/, all 294 pairs). Steps
+     at four against one:
+                  all widths     1e-4      1e-5      1e-6
+       own          -3.1%       +0.1%     -3.7%     -5.4%
+       joint        +2.9%       +2.1%     +2.0%     +4.5%
+       parts        +0.5%       +0.1%     +2.2%     -0.9%
+     without three solves that it moves by far more (III.4: 147 steps to
+     15000, 5279 to 212, 167 to 457). No solve of the dependent sets takes
+     the same path at one and at four BLAS threads; two of the clocks' six
+     do. So the factor's 5 to 7% fewer steps are of the size of what a
+     change of rounding alone does to these solves, in either direction:
+     the steps do not show its accuracy.
+  4. Refinements fall a little, counts under the margin rise, and the
+     guard takes the rise away.
+                    refinements                 counts under the margin
+                 shipped factor guarded jitter  shipped factor guarded jitter
+       own             7      1       2     53       75    104      76     83
+       joint          16      8       5     72      147    229     159    154
+       parts           7      6       6     56       93    102      87     91
+     (joint without the long solve.) The certificates react to errors of
+     45 eps: so moved, the solutions are refined four to eight times as
+     often. Between the package's x (3.7 eps at most where sampled) and
+     the factor's the difference is small beside what the BLAS threads
+     do: shipped at four threads, the refinements are 4, 10 and 7 and
+     the counts 70, 77 and 98. The factor's rise in counts is at the
+     width 1e-6 (own 55 to 94, joint 136 to 221) and comes from its
+     column solutions, which the guard declines (7).
+  5. x at the dual points, against the exact solution (BigFloat;
+     sampleErrors.tsv, whose 93 lines of slot samples I computed again:
+     identical). Where the diagonal's spread is between sqrt(eps) and
+     1e-4, the open range of I.4: 25 samples of the dependent sets, the
+     factor's x the exact solution rounded in every one (0.09 to 0.25
+     eps), the dual solve's own x 0.67 eps at the median and 3.7 at
+     most (the package's solve(q) alone, without the dual solve's setup
+     and span: 31 and 404). The clocks' sums: the exact solution is
+     representable and the factor returns it; the dual solve's x has up
+     to 1.8 eps. The factor's only two changes above 1e-12 are in one
+     program, own12s4 at 1e-6, both at spreads that the guard of I.4
+     calls safe: at the first start the package's x was 2.2e4 eps off and
+     the factor's is right; at the second the factor's is 3.7e4 eps off
+     and the package's is right (D has negative entries there, the small
+     system is as singular as A, cond 4e16, and every round was refused).
+  6. The guard. Of the 41176 quadratics handed to slot solves in the
+     shipped runs the spread is at least 1e-4 in 41111 and in the open
+     range in 65; none is declined. So the regime of I.4 is rare in these
+     solves and harmless where it occurs (5), and the one bad answer came
+     where that guard sees nothing. What marks it is the rounds' own
+     estimate: 4.6e4 eps for an error of 3.7e4, and equal to the error
+     (at most 0.25 eps) on the 80 samples where x is correctly rounded.
+     With the estimate as the guard (decline above 4 eps) the factor
+     declines 22 of 34157 slot solves, and the two polish failures and
+     the rise in counts are gone.
+  7. The column solves vouch less. Of 8.1 million right-hand sides (the
+     fields and the Hessian's and Newton's columns) 0.9 to 1.4% end with
+     the estimate above 4 eps, half of those above 1e-12 (the
+     sub-agent's figures). Exact errors on 30 of them, all of
+     own12s5 at 1e-6, second start: the factor's z is off by 764 to
+     1.5e8 eps; the package's own z is off by 1e5 to 2.2e7 eps in 19 of
+     the 30 and correctly rounded in 11.
+  8. Cost. A dual solve at twelve variables takes about twice the
+     seconds with the factor, guarded or not (medians of a solve: own
+     2.1, joint 2.2, parts 1.9 times; the clocks' cases 1.08). Both
+     solves run in these numbers, the package's and then the factor's;
+     with the package's slot and column solves taken out it is still 1.6
+     to 2.1 times. The factor forms its basis again at every solve,
+     ignores the wall's span (99% of the slot solves came with one), and
+     rides on a setup the package still builds for its counts. Its own
+     solves cost 3.6 to 4.3 times the package's at twelve variables and
+     0.17 times on the clocks' cases (to 81 variables). All of it on
+     shared efficiency cores, one thread: ratios only, and not checked
+     by me.
+
+III.4 WHAT THE RUNS SAY OF THE SHIPPED DUAL SOLVE (yours whatever becomes
+  of the factor)
+  The third round ran at one BLAS thread; the playground's scripts set
+  four. Checking its shipped mode against the playground's own script
+  (the same to the last digit of the dual at the same BLAS threads)
+  showed that the thread count alone moves these solves, and three of
+  them a long way. Quadratics at 6279936, whose src/ is main's at
+  917282d; the playground at e9b3623; four Julia threads; one machine
+  (i9-12900K, Julia 1.13.5, faer):
+                              four BLAS threads      one BLAS thread
+    own12s9, width 1e-4,      15000 steps, ends      147 steps,
+      second start            `steps`, the moment    converged
+                              failed
+    joint12s12, 1e-6,         212 steps              5279 steps, 53 outer
+      first start                                    passes, 379 counts;
+                                                     converged
+    parts12s3, 1e-6,          457 steps, 74 counts;  167 steps, no count;
+      second start            converged              converged
+  a. The first is at the playground's own setting, with no hook or option
+     of this study in it:
+         SEEDS=9:9 julia --project=experiments --threads=4 \
+             experiments/dependentConstraints.jl own
+     At 7125d3e (stage 3, before pull request 45) the same solve ends
+     `polish` with a failed moment after 2955 steps, so the failure is
+     not that pull request's. The playground's records of the set at
+     9ea63fb and 40f12b2 (dependentConstraints-<commit>.txt, four Julia
+     and four BLAS threads) have that solve converged in 106 and 151
+     steps. Whether the difference is this machine's rounding or a
+     change between 40f12b2 and 7125d3e was not determined.
+  b. The other two by experiments/pathByBlasThreads.jl on the
+     playground's claude/fan-out-study (dependentConstraints.jl's sets
+     with BLAS at the threads given), for instance
+         SEEDS=12:12 BLAS_THREADS=1 julia --project=ENV --threads=4 \
+             experiments/pathByBlasThreads.jl joint
+     joint12s12's long solve is main's and not stage 3's (112 and 120
+     steps there at four threads and at one). The Julia threads do not
+     move it, and any change of the solutions at rounding's level takes
+     it away (96 steps with the factor, 91 to 100 under the control).
+     parts12s3 at stage 3 and four threads: 134 steps. Ten records,
+     pathByBlasThreads-<commit>-blasN-<set><seed>.txt.
+  c. Over the sets (results/dual/blas4/control.py): at four BLAS threads
+     107 of own's 108 converge, and all of joint, parts and the clocks'
+     six; without the three solves above the steps move by -3.1% (own),
+     +2.9% (joint) and +0.5% (parts), single solves by much more (233
+     steps to 115, 244 to 861, 381 to 115), and the points decided by a
+     count under the margin go from 147 to 77 in joint.
+  d. Why twelve variables' worth of BLAS calls round differently by the
+     thread count was not looked at. One place where threaded BLAS is
+     entered is the playground's `_svd` (LAPACK's dgesdd, whose dger runs
+     threaded), under `_faceRows` in the polish's `coneSpan`.
+  e. A change of 45 eps in the solutions is not harmless either. The
+     control (every solution moved by 1e-14 relative) leaves two of the
+     clocks' six cases short of convergence (lifted3 `rounding`, lifted5
+     `stalled`) and one of the 288 dependent solves at the method's
+     resolution, and has the certificates refined four to eight times as
+     often.
+  f. The package's own column solutions lose digits where the factor's
+     do: at the 30 columns sampled in own12s5 at 1e-6 the package's
+     z = A^-1 g is off by 1e5 to 2.2e7 eps in 19, and the dual solve
+     converges all the same. Not looked at further.
+  What this says of the third round itself: its four modes were all run
+  at one BLAS thread, so they compare with each other, and its shipped
+  line is not the playground's at four threads, where own has the one
+  failure above and joint has no long solve.
+
+III.5 THE VERDICT
+  The factor's accuracy is real at the level of x and does not show in a
+  dual solve: the steps, the counts and the refinements move by no more
+  than a change of rounding moves them, and ends, certified duals and
+  gaps do not improve. With the spread as its guard
+  it let a bad x and bad columns through; with its rounds' estimate as
+  the guard it does no harm in these 294 solves. It costs about twice the
+  seconds at this size as it is joined here. The sub-agent's
+  recommendation, which I share after checking: not to hand it over; if
+  it is taken further, the rounds' estimate in the spread test's place
+  first, and a version that reuses the package's setup and span before
+  any claim on time.
+
+NOT TESTED IN ANY ROUND
    Pointwise couplings and rule parts in D's place. Timings alone on the
    performance cores or on a device. The literature the note leans on
    was not checked against the papers. (The GMRES path on points of dual

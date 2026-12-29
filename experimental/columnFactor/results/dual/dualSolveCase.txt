@@ -1,0 +1,203 @@
+# dualSolveCase.jl 'change|joint12s3w1.0e-6/2|joint12s12w1.0e-6/1' on the samples of
+# the factor run of own seeds 4 and 5 and the shipped run of joint seeds 3, 10, 12 at width 1e-6
+# (dualSolves.jl with SEEDS and WIDTHS narrowed; errors in eps of Float64 against BigFloat)
+== own12s4w1.0e-6/1 change 4.835511192240841e-12
+  rows 12, groups 3, stacked columns 11, factor cholQR2, negative false
+  spread 0.0133, cancellation max|b/d|/‖x‖∞ 1
+  cond: X 2.11e+17, I + S 4.36e+07 (‖S‖ 2.1e+06), A 4.24e+07
+  small system: refined in 2 steps; x before rounds 3673 ε
+  round 1: correction 8.16e-13 of x (0 of the last), error after 0.1329 ε
+  round 2: correction 2.95e-17 of x (3.62e-05 of the last), error after 0.1329 ε
+  round 3: correction 2.95e-17 of x (1 of the last), error after 0.1329 ε
+  round 4: correction 2.95e-17 of x (1 of the last), error after 0.1329 ε
+  columnSolve 0.1329 ε (refined, 2 rounds kept); package solve(q) 3.072e+05 ε; the dual solve's x 2.178e+04 ε; x rounded 0.1329 ε
+== own12s4w1.0e-6/2 change 8.27530885736488e-12
+  rows 12, groups 3, stacked columns 8, factor shiftedCholQR3, negative true
+  spread 0.0023, cancellation max|b/d|/‖x‖∞ 0.288
+  cond: X 4.62e+16, I + S 3.56e+16 (‖S‖ 3.56e+16), A 1.38e+17
+  small system: gmres in 2 steps; x before rounds 3.727e+04 ε
+  round 1: correction 1.01e-11 of x (0 of the last), error after 8421 ε
+  round 2: correction 6.83e-11 of x (6.73 of the last), error after 2.99e+05 ε
+  round 3: correction 1.3e-09 of x (19.1 of the last), error after 5.561e+06 ε
+  round 4: correction 1.03e-08 of x (7.95 of the last), error after 4.101e+07 ε
+  columnSolve 3.727e+04 ε (gmres, 0 rounds kept); package solve(q) 0.1399 ε; the dual solve's x 0.1399 ε; x rounded 0.1399 ε
+== joint12s3w1.0e-6/2
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 5.03e-05, cancellation max|b/d|/‖x‖∞ 0.515
+  cond: X 606, I + S 3.67e+06 (‖S‖ 6.23e+05), A 2.47e+04
+  small system: gmres in 2 steps; x before rounds 0.6376 ε
+  round 1: correction 1.42e-16 of x (0 of the last), error after 0.168 ε
+  round 2: correction 3.73e-17 of x (0.263 of the last), error after 0.168 ε
+  round 3: correction 3.73e-17 of x (1 of the last), error after 0.168 ε
+  round 4: correction 3.73e-17 of x (1 of the last), error after 0.168 ε
+  columnSolve 0.168 ε (gmres, 2 rounds kept); package solve(q) 6.475 ε; the dual solve's x 0.5483 ε; x rounded 0.168 ε
+== joint12s3w1.0e-6/2
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 4.35e-06, cancellation max|b/d|/‖x‖∞ 0.515
+  cond: X 8.08e+03, I + S 6.06e+06 (‖S‖ 1.44e+06), A 3.7e+03
+  small system: refined in 2 steps; x before rounds 1.105 ε
+  round 1: correction 2.45e-16 of x (0 of the last), error after 0.2374 ε
+  round 2: correction 5.27e-17 of x (0.215 of the last), error after 0.2374 ε
+  round 3: correction 5.27e-17 of x (1 of the last), error after 0.2374 ε
+  round 4: correction 5.27e-17 of x (1 of the last), error after 0.2374 ε
+  columnSolve 0.2374 ε (refined, 2 rounds kept); package solve(q) 67.41 ε; the dual solve's x 1.958 ε; x rounded 0.2374 ε
+== joint12s3w1.0e-6/2
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 4.35e-06, cancellation max|b/d|/‖x‖∞ 0.515
+  cond: X 8.08e+03, I + S 6.06e+06 (‖S‖ 1.44e+06), A 3.7e+03
+  small system: refined in 2 steps; x before rounds 1.042 ε
+  round 1: correction 2.31e-16 of x (0 of the last), error after 0.1785 ε
+  round 2: correction 3.96e-17 of x (0.171 of the last), error after 0.1785 ε
+  round 3: correction 3.96e-17 of x (1 of the last), error after 0.1785 ε
+  round 4: correction 3.96e-17 of x (1 of the last), error after 0.1785 ε
+  columnSolve 0.1785 ε (refined, 2 rounds kept); package solve(q) 52.41 ε; the dual solve's x 1.116 ε; x rounded 0.1785 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 6.35e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.56e+03, I + S 7.38e+11 (‖S‖ 2.4e+10), A 8.68e+08
+  small system: refined in 2 steps; x before rounds 81.62 ε
+  round 1: correction 1.81e-14 of x (0 of the last), error after 0.1142 ε
+  round 2: correction 2.54e-17 of x (0.0014 of the last), error after 0.1142 ε
+  round 3: correction 2.54e-17 of x (1 of the last), error after 0.1142 ε
+  round 4: correction 2.54e-17 of x (1 of the last), error after 0.1142 ε
+  columnSolve 0.1142 ε (refined, 2 rounds kept); package solve(q) 114.8 ε; the dual solve's x 0.6719 ε; x rounded 0.1142 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 2.67e-06, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 7.09e+03, I + S 1.76e+13 (‖S‖ 5.7e+11), A 8.67e+08
+  small system: gmres in 3 steps; x before rounds 229.8 ε
+  round 1: correction 5.1e-14 of x (0 of the last), error after 0.2059 ε
+  round 2: correction 4.57e-17 of x (0.000895 of the last), error after 0.2059 ε
+  round 3: correction 4.57e-17 of x (1 of the last), error after 0.2059 ε
+  round 4: correction 4.57e-17 of x (1 of the last), error after 0.2059 ε
+  columnSolve 0.2059 ε (gmres, 2 rounds kept); package solve(q) 403.8 ε; the dual solve's x 0.2059 ε; x rounded 0.2059 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 4.75e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.6e+03, I + S 9.85e+11 (‖S‖ 3.2e+10), A 8.66e+08
+  small system: gmres in 3 steps; x before rounds 70.17 ε
+  round 1: correction 1.56e-14 of x (0 of the last), error after 0.1567 ε
+  round 2: correction 3.48e-17 of x (0.00223 of the last), error after 0.1567 ε
+  round 3: correction 3.48e-17 of x (1 of the last), error after 0.1567 ε
+  round 4: correction 3.48e-17 of x (1 of the last), error after 0.1567 ε
+  columnSolve 0.1567 ε (gmres, 2 rounds kept); package solve(q) 30.63 ε; the dual solve's x 3.744 ε; x rounded 0.1567 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 7.67e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.17e+03, I + S 6.09e+11 (‖S‖ 1.98e+10), A 8.65e+08
+  small system: gmres in 3 steps; x before rounds 78.72 ε
+  round 1: correction 1.75e-14 of x (0 of the last), error after 0.2069 ε
+  round 2: correction 4.59e-17 of x (0.00263 of the last), error after 0.2069 ε
+  round 3: correction 4.59e-17 of x (1 of the last), error after 0.2069 ε
+  round 4: correction 4.59e-17 of x (1 of the last), error after 0.2069 ε
+  columnSolve 0.2069 ε (gmres, 2 rounds kept); package solve(q) 90.14 ε; the dual solve's x 0.7232 ε; x rounded 0.2069 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 9.31e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 987, I + S 5.01e+11 (‖S‖ 1.63e+10), A 8.63e+08
+  small system: gmres in 3 steps; x before rounds 123.1 ε
+  round 1: correction 2.73e-14 of x (0 of the last), error after 0.1579 ε
+  round 2: correction 3.51e-17 of x (0.00128 of the last), error after 0.1579 ε
+  round 3: correction 3.51e-17 of x (1 of the last), error after 0.1579 ε
+  round 4: correction 3.51e-17 of x (1 of the last), error after 0.1579 ε
+  columnSolve 0.1579 ε (gmres, 2 rounds kept); package solve(q) 53.22 ε; the dual solve's x 0.6706 ε; x rounded 0.1579 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 9.95e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 889, I + S 4.67e+11 (‖S‖ 1.52e+10), A 8.61e+08
+  small system: gmres in 3 steps; x before rounds 159.5 ε
+  round 1: correction 3.54e-14 of x (0 of the last), error after 0.2476 ε
+  round 2: correction 5.5e-17 of x (0.00155 of the last), error after 0.2476 ε
+  round 3: correction 5.5e-17 of x (1 of the last), error after 0.2476 ε
+  round 4: correction 5.5e-17 of x (1 of the last), error after 0.2476 ε
+  columnSolve 0.2476 ε (gmres, 2 rounds kept); package solve(q) 26.49 ε; the dual solve's x 0.5444 ε; x rounded 0.2476 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 9.79e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 836, I + S 4.74e+11 (‖S‖ 1.55e+10), A 8.59e+08
+  small system: gmres in 3 steps; x before rounds 96.14 ε
+  round 1: correction 2.13e-14 of x (0 of the last), error after 0.1789 ε
+  round 2: correction 3.97e-17 of x (0.00186 of the last), error after 0.1789 ε
+  round 3: correction 3.97e-17 of x (1 of the last), error after 0.1789 ε
+  round 4: correction 3.97e-17 of x (1 of the last), error after 0.1789 ε
+  columnSolve 0.1789 ε (gmres, 2 rounds kept); package solve(q) 21.49 ε; the dual solve's x 0.8438 ε; x rounded 0.1789 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 8.99e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 806, I + S 5.15e+11 (‖S‖ 1.68e+10), A 8.57e+08
+  small system: gmres in 3 steps; x before rounds 95.95 ε
+  round 1: correction 2.13e-14 of x (0 of the last), error after 0.1922 ε
+  round 2: correction 4.27e-17 of x (0.002 of the last), error after 0.1922 ε
+  round 3: correction 4.27e-17 of x (1 of the last), error after 0.1922 ε
+  round 4: correction 4.27e-17 of x (1 of the last), error after 0.1922 ε
+  columnSolve 0.1922 ε (gmres, 2 rounds kept); package solve(q) 37.47 ε; the dual solve's x 0.3853 ε; x rounded 0.1922 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 7.67e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 819, I + S 6.03e+11 (‖S‖ 1.97e+10), A 8.55e+08
+  small system: gmres in 3 steps; x before rounds 76.99 ε
+  round 1: correction 1.71e-14 of x (0 of the last), error after 0.162 ε
+  round 2: correction 3.6e-17 of x (0.0021 of the last), error after 0.162 ε
+  round 3: correction 3.6e-17 of x (1 of the last), error after 0.162 ε
+  round 4: correction 3.6e-17 of x (1 of the last), error after 0.162 ε
+  columnSolve 0.162 ε (gmres, 2 rounds kept); package solve(q) 25.35 ε; the dual solve's x 0.5496 ε; x rounded 0.162 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 5.92e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 877, I + S 7.79e+11 (‖S‖ 2.55e+10), A 8.53e+08
+  small system: gmres in 3 steps; x before rounds 78.89 ε
+  round 1: correction 1.75e-14 of x (0 of the last), error after 0.253 ε
+  round 2: correction 5.62e-17 of x (0.00321 of the last), error after 0.253 ε
+  round 3: correction 5.62e-17 of x (1 of the last), error after 0.253 ε
+  round 4: correction 5.62e-17 of x (1 of the last), error after 0.253 ε
+  columnSolve 0.253 ε (gmres, 1 rounds kept); package solve(q) 60.73 ε; the dual solve's x 0.693 ε; x rounded 0.253 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 3.82e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.03e+03, I + S 1.2e+12 (‖S‖ 3.94e+10), A 8.5e+08
+  small system: gmres in 3 steps; x before rounds 97.02 ε
+  round 1: correction 2.15e-14 of x (0 of the last), error after 0.2533 ε
+  round 2: correction 5.62e-17 of x (0.00261 of the last), error after 0.2533 ε
+  round 3: correction 5.62e-17 of x (1 of the last), error after 0.2533 ε
+  round 4: correction 5.62e-17 of x (1 of the last), error after 0.2533 ε
+  columnSolve 0.2533 ε (gmres, 1 rounds kept); package solve(q) 33.17 ε; the dual solve's x 1.098 ε; x rounded 0.2533 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative true
+  spread 1.43e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.71e+03, I + S 3.22e+12 (‖S‖ 1.05e+11), A 8.48e+08
+  small system: gmres in 3 steps; x before rounds 44.25 ε
+  round 1: correction 9.82e-15 of x (0 of the last), error after 0.1728 ε
+  round 2: correction 3.84e-17 of x (0.00391 of the last), error after 0.1728 ε
+  round 3: correction 3.84e-17 of x (1 of the last), error after 0.1728 ε
+  round 4: correction 3.84e-17 of x (1 of the last), error after 0.1728 ε
+  columnSolve 0.1728 ε (gmres, 2 rounds kept); package solve(q) 43.21 ε; the dual solve's x 1.128 ε; x rounded 0.1728 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 1.21e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 1.64e+03, I + S 3.79e+12 (‖S‖ 1.24e+11), A 8.46e+08
+  small system: refined in 2 steps; x before rounds 33.38 ε
+  round 1: correction 7.41e-15 of x (0 of the last), error after 0.2299 ε
+  round 2: correction 5.1e-17 of x (0.00689 of the last), error after 0.2299 ε
+  round 3: correction 5.1e-17 of x (1 of the last), error after 0.2299 ε
+  round 4: correction 5.1e-17 of x (1 of the last), error after 0.2299 ε
+  columnSolve 0.2299 ε (refined, 2 rounds kept); package solve(q) 15.38 ε; the dual solve's x 0.2299 ε; x rounded 0.2299 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 4.06e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 857, I + S 1.13e+12 (‖S‖ 3.7e+10), A 8.44e+08
+  small system: refined in 2 steps; x before rounds 43.74 ε
+  round 1: correction 9.71e-15 of x (0 of the last), error after 0.08962 ε
+  round 2: correction 1.99e-17 of x (0.00205 of the last), error after 0.08962 ε
+  round 3: correction 1.99e-17 of x (1 of the last), error after 0.08962 ε
+  round 4: correction 1.99e-17 of x (1 of the last), error after 0.08962 ε
+  columnSolve 0.08962 ε (refined, 2 rounds kept); package solve(q) 52.55 ε; the dual solve's x 0.4506 ε; x rounded 0.08962 ε
+== joint12s12w1.0e-6/1
+  rows 12, groups 1, stacked columns 12, factor cholQR2, negative false
+  spread 7.08e-05, cancellation max|b/d|/‖x‖∞ 0.418
+  cond: X 624, I + S 6.45e+11 (‖S‖ 2.12e+10), A 8.41e+08
+  small system: refined in 2 steps; x before rounds 68.51 ε
+  round 1: correction 1.52e-14 of x (0 of the last), error after 0.1774 ε
+  round 2: correction 3.94e-17 of x (0.00259 of the last), error after 0.1774 ε
+  round 3: correction 3.94e-17 of x (1 of the last), error after 0.1774 ε
+  round 4: correction 3.94e-17 of x (1 of the last), error after 0.1774 ε
+  columnSolve 0.1774 ε (refined, 2 rounds kept); package solve(q) 25.09 ε; the dual solve's x 0.5781 ε; x rounded 0.1774 ε

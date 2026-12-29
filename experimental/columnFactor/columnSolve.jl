@@ -484,26 +484,30 @@ end
 # The errors b − Ax of q as given at x, in the wide type, rounded once: the
 # package's own (`_refinedErrors`, which the refinement of src/solve/
 # refinement.jl forms them by), on the host.
-function packageErrors(q::Quadratic{T}, x::AbstractVector{T}
+function packageErrors(q::Quadratic{T}, x::AbstractVector{T},
+                       w::Union{Nothing, AbstractVector} = nothing
                        )::AbstractVector{T} where {T}
     TW = wideType(T)
-    E, _ = Quad._refinedErrors(q, nothing, reshape(TW.(onHost(x)), :, 1),
-                               nothing)
+    wide(v::AbstractVector)::Matrix = reshape(TW.(onHost(v)), :, 1)
+    E, _ = Quad._refinedErrors(q, nothing, wide(x),
+                               w === nothing ? nothing : wide(w))
     return onDeviceOf(x, T.(vec(E)))
 end
 
 # The same by broadcasts and thin products on x's device: b − Dx −
-# Σ U C(Uᴴx + β), each part converted exactly.
-function wideErrors(q::Quadratic{T}, x::AbstractVector{T}
+# Σ U C(Uᴴx + β), each part converted exactly (w − Ax for a column w of W).
+function wideErrors(q::Quadratic{T}, x::AbstractVector{T},
+                    w::Union{Nothing, AbstractVector} = nothing
                     )::AbstractVector{T} where {T}
     TW = wideType(T)
-    b = q.b === nothing ? zero(x) : q.b
+    b = w !== nothing ? w : q.b === nothing ? zero(x) : q.b
     e = TW.(b) .- TW.(q.D.diag) .* TW.(x)
     for g in q.lowRank
         rows = Quad._indexSet(x, Quad._supportRows(collect(1:q.n), q.layout,
                                                     g.support))
         U = TW.(g.U)
-        y = U' * TW.(view(x, rows)) .+ TW.(onDeviceOf(x, g.β))
+        y = U' * TW.(view(x, rows))
+        w === nothing && (y = y .+ TW.(onDeviceOf(x, g.β)))
         view(e, rows) .-= U * (TW.(onDeviceOf(x, g.C)) * y)
     end
     return T.(e)
@@ -562,60 +566,65 @@ function withSmallSet(form::NamedTuple, d::AbstractVector, small::Vector{Int},
             groups = form.groups)
 end
 
-# The solve of q (D diagonal, groups of columns without equalities or rule
-# parts): (; x, status, negativeCount, done). `status`: :converged
-# (certified count 0), :notConcave (certified count above 0), :uncertified
-# (x solved, the count not certified or not asked for), :singular (x NaN:
-# the small system singular in the wide type, the package's status for a
-# breakdown), :smallDiagonal (x nothing: a small set, above), :unsupported
-# (x nothing: outside what this covers). `count`:
-# whether to take the count (the wide congruence and a wide factorization,
-# O(m³) wide work, which the solve itself does not need). `smallDiagonal`:
-# the small set's threshold relative to d_max; `smallSet`: what to do with
-# it (above).
-function columnSolve(q::Quadratic{T}; count::Bool = true,
-                     rounds::Integer = 4, factor::Symbol = :cholQR2,
-                     small::Symbol = :refined,
-                     smallDiagonal::Real = smallDiagonalOf(T),
-                     smallSet::Symbol = :decline)::NamedTuple where {T}
-    nothingDone = (; factor = :none, small = :none, steps = 0, rounds = 0,
-                   τ = Inf, smallSet = 0)
-    unsupported(status::Symbol)::NamedTuple =
-        (; x = nothing, status, negativeCount = nothing, done = nothingDone)
+# What the solves of q share: the form on the package's basis with the
+# small set (`smallSet = :columns`), the order, the factor, J and K; or
+# (; declined = reason) for what this does not cover: :unsupported (no D or
+# D zero, no groups, equality groups, all coordinates small), :couplings,
+# :offsets, :rules, :mixed, :smallDiagonal (a small set, declined).
+function columnFactorOf(q::Quadratic{T}; factor::Symbol = :cholQR2,
+                        smallDiagonal::Real = smallDiagonalOf(T),
+                        smallSet::Symbol = :decline)::NamedTuple where {T}
+    declined(reason::Symbol)::NamedTuple = (; declined = reason)
     (q.D === nothing || q.lowRank === nothing || isempty(q.lowRank)) &&
-        return unsupported(:unsupported)
-    any(g -> g.hard, q.lowRank) && return unsupported(:unsupported)
+        return declined(:unsupported)
+    q.couplings === nothing || return declined(:couplings)
+    q.offsets === nothing || return declined(:offsets)
+    q.rules === nothing || return declined(:rules)
+    Quad.isMixed(q) && return declined(:mixed)
+    any(g -> g.hard, q.lowRank) && return declined(:unsupported)
     d = q.D.diag
     dmax = Float64(maximum(abs, d))
-    iszero(dmax) && return unsupported(:unsupported)
-    b = q.b === nothing ? zero(d) .* zero(T) : q.b
+    iszero(dmax) && return declined(:unsupported)
     isSmall = abs.(d) .<= smallDiagonal * dmax
     set = findall(onHost(isSmall))
-    isempty(set) || smallSet === :columns ||
-        return unsupported(:smallDiagonal)
+    isempty(set) || smallSet === :columns || return declined(:smallDiagonal)
     # Every coordinate small: no diagonal to factor by (the package's dense
     # bordered solve).
-    length(set) == length(d) && return unsupported(:unsupported)
+    length(set) == length(d) && return declined(:unsupported)
     form = withSmallSet(stackedForm(q), d, set, dmax, T)
     d̃ = ifelse.(isSmall, eltype(d)(dmax), d)
     # The stiffest columns first (W's diagonal): the order the factor and
     # the small system's factorization take them in (README: the basis's
     # own order costs up to twice the error).
     p = sortperm(real.(diag(form.W)); rev = true)
-    U′ = onDeviceOf(b, form.U′[:, p])
+    U′ = onDeviceOf(d, T.(form.U′[:, p]))
     W, f = form.W[p, p], form.f[p]
     X = U′ ./ sqrt.(abs.(d̃))
     Q, T̂, taken = factorOf(X; from = factor)
     negative = any(<(0), d̃)
     J = negative ? real(T).(sign.(d̃)) : nothing
     K = negative ? onHost(Q' * (J .* Q)) : nothing
-    x, path, steps = formSolve(d̃, b, U′, W, f, Q, T̂, J, K; small)
-    done(roundsTaken::Int, τ::Float64)::NamedTuple =
-        (; factor = taken, small = path, steps, rounds = roundsTaken, τ,
-         smallSet = length(set))
-    x === nothing && return (; x = fill!(similar(b), NaN), status = :singular,
-                             negativeCount = nothing, done = done(0, Inf))
-    roundsTaken = 0
+    return (; declined = nothing, d̃, U′, W, f, X, Q, T̂, taken, negative, J,
+            K, form, p, set)
+end
+
+# The solve for one right-hand side through the factor `fac`: q's own
+# (b with the force f) where `w` is nothing, A x = w otherwise (no force),
+# with the rounds. Returns (x or nothing where the small system is
+# singular, the small system's path, its steps, the rounds kept, and the
+# rounds' own estimate of x's error relative to ‖x‖: the last correction
+# formed at the x returned, or the one applied where they stopped at u/2;
+# Inf where no correction could be formed or no rounds were asked for).
+function columnSolveWith(fac::NamedTuple, q::Quadratic{T},
+                         w::Union{Nothing, AbstractVector} = nothing;
+                         rounds::Integer = 4, small::Symbol = :refined
+                         )::Tuple where {T}
+    (; d̃, U′, W, f, Q, T̂, J, K) = fac
+    rhs = w !== nothing ? w : q.b === nothing ? zero(d̃) .* zero(T) : q.b
+    x, path, steps = formSolve(d̃, rhs, U′, W, w === nothing ? f : zero(f),
+                               Q, T̂, J, K; small)
+    x === nothing && return nothing, path, steps, 0, Inf
+    roundsTaken, remaining = 0, Inf
     if rounds > 0
         # Rounds of refinement on the errors of q as given, in the wide type,
         # on every path (as the package's `refinementSteps = 1`): where
@@ -637,37 +646,77 @@ function columnSolve(q::Quadratic{T}; count::Bool = true,
         # no longer changes x rounded) or after `rounds`.
         u = unitOf(T)
         zeroForce = zero(f)
+        relative(ν::Float64, y::AbstractVector)::Float64 =
+            ν / max(Float64(norm(y)), floatmin(Float64))
         correction(y::AbstractVector)::Union{Nothing, AbstractVector} =
-            first(formSolve(d̃, y isa Array ? packageErrors(q, y) :
-                                   wideErrors(q, y),
+            first(formSolve(d̃, y isa Array ? packageErrors(q, y, w) :
+                                   wideErrors(q, y, w),
                             U′, W, zeroForce, Q, T̂, J, K; small))
         δ = correction(x)
         for round in 1:rounds
             δ === nothing && break
             ν = Float64(norm(δ))
             isfinite(ν) || break
+            remaining = relative(ν, x)
             moved = x .+ δ
             if ν <= u / 2 * Float64(norm(moved))
                 x, roundsTaken = moved, round
+                remaining = relative(ν, x)
                 break
             end
             next = correction(moved)
             (next !== nothing &&
              Float64(norm(next)) <= LIMITS.contraction * ν) || break
             x, roundsTaken, δ = moved, round, next
+            remaining = relative(Float64(norm(next)), x)
         end
     end
-    all(isfinite, x) || return (; x, status = :singular,
-                                 negativeCount = nothing,
-                                 done = done(roundsTaken, Inf))
+    return x, path, steps, roundsTaken, remaining
+end
+
+# The solve of q (D diagonal, groups of columns without equalities or rule
+# parts): (; x, status, negativeCount, done). `status`: :converged
+# (certified count 0), :notConcave (certified count above 0), :uncertified
+# (x solved, the count not certified or not asked for), :singular (x NaN:
+# the small system singular in the wide type, the package's status for a
+# breakdown), :smallDiagonal (x nothing: a small set, above), :unsupported
+# (x nothing: outside what this covers; `done.declined` says why). `count`:
+# whether to take the count (the wide congruence and a wide factorization,
+# O(m³) wide work, which the solve itself does not need). `smallDiagonal`:
+# the small set's threshold relative to d_max; `smallSet`: what to do with
+# it (above).
+function columnSolve(q::Quadratic{T}; count::Bool = true,
+                     rounds::Integer = 4, factor::Symbol = :cholQR2,
+                     small::Symbol = :refined,
+                     smallDiagonal::Real = smallDiagonalOf(T),
+                     smallSet::Symbol = :decline)::NamedTuple where {T}
+    fac = columnFactorOf(q; factor, smallDiagonal, smallSet)
+    if fac.declined !== nothing
+        status = fac.declined === :smallDiagonal ? :smallDiagonal :
+                 :unsupported
+        return (; x = nothing, status, negativeCount = nothing,
+                done = (; factor = :none, small = :none, steps = 0,
+                        rounds = 0, τ = Inf, smallSet = 0,
+                        declined = fac.declined))
+    end
+    x, path, steps, roundsTaken = columnSolveWith(fac, q; rounds, small)
+    done(τ::Float64)::NamedTuple =
+        (; factor = fac.taken, small = path, steps, rounds = roundsTaken, τ,
+         smallSet = length(fac.set), declined = nothing)
+    if x === nothing || !all(isfinite, x)
+        b = q.b === nothing ? zero(fac.d̃) : q.b
+        return (; x = x === nothing ? fill!(similar(b), NaN) : x,
+                status = :singular, negativeCount = nothing, done = done(Inf))
+    end
     counted, τ = nothing, Inf
-    if count && !negative && form.groups == 1
-        counted, τ = certifiedCount(X, Q, T̂, (; W, R̃ = form.R̃[p, :],
-                                              C = form.C))
+    if count && !fac.negative && fac.form.groups == 1
+        counted, τ = certifiedCount(fac.X, fac.Q, fac.T̂,
+                                    (; fac.W, R̃ = fac.form.R̃[fac.p, :],
+                                     C = fac.form.C))
     end
     status = counted === nothing ? :uncertified :
              counted == 0 ? :converged : :notConcave
-    return (; x, status, negativeCount = counted, done = done(roundsTaken, τ))
+    return (; x, status, negativeCount = counted, done = done(τ))
 end
 
 end # module
