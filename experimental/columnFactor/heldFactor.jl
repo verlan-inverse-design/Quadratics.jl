@@ -12,7 +12,7 @@ function heldRecord(q::Quadratic{Float64})::NamedTuple
     x = exact(q)
     d, b = q.D.diag, q.b
     form = reducedForm(q)
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     e(; o...) = errorOf(proposalSolve(form, d, b, W, f; o...).x, x)
     B = form.U′ ./ sqrt.(d)
     QE = something(ColumnFactor.cholQR(form.U′), (nothing, nothing))[1]

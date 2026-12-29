@@ -63,7 +63,7 @@ function validate()::Bool
         σ = sensitivity(ef, d, b; samples = 3, rng = Xoshiro(7))
         ok &= check("w = $w: a sensitivity was found", isfinite(σ) && σ > 0,
                     @sprintf("%.3g", σ))
-        W, f = wideCore(form, Double64)
+        W, f = wideCore(form, Twice64)
         for factor in (:householder, :cholQR2)
             p = proposalSolve(form, d, b, W, f; factor)
             e = errorOf(p.x, xKnown)

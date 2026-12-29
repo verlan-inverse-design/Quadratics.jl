@@ -16,7 +16,7 @@ using Serialization
 # offsets β′ = W⁻¹f, each formed in two words and rounded once.
 function formQuadratic(q::Quadratic{Float64})::Quadratic{Float64}
     form = reducedForm(q)
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     β′ = W \ f
     U = zeros(q.n, size(form.U′, 2))
     U[form.rows, :] .= form.U′
@@ -36,7 +36,7 @@ function formRecord(q::Quadratic{Float64})::NamedTuple
     onFormSecond, _ = attempt(() -> secondPass(fq)[1])
     exactOfForm, _ = attempt(() -> exact(fq))
     form = reducedForm(q)
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     chol2 = proposalSolve(form, d, b, W, f; factor = :cholQR2)
     return (; solve = err(solve(q).x),
             second = err(attempt(() -> secondPass(q)[1])[1]),

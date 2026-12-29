@@ -90,13 +90,13 @@ function countsOf(n::Int, F::Int, seeds, out::String)::Nothing
                                           BigFloat, 256)
                 package = solve(qσ).negativeCount
                 form = reducedForm(qσ)
-                W, _ = wideCore(form, Double64)
+                W, _ = wideCore(form, Twice64)
                 p = sortperm(real.(diag(W)); rev = true)
                 X = form.U′[:, p] ./ sqrt.(dσ)
                 found = ColumnFactor.cholQR(X)
                 found === nothing && (found = ColumnFactor.householderQR(X))
                 Qf, T̂ = found
-                T̂w = Double64.(T̂)
+                T̂w = Twice64.(T̂)
                 S = T̂w * W[p, p] * T̂w'
                 S = (S .+ S') ./ 2
                 small, unresolved = smallInertia(S)
@@ -104,7 +104,7 @@ function countsOf(n::Int, F::Int, seeds, out::String)::Nothing
                 # (I + S ∓ τ: the wide arithmetic's rounding, some 1e-30 of
                 # ‖S‖, is added to τ.)
                 τ += 1e-30 * opnorm(Float64.(S))
-                kτ = Double64(τ)
+                kτ = Twice64(τ)
                 below, left₁ = smallInertia(S - kτ * I)
                 above, left₂ = smallInertia(S + kτ * I)
                 certified = below == above && left₁ == 0 && left₂ == 0 &&

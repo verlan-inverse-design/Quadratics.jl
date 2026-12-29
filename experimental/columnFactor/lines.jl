@@ -38,7 +38,7 @@ function measureProgram(q::Quadratic{Float64})::NamedTuple
     σU = sensitivity(exactForm, d, b; samples = 3, all = false,
                      rng = Xoshiro(2))
     # The proposal on that basis: W and f in the wide type.
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     # W and f rounded once to the working precision, and formed in it term
     # by term (R C Rᴴ and R C β with R alone, as the package's core is but
     # for its entries that cancel), each solved exactly after.
@@ -65,7 +65,7 @@ function measureProgram(q::Quadratic{Float64})::NamedTuple
     onStored = nothing
     if one
         stored = storedForm(q)
-        Ws, fs = wideCore(stored, Double64)
+        Ws, fs = wideCore(stored, Twice64)
         onStored = proposalSolve(stored, d, b, Ws, fs;
                                  factor = :householder).x
     end

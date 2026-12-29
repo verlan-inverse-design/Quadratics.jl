@@ -13,7 +13,7 @@ function spreadRecord(q::Quadratic{Float64})::NamedTuple
     form = reducedForm(q)
     ef = exactOnForm(form, d, b)
     σ = sensitivity(ef, d, b; samples = 3, rng = Xoshiro(1))
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     e(; o...) = errorOf(proposalSolve(form, d, b, W, f; o...).x, x)
     return (; σAll = σ, solve = errorOf(solve(q).x, x),
             second = errorOf(attempt(() -> secondPass(q)[1])[1], x),

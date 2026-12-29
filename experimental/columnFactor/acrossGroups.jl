@@ -3,18 +3,18 @@
 # on all rows, solved by the proposal (Householder; two Gram matrices fail
 # on the stacked columns, which depend on each other across groups), alone
 # and inside rounds of refinement whose errors are those of the quadratic
-# as given, in Double64 (`_refineCancelled!`'s level, as the package refines
+# as given, in Twice64 (`_refineCancelled!`'s level, as the package refines
 # what depends across groups). From the repository's root:
 #
 #     julia --project=ENV experimental/columnFactor/acrossGroups.jl OUT FILE...
 include(joinpath(@__DIR__, "references.jl"))
 using Serialization
 
-# The errors b − Dx − Σ U C (Uᴴx + β) of q at x, in Double64 (the parts
+# The errors b − Dx − Σ U C (Uᴴx + β) of q at x, in Twice64 (the parts
 # as stored, exactly converted), rounded once.
 function wideErrors(q::Quadratic{Float64}, x::Vector{Float64}
                     )::Vector{Float64}
-    X = Double64
+    X = Twice64
     e = X.(q.b) .- X.(q.D.diag) .* X.(x)
     for g in q.lowRank
         rows = rowsOf(q.layout.sizes, g.support)
@@ -28,7 +28,7 @@ function acrossRecord(q::Quadratic{Float64})::NamedTuple
     x = exact(q)
     d, b = q.D.diag, q.b
     form = stackedForm(q)
-    W, f = wideCore(form, Double64)
+    W, f = wideCore(form, Twice64)
     solveWith(rhs, force) = proposalSolve(form, d, rhs, W, force;
                                           factor = :householder).x
     y = solveWith(b, f)

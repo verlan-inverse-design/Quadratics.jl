@@ -18,7 +18,7 @@
 module ColumnFactor
 
 using LinearAlgebra
-using Quadratics: Quadratics, Quadratic, LowRank, Double64
+using Quadratics: Quadratics, Quadratic, LowRank, Twice64
 
 const Quad = Quadratics
 
@@ -131,16 +131,12 @@ function wideCore(form::NamedTuple, ::Type{TW}; low::Bool = true
     return (W .+ W') ./ 2, RC * β̃
 end
 
-# A Double64 in BigFloat exactly (its two words summed at the precision in
-# force, which is far above their 106 bits); otherwise a conversion.
+# A conversion: a Twice64 goes to BigFloat exactly (the package's own
+# conversion sums its two words at the precision in force, which is far
+# above their 106 bits).
 function _widened(::Type{TW}, A::AbstractArray)::AbstractArray where {TW}
     return TW.(A)
 end
-_widened(::Type{BigFloat}, A::AbstractArray{Double64})::AbstractArray =
-    big.(getfield.(A, :hi)) .+ big.(getfield.(A, :lo))
-_widened(::Type{Complex{BigFloat}},
-         A::AbstractArray{Complex{Double64}})::AbstractArray =
-    complex.(_widened(BigFloat, real.(A)), _widened(BigFloat, imag.(A)))
 _widened(::Type{BigFloat}, A::AbstractArray{<:Complex})::AbstractArray =
     _widened(Complex{BigFloat}, A)
 _widened(::Type{Complex{BigFloat}}, A::AbstractArray)::AbstractArray =

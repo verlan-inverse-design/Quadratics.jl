@@ -17,7 +17,7 @@ function variants(n::Int, F::Int, seeds, out::String)::Nothing
             x = exact(q)
             d, b = q.D.diag, q.b
             form = reducedForm(q)
-            W, f = wideCore(form, Double64)
+            W, f = wideCore(form, Twice64)
             e(; o...) = errorOf(proposalSolve(form, d, b, W, f; o...).x, x)
             # How far each factor's Q is from orthonormal, and X from QT̂,
             # in ε.

@@ -9,7 +9,7 @@ include(joinpath(@__DIR__, "columnFactor.jl"))
 using .FastForms: formsSetup, solveFast
 using .ColumnFactor: ColumnFactor, reducedForm, stackedForm, storedForm,
                      wideCore, proposalSolve
-using Quadratics: Double64, _solvedForm
+using Quadratics: Twice64, _solvedForm
 
 # The exact solution of a form, (D + U′WU′ᴴ)x = b − U′f on its rows, in
 # BigFloat of `bits` bits, with W and f formed there from its coefficients

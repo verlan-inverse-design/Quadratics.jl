@@ -20,7 +20,7 @@ function tail(case::String, n::Int, F::Int, seeds, out::String)::Nothing
             form = reducedForm(q)
             ef = exactOnForm(form, d, b)
             σ = sensitivity(ef, d, b; samples = 3, rng = Xoshiro(1))
-            W, f = wideCore(form, Double64)
+            W, f = wideCore(form, Twice64)
             run(; o...) = proposalSolve(form, d, b, W, f; o...)
             c2 = run(; factor = :cholQR2)
             cr = run(; factor = :cholQR2, small = :refined, formed = false)
