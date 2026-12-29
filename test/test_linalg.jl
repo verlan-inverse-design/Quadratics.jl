@@ -286,6 +286,25 @@ end
           trunc(BigInt, X(2)^100 + 0.5) == big(2)^100 &&
           Int(X(2)^62) == 2^62 && BigInt(X(2)^100 + 1) == big(2)^100 + 1
     @test_throws InexactError Int(X(1) / 3)
+    # To `Integer` itself, an `Int` as for a Float64: Julia 1.10's Givens
+    # rotations take their scaling's exponent this way, and the singular
+    # values of a matrix of the type go through them (a test's `opnorm`).
+    @test trunc(Integer, -X(7) / 2) === -3 &&
+          floor(Integer, -X(7) / 2) === -4 &&
+          ceil(Integer, X(7) / 2) === 4 && round(Integer, X(7) / 2) === 4
+    # The fraction and the exponent, on the first word's scale, and through
+    # them whether a number is a power of two (a test of the columns' basis
+    # asks it of a scale).
+    @test frexp(X(8)) == (0.5, 4) && frexp(-X(3) / 4) == (-0.75, 0) &&
+          frexp(X(0)) == (0, 0) && isequal(frexp(X(Inf)), (X(Inf), 0)) &&
+          ispow2(X(2)^-70) && !ispow2(X(8) + X(2)^-70) &&
+          !ispow2(X(8) - X(2)^-70) && !ispow2(X(0))
+    f, e = frexp(X(8) - X(2)^-70)
+    @test ldexp(f, e) == X(8) - X(2)^-70 && e == 4 && f < 0.5
+    M = X.(reshape(1:9, 3, 3)) ./ 7
+    @test within(opnorm(M), opnorm(big.(M)); rtol = 64 * eps(X)) &&
+          within(opnorm(M .+ im .* M'), opnorm(big.(M .+ im .* M'));
+                 rtol = 64 * eps(X))
     @test X(1 // 3) == X(1) / 3 && X(π) == X(big(π)) && X(true) == 1 &&
           Float32(X(1) / 3) === 1.0f0 / 3 && X(2)^-3 == 0.125 &&
           X(-2)^X(3) == -8 && promote_type(X, BigFloat) === BigFloat &&

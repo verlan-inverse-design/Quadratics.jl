@@ -77,6 +77,12 @@ Base.Integer(x::Twice64)::Int = Int(x)
 # conversion of the number rounded towards zero, which is exact.
 Base.trunc(::Type{T}, x::Twice64) where {T <: _WHOLE_TYPES} =
     T(round(x, RoundToZero))::T
+# To `Integer` itself, an `Int` as for a Float64 (Julia 1.10's Givens
+# rotations take their scaling's exponent this way).
+Base.trunc(::Type{Integer}, x::Twice64)::Int = trunc(Int, x)
+Base.floor(::Type{Integer}, x::Twice64)::Int = floor(Int, x)
+Base.ceil(::Type{Integer}, x::Twice64)::Int = ceil(Int, x)
+Base.round(::Type{Integer}, x::Twice64)::Int = round(Int, x)
 
 Base.promote_rule(::Type{Twice64},
                   ::Type{<:Union{Bool, Integer, Rational, AbstractIrrational,
@@ -187,6 +193,14 @@ function Base.ldexp(x::Twice64, n::Integer)::Twice64
 end
 Base.significand(x::Twice64)::Twice64 =
     isfinite(x) && !iszero(x) ? ldexp(x, -exponent(x)) : x
+# x = f·2ᵉ on the first word's scale, as `exponent` reads it: ½ ≤ |f| < 1
+# but for a number just under a power of two whose first word is the power,
+# and f = ½ exactly for a power of two alone, which is what `ispow2` asks.
+function Base.frexp(x::Twice64)::Tuple{Twice64, Int}
+    (isfinite(x) && !iszero(x)) || return x, 0
+    e = frexp(_firstWord(x))[2]
+    return ldexp(x, -e), e
+end
 # The type's values are not at one spacing (any two Float64s that do not
 # overlap are one): the next value steps the second word by its own.
 Base.nextfloat(x::Twice64)::Twice64 =
