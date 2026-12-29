@@ -698,6 +698,29 @@ DEBUGGING &&
     @test !Quadratics._fullColumnRank(hcat(full, zeros(host, 70)))
     @test !Quadratics._fullColumnRank(hcat(full, full[:, 1] .+ full[:, 2]))
     @test !Quadratics._fullColumnRank(full[1:1, :])
+    # Without a diagonal every row lies on the flat value, zero: a solve
+    # of UCUᴴ, which is singular with fewer columns than rows, reports the
+    # count of C's negative eigenvalues where the columns are independent
+    # (by their rank, with the small set emptied; the bordered matrix's
+    # own count is open there, its zeros under its factorization's
+    # rounding), and a count that is that one or none where a column
+    # repeats another.
+    for (signs, columns) in (((1, -1), 2), ((-1, -1), 2), ((1, -1, -1), 3))
+        U = host.(randn(rng, machine, 12, columns))
+        core = Matrix{T}(Diagonal(collect(T, signs)))
+        q = B.to(Quadratic{T}(12; lowRank = [LowRank{T}(T.(U),
+                                                       zeros(T, columns),
+                                                       core)]))
+        result = solve(q)
+        @test result.status === :singular
+        @test result.negativeCount == count(<(0), signs)
+        twice = B.to(Quadratic{T}(
+            12; lowRank = [LowRank{T}(T.(hcat(U, U[:, 1])),
+                                      zeros(T, columns + 1),
+                                      Matrix{T}(Diagonal(collect(
+                                          T, (signs..., signs[1])))))]))
+        @test solve(twice).negativeCount in (nothing, count(<(0), signs))
+    end
 end
 
 DEBUGGING &&
