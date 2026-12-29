@@ -10,7 +10,7 @@ in the session, by defining a function again from the package's own text
 with a line or two replaced, so each is a reproducer and none is a patch.
 
 WHERE
-  Quadratics, claude/fan-out-study at 02d0ca7 or later:
+  Quadratics, claude/fan-out-study at 72cc812 or later:
     experimental/faceSources/README.md    Part I, with every table
     experimental/eigenCore/README.md      Part II, sections 1 to 9
     experimental/eigenCore/leanRotations.jl, tests.jl, measure.jl
@@ -18,7 +18,7 @@ WHERE
     experimental/coreTail/costColumns.jl  item 1's one open sentence, seen
     experimental/dualSolveClocks/README.md  three lines: the solves its
                                           estimate foresaw
-  Playground, claude/fan-out-study at d80fc22 or later, experiments/:
+  Playground, claude/fan-out-study at 13fac86 or later, experiments/:
     faceSources.jl   a solve with, by option: the merge's measure, bound and
                      trigger; the source at a rank-up; the count and the
                      solve of a bordered system by its structure
@@ -396,6 +396,15 @@ C. WHAT IT DOES
      Safe means that every program converges, not that a pack is free:
      at the package's own trigger lifted8 pays 17 steps in 175 for two
      packs (C.6).
+     With the package's bound on the gap term kept beside the relative
+     test (1e-7 |D|, --packGap=1e-7: the form of Quadratics' pull request
+     51; two records of 2026-12-29, 00:00) nothing packs on joint or on
+     lifted8, which are as shipped to the count (136 and 175 steps), and
+     of the four larger sums under the noisy source only sum256 packs
+     (98/10); sum129, sum128 and sum257 are as with no merge (104/16,
+     104/16, 87/13). So that bound, and not the measure, decides what
+     packs there: it keeps lifted8's cost away and most of the sums'
+     smaller model with it.
 
      8.4 What a pack does to such a solve (from --trace):
      - A late pack moves the dual's value by far more than its stage
