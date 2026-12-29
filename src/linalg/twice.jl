@@ -77,6 +77,12 @@ Base.Integer(x::Twice64)::Int = Int(x)
 # conversion of the number rounded towards zero, which is exact.
 Base.trunc(::Type{T}, x::Twice64) where {T <: _WHOLE_TYPES} =
     T(round(x, RoundToZero))::T
+# To `Integer` itself, an `Int` as for a Float64 (Julia 1.10's Givens
+# rotations take their scaling's exponent this way).
+Base.trunc(::Type{Integer}, x::Twice64)::Int = trunc(Int, x)
+Base.floor(::Type{Integer}, x::Twice64)::Int = floor(Int, x)
+Base.ceil(::Type{Integer}, x::Twice64)::Int = ceil(Int, x)
+Base.round(::Type{Integer}, x::Twice64)::Int = round(Int, x)
 
 Base.promote_rule(::Type{Twice64},
                   ::Type{<:Union{Bool, Integer, Rational, AbstractIrrational,

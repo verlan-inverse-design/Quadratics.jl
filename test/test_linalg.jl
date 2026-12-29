@@ -286,6 +286,16 @@ end
           trunc(BigInt, X(2)^100 + 0.5) == big(2)^100 &&
           Int(X(2)^62) == 2^62 && BigInt(X(2)^100 + 1) == big(2)^100 + 1
     @test_throws InexactError Int(X(1) / 3)
+    # To `Integer` itself, an `Int` as for a Float64: Julia 1.10's Givens
+    # rotations take their scaling's exponent this way, and the singular
+    # values of a matrix of the type go through them (a test's `opnorm`).
+    @test trunc(Integer, -X(7) / 2) === -3 &&
+          floor(Integer, -X(7) / 2) === -4 &&
+          ceil(Integer, X(7) / 2) === 4 && round(Integer, X(7) / 2) === 4
+    M = X.(reshape(1:9, 3, 3)) ./ 7
+    @test within(opnorm(M), opnorm(big.(M)); rtol = 64 * eps(X)) &&
+          within(opnorm(M .+ im .* M'), opnorm(big.(M .+ im .* M'));
+                 rtol = 64 * eps(X))
     @test X(1 // 3) == X(1) / 3 && X(π) == X(big(π)) && X(true) == 1 &&
           Float32(X(1) / 3) === 1.0f0 / 3 && X(2)^-3 == 0.125 &&
           X(-2)^X(3) == -8 && promote_type(X, BigFloat) === BigFloat &&
