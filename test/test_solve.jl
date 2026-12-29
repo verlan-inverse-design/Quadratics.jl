@@ -662,19 +662,23 @@ DEBUGGING &&
     RealT = real(T)
     n, r, families = 24, 2, 4
     negatives(M) = count(<(0), first(hermitianEigen(JuliaBackend(), M)))
-    # The structure as the solve compresses it, on the solve's own device.
+    # The structure as the solve compresses it, on the solve's own device
+    # and in its own precision; its matrix and the count above that (a
+    # BigFloat's operations round to the precision in force).
     function structureCount(q)
         form = Quadratics._solvedForm(q)
         c = Quadratics._compress(
             form, 100 * eps(RealT);
             pairs = blockPlan(form; path = :whole).pairs)
-        M = Matrix(Diagonal(big.(Array(c.d)))) .+ zero(big(T))
-        for g in c.groups
-            rows = Quadratics._globalRows(c.layout, g.support)
-            U = big.(Array(g.U))
-            M[rows, rows] .+= U * Diagonal(big.(c.Λhost[g.columns])) * U'
+        return exactly(T) do
+            M = Matrix(Diagonal(big.(Array(c.d)))) .+ zero(big(T))
+            for g in c.groups
+                rows = Quadratics._globalRows(c.layout, g.support)
+                U = big.(Array(g.U))
+                M[rows, rows] .+= U * Diagonal(big.(c.Λhost[g.columns])) * U'
+            end
+            negatives((M .+ M') ./ 2)
         end
-        return negatives((M .+ M') ./ 2)
     end
     structures = given = 0
     for trial in 1:4
@@ -703,8 +707,7 @@ DEBUGGING &&
                                    lowRank = LowRank{T}(U, β, C)))
             result = solve(qσ)
             result.negativeCount === nothing && continue
-            @test result.negativeCount ==
-                  exactly(() -> structureCount(qσ), T)
+            @test result.negativeCount == structureCount(qσ)
             structures += 1
             gap = δ * maximum(d) / maximum(abs, d .- σ)
             gap >= 64 * eps(RealT) || continue
