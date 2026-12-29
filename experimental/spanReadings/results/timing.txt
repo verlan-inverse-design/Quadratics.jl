@@ -1,0 +1,9 @@
+
+== a reading's microseconds (the least of 30), Float64 with Double64: order | rotations | below, no step | one step | two steps | one step and the inertia's bound | one inertia of S̃
+   4 |       15 |        4 |        7 |        9 |        8 |        0
+   6 |       49 |        8 |       13 |       18 |       15 |        2
+   8 |      121 |       14 |       23 |       32 |       26 |        4
+  12 |      415 |       29 |       53 |       76 |       60 |        9
+  16 |     1081 |       52 |       98 |      145 |      121 |       21
+  20 |     2254 |       83 |      160 |      234 |      195 |       30
+  24 |     3487 |      118 |      240 |      363 |      299 |       57

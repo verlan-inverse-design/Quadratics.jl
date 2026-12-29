@@ -1,0 +1,188 @@
+
+== working type Float64, extended DoubleFloats.Double64; 200 matrices a line, of orders 2 to 24
+grading, cluster | way | quotient the reference's, of 200 | most places off | reach the reference's | most places off | θ₁ off by, of itself, at most | not bounded by the inertia | the bound in places of the quotient, at most
+   0, none    | rotations        |  200 |         0 |  200 |         0 |  2.6e-30 |    0 |  1.9e-13
+   0, none    | below, no step   |  200 |         0 |  200 |         0 |  2.8e-28 |    0 |  6.0e+01
+   0, none    | below, one step  |  200 |         0 |  200 |         0 |  7.6e-32 |    0 |  1.9e-13
+   0, none    | below, two steps |  200 |         0 |  200 |         0 |  6.9e-32 |    0 |  1.9e-13
+   5, none    | rotations        |  200 |         0 |  200 |         0 |  1.5e-30 |    0 |  3.4e-09
+   5, none    | below, no step   |  170 |         1 |  200 |         0 |  1.0e-27 |    0 |  5.4e+03
+   5, none    | below, one step  |  200 |         0 |  200 |         0 |  5.4e-31 |    0 |  3.4e-09
+   5, none    | below, two steps |  200 |         0 |  200 |         0 |  1.1e-31 |    0 |  3.4e-09
+  10, none    | rotations        |  200 |         0 |  200 |         0 |  9.3e-31 |    0 |  4.5e-01
+  10, none    | below, no step   |  176 |        93 |  200 |         0 |  1.7e-23 |    0 |  2.2e+08
+  10, none    | below, one step  |  200 |         0 |  200 |         0 |  2.4e-31 |    0 |  4.5e-01
+  10, none    | below, two steps |  200 |         0 |  200 |         0 |  1.8e-31 |    0 |  4.5e-01
+  20, none    | rotations        |  200 |         0 |  200 |         0 |  6.0e-31 |    0 |  4.5e+19
+  20, none    | below, no step   |  179 |   2.2e+15 |  200 |         0 |  3.8e-01 |    0 |  8.8e+33
+  20, none    | below, one step  |  200 |         0 |  200 |         0 |  4.8e-31 |    0 |  4.5e+19
+  20, none    | below, two steps |  200 |         0 |  200 |         0 |  1.9e-31 |    0 |  4.5e+19
+  30, none    | rotations        |  200 |         0 |  200 |         0 |  7.1e-31 |    0 |  4.5e+39
+  30, none    | below, no step   |  171 |   2.2e+15 |  200 |         0 |  3.8e-01 |    0 |  8.8e+43
+  30, none    | below, one step  |  200 |         0 |  200 |         0 |  2.6e-31 |    0 |  4.5e+39
+  30, none    | below, two steps |  200 |         0 |  200 |         0 |  1.7e-31 |    0 |  4.5e+39
+   0, 4       | rotations        |  200 |         0 |  200 |         0 |  3.0e-30 |    0 |  1.9e-13
+   0, 4       | below, no step   |  200 |         0 |  200 |         0 |  5.7e-27 |    0 |  6.5e+01
+   0, 4       | below, one step  |  200 |         0 |  200 |         0 |  6.0e-32 |    0 |  1.9e-13
+   0, 4       | below, two steps |  200 |         0 |  200 |         0 |  7.2e-32 |    0 |  1.9e-13
+   0, 8       | rotations        |  200 |         0 |  200 |         0 |  2.8e-30 |    0 |  1.9e-13
+   0, 8       | below, no step   |  200 |         0 |  200 |         0 |  1.3e-23 |    0 |  6.0e+01
+   0, 8       | below, one step  |  200 |         0 |  200 |         0 |  6.1e-32 |    0 |  1.9e-13
+   0, 8       | below, two steps |  200 |         0 |  200 |         0 |  8.2e-32 |    0 |  1.9e-13
+   0, 12      | rotations        |  200 |         0 |  200 |         0 |  2.6e-30 |    0 |  1.9e-13
+   0, 12      | below, no step   |  200 |         0 |  200 |         0 |  1.4e-19 |    0 |  4.8e+01
+   0, 12      | below, one step  |  200 |         0 |  200 |         0 |  6.8e-32 |    0 |  4.7e-07
+   0, 12      | below, two steps |  200 |         0 |  200 |         0 |  8.2e-32 |    0 |  1.9e-13
+   0, 16      | rotations        |  200 |         0 |  200 |         0 |  2.6e-30 |    0 |  1.9e-13
+   0, 16      | below, no step   |  186 |         3 |  195 |         2 |  3.3e-16 |    0 |  6.5e+01
+   0, 16      | below, one step  |  190 |         3 |  198 |         1 |  3.6e-16 |    9 |  2.4e+00
+   0, 16      | below, two steps |  193 |         4 |  197 |         2 |  3.6e-16 |   10 |  2.3e+00
+   0, 24      | rotations        |  200 |         0 |  200 |         0 |  2.7e-30 |    0 |  1.9e-13
+   0, 24      | below, no step   |  179 |         3 |  195 |         2 |  2.9e-16 |    2 |  5.7e+01
+   0, 24      | below, one step  |  190 |         2 |  196 |         2 |  3.6e-16 |   10 |  2.0e+00
+   0, 24      | below, two steps |  188 |         2 |  197 |         2 |  3.7e-16 |   11 |  2.0e+00
+  10, 8       | rotations        |  200 |         0 |  200 |         0 |  1.1e-30 |    0 |  2.9e-09
+  10, 8       | below, no step   |  181 |        74 |  200 |         0 |  1.2e-27 |    0 |  1.2e+04
+  10, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.4e-31 |    0 |  2.9e-09
+  10, 8       | below, two steps |  200 |         0 |  200 |         0 |  1.8e-31 |    0 |  2.9e-09
+
+== working type ComplexF64, extended DoubleFloats.Double64; 200 matrices a line, of orders 2 to 24
+grading, cluster | way | quotient the reference's, of 200 | most places off | reach the reference's | most places off | θ₁ off by, of itself, at most | not bounded by the inertia | the bound in places of the quotient, at most
+   0, none    | rotations        |  200 |         0 |  200 |         0 |  2.6e-30 |    0 |  1.9e-13
+   0, none    | below, no step   |  200 |         0 |  200 |         0 |  4.9e-29 |    0 |  5.7e+01
+   0, none    | below, one step  |  200 |         0 |  200 |         0 |  6.5e-32 |    0 |  1.9e-13
+   0, none    | below, two steps |  200 |         0 |  200 |         0 |  6.1e-32 |    0 |  1.9e-13
+   5, none    | rotations        |  200 |         0 |  200 |         0 |  1.7e-30 |    0 |  5.8e-11
+   5, none    | below, no step   |  173 |         9 |  200 |         0 |  2.4e-27 |    0 |  1.0e+02
+   5, none    | below, one step  |  200 |         0 |  200 |         0 |  9.7e-32 |    0 |  5.8e-11
+   5, none    | below, two steps |  200 |         0 |  200 |         0 |  9.7e-32 |    0 |  5.8e-11
+  10, none    | rotations        |  200 |         0 |  200 |         0 |  1.1e-30 |    0 |  6.0e-06
+  10, none    | below, no step   |  172 |        66 |  200 |         0 |  3.2e-24 |    0 |  2.0e+04
+  10, none    | below, one step  |  200 |         0 |  200 |         0 |  1.4e-31 |    0 |  6.0e-06
+  10, none    | below, two steps |  200 |         0 |  200 |         0 |  2.6e-31 |    0 |  6.0e-06
+  20, none    | rotations        |  200 |         0 |  200 |         0 |  8.5e-30 |    0 |  1.4e+05
+  20, none    | below, no step   |  177 |   6.2e+02 |  200 |         0 |  1.3e-21 |    0 |  1.3e+09
+  20, none    | below, one step  |  200 |         0 |  200 |         0 |  3.6e-30 |    0 |  1.4e+05
+  20, none    | below, two steps |  200 |         0 |  200 |         0 |  3.2e-30 |    0 |  1.4e+05
+  30, none    | rotations        |  200 |         0 |  200 |         0 |  8.5e-30 |    0 |  1.8e+17
+  30, none    | below, no step   |  168 |   1.1e+04 |  200 |         0 |  1.9e-21 |    0 |  1.8e+17
+  30, none    | below, one step  |  200 |         0 |  200 |         0 |  5.3e-31 |    0 |  1.8e+17
+  30, none    | below, two steps |  200 |         0 |  200 |         0 |  4.0e-30 |    0 |  1.8e+17
+   0, 4       | rotations        |  200 |         0 |  200 |         0 |  2.4e-30 |    0 |  1.9e-13
+   0, 4       | below, no step   |  200 |         0 |  200 |         0 |  3.4e-27 |    0 |  4.9e+01
+   0, 4       | below, one step  |  200 |         0 |  200 |         0 |  7.2e-32 |    0 |  1.9e-13
+   0, 4       | below, two steps |  200 |         0 |  200 |         0 |  7.5e-32 |    0 |  1.9e-13
+   0, 8       | rotations        |  200 |         0 |  200 |         0 |  2.8e-30 |    0 |  1.9e-13
+   0, 8       | below, no step   |  200 |         0 |  200 |         0 |  4.1e-23 |    0 |  5.4e+01
+   0, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.0e-31 |    0 |  1.9e-13
+   0, 8       | below, two steps |  200 |         0 |  200 |         0 |  9.0e-32 |    0 |  1.9e-13
+   0, 12      | rotations        |  200 |         0 |  200 |         0 |  2.7e-30 |    0 |  1.9e-13
+   0, 12      | below, no step   |  200 |         0 |  200 |         0 |  1.2e-19 |    0 |  5.9e+01
+   0, 12      | below, one step  |  200 |         0 |  200 |         0 |  1.0e-31 |    0 |  3.9e-07
+   0, 12      | below, two steps |  200 |         0 |  200 |         0 |  9.0e-32 |    0 |  1.9e-13
+   0, 16      | rotations        |  200 |         0 |  200 |         0 |  2.7e-30 |    0 |  1.9e-13
+   0, 16      | below, no step   |  187 |         2 |  196 |         3 |  3.0e-16 |    0 |  6.2e+01
+   0, 16      | below, one step  |  193 |         3 |  197 |         3 |  4.0e-16 |    5 |  1.8e+00
+   0, 16      | below, two steps |  196 |         3 |  198 |         3 |  4.8e-16 |    6 |  4.1e-01
+   0, 24      | rotations        |  200 |         0 |  200 |         0 |  2.6e-30 |    0 |  1.9e-13
+   0, 24      | below, no step   |  188 |         2 |  198 |         1 |  2.8e-16 |    1 |  6.1e+01
+   0, 24      | below, one step  |  189 |         2 |  197 |         2 |  3.0e-16 |    8 |  1.2e+00
+   0, 24      | below, two steps |  191 |         2 |  200 |         0 |  3.1e-16 |    9 |  7.5e-02
+  10, 8       | rotations        |  200 |         0 |  200 |         0 |  1.0e-30 |    0 |  1.4e-07
+  10, 8       | below, no step   |  184 |        18 |  200 |         0 |  6.5e-28 |    0 |  6.0e+03
+  10, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.0e-31 |    0 |  1.4e-07
+  10, 8       | below, two steps |  200 |         0 |  200 |         0 |  9.9e-32 |    0 |  1.4e-07
+
+== working type Float32, extended Float64; 200 matrices a line, of orders 2 to 24
+grading, cluster | way | quotient the reference's, of 200 | most places off | reach the reference's | most places off | θ₁ off by, of itself, at most | not bounded by the inertia | the bound in places of the quotient, at most
+   0, none    | rotations        |  200 |         0 |  200 |         0 |  4.8e-15 |    0 |  1.6e-06
+   0, none    | below, no step   |  200 |         0 |  200 |         0 |  1.2e-10 |    0 |  5.4e+01
+   0, none    | below, one step  |  200 |         0 |  200 |         0 |  5.9e-16 |    0 |  2.0e-06
+   0, none    | below, two steps |  200 |         0 |  200 |         0 |  5.5e-16 |    0 |  1.6e-06
+   5, none    | rotations        |  200 |         0 |  200 |         0 |  6.6e-15 |    0 |  2.8e-02
+   5, none    | below, no step   |  174 |         2 |  200 |         0 |  1.1e-10 |    0 |  1.0e+03
+   5, none    | below, one step  |  200 |         0 |  200 |         0 |  1.5e-15 |    0 |  2.8e-02
+   5, none    | below, two steps |  200 |         0 |  200 |         0 |  8.1e-16 |    0 |  2.8e-02
+  10, none    | rotations        |  200 |         0 |  200 |         0 |  3.9e-15 |    0 |  3.8e+06
+  10, none    | below, no step   |  177 |   4.2e+06 |  200 |         0 |  3.8e-01 |    0 |  1.6e+15
+  10, none    | below, one step  |  200 |         0 |  200 |         0 |  1.0e-15 |    0 |  3.8e+06
+  10, none    | below, two steps |  200 |         0 |  200 |         0 |  1.9e-15 |    0 |  3.8e+06
+  20, none    | rotations        |  200 |         0 |  200 |         0 |  2.4e-15 |    0 |  3.8e+26
+  20, none    | below, no step   |  177 |   4.2e+06 |  200 |         0 |  1.0e+00 |    0 |  8.9e+32
+  20, none    | below, one step  |  198 |   1.3e+05 |  200 |         0 |  1.0e+00 |    0 |  9.3e+30
+  20, none    | below, two steps |  198 |   1.3e+05 |  200 |         0 |  1.0e+00 |    0 |  9.3e+30
+  30, none    | rotations        |  200 |         0 |  200 |         0 |  2.7e-15 |    0 |  3.8e+46
+  30, none    | below, no step   |  167 |   4.2e+06 |  200 |         0 |  1.0e+00 |    0 |  8.9e+52
+  30, none    | below, one step  |  197 |   1.4e+05 |  200 |         0 |  1.0e+00 |    0 |  9.3e+50
+  30, none    | below, two steps |  197 |   1.4e+05 |  200 |         0 |  1.0e+00 |    0 |  9.3e+50
+   0, 4       | rotations        |  200 |         0 |  200 |         0 |  5.8e-15 |    0 |  1.6e-06
+   0, 4       | below, no step   |  200 |         0 |  200 |         0 |  5.1e-10 |    0 |  6.6e+01
+   0, 4       | below, one step  |  200 |         0 |  200 |         0 |  8.9e-16 |    0 |  1.9e-05
+   0, 4       | below, two steps |  200 |         0 |  200 |         0 |  5.6e-16 |    0 |  1.6e-06
+   0, 8       | rotations        |  200 |         0 |  200 |         0 |  6.1e-15 |    0 |  1.6e-06
+   0, 8       | below, no step   |  200 |         0 |  200 |         0 |  1.0e-08 |    3 |  4.8e+01
+   0, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.0e-08 |   24 |  8.4e-02
+   0, 8       | below, two steps |  200 |         0 |  200 |         0 |  1.0e-08 |   25 |  8.3e-02
+   0, 12      | rotations        |  200 |         0 |  200 |         0 |  6.5e-15 |    0 |  1.6e-06
+   0, 12      | below, no step   |  200 |         0 |  200 |         0 |  6.8e-11 |    2 |  6.7e+01
+   0, 12      | below, one step  |  200 |         0 |  200 |         0 |  1.0e-12 |   26 |  8.4e-06
+   0, 12      | below, two steps |  200 |         0 |  200 |         0 |  1.0e-12 |   28 |  8.4e-06
+   0, 16      | rotations        |  200 |         0 |  200 |         0 |  6.2e-15 |    0 |  1.6e-06
+   0, 16      | below, no step   |  200 |         0 |  200 |         0 |  6.8e-11 |    0 |  6.7e+01
+   0, 16      | below, one step  |  200 |         0 |  200 |         0 |  7.7e-16 |    0 |  1.6e-06
+   0, 16      | below, two steps |  200 |         0 |  200 |         0 |  9.0e-16 |    0 |  1.6e-06
+   0, 24      | rotations        |  200 |         0 |  200 |         0 |  5.9e-15 |    0 |  1.6e-06
+   0, 24      | below, no step   |  200 |         0 |  200 |         0 |  6.8e-11 |    0 |  6.7e+01
+   0, 24      | below, one step  |  200 |         0 |  200 |         0 |  1.0e-15 |    0 |  2.3e-01
+   0, 24      | below, two steps |  200 |         0 |  200 |         0 |  7.7e-16 |    0 |  2.3e-01
+  10, 8       | rotations        |  200 |         0 |  200 |         0 |  4.4e-15 |    0 |  2.4e-02
+  10, 8       | below, no step   |  187 |   1.3e+02 |  200 |         0 |  4.8e-10 |    0 |  3.4e+04
+  10, 8       | below, one step  |  200 |         0 |  200 |         0 |  9.6e-16 |    0 |  2.4e-02
+  10, 8       | below, two steps |  200 |         0 |  200 |         0 |  7.6e-16 |    0 |  2.4e-02
+
+== working type ComplexF32, extended Float64; 200 matrices a line, of orders 2 to 24
+grading, cluster | way | quotient the reference's, of 200 | most places off | reach the reference's | most places off | θ₁ off by, of itself, at most | not bounded by the inertia | the bound in places of the quotient, at most
+   0, none    | rotations        |  200 |         0 |  200 |         0 |  5.6e-15 |    0 |  1.6e-06
+   0, none    | below, no step   |  200 |         0 |  200 |         0 |  6.3e-11 |    0 |  6.5e+01
+   0, none    | below, one step  |  200 |         0 |  200 |         0 |  5.7e-16 |    0 |  3.1e-06
+   0, none    | below, two steps |  200 |         0 |  200 |         0 |  4.8e-16 |    0 |  1.6e-06
+   5, none    | rotations        |  200 |         0 |  200 |         0 |  7.2e-15 |    0 |  4.9e-04
+   5, none    | below, no step   |  171 |         5 |  200 |         0 |  4.4e-10 |    0 |  1.4e+02
+   5, none    | below, one step  |  200 |         0 |  200 |         0 |  8.2e-16 |    0 |  4.9e-04
+   5, none    | below, two steps |  200 |         0 |  200 |         0 |  8.0e-16 |    0 |  4.9e-04
+  10, none    | rotations        |  200 |         0 |  200 |         0 |  5.1e-15 |    0 |  5.0e+01
+  10, none    | below, no step   |  178 |   1.4e+02 |  200 |         0 |  2.0e-07 |    0 |  3.3e+04
+  10, none    | below, one step  |  200 |         0 |  200 |         0 |  9.0e-16 |    0 |  5.0e+01
+  10, none    | below, two steps |  200 |         0 |  200 |         0 |  3.0e-15 |    0 |  5.0e+01
+  20, none    | rotations        |  200 |         0 |  200 |         0 |  8.5e-14 |    0 |  1.2e+12
+  20, none    | below, no step   |  177 |        72 |  200 |         0 |  5.3e-05 |    0 |  1.2e+12
+  20, none    | below, one step  |  200 |         0 |  200 |         0 |  8.9e-15 |    0 |  1.2e+12
+  20, none    | below, two steps |  200 |         0 |  200 |         0 |  8.6e-15 |    0 |  1.2e+12
+  30, none    | rotations        |  200 |         0 |  200 |         0 |  5.9e-14 |    0 |  1.5e+24
+  30, none    | below, no step   |  172 |   1.8e+06 |  200 |         0 |  1.0e+00 |    0 |  1.6e+51
+  30, none    | below, one step  |  198 |   5.3e+05 |  200 |         0 |  1.0e+00 |    0 |  8.0e+50
+  30, none    | below, two steps |  198 |   5.3e+05 |  200 |         0 |  1.0e+00 |    0 |  8.0e+50
+   0, 4       | rotations        |  200 |         0 |  200 |         0 |  6.2e-15 |    0 |  1.6e-06
+   0, 4       | below, no step   |  200 |         0 |  200 |         0 |  9.6e-10 |    0 |  5.4e+01
+   0, 4       | below, one step  |  200 |         0 |  200 |         0 |  6.4e-16 |    0 |  1.9e-04
+   0, 4       | below, two steps |  200 |         0 |  200 |         0 |  6.3e-16 |    0 |  1.6e-06
+   0, 8       | rotations        |  200 |         0 |  200 |         0 |  5.4e-15 |    0 |  1.6e-06
+   0, 8       | below, no step   |  200 |         0 |  200 |         0 |  9.9e-09 |    3 |  5.8e+01
+   0, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.0e-08 |   14 |  8.4e-02
+   0, 8       | below, two steps |  200 |         0 |  200 |         0 |  1.0e-08 |   17 |  8.3e-02
+   0, 12      | rotations        |  200 |         0 |  200 |         0 |  5.1e-15 |    0 |  1.6e-06
+   0, 12      | below, no step   |  200 |         0 |  200 |         0 |  1.7e-09 |    3 |  5.7e+01
+   0, 12      | below, one step  |  200 |         0 |  200 |         0 |  1.0e-12 |   14 |  4.6e-04
+   0, 12      | below, two steps |  200 |         0 |  200 |         0 |  1.0e-12 |   17 |  6.3e-06
+   0, 16      | rotations        |  200 |         0 |  200 |         0 |  5.6e-15 |    0 |  1.6e-06
+   0, 16      | below, no step   |  200 |         0 |  200 |         0 |  1.7e-09 |    0 |  5.7e+01
+   0, 16      | below, one step  |  200 |         0 |  200 |         0 |  9.6e-16 |    0 |  4.6e-04
+   0, 16      | below, two steps |  200 |         0 |  200 |         0 |  7.4e-16 |    0 |  1.6e-06
+   0, 24      | rotations        |  200 |         0 |  200 |         0 |  6.2e-15 |    0 |  1.6e-06
+   0, 24      | below, no step   |  200 |         0 |  200 |         0 |  1.7e-09 |    0 |  5.7e+01
+   0, 24      | below, one step  |  200 |         0 |  200 |         0 |  1.1e-15 |    0 |  4.6e-04
+   0, 24      | below, two steps |  200 |         0 |  200 |         0 |  1.2e-15 |    0 |  1.6e-06
+  10, 8       | rotations        |  200 |         0 |  200 |         0 |  3.8e-15 |    0 |  1.2e+00
+  10, 8       | below, no step   |  190 |        88 |  200 |         0 |  1.3e-09 |    0 |  2.9e+04
+  10, 8       | below, one step  |  200 |         0 |  200 |         0 |  1.6e-15 |    0 |  1.2e+00
+  10, 8       | below, two steps |  200 |         0 |  200 |         0 |  8.5e-16 |    0 |  1.2e+00
