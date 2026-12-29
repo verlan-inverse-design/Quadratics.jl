@@ -621,6 +621,91 @@ DEBUGGING &&
     @test Quadratics._spanBelow(zeros(X, 0, 0), 0) == 0
 end
 
+DEBUGGING &&
+@testset "a count's readings from below: $T" for T in (Float64, ComplexF64)
+    # The two readings that a search takes of a count (`_wallReadings`): the
+    # quotient μ + θ₁/‖Ṽu₁‖² of S̃'s least eigenpair and the reach
+    # e/‖Ṽu₀‖² of its eigenvalue nearest zero, from the eigenvectors of S̃
+    # rounded to the working precision with a step of inverse iteration in
+    # S̃'s type, and from the rotations where those pairs do not stand
+    # (developer notes §6, "The readings from below"). Beside the readings
+    # of S̃'s eigenpairs in BigFloat, on S̃ = G W Λ Wᴴ G and Ṽ = Q G in the
+    # extended type: W unitary, Q of orthonormal columns, G a grading of g
+    # orders of magnitude, and Λ with its least eigenvalue at −1, the next
+    # at −1 + 10⁻ᶜ where a cluster is asked, one at 10⁻³ and the rest of
+    # size 0.1 to 2 with either sign. At μ = 0, where nothing of the
+    # quotient hides behind the shift.
+    RX = Quadratics._extendedType(Float64)
+    X = T <: Complex ? Complex{RX} : RX
+    rng = Xoshiro(43)
+    unitary(n, k) = X.(Matrix(qr(randn(rng, T, n, k)).Q)[:, 1:k])
+    function made(K, grading, cluster)
+        Λ = [(rand(rng, Bool) ? 1 : -1) * (0.1 + 1.9 * rand(rng)) for _ in 1:K]
+        Λ[1] = -1.0
+        K > 1 && (Λ[2] = cluster === nothing ? 1e-3 : -1 + exp10(-cluster))
+        K > 2 && cluster !== nothing && (Λ[3] = 1e-3)
+        G = Diagonal(RX[exp10(-big(grading) * (k - 1) / max(K - 1, 1))
+                        for k in 1:K])
+        W = unitary(K, K)
+        S = hermitianPart(G * (W * Diagonal(RX.(Λ)) * W') * G)
+        V = Matrix(unitary(2K, K) * G)
+        return (; λ = nothing, rotations = nothing, S, V, ρ² = RX(1e-20),
+                allowance = RX(1e-28) * sum(abs2, V))
+    end
+    # The readings of the eigenpairs in BigFloat, as `_wallReadings` forms
+    # them of its own.
+    function reference(parts, μ, δ)
+        TB = T <: Complex ? Complex{BigFloat} : BigFloat
+        S, V = TB.(parts.S), TB.(parts.V)
+        λ, U = hermitianEigen(JuliaBackend(), S)
+        rate(k) = sum(abs2, V * view(U, :, k))
+        nearest = rate(argmin(abs.(λ)))
+        bound = big(parts.ρ²) / δ + big(parts.allowance)
+        return μ + λ[1] / rate(1),
+               sum(abs2, V) <= Quadratics._WALL_REACH_SCALE * length(λ) *
+                                nearest ? bound / nearest : big(0.0)
+    end
+    μ, δ = 0.0, 1e-9
+    stood = Dict(false => 0, true => 0)
+    for K in (2, 3, 6, 12), (grading, cluster, resolved) in
+            ((0, nothing, true), (10, nothing, true), (30, nothing, true),
+             (0, 6, true), (10, 6, true), (0, 13, false), (0, 20, false)),
+        _ in 1:3
+        parts = made(K, grading, cluster)
+        quotient, reach = Quadratics._wallReadings(parts, μ, δ)
+        exact = reference(parts, μ, δ)
+        @test within(quotient, exact[1]; rtol = 4 * eps())
+        @test within(reach, exact[2]; rtol = 4 * eps())
+        # From below wherever the working precision resolves S̃'s least
+        # eigenvalues; where it does not (a cluster 10⁻¹³ apart or less),
+        # the rotations' wherever the step has not reached a pair.
+        below = Quadratics._pairsFromBelow(parts.S, Float64)
+        resolved ? (@test below !== nothing) : (stood[below !== nothing] += 1)
+        below === nothing && continue
+        θ, u₁, u₀ = below
+        tolerance = Quadratics._BELOW_ROUNDINGS * K * eps(RX) *
+                    opnorm(parts.S, 1)
+        @test norm(parts.S * u₁ .- θ .* u₁) <= tolerance
+        @test within(norm(u₁), 1; rtol = 64 * eps(RX))
+        @test within(norm(u₀), 1; rtol = 64 * eps(RX))
+        @test Quadratics._spanBelow(parts.S, θ - 2 * tolerance) == 0
+    end
+    # Clusters that the working precision does not resolve are left to the
+    # rotations in some of the cases at least: a step from a vector that
+    # mixes the two lands on neither.
+    @test stood[false] > 0
+    # Nothing from below for an S̃ of order 1, for one that is zero (no
+    # factorization of the step holds), and in single precision.
+    one = made(1, 0, nothing)
+    @test Quadratics._pairsFromBelow(one.S, Float64) === nothing
+    @test Quadratics._wallReadings(one, μ, δ)[1] ==
+          Float64(one.S[1, 1] / sum(abs2, one.V))
+    @test Quadratics._pairsFromBelow(zeros(X, 3, 3), Float64) === nothing
+    X32 = T <: Complex ? ComplexF64 : Float64
+    @test Quadratics._pairsFromBelow(X32.(made(4, 0, nothing).S), Float32) ===
+          nothing
+end
+
 @testset "direct methods: the wall's span eliminated: $T" for T in
         (Float64, ComplexF64)
     # A = M − γvvᴴ, M = D + local groups on six blocks of four, v M's least
