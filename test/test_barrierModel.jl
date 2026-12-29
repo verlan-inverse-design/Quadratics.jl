@@ -380,16 +380,16 @@ DEBUGGING &&
     ones_ = ones(T, n)
     function parts(f)
         family = L.families[f]
-        errors = family.errors!
+        data = family.data
         if family isa DiagonalFamily
-            return [Matrix(Diagonal(RealT.(Array(errors.d₀) .* (1:n .== i))))
+            return [Matrix(Diagonal(RealT.(Array(data.d₀) .* (1:n .== i))))
                     for i in 1:n]
         elseif family isa ProductFamily
-            s, a = Array(errors.s), Array(errors.a)
+            s, a = Array(data.s), Array(data.a)
             return [(Bᵢ = conj(s[i]) * (1:n .== i) * a'; -(Bᵢ + Bᵢ') / 2)
                     for i in 1:n]
         else
-            return [denseA(L, 1) * 0 + Matrix(applyA(adapt(Array, errors.q),
+            return [denseA(L, 1) * 0 + Matrix(applyA(adapt(Array, data.q),
                                                      Matrix{T}(I, n, n)))]
         end
     end
