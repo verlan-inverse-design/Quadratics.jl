@@ -170,6 +170,48 @@ function _substitute!(::JuliaBackend, F::LUFactorization,
     return X
 end
 
+# Substitution in the promoted element type of A and B, a column of the
+# right-hand side at a time, by the stored columns of the triangle in both
+# cases. With T, each unknown found takes its multiples of T's column off
+# those still to find; with Tᴴ, whose rows T's columns are, each unknown is
+# what the ones found leave of its entry (the orders of LinearAlgebra's
+# substitutions: developer notes §8, "Triangular solves").
+function solveTriangular(::JuliaBackend, A::AbstractMatrix,
+                         B::AbstractVecOrMat; upper::Bool = false,
+                         adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    T = promote_type(eltype(A), eltype(B))
+    solution = _triangularSolution(T, A, B, unit)
+    n = size(A, 1)
+    X = reshape(solution, n, :)
+    # The unknowns in the order found: downward for the lower triangular of
+    # T and Tᴴ, and the rows beside the diagonal in the triangle's column.
+    found = upper == adjoint ? (1:1:n) : (n:-1:1)
+    for c in axes(X, 2), k in found
+        beside = upper ? (1:k-1) : (k+1:n)
+        if adjoint
+            x = X[k, c]
+            for i in beside
+                x -= conj(A[i, k]) * X[i, c]
+            end
+            X[k, c] = unit ? x : x / conj(A[k, k])
+        else
+            x = unit ? X[k, c] : X[k, c] / A[k, k]
+            X[k, c] = x
+            iszero(x) && continue
+            for i in beside
+                X[i, c] -= A[i, k] * x
+            end
+        end
+    end
+    return solution
+end
+
+# The substitution on the identity's columns, whose zeros it passes over.
+_unitLowerInverse(::JuliaBackend, L::AbstractMatrix)::Matrix =
+    solveTriangular(JuliaBackend(), L, Matrix{eltype(L)}(I, size(L)...);
+                    unit = true)
+
 # Cholesky A = LLᴴ from the lower triangle, then forward and back
 # substitution.
 function choleskySolve(::JuliaBackend, A::AbstractMatrix,

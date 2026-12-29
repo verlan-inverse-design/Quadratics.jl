@@ -190,6 +190,24 @@ choleskySolve(A::AbstractMatrix, B::AbstractVecOrMat)::AbstractVecOrMat =
     choleskySolve(linearAlgebraBackend(A, B), A, B)
 
 """
+    solveTriangular(A, B; upper = false, adjoint = false, unit = false)
+    solveTriangular(backend, A, B; upper, adjoint, unit)
+
+`T⁻¹B` in a new array, by substitution, for the triangular matrix `T` that one
+triangle of the square `A` describes: its lower one, or its upper one with
+`upper = true`. `adjoint = true` gives `T⁻ᴴB`, and with `unit = true` the
+diagonal of `T` is taken for ones. `A`'s other triangle is not read, nor its
+diagonal with `unit`, so that a factor stored beside another serves as it
+is. Throws `SingularException` at the first exactly zero entry of a diagonal
+that is read; it estimates no condition number, and a solution that
+overflows comes back as it is.
+"""
+solveTriangular(A::AbstractMatrix, B::AbstractVecOrMat; upper::Bool = false,
+                adjoint::Bool = false,
+                unit::Bool = false)::AbstractVecOrMat =
+    solveTriangular(linearAlgebraBackend(A, B), A, B; upper, adjoint, unit)
+
+"""
     isPositiveDefinite(A)
     isPositiveDefinite(backend, A)
 
@@ -344,6 +362,20 @@ end
 # solve overwrites with the solution and returns.
 _solutionLike(A, B)::AbstractVecOrMat =
     copyto!(similar(B, eltype(A), size(B)), B)
+
+# The right-hand side of a triangular solve, copied into an array of the
+# element type T, after the checks that the backends share: a square A, B's
+# rows, and no exact zero on a diagonal that is read.
+function _triangularSolution(::Type{T}, A::AbstractMatrix, B::AbstractVecOrMat,
+                             unit::Bool)::AbstractVecOrMat where {T}
+    n = _checkSquare(A)
+    _checkRightHandSide(A, B)
+    if !unit
+        place = findfirst(k -> iszero(A[k, k]), 1:n)
+        place === nothing || throw(SingularException(place))
+    end
+    return copyto!(similar(B, T, size(B)), B)
+end
 
 # The Hermitian matrix that the lower triangle of A describes (CPU, Julia).
 function _hermitianFromLower(A::AbstractMatrix)::Matrix
