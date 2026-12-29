@@ -60,8 +60,8 @@ readingsByRotations(parts::NamedTuple, μ::Real, δ::Real)::Tuple =
 
 # The working type of an extended one.
 workingType(::Type{TE}) where {TE<:Real} =
-    TE === BigFloat ? Quad.Double64 :
-    TE === Quad.Double64 ? Float64 : Float32
+    TE === BigFloat ? Quad.Twice64 :
+    TE === Quad.Twice64 ? Float64 : Float32
 workingType(::Type{Complex{TE}}) where {TE} = Complex{workingType(TE)}
 
 # A vector u of the working precision in S's type, with its Rayleigh
@@ -254,7 +254,7 @@ end
 
 function timing(; orders = (4, 6, 8, 12, 16, 20, 24), repeats = 30)::Nothing
     println("\n== a reading's microseconds (the least of ", repeats,
-            "), Float64 with Double64: order | rotations | below, no step ",
+            "), Float64 with Twice64: order | rotations | below, no step ",
             "| one step | two steps | one step and the inertia's bound | ",
             "one inertia of S̃")
     for K in orders
