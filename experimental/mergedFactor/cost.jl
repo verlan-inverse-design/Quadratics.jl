@@ -204,8 +204,8 @@ function pointsFile(file::String)::Nothing
     line("factored form at a point, W by its entries", total[9])
     line("factored form with one round, made at the call", total[10])
     line("factored form, one round, held, W by entries", total[11])
-    line("merged as it chooses (dense here), no count", total[12])
-    line("merged as it chooses (dense here), with its count", total[13])
+    line("merged as it chooses, no count", total[12])
+    line("merged as it chooses, with its count", total[13])
     @printf("  merged point / package point: %.2f; the factor made %d times, %s",
             total[6] / total[2], made, "served $served\n")
     @printf("  worst error in ε: merged as it chooses %.2f; factored, held, %s",

@@ -1,0 +1,73 @@
+threads: Julia 4, BLAS 4 (libopenblas64_.so); the package's backend Quadratics.FaerBackend(); times in ms, the least of a few calls
+
+n 1000, F 12: 28 stored columns, m = 28; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.1980144137023483, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 0.9427826902423679, steps = 2, widened = 0)
+  solve(q)                                                  1.492 ms
+  solve(q) without the status' count                        1.425 ms    0.95 × solve(q)
+  the package's basis (_solvedForm), made                   1.046 ms    0.70 × solve(q)
+  the package at a point, its bases held                    0.287 ms    0.19 × solve(q)
+  columnSolve, rounds as it has them                        1.912 ms    1.28 × solve(q)
+  columnSolve, no rounds                                    1.582 ms    1.06 × solve(q)
+  merged, all made at the call                              1.716 ms    1.15 × solve(q)
+  merged with the count certified, made at the call         2.136 ms    1.43 × solve(q)
+  merged at a point, basis and factor held                  0.420 ms    0.28 × solve(q)
+    the basis, made (reducedForm)                           1.165 ms    0.78 × solve(q)
+    the basis, held and checked                             0.098 ms    0.07 × solve(q)
+    the factor off the basis (one triangular solve)         0.113 ms    0.08 × solve(q)
+    W and f in the wide type (wideCore)                     0.156 ms    0.10 × solve(q)
+    the point: Gram matrix, small system, guard             0.119 ms    0.08 × solve(q)
+    the solve at the point                                  0.030 ms    0.02 × solve(q)
+  merged at a point, W by its entries                       0.334 ms    0.22 × solve(q)
+    W and f by the entries that are not zero                0.069 ms    0.05 × solve(q)
+  merged with one round, all made at the call               2.037 ms    1.37 × solve(q)
+  merged with one round at a point, held                    0.846 ms    0.57 × solve(q)
+  merged with one round at a point, W by its entries        1.061 ms    0.71 × solve(q)
+  merged point / package point: 1.46 (W by its entries: 1.16); merged / solve(q): 1.15
+  with one round: 2.95 (W by its entries: 3.70); 1.37
+
+n 20000, F 38: 92 stored columns, m = 92; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.029250049415718, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 0.9991062270019904, steps = 2, widened = 0)
+  solve(q)                                                196.117 ms
+  solve(q) without the status' count                      145.001 ms    0.74 × solve(q)
+  the package's basis (_solvedForm), made                 121.262 ms    0.62 × solve(q)
+  the package at a point, its bases held                   19.093 ms    0.10 × solve(q)
+  columnSolve, rounds as it has them                      179.550 ms    0.92 × solve(q)
+  columnSolve, no rounds                                  147.539 ms    0.75 × solve(q)
+  merged, all made at the call                            136.017 ms    0.69 × solve(q)
+  merged with the count certified, made at the call       150.304 ms    0.77 × solve(q)
+  merged at a point, basis and factor held                 11.506 ms    0.06 × solve(q)
+    the basis, made (reducedForm)                         113.053 ms    0.58 × solve(q)
+    the basis, held and checked                             2.265 ms    0.01 × solve(q)
+    the factor off the basis (one triangular solve)         8.228 ms    0.04 × solve(q)
+    W and f in the wide type (wideCore)                     1.771 ms    0.01 × solve(q)
+    the point: Gram matrix, small system, guard             9.076 ms    0.05 × solve(q)
+    the solve at the point                                  0.516 ms    0.00 × solve(q)
+  merged at a point, W by its entries                      10.342 ms    0.05 × solve(q)
+    W and f by the entries that are not zero                0.816 ms    0.00 × solve(q)
+  merged with one round, all made at the call             179.643 ms    0.92 × solve(q)
+  merged with one round at a point, held                   46.001 ms    0.23 × solve(q)
+  merged with one round at a point, W by its entries       34.701 ms    0.18 × solve(q)
+  merged point / package point: 0.60 (W by its entries: 0.54); merged / solve(q): 0.69
+  with one round: 2.41 (W by its entries: 1.82); 0.92
+
+n 4000, F 115: 303 stored columns, m = 303; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.5121702120019185, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 1.2668552762620027, steps = 2, widened = 0)
+  solve(q)                                                236.027 ms
+  solve(q) without the status' count                      228.436 ms    0.97 × solve(q)
+  the package's basis (_solvedForm), made                 183.908 ms    0.78 × solve(q)
+  the package at a point, its bases held                   43.201 ms    0.18 × solve(q)
+  columnSolve, rounds as it has them                      262.538 ms    1.11 × solve(q)
+  columnSolve, no rounds                                  230.817 ms    0.98 × solve(q)
+  merged, all made at the call                            234.753 ms    0.99 × solve(q)
+  merged with the count certified, made at the call       455.840 ms    1.93 × solve(q)
+  merged at a point, basis and factor held                 41.354 ms    0.18 × solve(q)
+    the basis, made (reducedForm)                         188.846 ms    0.80 × solve(q)
+    the basis, held and checked                             9.105 ms    0.04 × solve(q)
+    the factor off the basis (one triangular solve)         6.991 ms    0.03 × solve(q)
+    W and f in the wide type (wideCore)                    19.002 ms    0.08 × solve(q)
+    the point: Gram matrix, small system, guard             7.517 ms    0.03 × solve(q)
+    the solve at the point                                  2.790 ms    0.01 × solve(q)
+  merged at a point, W by its entries                      30.035 ms    0.13 × solve(q)
+    W and f by the entries that are not zero                8.405 ms    0.04 × solve(q)
+  merged with one round, all made at the call             270.987 ms    1.15 × solve(q)
+  merged with one round at a point, held                   69.298 ms    0.29 × solve(q)
+  merged with one round at a point, W by its entries       59.852 ms    0.25 × solve(q)
+  merged point / package point: 0.96 (W by its entries: 0.70); merged / solve(q): 0.99
+  with one round: 1.60 (W by its entries: 1.39); 1.15

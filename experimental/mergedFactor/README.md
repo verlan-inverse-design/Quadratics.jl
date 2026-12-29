@@ -10,15 +10,16 @@ A prototype. Nothing in the package loads this folder, and CI does not run its t
 2. *The loss has a law, and the guard is the comparison.* With a working-precision factor the form $\mathbf{x} = \mathbf{D}^{-1}\mathbf{b} + \text{correction}$ loses $\varepsilon$ times what that sum cancels, whichever of its pieces is made exact. What a row can cancel is $1/|d_i(\mathbf{A}^{-1})_{ii}|$: the row of the held factor, brought into the point's factor, against the point's small system. Rows above a bound (16) have their $d_i$ raised and are put right by a small system of their own. Nothing is declined for its diagonal. Checked against exact amplifications, no row of 298 programs is left beyond the bound.
 3. *It is a whole solve.* Equalities; the wall's span, eliminated by the package's own parts; rounds of refinement that hold under a spread and near a wall; a dense solve in the wide type for the quadratics that the factored form does not suit; the count of negative eigenvalues, with a certificate.
 4. *What it shows.* With one round every one of 298 programs is within $0.46\varepsilon$ of its exact solution and every one of 1085 points of dual solves within $0.57\varepsilon$; the count is right in all of them.
-5. *What it costs* is in the tables below (TIMINGS).
+5. *What it costs.* Made at the call, the time of `solve(q)` (0.86 to 1.08 times at the notes' three sizes, where `columnSolve` takes 1.11 to 1.27); at a point whose basis is held, 0.5 to 1.4 times the package's own held point (0.5 to 1.06 with the wide core summed over its entries); inside dual solves, a fifth to a third of the seconds of the package's slot solves. A round of refinement costs 1.5 to 4 times a held point, and the certificate up to the time of the solve.
 
 | file | what it holds |
 |---|---|
 | `mergedFactor.jl` | the module `MergedFactor`: `mergedSolve`, and its parts `pointOf`, `formOf`, `setupOf`, `coreOf`, `pointFactor`, `reducedPoint`, `wallPoint`, `solveAt`, `certifiedCount`, `Held` |
-| `tests.jl` | its tests, run by hand (421) |
+| `tests.jl` | its tests, run by hand (420; Julia 1.13 and 1.10) |
 | `accuracy.jl`, `points.jl` | errors against exact solutions: three sets of programs, and the quadratics dumped at every outer step of dual solves |
 | `cost.jl` | times beside the package's solve and `columnSolve`, at the notes' sizes and at the dual solves' points |
 | `dualSolves.jl` | the earlier study's hook into the playground's dual solves, with the merged solve timed beside the package's slot solves |
+| `guardReadings.jl`, `certifiedCounts.jl`, `crossover.jl`, `spanColumns.jl` | the guard's readings beside exact ones, the certified counts beside exact ones, where the dense solve is the faster, and solves of a caller's columns with a span against exact ones |
 | `anatomy.jl`, `rowsStudy.jl`, `raisedStudy.jl`, `heldStudy.jl` | the steps that led here (where the loss comes from, rows taken out, rows raised, the factor held), as they ran at `55db29c`; not run since |
 
 `experimental/columnFactor/columnSolve.jl` changed in five places, with none of its results: `reducedForm` takes the package's held bases and returns the basis, the equalities' columns and offsets with the form; the rounds' loop stands alone (`refinedRounds`); `refine` takes the size to converge to; the host's unit columns are not copied. Its 209 tests pass (Julia 1.13 and 1.10).
@@ -83,7 +84,9 @@ A round takes the errors of the form on the basis first (`factoredErrors`: the f
 
 ## The dense solve on the equalities' subspace
 
-Where the columns span half the rows or more the factored form has nothing to gain (every row is raised), and neither has it on a quadratic of a few dozen rows. There $\mathbf{x} = \mathbf{x}_0 + \mathbf{N}\mathbf{y}$ with $\mathbf{N}$ an orthonormal basis of the equalities' complement, $\mathbf{N}^{\dagger}\mathbf{A}\mathbf{N}$ formed from the quadratic as stored and factored by LU, all in the wide type, and $\mathbf{x}$ rounded once (`reducedPoint`). $\mathbf{N}$ is made by Householder's reflections in the wide type: made in the working precision it tilts the subspace by $\varepsilon$, which a stiff column near an equality's multiplies ($45\varepsilon$ on one program, 0.17 after). It is taken for up to 64 free rows, and up to 256 where the columns span half of them or more than half the rows would be raised; not where the matrix's condition number exceeds $\varepsilon/(64\,\varepsilon_w)$, about $7\times 10^{13}$, beyond which the wide type's own rounding shows (stiff families and a wall at once, or a diagonal over many decades): the factored form is the solve there.
+Where nearly every row would be raised (as many columns as rows) the factored form has nothing to gain: the correction is a dense system of the rows in the wide type. There $\mathbf{x} = \mathbf{x}_0 + \mathbf{N}\mathbf{y}$ with $\mathbf{N}$ an orthonormal basis of the equalities' complement, $\mathbf{N}^{\dagger}\mathbf{A}\mathbf{N}$ formed from the quadratic as stored and factored by LU, all in the wide type, and $\mathbf{x}$ rounded once (`reducedPoint`). $\mathbf{N}$ is made by Householder's reflections in the wide type: made in the working precision it tilts the subspace by $\varepsilon$, which a stiff column near an equality's multiplies ($45\varepsilon$ on one program, 0.17 after).
+
+It is taken where more than half the rows would be raised, for up to 256 free rows, and before anything else for up to 16 free rows with as many stored columns (the dual solves' slots), where the columns' basis is most of a solve. Not on size alone: on seven columns it costs 1.6 times `solve(q)` at 12 rows, 12 times at 32 and 61 times at 64, where the factored form stays at 0.9 to 1.2. And not where the matrix's condition number exceeds $\varepsilon/(64\,\varepsilon_w)$, about $7\times 10^{13}$, beyond which the wide type's own rounding shows (stiff families and a wall at once, or a diagonal over many decades): the factored form is the solve there.
 
 ## The wall's span
 
@@ -107,12 +110,12 @@ Errors of $\mathbf{x}$ in $\varepsilon$ against BigFloat solutions (320 bits) of
 | diagonal spread up, 8 and 16 decades | 40 | 4.1, 14, 43 | 0.21, 0.28, 0.32 | 0.21, 0.28, 0.32 | declines 27; else 0.22, 0.32, 0.40 | 9.2, 41, 111 |
 | entries of the diagonal zero, negative or tiny | 40 | 1.6, 7.8, 12 | 0.22, 0.29, 0.35 | 0.22, 0.29, 0.35 | declines 31; else 1.4, $3\times 10^{5}$, $3\times 10^{5}$ | 4.5, 87, 247 |
 | the same with cores of both signs | 40 | 1.8, 4.0, 12 | 0.20, 0.27, 0.37 | 0.20, 0.26, 0.37 | declines 26; else 0.23, 2.5, $1.5\times 10^{6}$ | 3.7, 84, 854 |
-| points of dual solves, 12 and 20 variables | 1085 | 0.81, 2.3, 181 | 0.21, 0.30, 0.57 | 0.21, 0.27, 0.43 | 0.21, 0.35, 0.59 | 0.84, 8.6, $1.4\times 10^{4}$ |
+| points of dual solves, 12 and 20 variables | 1085 | 0.81, 2.3, 181 | 0.21, 0.30, 0.57 | 0.21, 0.27, 0.50 | 0.21, 0.35, 0.59 | 0.84, 8.6, $1.4\times 10^{4}$ |
 | the same points, the wall's span named | 1085 | 1.0, 6.3, 394 | 0.30, 0.43, 0.88 | | | 0.85, 4.1, $1.0\times 10^{4}$ |
 
-- *The path it chooses:* the dense solve at 1057 of the 1085 points and 46 of the 298 programs, the factored form at the others (every program spread downward: their condition numbers are beyond the dense solve's).
+- *The path it chooses:* the dense solve at 935 of the 1085 points (those of 12 variables but for a few whose condition numbers are beyond it) and 11 of the 298 programs (as many columns as rows), the factored form at the others.
 - *The counts.* The count of negative eigenvalues equals the exact one in all 298 programs (up to 22 negative eigenvalues) and at all 1085 points. Certified, it is right in 293 programs and at every point, and never wrong; five programs spread over sixteen decades have no certificate (their least eigenvalue is within the wide matrix's own rounding).
-- *The guard against exact amplifications* (`deviceTests` record `guard-readings-exact.tsv`: every factorization of every program, with $\hat d_i(\hat{\mathbf{A}}^{-1})_{ii}$ in BigFloat): at the last factorization the largest exact amplification is 15.9, no reading passed a row amplified by more than twice the bound, and the factorizations were 1 (162 programs), 2 (133) or 3 (3).
+- *The guard against exact amplifications* (`guardReadings.jl`: every factorization of every program, with $\hat d_i(\hat{\mathbf{A}}^{-1})_{ii}$ in BigFloat): at the last factorization the largest exact amplification is 15.9, no reading passed a row amplified by more than twice the bound, and the factorizations were 1 (162 programs), 2 (133) or 3 (3).
 - *Rows raised:* none on flat programs but where the basis has as many columns as rows; a median of 3 to 4 and at most 34 under a spread; at the points 0 to 2 (the entries that are not positive).
 - *The tail at the points without rounds is the problems' own.* 28 of 1085 points are above $10\varepsilon$ and 2 above 100 (the package's `solve`: 99 and 23). At the five worst, one unit in the last place of the stored diagonal moves the exact solution by 9 to $66\varepsilon$, and of the stored columns by 300 to $49\,000\varepsilon$. The guard reads nothing there (amplification 1 to 1.5): it is conditioning near the wall, which the span or a round answers.
 - *The span named at every point* (the eigenvector of the least eigenvalue, which is $3\times 10^{-5}$ at the median and 0.2 at the most). Without rounds the factored form is the worse for it: 91 points above $10\varepsilon$ against 28 without the span, where the package's solve gains from it (47 against 99). With one round every point is under $0.9\varepsilon$. Why the span costs the factored form accuracy before its round was not looked into.
@@ -120,11 +123,86 @@ Errors of $\mathbf{x}$ in $\varepsilon$ against BigFloat solutions (320 bits) of
 
 ## What it costs
 
-TIMINGS
+`cost.jl`, the least of five calls; the package's backend is faer, sequential. The machine was shared with another session (a load of 1 to 2 beside these runs), so the figures move by about a tenth. Times in ms.
+
+One Julia thread and one BLAS thread, on a performance core:
+
+| | 1000 rows, m = 28 | 20 000 rows, m = 92 | 4000 rows, m = 303 |
+|---|---|---|---|
+| `solve(q)` | 1.47 | 156 | 238 |
+| of which the basis (`_solvedForm`) | 0.72 | 0.75 | 0.78 |
+| `columnSolve`, its rounds | 1.27 | 1.11 | 1.22 |
+| merged, all made at the call | 1.08 | 0.86 | 1.03 |
+| merged with one round | 1.39 | 1.20 | 1.18 |
+| merged with the count certified | 1.44 | 1.13 | 2.02 |
+| the package at a point, its bases held (ms) | 0.30 | 25.9 | 43.8 |
+| merged at a point, basis and factor held (ms) | 0.41 | 14.0 | 48.1 |
+| the same, the wide core by its entries (ms) | 0.32 | 12.9 | 36.9 |
+| merged point over the package's point | 1.37 (1.06) | 0.54 (0.50) | 1.10 (0.84) |
+| with one round | 3.97 (2.50) | 1.52 (1.47) | 1.97 (1.48) |
+
+Rows two to six are fractions of `solve(q)`; in brackets, with the wide core by its entries.
+
+Four Julia and four BLAS threads, on four performance cores (the package's backend stays sequential; the merged solve's Gram matrix is OpenBLAS's):
+
+| | 1000 rows | 20 000 rows | 4000 rows |
+|---|---|---|---|
+| `solve(q)` | 1.49 | 196 | 236 |
+| merged, all made at the call | 1.15 | 0.69 | 0.99 |
+| merged with one round | 1.37 | 0.92 | 1.15 |
+| merged with the count certified | 1.43 | 0.77 | 1.93 |
+| the package at a point, its bases held (ms) | 0.29 | 19.1 | 43.2 |
+| merged at a point, basis and factor held (ms) | 0.42 | 11.5 | 41.4 |
+| the same, the wide core by its entries (ms) | 0.33 | 10.3 | 30.0 |
+| merged point over the package's point | 1.46 (1.16) | 0.60 (0.54) | 0.96 (0.70) |
+| with one round | 2.95 (3.70) | 2.41 (1.82) | 1.60 (1.39) |
+
+(`solve(q)` at 20 000 rows took longer at four threads than at one, 196 ms against 156, while the other session's load rose: against 156 ms the merged solve's 136 ms is 0.87.)
+
+- The basis is 72 to 78 % of a solve made at the call, for every method. What the merged solve adds to it is one triangular solve (5 to 8 % of `solve(q)`), a Gram matrix and the small system, where the column factor added two Gram matrices and two recombinations.
+- At a held point of the largest program: the basis checked 9.4 ms, $\mathbf{W}$ and $\mathbf{f}$ in the wide type 19.1 ms (8.3 by the entries that are not zero, `coreByEntries`), the Gram matrix, small system and guard 14.3 ms, the solve 2.9 ms.
+- A round is four residuals with four solves at the point (two of the form's errors and two of the stored quadratic's: of each kind the second tells whether the first correction contracted): 25 ms at 20 000 rows, where the point is 14. The package's refinement takes one residual.
+- The certificate costs a third of `solve(q)` at the two smaller sizes and as much as the solve at 303 columns: its congruences in the wide type are of the order of the columns cubed.
+
+At the points of dual solves (`cost.jl points`, 319 points of 20 dual solves, each solve's points in order, per point, one thread; fractions of `solve(q)`):
+
+| | joint, n = 12 | own, n = 12 | joint, n = 20 | own, n = 20 |
+|---|---|---|---|---|
+| `solve(q)` (ms) | 0.19 | 0.24 | 0.16 | 0.19 |
+| `columnSolve`, its rounds | 0.84 | 0.58 | 0.89 | 0.66 |
+| factored form, all made at the call | 0.87 | 0.67 | 0.91 | 0.69 |
+| factored form, held, core by its entries | 0.79 | 0.60 | 0.78 | 0.57 |
+| the same with one round | 0.93 | 0.72 | 0.96 | 0.71 |
+| merged as it chooses | 0.53 | 0.35 | 0.90 | 0.67 |
+
+As it chooses, the solve is the dense one at 12 variables (22 stored columns) and the factored form at 20 (the records' label says "dense here" for both). Holding gains little there: the columns change between outer steps, and the factor was made again at 306 of 319 points. The package's own held point costs what its fresh solve does (0.95 to 1.04). Four threads change none of these by more than 0.04.
+
+Where the dense solve is the faster (`crossover.jl`; fractions of `solve(q)`):
+
+| free rows | 12 | 16 | 20 | 24 | 32 | 48 | 64 |
+|---|---|---|---|---|---|---|---|
+| seven columns: dense | 1.6 | 2.8 | 4.6 | 6.6 | 12 | 29 | 60 |
+| seven columns: factored | 0.92 | 0.90 | 0.91 | 0.94 | 0.98 | 1.01 | 1.13 |
+| two more columns than rows: dense | 0.35 | 0.51 | 0.82 | 1.11 | 1.57 | 2.9 | 4.3 |
+| two more columns than rows: factored, every row raised | 1.5 | 1.7 | 2.5 | 3.0 | 4.0 | 7.2 | 10 |
+| two more columns than rows: as it chooses | 0.35 | 0.51 | 1.8 | 2.2 | 2.8 | 4.5 | 6.3 |
+
+On few columns the dense solve is never the faster. With as many independent columns as rows it is the best this solve has at every size, and beyond 16 free rows the default reaches it only after a basis and a point that it throws away (*What is open*).
 
 ## Inside dual solves
 
-DUAL
+`dualSolves.jl` runs the playground's dual solves (the sets `own` and `joint` at width $10^{-5}$: 72 solves, 8506 slot solves of which 8434 name a span, 54 852 solves of a caller's columns; four Julia and four BLAS threads) with the merged solve timed after each of the package's slot solves on the same quadratic and right-hand sides (x, the wall's fields, the columns of a caller's `G`), the span that the slot's solve names eliminated, and nothing written back, so that the path is the shipped one. Every slot solve and every column solve was taken; none was declined and none threw. Seconds in the merged solves over seconds in the package's slot solves:
+
+| | per dual solve, median | range | summed |
+|---|---|---|---|
+| `joint` | 0.27 | 0.19 to 0.68 | 0.30 |
+| `own` | 0.14 | 0.08 to 0.94 | 0.20 |
+
+(Left out of `own`: its first solve, in which the package's path compiles for 51 s, and one in which the merged solve's factored path with a span compiles for 7 s. With `MERGED_ROUNDS=0` the figures are the same to 0.01.) The column factor's solves cost 3.6 to 4.3 times the package's there. Three cautions on reading these.
+
+- *The slots are small.* A slot has 12 variables and 22 stored columns, and 3785 of the 3921 slot solves of `own` took the dense solve (the others, 136, the factored form with the span); so this is mostly the dense solve in the wide type against the package's direct method on a dozen rows. What the factored form costs is in the tables above.
+- *The work is not the same.* The package's slot solves also certify their counts, which the merged solve was not asked for there.
+- *The solutions are not the same where the span matters.* A merged solution differs from the package's by $2\times 10^{-5}$ to $3\times 10^{-5}$ of its size at the median dual solve, $1.5\times 10^{-3}$ at the 90th percentile and $1.4\times 10^{-2}$ at the most; x and the fields agree to $10^{-13}$ (traced on `own`), and the differences are in the solves of a caller's columns. At 56 such column solves sampled across the dual solves where the two differ by more than $10^{-9}$ (spans of 10 to 11 columns, least eigenvalues $1.4\times 10^{-10}$ to $9\times 10^{-6}$), against exact solutions for the columns as stored: the merged solve is within 0.24 to $0.39\varepsilon$ in every one, and the package's $5.9\times 10^{6}$ to $2.4\times 10^{12}\varepsilon$ away (where the two agree, the package is at 0.4 to $1.7\varepsilon$ and the merged solve at 0.09 to 0.31). The package's slot measures a caller's columns along the span's vectors in the working precision (`_spanMeasure` in `_splitSolve!`), which for a column nearly orthogonal to them is rounding that $\boldsymbol{\Theta}^{-1}$ multiplies. Ten of the sampled solves are in `results/spanColumns.jls`, and `spanColumns.jl` measures them again (`results/spanColumns.txt`): the slot's errors are a fifth to a quarter of what a change of a column in its last place moves its exact solution by ($\|\mathbf{A}^{-1}\|\|\mathbf{g}\|/\|\mathbf{A}^{-1}\mathbf{g}\|$, $4\times 10^{7}$ to $2\times 10^{13}$ there), so they are within the columns' own rounding, and whether they change a dual solve's path is not shown: nothing was written back. `solve(q, G; wall)` on the same quadratics is at 0.25 to $0.33\varepsilon$ in five of the eight and at the slot's error in three.
 
 ## What is open
 
@@ -132,6 +210,7 @@ DUAL
 - **With a wall the bases are not held.** The span's columns stand beside the basis as equalities and change with every solve, so the basis and the factor are made again. The basis of the families' columns alone could be held, and the span's columns joined behind it, as the package's basis joins a written column behind the held ones.
 - **The certificate** has none for five programs spread over sixteen decades, none beyond 256 free rows where the rows raised and the columns outnumber the rows, and the span's values are not certified beyond their signs (the package's `_wallCount` is).
 - **The wide core.** `wideCore` copies the first half of `_decomposedForm` and sums its term sizes in the wide type. By the entries that are not zero (`coreByEntries`) it is 2 to 2.5 times faster; in a dual solve the core is linear in the multipliers, so the families' wide cores on the basis could be formed with the basis and only added at a point.
+- **As many independent columns as rows, on 17 to 256 free rows.** The default makes the basis and a point, finds more than half the rows raised, and only then goes to the dense solve: 1.8 to 6.3 times `solve(q)` at 20 to 64 rows, where the dense solve alone is 0.8 to 4.3. The columns' rank could be told from their Gram matrix before the basis is made. (The stored columns' number does not tell it: at the dual solves' points of 20 variables there are 38 and no row is raised.)
 - **A written column** makes the package's basis join it behind the held columns, whose part of `L` stays. The factor is made again whole here; only the new columns need the triangular solve.
 - **The rounds' cost.** A round is two residuals of each kind, each a few products over the rows in the wide type. One residual would do where the first correction is known to contract.
 - **A row with a tiny entry that the cores leave soft** makes $\kappa(\mathbf{N})$ large without being amplified. Four such programs ($\kappa(\mathbf{N})$ of $10^{9}$ and $10^{12}$) solved to under $\varepsilon$; no bound says they must.
@@ -146,7 +225,7 @@ What a version in the package would touch, read at `1a84d80`:
 - The direct method's seam is `_directSetup(method, q, workspace, plan; …)` (src/solve/direct/solve.jl), which calls `_shifted`, `_partition` and `_borderedSystem` itself; the wall takes of the inner setup only `_setupSolve!`, `_splitSolve!` and `systems`. A setup of this kind needs its own system type with those methods, `_isResolved` and `_inertiaCount`.
 - The wall's parts take any solver of the complement (`_wallRefined` with a closure): they were reused here whole.
 - The small set (`smallDiagonal`, `smallPivot`) and the raised rows answer the same question. The guard here reads what a row is held by at the point, where the small set reads the entry alone, or its pivot test the columns' magnitudes.
-- `_spanMeasure` in the working precision (*Inside dual solves*).
+- `_spanMeasure` in the working precision (*Inside dual solves*; `spanColumns.jl` reproduces it).
 
 What it reads of the package: the basis (`_groupBasis!`, `_HeldBasis`, `_heldFor`, `_basisParts`, `_equalitiesBeside`, `_equalityColumns`, `_unitColumns`, `_unitScales`, `_onUnitColumns`, `_gramNorms`, `_columnScales`, `_columnWeights`, `_stiffnesses`, `_takeApart`, `_changedColumns`, `_evenColumns`, `_leftRounding`, `_LEFT_TO`); the wall (`_wallSpan`, `_heldToSpan`, `_wallSchur`, `_wallRefined`, `_wallVectors`, `_stationaryMeasure`, `_offSpan!`, `_extended`, `normBound`); and `extendedType`, `_addTimes!`, `_addTwiceTimes!`, `_refinedErrors`, `_countWithin`, `_isCertain`, `hermitianInertia`, `_supportRows`.
 
@@ -162,6 +241,12 @@ julia --project=ENV experimental/mergedFactor/cost.jl sizes [n:F ...]
 julia --project=ENV experimental/mergedFactor/cost.jl points FILE...
 COLUMN_FACTOR_PLAYGROUND=ROOT BLAS_THREADS=4 MERGED_ROUNDS=0|1 WIDTHS="(1e-5,)" \
     julia --threads=4 --project=ENV experimental/mergedFactor/dualSolves.jl OUT own joint
+julia --project=ENV experimental/mergedFactor/guardReadings.jl spread|lines|signs SEEDS
+julia --project=ENV experimental/mergedFactor/certifiedCounts.jl
+julia --project=ENV experimental/mergedFactor/crossover.jl
+julia --project=ENV experimental/mergedFactor/spanColumns.jl [FILE]
 ```
+
+(`MERGED_SAMPLES=FILE` on the dual solves' line keeps solves of a caller's columns for `spanColumns.jl`.)
 
 The records of the tables are in `results/`. The points' files are those of the session of 2026-12-23 (`deviceTests/logs/session-2026-12-22/basis-2026-12-23/families/results/points` on Sean's machine), not in the repository.

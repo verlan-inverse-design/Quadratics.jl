@@ -1,0 +1,24 @@
+WARNING: ignoring conflicting import of FamilyForms.independentForms into Main
+WARNING: ignoring conflicting import of FamilyForms.solveForms into Main
+WARNING: ignoring conflicting import of FastForms.formsSetup into Main
+WARNING: ignoring conflicting import of FastForms.solveFast into Main
+WARNING: ignoring conflicting import of ColumnFactor.reducedForm into Main
+WARNING: ignoring conflicting import of ColumnFactor.stackedForm into Main
+WARNING: ignoring conflicting import of ColumnFactor.storedForm into Main
+WARNING: ignoring conflicting import of ColumnFactor.wideCore into Main
+WARNING: ignoring conflicting import of ColumnFactor.proposalSolve into Main
+WARNING: ignoring conflicting import of MergedFactor.mergedSolve into Main
+seven columns            n  12: solve(q) 0.029 ms; as it chooses (held) 0.91 ×; dense 0.048 ms (1.62 ×); factored 0.027 (0.92 ×); factored with one round 0.049 (1.66 ×); rows raised by the factored form 0
+seven columns            n  16: solve(q) 0.030 ms; as it chooses (held) 0.92 ×; dense 0.085 ms (2.81 ×); factored 0.027 (0.90 ×); factored with one round 0.043 (1.41 ×); rows raised by the factored form 0
+seven columns            n  20: solve(q) 0.029 ms; as it chooses (held) 0.92 ×; dense 0.133 ms (4.61 ×); factored 0.026 (0.91 ×); factored with one round 0.042 (1.47 ×); rows raised by the factored form 0
+seven columns            n  24: solve(q) 0.030 ms; as it chooses (held) 0.93 ×; dense 0.197 ms (6.55 ×); factored 0.028 (0.94 ×); factored with one round 0.050 (1.65 ×); rows raised by the factored form 0
+seven columns            n  32: solve(q) 0.031 ms; as it chooses (held) 0.96 ×; dense 0.372 ms (12.13 ×); factored 0.030 (0.98 ×); factored with one round 0.054 (1.75 ×); rows raised by the factored form 0
+seven columns            n  48: solve(q) 0.033 ms; as it chooses (held) 1.04 ×; dense 0.948 ms (29.14 ×); factored 0.033 (1.01 ×); factored with one round 0.053 (1.62 ×); rows raised by the factored form 0
+seven columns            n  64: solve(q) 0.031 ms; as it chooses (held) 1.14 ×; dense 1.860 ms (59.87 ×); factored 0.035 (1.13 ×); factored with one round 0.066 (2.12 ×); rows raised by the factored form 0
+as many columns as rows  n  12: solve(q) 0.203 ms; as it chooses (dense) 0.35 ×; dense 0.071 ms (0.35 ×); factored 0.300 (1.48 ×); factored with one round 0.312 (1.54 ×); rows raised by the factored form 12
+as many columns as rows  n  16: solve(q) 0.279 ms; as it chooses (dense) 0.51 ×; dense 0.143 ms (0.51 ×); factored 0.471 (1.69 ×); factored with one round 0.520 (1.87 ×); rows raised by the factored form 16
+as many columns as rows  n  20: solve(q) 0.312 ms; as it chooses (dense) 1.84 ×; dense 0.257 ms (0.82 ×); factored 0.765 (2.46 ×); factored with one round 0.811 (2.60 ×); rows raised by the factored form 20
+as many columns as rows  n  24: solve(q) 0.367 ms; as it chooses (dense) 2.20 ×; dense 0.407 ms (1.11 ×); factored 1.082 (2.95 ×); factored with one round 1.173 (3.19 ×); rows raised by the factored form 24
+as many columns as rows  n  32: solve(q) 0.558 ms; as it chooses (dense) 2.76 ×; dense 0.878 ms (1.57 ×); factored 2.228 (3.99 ×); factored with one round 2.414 (4.33 ×); rows raised by the factored form 32
+as many columns as rows  n  48: solve(q) 0.918 ms; as it chooses (dense) 4.54 ×; dense 2.701 ms (2.94 ×); factored 6.594 (7.18 ×); factored with one round 6.864 (7.48 ×); rows raised by the factored form 48
+as many columns as rows  n  64: solve(q) 1.407 ms; as it chooses (dense) 6.29 ×; dense 6.113 ms (4.34 ×); factored 14.658 (10.42 ×); factored with one round 15.186 (10.79 ×); rows raised by the factored form 64

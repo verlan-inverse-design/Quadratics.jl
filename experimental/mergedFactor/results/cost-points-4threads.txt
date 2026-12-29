@@ -1,0 +1,69 @@
+threads: Julia 4, BLAS 4 (libopenblas64_.so); the package's backend Quadratics.FaerBackend(); times in ms, the least of a few calls
+
+joint-1e-6.jls: 95 points of 6 dual solves, n = 12, joint
+  solve(q)                                             0.190 ms a point    1.00 × solve(q)
+  the package at a point, its bases held               0.195 ms a point    1.03 × solve(q)
+    of which the basis, made                           0.124 ms a point    0.65 × solve(q)
+    of which the basis, held                           0.126 ms a point    0.66 × solve(q)
+  columnSolve, rounds as it has them                   0.164 ms a point    0.86 × solve(q)
+  columnSolve, no rounds                               0.138 ms a point    0.73 × solve(q)
+  factored form, all made at the call                  0.173 ms a point    0.91 × solve(q)
+  factored form at a point, basis and factor held      0.170 ms a point    0.90 × solve(q)
+  factored form at a point, W by its entries           0.155 ms a point    0.81 × solve(q)
+  factored form with one round, made at the call       0.196 ms a point    1.03 × solve(q)
+  factored form, one round, held, W by entries         0.180 ms a point    0.94 × solve(q)
+  merged as it chooses (dense here), no count          0.102 ms a point    0.54 × solve(q)
+  merged as it chooses (dense here), with its count     0.106 ms a point    0.56 × solve(q)
+  merged point / package point: 0.87; the factor made 93 times, served 2
+  worst error in ε: merged as it chooses 1.41; factored, held, one round 0.49; solve(q) 543; columnSolve declined 0
+
+own-1e-6.jls: 96 points of 6 dual solves, n = 12, own
+  solve(q)                                             0.245 ms a point    1.00 × solve(q)
+  the package at a point, its bases held               0.242 ms a point    0.99 × solve(q)
+    of which the basis, made                           0.083 ms a point    0.34 × solve(q)
+    of which the basis, held                           0.082 ms a point    0.33 × solve(q)
+  columnSolve, rounds as it has them                   0.147 ms a point    0.60 × solve(q)
+  columnSolve, no rounds                               0.115 ms a point    0.47 × solve(q)
+  factored form, all made at the call                  0.170 ms a point    0.69 × solve(q)
+  factored form at a point, basis and factor held      0.167 ms a point    0.68 × solve(q)
+  factored form at a point, W by its entries           0.151 ms a point    0.62 × solve(q)
+  factored form with one round, made at the call       0.194 ms a point    0.79 × solve(q)
+  factored form, one round, held, W by entries         0.178 ms a point    0.73 × solve(q)
+  merged as it chooses (dense here), no count          0.085 ms a point    0.35 × solve(q)
+  merged as it chooses (dense here), with its count     0.088 ms a point    0.36 × solve(q)
+  merged point / package point: 0.69; the factor made 94 times, served 2
+  worst error in ε: merged as it chooses 0.92; factored, held, one round 0.53; solve(q) 1.37e+04; columnSolve declined 0
+
+joint-1e-4-n20.jls: 65 points of 4 dual solves, n = 20, joint
+  solve(q)                                             0.169 ms a point    1.00 × solve(q)
+  the package at a point, its bases held               0.170 ms a point    1.01 × solve(q)
+    of which the basis, made                           0.101 ms a point    0.60 × solve(q)
+    of which the basis, held                           0.099 ms a point    0.59 × solve(q)
+  columnSolve, rounds as it has them                   0.150 ms a point    0.89 × solve(q)
+  columnSolve, no rounds                               0.119 ms a point    0.71 × solve(q)
+  factored form, all made at the call                  0.154 ms a point    0.91 × solve(q)
+  factored form at a point, basis and factor held      0.145 ms a point    0.86 × solve(q)
+  factored form at a point, W by its entries           0.130 ms a point    0.77 × solve(q)
+  factored form with one round, made at the call       0.180 ms a point    1.07 × solve(q)
+  factored form, one round, held, W by entries         0.159 ms a point    0.94 × solve(q)
+  merged as it chooses (dense here), no count          0.154 ms a point    0.91 × solve(q)
+  merged as it chooses (dense here), with its count     0.152 ms a point    0.90 × solve(q)
+  merged point / package point: 0.85; the factor made 61 times, served 4
+  worst error in ε: merged as it chooses 8.80; factored, held, one round 0.50; solve(q) 25.9; columnSolve declined 0
+
+own-1e-4-n20.jls: 63 points of 4 dual solves, n = 20, own
+  solve(q)                                             0.196 ms a point    1.00 × solve(q)
+  the package at a point, its bases held               0.185 ms a point    0.94 × solve(q)
+    of which the basis, made                           0.067 ms a point    0.34 × solve(q)
+    of which the basis, held                           0.059 ms a point    0.30 × solve(q)
+  columnSolve, rounds as it has them                   0.133 ms a point    0.68 × solve(q)
+  columnSolve, no rounds                               0.100 ms a point    0.51 × solve(q)
+  factored form, all made at the call                  0.139 ms a point    0.71 × solve(q)
+  factored form at a point, basis and factor held      0.126 ms a point    0.64 × solve(q)
+  factored form at a point, W by its entries           0.112 ms a point    0.57 × solve(q)
+  factored form with one round, made at the call       0.163 ms a point    0.83 × solve(q)
+  factored form, one round, held, W by entries         0.137 ms a point    0.70 × solve(q)
+  merged as it chooses (dense here), no count          0.135 ms a point    0.69 × solve(q)
+  merged as it chooses (dense here), with its count     0.136 ms a point    0.69 × solve(q)
+  merged point / package point: 0.68; the factor made 58 times, served 5
+  worst error in ε: merged as it chooses 52.02; factored, held, one round 0.51; solve(q) 319; columnSolve declined 0
