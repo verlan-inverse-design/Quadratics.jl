@@ -70,6 +70,7 @@ struct BarrierOptions
     growthLimit::Int
     feasTolerance::Union{Nothing, Real}
     gapTolerance::Union{Nothing, Real}
+    packOverlap::Float64
     packTolerance::Union{Nothing, Real}
     tapiaThreshold::Float64
     memoryType::Union{Nothing, Type}
@@ -91,7 +92,8 @@ struct _BarrierOptions{R<:Real}
     growthLimit::Int                     # the wallCapacity growth may reach
     feasTolerance::R
     gapTolerance::R
-    packTolerance::R
+    packOverlap::Float64
+    packTolerance::R                     # ∞ where none is asked
     tapiaThreshold::Float64
     onFull::Symbol
     slack::Bool
