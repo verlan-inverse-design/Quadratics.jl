@@ -240,8 +240,10 @@ function reducedForm(q::Quadratic{T}, g::Integer,
     # basis, and the rounding of their coefficients.
     left = .!insorted.(axes(C, 1), Ref(sort(alone.own)))
     rounding = Quad._leftRounding(T, length(basis.own))
-    return (; U′ = Matrix(U′), R̃, β̃, C, rows, left, rounding, basis = alone,
-            columns = U′, gram)
+    # (On the host the columns are the package's own array, which nothing
+    # writes: no copy.)
+    return (; U′ = U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows, left,
+            rounding, basis = alone, columns = U′, gram)
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, an entry zero where it is so to

@@ -56,6 +56,10 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
          columnPlain = best(() -> columnSolve(q; count = false, rounds = 0)),
          merged = best(() -> mergedSolve(q; count = false)),
          mergedPoint = best(() -> mergedSolve(q; held, count = false)),
+         mergedEntries = best(() -> mergedSolve(q; held, count = false,
+                                                byEntries = true)),
+         coreEntries = best(() -> MF.coreOf(form, setup, Float64;
+                                            byEntries = true)),
          basis = best(() -> MF.formOf(q)),
          basisHeld = best(() -> MF.formOf(q, held)),
          factor = best(() -> MF.columnSetup(form, one.n, Float64)),
@@ -80,8 +84,12 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
     line("  W and f in the wide type (wideCore)", t.core)
     line("  the point: Gram matrix, small system, guard", t.point)
     line("  the solve at the point", t.apply)
-    @printf("  merged point / package point: %.2f; merged / solve(q): %.2f\n",
-            t.mergedPoint / t.packagePoint, t.merged / t.solve)
+    line("merged at a point, W by its entries", t.mergedEntries)
+    line("  W and f by the entries that are not zero", t.coreEntries)
+    @printf("  merged point / package point: %.2f (W by its entries: %.2f); %s",
+            t.mergedPoint / t.packagePoint,
+            t.mergedEntries / t.packagePoint,
+            @sprintf("merged / solve(q): %.2f\n", t.merged / t.solve))
     flush(stdout)
     return nothing
 end
@@ -97,7 +105,7 @@ end
 # Each call of `run(i)` for i in 1:count once, in order, `passes` times
 # over with what `fresh()` returns held through a pass: the least time of
 # each call over the passes, in ms, summed.
-function sequence(run::Function, fresh::Function, count::Int;
+function sequence(run::Function, fresh, count::Int;
                   passes::Integer = 4)::Float64
     least = fill(Inf, count)
     for _ in 1:passes
@@ -115,7 +123,7 @@ function pointsFile(file::String)::Nothing
     for r in records
         push!(get!(Vector{Any}, solves, (r.w, r.seed)), r)
     end
-    total = zeros(8)
+    total = zeros(9)
     worst = zeros(3)
     points, made, served, declined = 0, 0, 0, 0
     for key in sort(collect(keys(solves)); by = string)
@@ -132,6 +140,10 @@ function pointsFile(file::String)::Nothing
         total[5] += each(q -> mergedSolve(q; count = false))
         total[6] += sequence((i, held) -> mergedSolve(qs[i]; held,
                                                       count = false),
+                             MF.Held, k)
+        total[9] += sequence((i, held) -> mergedSolve(qs[i]; held,
+                                                      count = false,
+                                                      byEntries = true),
                              MF.Held, k)
         total[7] += each(q -> Quad._solvedForm(q))
         total[8] += sequence((i, bases) -> Quad._solvedForm(qs[i], bases),
@@ -162,6 +174,7 @@ function pointsFile(file::String)::Nothing
     line("columnSolve, no rounds", total[4])
     line("merged, all made at the call", total[5])
     line("merged at a point, basis and factor held", total[6])
+    line("merged at a point, W by its entries", total[9])
     @printf("  merged point / package point: %.2f; the factor made %d times, %s",
             total[6] / total[2], made, "served $served\n")
     @printf("  worst error in ε: merged fresh %.2f, held %.2f, solve(q) %.3g; %s",

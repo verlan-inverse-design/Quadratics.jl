@@ -36,9 +36,10 @@
 #     H = T_D⁻¹(I + Ŝ)⁻¹ŜT_D⁻ᴴ:
 #
 # the row of the held factor against what the point's small system holds
-# stiffly. Where it exceeds `amplification` (16) the row's dᵢ is raised,
-# D̂ = D + E_SΔE_Sᵀ, and A = Â − E_SΔE_Sᵀ is solved by the small system of
-# the rows raised,
+# stiffly. Where it exceeds `amplification` (16) the row's dᵢ is raised to
+# about what the columns hold the row by (half of it where that is
+# negative: `raise`), D̂ = D + E_SΔE_Sᵀ, and A = Â − E_SΔE_Sᵀ is solved by
+# the small system of the rows raised,
 #
 #     Ky = x⁰_S,   K = diag(dᵢ/(d̂ᵢδᵢ)) − G_SᴴM_S,   x_S = Δ⁻¹y,
 #     x = x⁰ + D̂⁻¹(E_S y + Q_E M_S y),   x⁰ = Â⁻¹(b − U′f),
@@ -158,11 +159,13 @@ end
 #   rounds: rounds of refinement on the errors of q as given.
 #   passes: 2 for a second Gram matrix over the rows when the factor is
 #     made, after which Q_E is orthonormal to its rounding.
+#   byEntries: W and f by the entries that are not zero (`coreByEntries`).
 #   diagnose: whether N's and K's condition numbers are taken, for the
 #     record (two small eigenvalue problems a point).
 function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                      amplification::Real = 16, rounds::Integer = 0,
                      passes::Integer = 1, count::Bool = true,
+                     byEntries::Bool = false,
                      diagnose::Bool = false)::NamedTuple where {T}
     declined(why::Symbol)::NamedTuple =
         (; x = nothing, status = :unsupported, negativeCount = nothing,
@@ -172,7 +175,7 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     form, one = formOf(q, held)
     size(form.U′, 2) == 0 && return declined(:unsupported)
     setup = setupOf(held, form, one; passes)
-    W, f = coreOf(form, setup, T)
+    W, f = coreOf(form, setup, T; byEntries)
     from = held === nothing ? nothing : held.point
     point = pointFactor(setup, Vector{real(T)}(q.D.diag), W, f;
                         amplification, from, diagnose)
@@ -299,12 +302,61 @@ function basisFactor(form::NamedTuple, ::Type{T}
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type (`wideCore`), in the setup's
-# order.
-function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T}
-                )::Tuple where {T}
-    W, f = CS.wideCore(form, T)
+# order; `byEntries`: by the entries of R̃ and C that are not zero
+# (`coreByEntries`).
+function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T};
+                byEntries::Bool = false)::Tuple where {T}
+    W, f = byEntries ? coreByEntries(form, T) : CS.wideCore(form, T)
     p = setup.order
     return W[p, p], f[p]
+end
+
+# `wideCore`'s W and f summed over the entries of R̃ and C that are not
+# zero, the sizes of the terms in the working precision: the same sums
+# (to the wide type's rounding: their order differs) and the same rule for
+# an entry that is zero, at a cost that follows what the core couples
+# and not the square of the columns' number. A lever on the point's cost,
+# measured in cost.jl; in the package it is the first half of
+# `_decomposedForm`, which `wideCore` copies.
+function coreByEntries(form::NamedTuple, ::Type{T})::Tuple where {T}
+    TW, RealT = CS.wideType(T), real(T)
+    (; R̃, β̃, C, left) = form
+    m = size(R̃, 1)
+    rows = [findall(!iszero, view(R̃, :, j)) for j in axes(R̃, 2)]
+    W, f = zeros(TW, m, m), zeros(TW, m)
+    terms, along = zeros(RealT, m, m), zeros(RealT, m)
+    kept, keptAlong = zeros(RealT, m, m), zeros(RealT, m)
+    for k in axes(C, 2), j in axes(C, 1)
+        c = C[j, k]
+        iszero(c) && continue
+        both = !left[j] && !left[k]
+        for a in rows[j]
+            vc = R̃[a, j] * TW(c)
+            sizeA = RealT(abs(R̃[a, j])) * abs(c)
+            f[a] += vc * β̃[k]
+            along[a] += sizeA * RealT(abs(β̃[k]))
+            both && (keptAlong[a] += sizeA * RealT(abs(β̃[k])))
+            for b in rows[k]
+                W[a, b] += vc * conj(R̃[b, k])
+                term = sizeA * RealT(abs(R̃[b, k]))
+                terms[a, b] += term
+                both && (kept[a, b] += term)
+            end
+        end
+    end
+    W = (W .+ W') ./ 2
+    ofSum = 100 * RealT(eps(real(TW)))
+    ofLeft = Quad._LEFT_TO * eps(RealT) * form.rounding
+    for b in 1:m, a in 1:m
+        lost = max(terms[a, b] - kept[a, b], 0)
+        abs(W[a, b]) <= ofLeft * lost + ofSum * terms[a, b] &&
+            (W[a, b] = zero(TW))
+    end
+    for a in 1:m
+        lost = max(along[a] - keptAlong[a], 0)
+        abs(f[a]) <= ofLeft * lost + ofSum * along[a] && (f[a] = zero(TW))
+    end
+    return W, f
 end
 
 # The point of a setup at the diagonal d and the core and force W, f on the
@@ -329,24 +381,22 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
         end
     end
     grams, swept, κN, rung = 0, 0, RealT(NaN), :held
-    small, α = nothing, RealT[]
+    small, ρ = nothing, RealT[]
     while true
         TD, κN, rung = pointGram(setup, d̂; diagnose)
         grams += 1
         small = smallSystem(TD, setup, W)
-        α = amplified(setup, d̂, small)
-        over = findall(>(amplification), α)
+        ρ = amplified(setup, d̂, small)
+        over = findall(>(amplification), abs.(ρ))
         (isempty(over) || swept == sweeps) && break
-        # To about what the columns hold the row by where they hold it
-        # alone, at which it is amplified by two; at most 2^40 a sweep.
-        d̂[over] .*= clamp.(α[over] .- 1, RealT(2), RealT(2)^40)
+        d̂[over] .*= clamp.(raise.(ρ[over]), RealT(2), RealT(2)^40)
         swept += 1
     end
     raised = findall(d̂ .!= d)
     correction = isempty(raised) ? nothing :
                  raisedCorrection(setup, d, d̂, raised, small)
     done = (; grams, sweeps = swept, raised = length(raised),
-            left = isempty(α) ? one(RealT) : maximum(α), κN,
+            left = isempty(ρ) ? one(RealT) : maximum(abs, ρ), κN,
             κK = correction === nothing || !diagnose ? one(RealT) :
                  RealT(cond(RealT.(real.(correction.K)))),
             factor = rung, setup = setup.rung)
@@ -528,10 +578,13 @@ function solveSmall!(small::SmallSystem{T, TW}, V::AbstractMatrix{TW};
     return Z
 end
 
-# What dividing each row by its d̂ᵢ amplifies: 1/|1 − λᵢ|,
-# λᵢ = q_EᵢᴴHq_Eᵢ/d̂ᵢ with H = T_D⁻¹(I + Ŝ)⁻¹ŜT_D⁻ᴴ, in the working
-# precision. A row with ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by two at the most
-# and has that bound for its reading: its leverage in the held factor
+# What dividing each row by its d̂ᵢ amplifies, with its sign:
+# ρᵢ = 1/(d̂ᵢ(Â⁻¹)ᵢᵢ) = 1/(1 − λᵢ), λᵢ = q_EᵢᴴHq_Eᵢ/d̂ᵢ with
+# H = T_D⁻¹(I + Ŝ)⁻¹ŜT_D⁻ᴴ, in the working precision: (Â⁻¹)ᵢᵢ = 1/(d̂ᵢ + sᵢ)
+# with sᵢ what the columns hold the row by beside its entry, so that
+# ρᵢ = 1 + sᵢ/d̂ᵢ, negative where cores of negative sign hold it by more
+# than the entry. A row with ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by two at the
+# most and has that bound for its reading: its leverage in the held factor
 # against the point's small matrix, one comparison a row (‖H‖ by its
 # largest column sum). The others are few.
 function amplified(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT},
@@ -542,13 +595,21 @@ function amplified(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT},
     H = (H .+ H') ./ 2
     bound = opnorm(H, 1)
     share = setup.leverage .* bound ./ d̂
-    α = 1 ./ (1 .- min.(share, RealT(1) / 2))
+    ρ = 1 ./ (1 .- min.(share, RealT(1) / 2))
     for i in findall(>(RealT(1) / 2), share)
         row = view(setup.QE, i, :)
-        α[i] = 1 / abs(1 - real(dot(row, H, row)) / d̂[i])
+        ρ[i] = 1 / (1 - real(dot(row, H, row)) / d̂[i])
     end
-    return α
+    return ρ
 end
+
+# By how much the entry of a row amplified by ρ is raised: to what the
+# columns hold the row by, sᵢ = d̂ᵢ(ρ − 1), where that is positive, at which
+# the row is amplified by two; to half of it where it is negative, at which
+# the entry and the hold leave half the hold between them, amplified by one.
+# (Raised to all of a negative hold the entry would cancel it, and the
+# raised system be singular along the row.)
+raise(ρ::Real)::Real = ρ > 0 ? ρ - 1 : (1 - ρ) / 2
 
 # The small matrices of the rows raised: δ = d̂_S − d_S, the rows Q_E,S,
 # G_S = Q_E,SᴴD̂_S⁻¹, M_S = −T_D⁻¹(I + Ŝ)⁻¹T̂WT_EᴴG_S and
