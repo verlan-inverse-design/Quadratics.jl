@@ -28,7 +28,8 @@ const _MEMORY_ROW_BLOCK = 1024
 """
     BarrierOptions(; budget, memoryCapacity = 16, reserve = 2,
                    growthLimit = 0, feasTolerance = √ε, gapTolerance = √ε,
-                   packTolerance = feasTolerance, tapiaThreshold = 0.5,
+                   packOverlap = 0.2, packTolerance = nothing,
+                   tapiaThreshold = 0.5,
                    memoryType = T, onFull = :replaceWeakest, slack = false,
                    memoryTolerance = √ε(memoryType), dependenceTolerance = 100ε,
                    refineFactor = 16, blindSpotFraction = 0.5,
@@ -58,7 +59,11 @@ the model is built.
 - `feasTolerance`, `gapTolerance` (ε_feas, ε_gap; a program passes its own):
   a source or direction is droppable when removing it moves no point error
   by more than ε_feas, and neither the gap term nor R by more than
-  ε_gap|D|; `packTolerance` bounds what packing moves the point errors by
+  ε_gap|D|.
+- `packOverlap`, `packTolerance`: two sources may share a pack where the
+  pairing of their fields with every constraint is at most `packOverlap`
+  times the fields' own, and at most `packTolerance` where one is given,
+  which bounds what packing moves the point errors by
   ([`consolidateWalls!`](@ref)).
 - `tapiaThreshold`: an indicator of at least this much counts its Ritz
   value on the optimal face (`faceCount`, [`BarrierReport`](@ref)).
@@ -96,6 +101,7 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
                         reserve::Integer = 2, growthLimit::Integer = 0,
                         feasTolerance::Union{Nothing, Real} = nothing,
                         gapTolerance::Union{Nothing, Real} = nothing,
+                        packOverlap::Real = 0.2,
                         packTolerance::Union{Nothing, Real} = nothing,
                         tapiaThreshold::Real = 0.5,
                         memoryType::Union{Nothing, Type} = nothing,
@@ -120,6 +126,9 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
         (feasTolerance, gapTolerance, packTolerance, memoryTolerance,
          dependenceTolerance)) || throw(ArgumentError(
         "the tolerances are finite and nonnegative"))
+    packOverlap >= 0 || throw(ArgumentError(
+        "packOverlap is a share of the fields' own pairings, zero or " *
+        "more (∞ for no test of it); got $packOverlap"))
     0 < tapiaThreshold < 1 || throw(ArgumentError(
         "tapiaThreshold lies in (0, 1); got $tapiaThreshold"))
     onFull in (:replaceWeakest, :error) || throw(ArgumentError(
@@ -137,8 +146,9 @@ function BarrierOptions(; budget::Real, memoryCapacity::Integer = 16,
         "the update's eigenMethod gives the wall direction; InertiaCount " *
         "gives no eigenvector"))
     return BarrierOptions(budget, memoryCapacity, reserve, growthLimit,
-                          feasTolerance, gapTolerance, packTolerance,
-                          tapiaThreshold, memoryType, onFull, slack,
+                          feasTolerance, gapTolerance, Float64(packOverlap),
+                          packTolerance, tapiaThreshold, memoryType, onFull,
+                          slack,
                           memoryTolerance, dependenceTolerance,
                           Float64(refineFactor), blindSpotFraction,
                           coveredFraction, eigenMethod)
@@ -176,7 +186,8 @@ function setBarrier!(L::Lagrangian{T, RealT},
     resolved = _BarrierOptions{RealT}(
         memoryCapacity, reserve, options.growthLimit, feas,
         RealT(something(options.gapTolerance, sqrt(eps(RealT)))),
-        RealT(something(options.packTolerance, feas)),
+        options.packOverlap,
+        RealT(something(options.packTolerance, Inf)),
         options.tapiaThreshold, options.onFull, options.slack,
         Float64(something(options.memoryTolerance, sqrt(eps(real(MT))))),
         RealT(something(options.dependenceTolerance, 100 * eps(RealT))),
@@ -546,10 +557,12 @@ fields" and "Two merges"; §10):
    exactly the dropped outer products, the least any truncation to that
    rank can lose (Eckart–Young). It costs one `errors!` call per family and
    one product per field with each active term.
-2. **The packing**, with `pack = true`, which superposes sources that no
-   constraint couples: the sources of a class whose accumulated pairings
-   with the families' constraints stay within `packTolerance`, and whose
-   moves of the gap term within `gapTolerance`·|D|, become one source,
+2. **The packing**, with `pack = true`, which superposes sources whose
+   fields overlap little on the constraints: the sources of a class whose
+   pairings with the families' constraints are at most `packOverlap` of
+   the fields' own, pair by pair (and accumulated within `packTolerance`
+   where one is given), and whose moves of the gap term stay within
+   `gapTolerance`·|D|, become one source,
    their sum (no solve), a pack of the sizes of its members. Its
    constituents' unit directions are kept in the memory, and its internal
    weights are frozen. Sources added since the last re-centring are never
@@ -817,14 +830,17 @@ end
 # −2Σⱼmⱼ Re(yₖᴴA_jyₗ), the penalized dual by 2Re(μₖμₗGₖₗ) and, when the
 # first two vanish, by the objective's cross pairing 2Re(yₖᴴA₀yₗ), a
 # constant to first order. Returns a named tuple: `pairings`
-# (2maxᵢ|Re yₖᴴA_{f,i}yₗ| over every family, `crossPairings!`), `gap`,
-# `energyOffsets` and `valueOffsets` (K × K), the interaction `graph` (an
-# edge where `pairings` exceeds `packTolerance` or `gap` exceeds
-# `gapTolerance`·|D|), the `colours` of its greedy colouring (DSATUR, with
-# each colour class's accumulated pairings and gap moves kept within the
-# same bounds, so that a pack of more than two moves no more than one pair
-# may), the number of `packable` pairs, and `dual`, |D|. Sources added since
-# the last re-centring are never packed.
+# (2maxᵢ|Re yₖᴴA_{f,i}yₗ| over every family, `crossPairings!`), `overlaps`
+# (those over the two fields' own, Pₖₗ/√(PₖₖPₗₗ) with P the pairings' half;
+# 0 where a cross pairing is zero, ∞ where a field's own is and the cross
+# one is not), `gap`, `energyOffsets` and `valueOffsets` (K × K), the
+# interaction `graph` (an edge where `overlaps` exceeds `packOverlap`,
+# `pairings` exceeds `packTolerance` or `gap` exceeds `gapTolerance`·|D|),
+# the `colours` of its greedy colouring (DSATUR, with each colour class's
+# accumulated pairings and gap moves kept within the last two bounds, so
+# that a pack of more than two moves the gap term by no more than one pair
+# may), the number of `packable` pairs, and `dual`, |D|. Sources added
+# since the last re-centring are never packed.
 function _packingReport(L::Lagrangian{T, RealT}, evalSlot::Integer;
                         workspace::Integer = 1)::NamedTuple where {T, RealT}
     bm = _barrier(L)
@@ -1541,7 +1557,13 @@ function _packingReport(bm::BarrierModel, L::Lagrangian{T, RealT},
     energyOffsets = 2 .* real.(L.μ .* G .* transpose(L.μ))
     valueOffsets = 2 .* real.(H₀)
     candidates = findall(st -> !st.fresh, bm.states)
-    graph = [k != l && (pairings[k, l] > options.packTolerance ||
+    # The pairing of two fields over the fields' own (the diagonal of P):
+    # their overlap as the constraints see it.
+    overlaps = [iszero(P[k, l]) ? zero(RealT) :
+                P[k, l] / (sqrt(P[k, k]) * sqrt(P[l, l]))
+                for k in 1:K, l in 1:K]
+    graph = [k != l && (overlaps[k, l] > options.packOverlap ||
+                        pairings[k, l] > options.packTolerance ||
                         abs(gap[k, l]) > options.gapTolerance * D)
              for k in 1:K, l in 1:K]
     colours = _budgetedColouring(graph, pairings, gap, candidates,
@@ -1549,8 +1571,8 @@ function _packingReport(bm::BarrierModel, L::Lagrangian{T, RealT},
                                  options.gapTolerance * D)
     packable = count(k < l && !graph[k, l]
                      for k in candidates, l in candidates)
-    return (; pairings, gap, energyOffsets, valueOffsets, graph, colours,
-            packable, dual = D)
+    return (; pairings, overlaps, gap, energyOffsets, valueOffsets, graph,
+            colours, packable, dual = D)
 end
 
 # A colouring of the interaction graph by DSATUR (Brélaz): vertices taken by
