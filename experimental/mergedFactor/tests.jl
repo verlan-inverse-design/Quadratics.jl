@@ -96,8 +96,8 @@ end
         for (kind, s) in ((:down, 8), (:down, 16), (:up, 16)), seed in 1:2
             q = spreadProgram(kind, 32, 8, s, seed)
             found = mergedSolve(q; dense = false)
-            @test found.done.left <= 16 || found.done.sweeps == 3
-            @test found.done.grams <= 4
+            @test found.done.left <= 16
+            @test found.done.grams <= 3
             @test errorOfMerged(q; dense = false) <= 100
         end
         # Without it the sum that forms x cancels (README, the law of the
@@ -106,6 +106,120 @@ end
         @test mergedSolve(q; dense = false).done.raised > 0
         @test errorOfMerged(q; amplification = Inf, dense = false) > 1e3
         @test errorOfMerged(q; dense = false) <= 100
+    end
+
+    @testset "entries not told from zero beside their rows' holds" begin
+        # One entry of a flat diagonal, far below what the stiff columns
+        # hold its row by: read where the reading has three bits (an entry
+        # 1e-9 or 1e-12 of the others), started at the largest where it has
+        # not (1e-15: after one factorization; 1e-30, 1e-300: before any).
+        for (e, grams) in ((9, 2), (12, 2), (15, 2), (30, 1), (300, 1)),
+            seed in 1:2
+            base = grown(8; n = 48)(Xoshiro(seed))
+            d = copy(base.D.diag)
+            d[7] = 10.0^(-e)
+            q = Quadratic{Float64}(48; b = Array(base.b), D = Diagonal(d),
+                                   lowRank = collect(base.lowRank))
+            found = mergedSolve(q; dense = false)
+            @test found.done.left <= 16
+            @test found.done.grams <= grams
+            @test found.done.raised == 1
+            @test found.negativeCount == 0
+            @test errorOfMerged(q; dense = false) <= 30
+            @test errorOfMerged(q; rounds = 1, dense = false) <= 2
+        end
+        # The reading itself beside the exact one, d̂ᵢ(Â⁻¹)ᵢᵢ: right to a
+        # thousandth for a row held by 1e10 times its entry, where the
+        # quadratic form in the small matrix as formed is rounding; and not
+        # taken for a reading where it is within its own rounding of zero.
+        base = grown(8; n = 48)(Xoshiro(1))
+        form, one = MF.formOf(base)
+        setup = MF.setupOf(nothing, form, one)
+        W, _ = MF.coreOf(form, setup, Float64)
+        reading(d) = begin
+            TD, _, _ = MF.pointGram(setup, d)
+            small = MF.smallSystem(TD, setup, W)
+            H, soft = MF.heldAgainst(small)
+            ρ, read, left = MF.amplified(setup, small, soft, d, H)
+            row = view(setup.QE, 7, :)
+            (; left = left[7], lost = MF.unread(setup, read, left)[7],
+             formed = 1 - real(dot(row, H, row)) / d[7])
+        end
+        for (e, lost) in ((6, false), (10, false), (15, true))
+            d = Vector(base.D.diag)
+            d[7] = 10.0^(-e)
+            exact = setprecision(BigFloat, BITS) do
+                _, A = exactDense(Quadratic{Float64}(
+                    48; b = Array(base.b), D = Diagonal(d),
+                    lowRank = collect(base.lowRank)); bits = BITS)
+                Float64(d[7] * inv(A)[7, 7])
+            end
+            found = reading(d)
+            @test found.lost == lost
+            lost || @test isapprox(found.left, exact; rtol = 1e-3)
+            e == 10 && @test !isapprox(found.formed, exact; rtol = 1e-3)
+        end
+        # Before anything is factored: the row whose term in the Gram
+        # matrix leaves the others' below its rounding, and no row of a
+        # diagonal that is flat or graded over sixteen decades.
+        d = Vector(base.D.diag)
+        @test isempty(MF.drowning(setup, d))
+        d[7] = 1e-300
+        @test MF.drowning(setup, d) == [7]
+        d[7], d[11] = 1e-300, 1e-40
+        @test sort(MF.drowning(setup, d)) == [7, 11]
+        graded = spreadProgram(:down, 32, 8, 16, 1)
+        form, one = MF.formOf(graded)
+        @test isempty(MF.drowning(MF.setupOf(nothing, form, one),
+                                  Vector(graded.D.diag)))
+        # The program of the `signs` set that the readings through the
+        # formed matrix left amplified by 1600 after four factorizations.
+        for kind in (:diagonal, :cores)
+            q = signsProgram(kind, 64, 16, 3, 7)
+            found = mergedSolve(q; dense = false)
+            @test found.done.left <= 16
+            @test found.done.grams <= 3
+            @test errorOfMerged(q; dense = false) <= 30
+        end
+    end
+
+    @testset "a complex field" begin
+        # Six columns under a Hermitian core of stiffnesses 1 to 1e10, of
+        # both signs where asked, and one entry of the diagonal replaced.
+        program(seed, entry, signs) = begin
+            rng = Xoshiro(seed)
+            U = randn(rng, ComplexF64, 40, 6)
+            G = Matrix(qr(randn(rng, ComplexF64, 6, 6)).Q)
+            w = [1e10, 1e8, 1e6, 1e4, 1e2, 1.0]
+            signs && (w[2] = -w[2]; w[5] = -w[5])
+            C = G * Diagonal(w) * G'
+            d = 1 .+ rand(rng, 40)
+            entry === nothing || (d[5] = entry)
+            Quadratic{ComplexF64}(40; b = randn(rng, ComplexF64, 40), D = d,
+                                  lowRank = [LowRank{ComplexF64}(
+                                      U, randn(rng, ComplexF64, 6),
+                                      (C .+ C') ./ 2)])
+        end
+        for (entry, signs) in ((nothing, false), (1e-10, false),
+                               (1e-300, false), (1e-10, true), (-0.3, true)),
+            seed in 1:2
+            q = program(seed, entry, signs)
+            setprecision(BigFloat, BITS) do
+                x, A = exactDense(q; bits = BITS)
+                e(found) = errorIn(found.x, x, ComplexF64)
+                found = mergedSolve(q; dense = false)
+                @test e(found) <= 30
+                @test found.done.left <= 16
+                @test found.negativeCount == exactInertia(A)[1]
+                @test e(mergedSolve(q; rounds = 1, dense = false)) <= 2
+                sure = mergedSolve(q; count = :certified, dense = false)
+                @test sure.negativeCount == exactInertia(A)[1]
+                chosen = mergedSolve(q)
+                @test chosen.done.factor === :dense
+                @test e(chosen) <= 2
+                @test chosen.negativeCount == exactInertia(A)[1]
+            end
+        end
     end
 
     @testset "rounds on the errors in factored form" begin

@@ -540,9 +540,11 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                      )::Union{Symbol, PointFactor} where {T, RealT, TW}
     any(>(0), d) || return :unsupported
     d̂ = copy(d)
-    # An entry that is not positive starts at the largest: the sweeps raise
-    # it further where the columns hold its row by more.
+    # An entry that is not positive starts at the largest, and so does one
+    # that is not told from zero before anything is factored (`drowning`):
+    # the sweeps raise it further where the columns hold its row by more.
     d̂[d .<= 0] .= maximum(d)
+    d̂[drowning(setup, d)] .= maximum(d)
     if from isa PointFactor && from.setup === setup
         for i in from.raised
             (d[i] <= 0 || from.d̂[i] > 4 * d[i]) && (d̂[i] = from.d̂[i])
@@ -554,10 +556,13 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
         TD, κN, rung = pointGram(setup, d̂; diagnose)
         grams += 1
         small = smallSystem(TD, setup, W)
-        H = heldAgainst(small)
-        ρ, read = amplified(setup, d̂, H)
-        (all(<=(amplification), abs.(ρ)) || swept == sweeps) && break
-        d̂ = sweptRaise(setup, d̂, H, ρ, read; amplification)
+        H, soft = heldAgainst(small)
+        ρ, read, left = amplified(setup, small, soft, d̂, H)
+        lost = unread(setup, read, left)
+        ((!any(lost) && all(<=(amplification), abs.(ρ))) || swept == sweeps) &&
+            break
+        d̂ = sweptRaise(setup, small, soft, d̂, ρ, read, left, lost;
+                       amplification, final = swept == sweeps - 1)
         count(d̂ .!= d) > most && return :dense
         swept += 1
     end
@@ -800,39 +805,104 @@ function coordinates(small::SmallSystem{T, TW}, γ::AbstractVector{TW},
     return z
 end
 
+# The rows whose terms in the Gram matrix would leave the other rows' below
+# their rounding: with wᵢ = ‖q_Eᵢ‖²/dᵢ the size of row i's term, the row of
+# the largest wᵢ where 8kε wᵢ is the sum of all the others or more, and
+# then the largest of those left, as long as that holds. What N would keep
+# of the other rows is then rounding, whatever holds the row: its entry is
+# not told from zero, and no reading at that entry can say otherwise.
+# (Two passes over the weights where no row is found, which is the rule.)
+function drowning(setup::ColumnSetup{T, RealT}, d::Vector{RealT}
+                  )::Vector{Int} where {T, RealT}
+    w = [d[i] > 0 ? setup.leverage[i] / d[i] : zero(RealT)
+         for i in eachindex(d)]
+    found = Int[]
+    while true
+        i = argmax(w)
+        wᵢ = w[i]
+        w[i] = 0
+        rest = sum(w)
+        (wᵢ > 0 && (!isfinite(wᵢ) ||
+                    (rest > 0 && 8 * size(setup.QE, 2) * eps(RealT) * wᵢ >=
+                                 rest))) || break
+        push!(found, i)
+    end
+    return found
+end
+
 # What the point's small system holds of the held factor's coordinates:
-# H = T_D⁻¹ diag(I, (I + Ŝ)⁻¹Ŝ) T_D⁻ᴴ in the working precision, with which
-# the inverse on the equalities' subspace is D̂⁻¹ − D̂⁻¹Q_E H Q_EᴴD̂⁻¹.
-function heldAgainst(small::SmallSystem{T})::Matrix{T} where {T}
+# H = T_D⁻¹ P T_D⁻ᴴ, P = diag(I, (I + Ŝ)⁻¹Ŝ), in the working precision, with
+# which the inverse on the equalities' subspace is D̂⁻¹ − D̂⁻¹Q_E H Q_EᴴD̂⁻¹;
+# and (I + Ŝ)⁻¹, the part of the columns' coordinates that the cores leave
+# soft. H is for its norm alone (`amplified`): its entries are right to
+# ε‖T_D⁻¹‖² and no better, which a row's 1/d̂ᵢ multiplies.
+function heldAgainst(small::SmallSystem{T})::Tuple where {T}
     p, k = small.p, size(small.TD, 1)
+    soft = inv(small.F)
     P = Matrix{T}(I, k, k)
-    P[p+1:k, p+1:k] .= I - inv(small.F)          # (I + Ŝ)⁻¹Ŝ
+    P[p+1:k, p+1:k] .= I - soft                   # (I + Ŝ)⁻¹Ŝ
     X = UpperTriangular(small.TD) \ P
     H = Matrix(X / UpperTriangular(small.TD)')
-    return (H .+ H') ./ 2
+    return (H .+ H') ./ 2, soft
+end
+
+# The rows `rows` in the point's factor, and what the point leaves of each:
+# with x̃ᵢ = q_Eᵢ/√d̂ᵢ and vᵢ = T_D⁻ᴴx̃ᵢ, the row of Q̂ = D̂^(-1/2)Q_E T_D⁻¹
+# (‖vᵢ‖² ≤ 1: its leverage at the point),
+#
+#     d̂ᵢ(Â⁻¹)ᵢᵢ = 1 − vᵢᴴPvᵢ = (1 − ‖vᵢ‖²) + vᵢ,loᴴ(I + Ŝ)⁻¹vᵢ,lo,
+#
+# the reciprocal of the row's amplification as two parts: what the other
+# rows leave of it, and what the cores leave soft. A triangular solve of a
+# vector no longer than one, where x̃ᵢᴴHx̃ᵢ with H formed loses ε‖T_D⁻¹‖²/d̂ᵢ
+# of a difference from one: the reading is right to a few k of ε, however
+# small the row's entry is beside what holds it. Returns V (k × the rows)
+# and the readings.
+function leftOf(setup::ColumnSetup{T, RealT}, small::SmallSystem{T},
+                soft::Matrix{T}, d̂::Vector{RealT}, rows::Vector{Int}
+                )::Tuple where {T, RealT}
+    X = Matrix(view(setup.QE, rows, :)') ./ transpose(sqrt.(d̂[rows]))
+    V = UpperTriangular(small.TD)' \ X
+    lo = small.p+1:size(V, 1)
+    Vlo = V[lo, :]
+    left = (1 .- vec(sum(abs2, V; dims = 1))) .+
+           real.(vec(sum(conj.(Vlo) .* (soft * Vlo); dims = 1)))
+    return V, left
 end
 
 # What dividing each row by its d̂ᵢ amplifies, with its sign:
-# ρᵢ = 1/(d̂ᵢ(Â⁻¹)ᵢᵢ) = 1/(1 − λᵢ), λᵢ = q_EᵢᴴHq_Eᵢ/d̂ᵢ (`heldAgainst`), in the
-# working precision: (Â⁻¹)ᵢᵢ = 1/(d̂ᵢ + sᵢ) with sᵢ what the columns hold the
-# row by beside its entry, so that ρᵢ = 1 + sᵢ/d̂ᵢ, negative where cores of
-# negative sign hold it by more than the entry. A row with
-# ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by two at the most and has that bound
-# for its reading: its leverage in the held factor against the point's
-# small matrix, one comparison a row (‖H‖ by its largest column sum). The
-# others are few, and are read (`read`: which).
-function amplified(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT},
-                   H::Matrix{T})::Tuple where {T, RealT}
+# ρᵢ = 1/(d̂ᵢ(Â⁻¹)ᵢᵢ) = 1/(1 − λᵢ), λᵢ = x̃ᵢᴴHx̃ᵢ, in the working precision:
+# (Â⁻¹)ᵢᵢ = 1/(d̂ᵢ + sᵢ) with sᵢ what the columns hold the row by beside its
+# entry, so that ρᵢ = 1 + sᵢ/d̂ᵢ, negative where cores of negative sign hold
+# it by more than the entry. A row with ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by
+# two at the most and has that bound for its reading: its leverage in the
+# held factor against the point's small matrix, one comparison a row (‖H‖
+# by its largest column sum). The others are few, and are read (`leftOf`).
+# Returns ρ, which rows were read, and their readings 1 − λᵢ (one for the
+# others).
+function amplified(setup::ColumnSetup{T, RealT}, small::SmallSystem{T},
+                   soft::Matrix{T}, d̂::Vector{RealT}, H::Matrix{T}
+                   )::Tuple where {T, RealT}
     share = setup.leverage .* opnorm(H, 1) ./ d̂
     ρ = 1 ./ (1 .- min.(share, RealT(1) / 2))
     read = share .> RealT(1) / 2
-    for i in findall(read)
-        ρ[i] = 1 / (1 - held(setup, H, i) / d̂[i])
+    left = ones(RealT, setup.n)
+    rows = findall(read)
+    if !isempty(rows)
+        left[rows] .= last(leftOf(setup, small, soft, d̂, rows))
+        ρ[rows] .= inv.(left[rows])
     end
-    return ρ, read
+    return ρ, read, left
 end
-held(setup::ColumnSetup, H::Matrix, i::Integer)::Real =
-    (row = view(setup.QE, i, :); real(dot(row, H, row)))
+
+# The rows whose reading does not tell the entry from zero: 1 − λᵢ within
+# 8k roundings of zero, which is what the reading's difference from one is
+# right to (three bits of it at the least otherwise), the row held by more
+# than about 1/(8kε) times its entry. What such a row is amplified by is
+# not read, only that it is beyond every bound.
+unread(setup::ColumnSetup{T, RealT}, read::AbstractVector{Bool},
+       left::Vector{RealT}) where {T, RealT} =
+    read .& (abs.(left) .<= 8 * size(setup.QE, 2) * eps(RealT))
 
 # By how much the entry of a row amplified by ρ is raised: to what the
 # columns hold the row by, sᵢ = d̂ᵢ(ρ − 1), where that is positive, at which
@@ -845,48 +915,77 @@ raise(ρ::RealT) where {RealT<:Real} =
     clamp(ρ > 0 ? ρ - 1 : (1 - ρ) / 2, RealT(2), RealT(2)^40)
 
 # The diagonal raised until no row is amplified beyond the bound, settled
-# from the first factorization's small matrices and no Gram matrix: with
-# Ĥ₀ = D̂₀⁻¹ − D̂₀⁻¹Q_E H Q_EᴴD̂₀⁻¹ the inverse at d̂₀ and the rows S raised by
-# Γ since, the inverse's diagonal is
+# from the factorization at d̂₀ and no Gram matrix. In the rows' own scale,
+# Ĝ = D̂₀^(1/2)Â₀⁻¹D̂₀^(1/2) = I − X̃HX̃ᴴ (its diagonal the readings 1 − λᵢ),
+# and with the rows S raised by the factors 1 + γᵢ since, the scaled
+# inverse's diagonal is
 #
-#     (Ĥ₀)ᵢᵢ − Bᵢ(Γ⁻¹ + (Ĥ₀)_SS)⁻¹Bᵢᴴ,   B = Ĥ₀[:, S],
+#     Ĝᵢᵢ − Ĝᵢ,S(Γ⁻¹ + Ĝ_SS)⁻¹Ĝ_S,ᵢ,
 #
 # a product of the order of the rows by the raised rows by the columns at
-# each round, where a Gram matrix has the columns squared. The rows raised
-# and those whose term is a quarter of their entry's reciprocal are read;
-# the others stay within the bound. In the working precision: these
+# each round, where a Gram matrix has the columns squared. Ĝ's columns of
+# the raised rows are taken through their rows of the point's factor,
+# Ĝ_SS = (I − V_SᴴV_S) + V_S,loᴴ(I + Ŝ)⁻¹V_S,lo and X̃T_D⁻¹(PV_S) for the
+# other rows (`leftOf`), so that a row far below its hold is modelled as
+# well as it is read. The rows raised and those whose term is a quarter are
+# read; the others stay within the bound. In the working precision: these
 # readings choose the rows and their entries, and the factorization made at
 # the diagonal they give is what the solve reads.
-function sweptRaise(setup::ColumnSetup{T, RealT}, d̂₀::Vector{RealT},
-                    H::Matrix{T}, ρ₀::Vector{RealT}, read₀::AbstractVector;
-                    amplification::Real = 16, rounds::Integer = 12
+#
+# A row that is not read (`lost`: `unread`) starts again at the largest
+# entry, as an entry that is not positive does: at the largest entry the
+# columns hold a row by ℓ/(1 − ℓ) of it at the most, ℓ its leverage in the
+# held factor (cores of one sign: the hold is at most q_EᵢᴴN₋ᵢ⁻¹q_Eᵢ, N₋ᵢ
+# the Gram matrix without the row, which is at least (I − q_Eᵢq_Eᵢᴴ) over
+# the largest entry), so that it is within the bound there where
+# ℓ ≤ 1 − 1/τ, and the next factorization reads it. A row of more leverage
+# than that, or at the largest entry already, is raised by the most a
+# reading raises (`raise`). The model leaves these rows out. `final`: the
+# last time the diagonal may be raised, when every row beyond the bound
+# goes to the largest entry at the least.
+function sweptRaise(setup::ColumnSetup{T, RealT}, small::SmallSystem{T},
+                    soft::Matrix{T}, d̂₀::Vector{RealT}, ρ₀::Vector{RealT},
+                    read₀::AbstractVector{Bool}, left₀::Vector{RealT},
+                    lost::AbstractVector{Bool}; amplification::Real = 16,
+                    rounds::Integer = 12, final::Bool = false
                     )::Vector{RealT} where {T, RealT}
-    n, QE = setup.n, setup.QE
+    n, k, p, QE = setup.n, size(setup.QE, 2), small.p, setup.QE
+    largest = maximum(d̂₀)
     d̂, ρ = copy(d̂₀), copy(ρ₀)
-    known = collect(Bool, read₀)
-    entry = [known[i] ? inv(ρ₀[i] * d̂₀[i]) : zero(RealT) for i in 1:n]
-    S, B = Int[], zeros(T, n, 0)
+    for i in findall(lost)
+        d̂[i] = setup.leverage[i] <= 1 - 1 / amplification &&
+               d̂₀[i] < largest ? largest : d̂₀[i] * raise(ρ₀[i])
+        ρ[i] = 1
+    end
+    known, left = collect(Bool, read₀), copy(left₀)
+    S, B, V = Int[], zeros(T, n, 0), zeros(T, k, 0)
     for _ in 1:rounds
         over = findall(>(amplification), abs.(ρ))
         isempty(over) && break
         d̂[over] .*= raise.(ρ[over])
+        final && (d̂[over] .= max.(d̂[over], largest))
         new = setdiff(over, S)
         if !isempty(new)
-            G = Matrix(QE[new, :]') ./ transpose(d̂₀[new])
-            columns = .-(QE * (H * G)) ./ d̂₀
-            for (j, i) in enumerate(new)
-                columns[i, j] += inv(d̂₀[i])
-            end
-            B, S = hcat(B, columns), [S; new]
+            Vn = first(leftOf(setup, small, soft, d̂₀, new))
+            PV = copy(Vn)
+            PV[p+1:k, :] .-= soft * Vn[p+1:k, :]
+            columns = .-(QE * (UpperTriangular(small.TD) \ PV)) ./ sqrt.(d̂₀)
+            B, S, V = hcat(B, columns), [S; new], hcat(V, Vn)
+            Vlo = V[p+1:k, :]
+            B[S, :] .= (I - V' * V) .+ Vlo' * (soft * Vlo)
         end
-        inner = Hermitian(Matrix(Diagonal(inv.(d̂[S] .- d̂₀[S]))) .+ B[S, :])
+        inner = Hermitian(Matrix(Diagonal(d̂₀[S] ./ (d̂[S] .- d̂₀[S]))) .+
+                          B[S, :])
         drop = real.(vec(sum((B / inner) .* conj.(B); dims = 2)))
+        fresh = [i for i in 1:n if !known[i] && !lost[i] &&
+                 abs(drop[i]) > RealT(1) / 4]
+        if !isempty(fresh)
+            left[fresh] .= last(leftOf(setup, small, soft, d̂₀, fresh))
+            known[fresh] .= true
+        end
         for i in 1:n
-            if i in S || known[i] || abs(drop[i]) * d̂₀[i] > RealT(1) / 4
-                known[i] || (entry[i] = (1 - held(setup, H, i) / d̂₀[i]) /
-                                        d̂₀[i]; known[i] = true)
-                ρ[i] = inv(d̂[i] * (entry[i] - drop[i]))
-            end
+            known[i] && !lost[i] &&
+                (ρ[i] = inv(d̂[i] / d̂₀[i] * (left[i] - drop[i])))
         end
     end
     return d̂
@@ -1126,7 +1225,7 @@ function reducedPoint(q::Quadratic{T})::Union{Nothing, ReducedPoint} where {T}
                         N' * reshape(X, size(X, 1), :)
     A = N === nothing ? Matrix(Diagonal(d)) : onN(d .* N)
     sizes = N === nothing ? Matrix(Diagonal(Float64.(abs.(d)))) :
-            abs.(Float64.(N))' * (Float64.(abs.(d)) .* abs.(Float64.(N)))
+            Float64.(abs.(N))' * (Float64.(abs.(d)) .* Float64.(abs.(N)))
     for (rows, U, C, _) in soft
         Y = zeros(TW, size(U, 2), k)
         if N === nothing
@@ -1135,8 +1234,8 @@ function reducedPoint(q::Quadratic{T})::Union{Nothing, ReducedPoint} where {T}
             Y .= wideTimes(Matrix(U'), N[rows, :])
         end
         A .+= Y' * (C * Y)
-        absY = abs.(Float64.(Y))
-        sizes .+= absY' * (abs.(Float64.(C)) * absY)
+        absY = Float64.(abs.(Y))
+        sizes .+= absY' * (Float64.(abs.(C)) * absY)
     end
     A = (A .+ A') ./ 2
     F = lu(A; check = false)
