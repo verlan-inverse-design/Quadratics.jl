@@ -457,7 +457,7 @@ function _coupledFormation(system::_CoupledSystem)::_Formation
     products = Any[f.products;
                    [(block.W, block.Z, rows) for block in system.rules]]
     return _Formation(f.compressed, f.σ, f.small, f.loose, f.S, f.dS, f.terms,
-                      products, f.workspace)
+                      products, f.workspace, f.runs)
 end
 
 # The two halves of a solve (A − σ)X = rhs (`_borderedSolve!`) through a

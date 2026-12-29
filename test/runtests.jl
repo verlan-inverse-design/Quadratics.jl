@@ -89,6 +89,7 @@ const TEST_FILES = [
     "test_linalg.jl",          # the linear algebra backends
     "test_solve.jl",           # solve and definiteCheck
     "test_blockedSolve.jl",    # the solvers on blocks and couplings
+    "test_runs.jl",            # the passes over the rows in runs
     "test_blockPlan.jl",       # block plans and the block path
     "test_columnBasis.jl",     # the factored part's columns' basis
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
@@ -113,9 +114,9 @@ const TEST_FILES = [
 # (helpers.jl, the tiers): the debugging tier runs them, and so does a run
 # that names them.
 const DEBUGGING_FILES = [
-    "test_pointwise.jl", "test_blockPlan.jl", "test_lagrangianNeeds.jl",
-    "test_rules.jl", "test_ruleSolve.jl", "test_ruleParameter.jl",
-    "test_equalities.jl"]
+    "test_pointwise.jl", "test_runs.jl", "test_blockPlan.jl",
+    "test_lagrangianNeeds.jl", "test_rules.jl", "test_ruleSolve.jl",
+    "test_ruleParameter.jl", "test_equalities.jl"]
 @assert DEBUGGING_FILES ⊆ TEST_FILES
 unknown = setdiff(ARGS, TEST_FILES)
 isempty(unknown) || error("no test file named $(join(unknown, ", ")); the " *

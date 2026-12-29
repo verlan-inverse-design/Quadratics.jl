@@ -523,6 +523,204 @@ end
 end
 
 DEBUGGING &&
+@testset "direct methods: the count where the diagonal is flat: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # D + UCUᴴ of 96 rows with a diagonal that is flat, or a cluster of a
+    # relative width down to 10⁻¹⁵, two columns and C = Diag(±2ᵏ): within
+    # √ε·d_max of the diagonal every row is in the bordered system's small
+    # set, a matrix of the order of the rows whose n − 2 eigenvalues at
+    # d − σ lie under a dense factorization's backward error. The count is
+    # taken with the small set emptied there (developer notes §6, "The
+    # count where the diagonal is flat"): at shifts on the flat value, one
+    # and two roundings beside it, and below, inside and above a cluster,
+    # it is certain, and the exact count of the quadratic as stored (in
+    # rational arithmetic: the rows with dᵢ ≠ σ leave the arrow
+    # [D − σ U; Uᴴ −C⁻¹] through the diagonal, the rest is counted exactly,
+    # and C's positive eigenvalues come off, by Haynsworth's formula),
+    # taken alone and read off a system built for solving. In the working
+    # precision's own numbers: the diagonal, the columns and the shifts are
+    # Float64's in every type.
+    Q = Rational{BigInt}
+    exact(x) = x isa Complex ? complex(Q(Float64(real(x))),
+                                       Q(Float64(imag(x)))) : Q(Float64(x))
+    # The inertia of a Hermitian matrix of rationals, exactly: a nonzero
+    # diagonal entry as the pivot where there is one, else a 2 × 2 pivot on
+    # an entry off the diagonal, which has one eigenvalue of each sign.
+    function exactInertia(A::Matrix)
+        A, rows, plus, minus = copy(A), collect(axes(A, 1)), 0, 0
+        while !isempty(rows)
+            k = findfirst(i -> !iszero(A[i, i]), rows)
+            if k !== nothing
+                i = rows[k]
+                a = real(A[i, i])
+                a > 0 ? (plus += 1) : (minus += 1)
+                deleteat!(rows, k)
+                for r in rows, c in rows
+                    A[r, c] -= A[r, i] * A[i, c] / a
+                end
+                continue
+            end
+            pairs = [(rows[x], rows[y]) for x in eachindex(rows)
+                     for y in x+1:length(rows)
+                     if !iszero(A[rows[x], rows[y]])]
+            isempty(pairs) && break
+            i, j = first(pairs)
+            plus, minus, b = plus + 1, minus + 1, A[i, j]
+            rows = setdiff(rows, [i, j])
+            for r in rows, c in rows
+                A[r, c] -= A[r, i] * A[j, c] / conj(b) + A[r, j] * A[i, c] / b
+            end
+        end
+        return plus, minus, size(A, 1) - plus - minus
+    end
+    function exactBelow(d, U, c, σ)
+        δ, Ue = exact.(d) .- exact(σ), exact.(U)
+        core = Matrix{eltype(Ue)}(Diagonal(-1 .// exact.(c)))
+        kept = findall(iszero, δ)
+        for i in setdiff(eachindex(δ), kept)
+            core .-= (conj.(Ue[i, :]) * transpose(Ue[i, :])) ./ δ[i]
+        end
+        m₀, p = length(kept), length(c)
+        arrow = zeros(eltype(Ue), m₀ + p, m₀ + p)
+        arrow[1:m₀, m₀+1:end] .= Ue[kept, :]
+        arrow[m₀+1:end, 1:m₀] .= Ue[kept, :]'
+        arrow[m₀+1:end, m₀+1:end] .= core
+        return count(<(0), δ) + exactInertia(arrow)[2] - count(>(0), c)
+    end
+    rng = Xoshiro(47)
+    n = 96
+    @test n >= Quadratics._EMPTIED_FROM
+    machine = T <: Complex ? ComplexF64 : Float64
+    for width in (0.0, 1e-15, 1e-9, 1e-3), signs in ((1, 1), (1, -1), (-1, -1))
+        d = 0.2 .* (1 .+ width .* rand(rng, n))
+        U = [ones(machine, n) randn(rng, machine, n)]
+        c = [signs[k] * 2.0^rand(rng, -1:1) for k in 1:2]
+        q = B.to(Quadratic{T}(n; D = Diagonal(real(T).(d)),
+                              lowRank = [LowRank{T}(T.(U), zeros(T, 2),
+                                                    Matrix{T}(Diagonal(c)))]))
+        lo, hi = extrema(d)
+        shifts = width == 0 ?
+                 [lo + k * eps(lo) for k in (-4096, -2, -1, 0, 1, 2, 4096)] :
+                 [lo + place * (hi - lo) for place in (-0.5, 0.3, 0.7, 1.5)]
+        for σ in shifts
+            reference = exactBelow(d, U, c, σ)
+            method = InertiaCount(real(T))
+            systems = Quadratics._ShiftedSystems(q, method, Workspace())
+            alone = Quadratics._countBelowAt(systems, σ)
+            solving = Quadratics._inertiaCount(
+                Quadratics._structureAt(systems, σ))
+            for found in (alone, solving)
+                @test found.low <= reference <= found.high
+                # Certain, but inside a cluster 10⁻¹⁵ wide, where
+                # eliminated entries of both signs a rounding from the shift
+                # cancel in the core: open there, and never wrong.
+                (width == 1e-15 && lo < σ < hi) ||
+                    @test Quadratics._isCertain(found)
+                Quadratics._isCertain(found) &&
+                    @test found.value == reference
+            end
+        end
+        # Up the chain: where C is positive the least eigenvalue is the flat
+        # value itself, n − 2 fold, and the check's bracket holds it.
+        if width == 0 && signs == (1, 1)
+            check = definiteCheck(q; method = DirectEigen(real(T)))
+            @test check.status === :converged
+            @test check.bracket[1] <= lo <= check.bracket[2]
+            @test definiteCheck(q; method = InertiaCount(real(T))).status ===
+                  :definite
+        end
+    end
+    # The rank that the count on the flat value rests on (`_fullColumnRank`):
+    # certain for columns that are independent, and refused for a column of
+    # zeros, for columns dependent to rounding and for fewer rows than
+    # columns.
+    host = T <: Complex ? Complex{real(T)} : T
+    full = host.([ones(machine, 70) randn(rng, machine, 70)])
+    @test Quadratics._fullColumnRank(full)
+    @test Quadratics._fullColumnRank(zeros(host, 70, 0))
+    @test !Quadratics._fullColumnRank(hcat(full, zeros(host, 70)))
+    @test !Quadratics._fullColumnRank(hcat(full, full[:, 1] .+ full[:, 2]))
+    @test !Quadratics._fullColumnRank(full[1:1, :])
+end
+
+DEBUGGING &&
+@testset "direct methods: a count beside an eigenvalue is the count of \
+          the structure held: $(B.name), $T" for B in BACKENDS,
+                                                 T in B.eltypes
+    # A count is certified for the compressed structure that the direct
+    # methods hold, d, U₊ and Λ as stored (developer notes §6, "What a
+    # certificate covers"): with an eigenvalue beside the shift it is that
+    # structure's exact count, whatever the quadratic as given has, and the
+    # given quadratic's too from a few roundings of the shifted diagonal's
+    # scale. Four families of two columns on 24 rows, their weights over
+    # ten decades and of either sign, in one group; an eigenvalue of the
+    # quadratic as given placed δ·max d from zero on either side, δ from
+    # √ε down to ε. The references are eigenvalues in BigFloat of the
+    # quadratic as given and of the structure, each from its stored
+    # numbers.
+    rng = Xoshiro(533)
+    RealT = real(T)
+    n, r, families = 24, 2, 4
+    negatives(M) = count(<(0), first(hermitianEigen(JuliaBackend(), M)))
+    # The structure as the solve compresses it, on the solve's own device
+    # and in its own precision; its matrix and the count above that (a
+    # BigFloat's operations round to the precision in force).
+    function structureCount(q)
+        form = Quadratics._solvedForm(q)
+        c = Quadratics._compress(
+            form, 100 * eps(RealT);
+            pairs = blockPlan(form; path = :whole).pairs)
+        return exactly(T) do
+            M = Matrix(Diagonal(big.(Array(c.d)))) .+ zero(big(T))
+            for g in c.groups
+                rows = Quadratics._globalRows(c.layout, g.support)
+                U = big.(Array(g.U))
+                M[rows, rows] .+= U * Diagonal(big.(c.Λhost[g.columns])) * U'
+            end
+            negatives((M .+ M') ./ 2)
+        end
+    end
+    structures = given = 0
+    for trial in 1:4
+        d = 1 .+ rand(rng, n)
+        U = Matrix(qr(rnd(rng, T, n, r * families)).Q)[:, 1:r*families]
+        C = zeros(T, r * families, r * families)
+        for f in 1:families
+            G = rnd(rng, T, r, r)
+            weight = (f > 1 && rand(rng) < 0.5 ? -1 : 1) * 10.0^(10 * rand(rng))
+            block = (f-1)*r+1:f*r
+            C[block, block] .= weight .* (G * G' ./ 3 + I)
+        end
+        C[1:r, 1:r] .*= -1                    # one negative family at least
+        C = (C + C') / 2
+        b, β = rnd(rng, T, n), rnd(rng, T, r * families)
+        q = Quadratic{T}(n; b, D = d, lowRank = LowRank{T}(U, β, C))
+        λ = exactly(T) do
+            values = first(exactEigen(q))
+            below = filter(<(minimum(d) - 0.1), values)
+            below[argmin(abs.(below))]
+        end
+        for δ in (sqrt(eps(RealT)), 1e3 * eps(RealT), 30 * eps(RealT),
+                  eps(RealT)), side in (-1, 1)
+            σ = RealT(λ + side * δ * maximum(d))
+            qσ = B.to(Quadratic{T}(n; b, D = d .- σ,
+                                   lowRank = LowRank{T}(U, β, C)))
+            result = solve(qσ)
+            result.negativeCount === nothing && continue
+            @test result.negativeCount == structureCount(qσ)
+            structures += 1
+            gap = δ * maximum(d) / maximum(abs, d .- σ)
+            gap >= 64 * eps(RealT) || continue
+            @test result.negativeCount ==
+                  exactly(() -> negatives(exactSystem(qσ)[1]), T)
+            given += 1
+        end
+    end
+    # Counts came back, and some stood for the quadratic as given.
+    @test structures >= 24 && given >= 4
+end
+
+DEBUGGING &&
 @testset "direct methods with the wall's span: the counts' reformations \
           reported" begin
     # Two chains of squared differences at weight 10¹⁰, each with a soft
@@ -628,6 +826,91 @@ DEBUGGING &&
         end
     end
     @test Quadratics._spanBelow(zeros(X, 0, 0), 0, RealT) == 0
+end
+
+DEBUGGING &&
+@testset "a count's readings from below: $T" for T in (Float64, ComplexF64)
+    # The two readings that a search takes of a count (`_wallReadings`): the
+    # quotient μ + θ₁/‖Ṽu₁‖² of S̃'s least eigenpair and the reach
+    # e/‖Ṽu₀‖² of its eigenvalue nearest zero, from the eigenvectors of S̃
+    # rounded to the working precision with a step of inverse iteration in
+    # S̃'s type, and from the rotations where those pairs do not stand
+    # (developer notes §6, "The readings from below"). Beside the readings
+    # of S̃'s eigenpairs in BigFloat, on S̃ = G W Λ Wᴴ G and Ṽ = Q G in the
+    # extended type: W unitary, Q of orthonormal columns, G a grading of g
+    # orders of magnitude, and Λ with its least eigenvalue at −1, the next
+    # at −1 + 10⁻ᶜ where a cluster is asked, one at 10⁻³ and the rest of
+    # size 0.1 to 2 with either sign. At μ = 0, where nothing of the
+    # quotient hides behind the shift.
+    RX = Quadratics._extendedType(Float64)
+    X = T <: Complex ? Complex{RX} : RX
+    rng = Xoshiro(43)
+    unitary(n, k) = X.(Matrix(qr(randn(rng, T, n, k)).Q)[:, 1:k])
+    function made(K, grading, cluster)
+        Λ = [(rand(rng, Bool) ? 1 : -1) * (0.1 + 1.9 * rand(rng)) for _ in 1:K]
+        Λ[1] = -1.0
+        K > 1 && (Λ[2] = cluster === nothing ? 1e-3 : -1 + exp10(-cluster))
+        K > 2 && cluster !== nothing && (Λ[3] = 1e-3)
+        G = Diagonal(RX[exp10(-big(grading) * (k - 1) / max(K - 1, 1))
+                        for k in 1:K])
+        W = unitary(K, K)
+        S = hermitianPart(G * (W * Diagonal(RX.(Λ)) * W') * G)
+        V = Matrix(unitary(2K, K) * G)
+        return (; λ = nothing, rotations = nothing, S, V, ρ² = RX(1e-20),
+                allowance = RX(1e-28) * sum(abs2, V))
+    end
+    # The readings of the eigenpairs in BigFloat, as `_wallReadings` forms
+    # them of its own.
+    function reference(parts, μ, δ)
+        TB = T <: Complex ? Complex{BigFloat} : BigFloat
+        S, V = TB.(parts.S), TB.(parts.V)
+        λ, U = hermitianEigen(JuliaBackend(), S)
+        rate(k) = sum(abs2, V * view(U, :, k))
+        nearest = rate(argmin(abs.(λ)))
+        bound = big(parts.ρ²) / δ + big(parts.allowance)
+        return μ + λ[1] / rate(1),
+               sum(abs2, V) <= Quadratics._WALL_REACH_SCALE * length(λ) *
+                                nearest ? bound / nearest : big(0.0)
+    end
+    μ, δ = 0.0, 1e-9
+    stood = Dict(false => 0, true => 0)
+    for K in (2, 3, 6, 12), (grading, cluster, resolved) in
+            ((0, nothing, true), (10, nothing, true), (30, nothing, true),
+             (0, 6, true), (10, 6, true), (0, 13, false), (0, 20, false)),
+        _ in 1:3
+        parts = made(K, grading, cluster)
+        quotient, reach = Quadratics._wallReadings(parts, μ, δ)
+        exact = reference(parts, μ, δ)
+        @test within(quotient, exact[1]; rtol = 4 * eps())
+        @test within(reach, exact[2]; rtol = 4 * eps())
+        # From below wherever the working precision resolves S̃'s least
+        # eigenvalues; where it does not (a cluster 10⁻¹³ apart or less),
+        # the rotations' wherever the step has not reached a pair.
+        below = Quadratics._pairsFromBelow(parts.S, Float64)
+        resolved ? (@test below !== nothing) : (stood[below !== nothing] += 1)
+        below === nothing && continue
+        θ, u₁, u₀ = below
+        tolerance = Quadratics._BELOW_ROUNDINGS * K * eps(RX) *
+                    opnorm(parts.S, 1)
+        @test norm(parts.S * u₁ .- θ .* u₁) <= tolerance
+        @test within(norm(u₁), 1; rtol = 64 * eps(RX))
+        @test within(norm(u₀), 1; rtol = 64 * eps(RX))
+        @test Quadratics._spanBelow(parts.S, θ - 2 * tolerance, Float64) == 0
+    end
+    # Clusters that the working precision does not resolve are left to the
+    # rotations in some of the cases at least: a step from a vector that
+    # mixes the two lands on neither.
+    @test stood[false] > 0
+    # Nothing from below for an S̃ of order 1, for one that is zero (no
+    # factorization of the step holds), and in single precision.
+    one = made(1, 0, nothing)
+    @test Quadratics._pairsFromBelow(one.S, Float64) === nothing
+    @test Quadratics._wallReadings(one, μ, δ)[1] ==
+          Float64(one.S[1, 1] / sum(abs2, one.V))
+    @test Quadratics._pairsFromBelow(zeros(X, 3, 3), Float64) === nothing
+    X32 = T <: Complex ? ComplexF64 : Float64
+    @test Quadratics._pairsFromBelow(X32.(made(4, 0, nothing).S), Float32) ===
+          nothing
 end
 
 @testset "direct methods: the wall's span eliminated: $T" for T in
@@ -1004,7 +1287,7 @@ end
                     products = Q._Formation(f.compressed, f.σ, f.small,
                                             f.loose, f.S, f.dS, f.terms,
                                             Any[(L, R, columns)],
-                                            f.workspace)
+                                            f.workspace, f.runs)
                     term = Array(Q.multiply(L', R))
                     termExact = big.(L)' * big.(R)
                     if T <: Real

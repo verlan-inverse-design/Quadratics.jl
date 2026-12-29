@@ -68,7 +68,11 @@ function _trueErrors(q::Quadratic{T}, X::AbstractMatrix, Wmatrix, projector,
                      like::AbstractMatrix = X)::AbstractMatrix where {T}
     E = _scratch(workspace, role, like, promote_type(T, eltype(like)),
                  size(like)...)
-    return _ontoEqualities!(_solveErrors!(E, q, X, Wmatrix), projector, false)
+    # Where q's rows are long, in runs (src/solve/stages.jl).
+    runs = _errorRuns(q, X)
+    runs === nothing ? _solveErrors!(E, q, X, Wmatrix) :
+                       _solveErrorsInRuns!(E, q, X, Wmatrix, runs, workspace)
+    return _ontoEqualities!(E, projector, false)
 end
 
 # q's certificates of solutions X that a solve left on S, as a result

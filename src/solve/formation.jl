@@ -212,9 +212,12 @@ end
 # magnitudes of the weighted Gram times the columns of z (p rows, on the
 # host), in two products with |U| on the groups' device, O(np) a column.
 # |U_g| takes the scratch of the group's weighted rows, which nothing reads
-# once B is formed.
+# once B is formed. For a matrix formed with its rows in runs, in those
+# runs (`_absWeightedGramTimesInRuns`, src/solve/stages.jl).
 function _absWeightedGramTimes(formation::_Formation,
                                z::AbstractMatrix)::Matrix
+    formation.runs === nothing ||
+        return _absWeightedGramTimesInRuns(formation, z)
     (; compressed, σ, small, loose, workspace) = formation
     (; layout, d, groups) = compressed
     RealT = eltype(d)
