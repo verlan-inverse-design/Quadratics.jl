@@ -40,11 +40,14 @@ function _ShiftedSystems(q::Quadratic{T}, method, workspace::Workspace,
         return _checkFinite(_ruleShiftedSystems(q, method, workspace, plan;
                                                 norms))
     if q.pointwise === nothing
+        # (The groups' columns as they are stored where the passes over the
+        # rows go in runs: developer notes §6, "Factors not formed".)
+        rotate = _rotatesColumns(q)
         compressed = scales === nothing ?
                      _compress(q, method.coreTolerance; pairs = plan.pairs,
-                               keptGram) :
+                               keptGram, rotate) :
                      _compress(q, method.coreTolerance; pairs = plan.pairs,
-                               scales.normA, scales.dMax)
+                               scales.normA, scales.dMax, rotate)
         _checkFinite(compressed.normA)
         return _ShiftedSystems(q, method, workspace, nothing, nothing,
                                (nothing, compressed), compressed.normA,

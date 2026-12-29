@@ -2,7 +2,11 @@
 # developer notes §6, "The passes over the rows in runs"): the bordered
 # system, the bound of its formation and a solve's two halves, taken a run
 # of rows at a time on Julia's threads, against the same by whole arrays and
-# against the dense reference in BigFloat.
+# against the dense reference in BigFloat. And, where the passes go in
+# runs, a group's columns as they are stored, with the rotation of its
+# compression beside them (src/solve/compression.jl; §6, "Factors not
+# formed"): against the same with the factors formed and against the exact
+# bordered matrix.
 
 # A quadratic on blocks of the given sizes, with a factor group of rank two
 # on each of the supports (dense cores), a diagonal graded over four orders
@@ -213,4 +217,277 @@ end
         @test relativeError(fields.x, A \ big.(Wc)) <= 1e3 * condition * ε(T)
         @test fields.residual <= 100 * ε(T)
     end
+end
+
+# =============================================================================
+# Factors not formed
+# =============================================================================
+
+# A quadratic as `runsQuadratic`'s whose groups' cores are dense, of rank
+# three, so that the compression rotates their columns; with `hollow` the
+# second column of each group is zero, and leaves: two factors on three
+# stored columns.
+function storedQuadratic(rng, T, sizes, supports; hollow = false)
+    n = sum(sizes)
+    d = real(T).(randn(rng, n) .* 10.0 .^ rand(rng, -2:2, n))
+    k = first(first(supports))
+    d[sum(sizes[1:k-1]) + rand(rng, 1:sizes[k])] = 0
+    groups = map(supports) do support
+        U = rnd(rng, T, sum(sizes[support]), 3)
+        hollow && (U[:, 2] .= 0)
+        M = rnd(rng, T, 3, 3)
+        LowRank(U, rnd(rng, T, 3), M + M'; support)
+    end
+    return Quadratic{T}(n; b = rnd(rng, T, n), D = d, blockSizes = sizes,
+                        lowRank = groups)
+end
+
+# The bordered matrix of a compressed structure at σ with the small set S,
+# exactly: from its diagonal, its core and its factors, which are a group's
+# columns, or its columns as stored times its rotation, multiplied out in
+# BigFloat.
+function exactBordered(compressed, σ, S)
+    (; layout, d, groups, Λhost) = compressed
+    n, p, m = length(d), length(Λhost), length(S)
+    T = eltype(compressed.prototype) <: Complex ? Complex{BigFloat} : BigFloat
+    U = zeros(T, n, p)
+    for g in groups
+        L = Quadratics._factorsOn(g)
+        stored = big.(Array(Quadratics._storedColumns(g)))
+        U[Quadratics._globalRows(layout, g.support), g.columns] .=
+            L === nothing ? stored : stored * big.(L)
+    end
+    dd = big.(Array(d)) .- big(σ)
+    rest = setdiff(1:n, S)
+    B = zeros(T, m + p, m + p)
+    B[1:m, 1:m] .= Diagonal(dd[S])
+    B[1:m, m+1:end] .= U[S, :]
+    B[m+1:end, 1:m] .= U[S, :]'
+    G = U[rest, :]' * Diagonal(inv.(dd[rest])) * U[rest, :]
+    for i in 1:p
+        G[i, i] += inv(big(Λhost[i]))
+    end
+    B[m+1:end, m+1:end] .= .-G
+    return B
+end
+
+@testset "a compression that leaves the columns as stored: $(B.name), \
+          $T" for B in BACKENDS, T in precisionTypes(B)
+    rng = Xoshiro(85)
+    for (sizes, supports) in RUNS_LAYOUTS, hollow in (false, true)
+        q = B.to(storedQuadratic(rng, T, sizes, supports; hollow))
+        form = Quadratics._solvedForm(q)
+        # The direct methods leave them where the passes go in runs: on
+        # the host, with more rows than a run holds.
+        @test Quadratics._rotatesColumns(form)
+        @test withRunRows(() -> Quadratics._rotatesColumns(form), 3) ==
+              (B.name != "CPU")
+        formed = Quadratics._compress(form, 100 * ε(T))
+        stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
+        @test !Quadratics._hasStored(formed)
+        # On a device the columns are rotated whatever is asked.
+        @test Quadratics._hasStored(stored) == (B.name == "CPU")
+        B.name == "CPU" || continue
+        # The same structure: the diagonal, the core, the offsets and the
+        # columns' ranges, and factors that are the formed ones to the
+        # rounding of their product.
+        @test stored.d === formed.d && stored.Λhost == formed.Λhost
+        @test length(stored.groups) == length(formed.groups)
+        for (g, (held, group)) in enumerate(zip(stored.groups,
+                                                formed.groups))
+            @test held isa Quadratics._StoredGroup
+            # Nothing is copied: the columns are the form's own.
+            @test Quadratics._storedColumns(held) === form.lowRank[g].U
+            @test held.columns == group.columns &&
+                  held.support == group.support
+            @test size(held.L) == (3, length(group.columns))
+            @test norm(held.β .- group.β) <= 16 * ε(T) * norm(group.β)
+            made = Quadratics._formedGroup(held)
+            @test norm(made.U .- group.U) <= 16 * ε(T) * norm(group.U)
+        end
+        # A column of zeros has left: two factors, and nothing of the
+        # rotation on that column.
+        hollow && @test all(g -> length(g.columns) == 2 &&
+                                 all(iszero, g.L[2, :]), stored.groups)
+        @test !Quadratics._hasStored(Quadratics._formed(stored))
+    end
+    B.name == "CPU" || return
+    # A group whose columns are each a factor stays as it is, and so does
+    # one whose rotation cancels among its columns: two columns 10⁻⁴
+    # apart with a core that takes their difference, whose products
+    # through the rotation would sum terms 10⁸ times the factor's own.
+    n = 30
+    alone = Quadratic{T}(n; D = ones(real(T), n),
+                         lowRank = LowRank(rnd(rng, T, n, 2), zeros(T, 2),
+                                           Diagonal(T[2, 3])))
+    @test !Quadratics._hasStored(Quadratics._compress(
+        Quadratics._solvedForm(alone), 100 * ε(T); rotate = false))
+    for (apart, kept) in ((1, true), (1e-4, false))
+        u = rnd(rng, T, n)
+        U = [u u .+ real(T)(apart) .* rnd(rng, T, n)]
+        skew = Quadratic{T}(n; D = ones(real(T), n),
+                            lowRank = LowRank(U, zeros(T, 2), T[2 1; 1 2]))
+        compressed = Quadratics._compress(skew, 100 * ε(T); rotate = false)
+        @test Quadratics._hasStored(compressed) == kept
+    end
+    # A group whose rotation leaves one factor is formed: one column, whose
+    # products the energy split fuses.
+    v = rnd(rng, T, 2)
+    single = Quadratic{T}(n; D = ones(real(T), n),
+                          lowRank = LowRank(rnd(rng, T, n, 2), zeros(T, 2),
+                                            v * v'))
+    compressed = Quadratics._compress(single, 100 * ε(T); rotate = false)
+    @test length(compressed.Λhost) == 1 && !Quadratics._hasStored(compressed)
+end
+
+@testset "the bordered matrix on columns as stored, and the bound of its \
+          formation: $(B.name), $T" for B in BACKENDS,
+                                        T in precisionTypes(B)
+    B.name == "CPU" || continue
+    rng = Xoshiro(86)
+    RealT = real(T)
+    TE = Quadratics._extendedType(T)
+    for (sizes, supports) in RUNS_LAYOUTS, hollow in (false, true)
+        q = storedQuadratic(rng, T, sizes, supports; hollow)
+        form = Quadratics._solvedForm(q)
+        formed = Quadratics._compress(form, 100 * ε(T))
+        stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
+        A = exactSystem(q)[1]
+        λ = hermitianEigen(JuliaBackend(), A)[1]
+        # At shifts off the spectrum, and on an eigenvalue, where the core
+        # cancels.
+        for σ in (zero(RealT), RealT(0.37), RealT(λ[2])),
+            forSolving in (true, false), runRows in (typemax(Int), 5)
+
+            part = Quadratics._partition(stored, σ,
+                                         sqrt(ε(T)) * stored.dMax)
+            system = Quadratics._borderedSystem(stored, σ, part; forSolving,
+                                                runRows)
+            reference = Quadratics._borderedSystem(formed, σ, part;
+                                                   forSolving, runRows)
+            (; equilibration, formation) = system
+            N = size(system.B, 1)
+            exact = exactBordered(stored, σ, Array(system.S))
+            # The matrix within the bound of its formation, which holds
+            # the rotation's two products.
+            bound(type) = big.(Quadratics._formationTimes(
+                formation, type, Matrix{real(type)}(I, N, N)))
+            unscaled = big.(system.B) ./ (equilibration .* equilibration')
+            @test all(abs.(unscaled .- exact) .<= bound(T))
+            # The same small set and the same count as with the factors
+            # formed.
+            @test Array(system.S) == Array(reference.S)
+            @test system.negativeRest == reference.negativeRest
+            forSolving && continue
+            # The count: the formed factors' off the spectrum; on an
+            # eigenvalue, where that one falls on either side, a range
+            # that holds the exact counts beside it.
+            count = Quadratics._inertiaCount(stored, system)
+            if σ == RealT(λ[2])
+                @test count.low <= 2 && count.high >= 1
+            else
+                @test count.value ==
+                      Quadratics._inertiaCount(formed, reference).value
+            end
+            # Formed again in twice the precision, within that one's
+            # bound, and its product with a block without the matrix.
+            again = Quadratics._formedAgain(formation, equilibration,
+                                            collect(1:N), TE)
+            again = big.(again) ./ (equilibration .* equilibration')
+            @test all(abs.(again .- exact) .<= bound(TE))
+            V = rnd(rng, T, N, 2)
+            KV = Quadratics._formedTimes(formation, equilibration, V, TE)
+            scaled = exact .* equilibration .* equilibration'
+            a, b = Quadratics._formationUnits(TE)
+            terms = formation.terms + N
+            within = Quadratics._formationBound(formation, equilibration,
+                                                collect(1:N), TE, terms)
+            @test all(abs.(big.(KV) .- scaled * big.(V)) .<=
+                      big.(within(abs.(V))) .+
+                      (a * terms + b) * eps(real(TE)) .*
+                      (abs.(scaled) * abs.(big.(V))))
+        end
+    end
+end
+
+@testset "solves and checks on columns as stored: $(B.name), $T" for
+        B in BACKENDS, T in precisionTypes(B)
+    B.name == "CPU" || continue
+    rng = Xoshiro(87)
+    for (sizes, supports) in RUNS_LAYOUTS, hollow in (false, true)
+        n = sum(sizes)
+        q = storedQuadratic(rng, T, sizes, supports; hollow)
+        A, rhs = exactSystem(q)
+        λexact = hermitianEigen(JuliaBackend(), A)[1]
+        condition = Float64(maximum(abs, λexact) / minimum(abs, λexact))
+        Wc = rnd(rng, T, n, 3)
+        whole, wholeFields, check = solve(q), solve(q, Wc), definiteCheck(q)
+        withRunRows(5) do
+            # The direct methods' structure holds the columns as stored.
+            systems = Quadratics._ShiftedSystems(
+                Quadratics._solvedForm(q), DirectSolve(T),
+                Quadratics.Workspace())
+            @test Quadratics._hasStored(last(systems.fixed))
+            result, fields = solve(q), solve(q, Wc)
+            @test relativeError(result.x, A \ rhs) <= 1e3 * condition * ε(T)
+            @test result.residual <= 100 * ε(T)
+            @test result.status === whole.status
+            @test result.negativeCount == whole.negativeCount
+            @test relativeError(fields.x, A \ big.(Wc)) <=
+                  1e3 * condition * ε(T)
+            @test fields.residual <= 100 * ε(T)
+            @test fields.negativeCount == wholeFields.negativeCount
+            inRuns = definiteCheck(q)
+            @test inRuns.status === check.status
+            @test inRuns.negativeCount == check.negativeCount
+            @test abs(inRuns.λ - check.λ) <= 1e3 * ε(T) * normBound(q)
+            # The energy split, which a Lagrangian's products take, through
+            # the same structure: A⁻¹C for given columns.
+            form = Quadratics._solvedForm(q)
+            workspace = Quadratics.Workspace()
+            setup = Quadratics._directSetup(DirectSolve(T), form, workspace)
+            @test Quadratics._hasStored(setup.compressed)
+            Z = Quadratics._splitSolve!(similar(Wc), setup, form, copy(Wc),
+                                        workspace)
+            @test relativeError(Z, A \ big.(Wc)) <= 1e3 * condition * ε(T)
+        end
+    end
+end
+
+# The complex products of the rotation, on the host (the batteries above
+# run complex arithmetic on a device, where the columns are rotated).
+@testset "complex columns as stored, on the host" begin
+    rng = Xoshiro(88)
+    T = ComplexF64
+    sizes, supports = RUNS_LAYOUTS[2]
+    q = storedQuadratic(rng, T, sizes, supports; hollow = true)
+    form = Quadratics._solvedForm(q)
+    stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
+    @test Quadratics._hasStored(stored)
+    for σ in (0.0, 0.37), runRows in (typemax(Int), 5)
+        part = Quadratics._partition(stored, σ, sqrt(ε(T)) * stored.dMax)
+        system = Quadratics._borderedSystem(stored, σ, part;
+                                            forSolving = false, runRows)
+        (; equilibration, formation) = system
+        N = size(system.B, 1)
+        exact = exactBordered(stored, σ, Array(system.S))
+        unscaled = big.(system.B) ./ (equilibration .* equilibration')
+        @test all(abs.(unscaled .- exact) .<=
+                  big.(Quadratics._formationTimes(
+                      formation, T, Matrix{Float64}(I, N, N))))
+        TE = Quadratics._extendedType(T)
+        again = big.(Quadratics._formedAgain(formation, equilibration,
+                                             collect(1:N), TE)) ./
+                (equilibration .* equilibration')
+        @test all(abs.(again .- exact) .<=
+                  big.(Quadratics._formationTimes(
+                      formation, TE, Matrix{real(TE)}(I, N, N))))
+    end
+    A, rhs = exactSystem(q)
+    λexact = hermitianEigen(JuliaBackend(), A)[1]
+    condition = Float64(maximum(abs, λexact) / minimum(abs, λexact))
+    result = withRunRows(() -> solve(q), 5)
+    @test relativeError(result.x, A \ rhs) <= 1e3 * condition * ε(T)
+    @test result.residual <= 100 * ε(T)
+    @test result.negativeCount == solve(q).negativeCount
 end

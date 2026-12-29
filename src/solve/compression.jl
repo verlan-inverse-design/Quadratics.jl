@@ -42,7 +42,8 @@ function _compress(q::Quadratic{T}, coreTolerance::Real;
                    bracket::Bool = true,
                    pairs = _defaultPairs(q.layout, q.lowRank),
                    normA = nothing, dMax = nothing,
-                   keptGram = nothing)::_Compressed where {T}
+                   keptGram = nothing, rotate::Bool = true
+                   )::_Compressed where {T}
     RealT = real(T)
     d = q.D === nothing ? _zerosLike(_prototype(q), RealT, q.n) :
                           q.D.diag                    # read only
@@ -52,7 +53,7 @@ function _compress(q::Quadratic{T}, coreTolerance::Real;
     dMax === nothing && largest > 0 && (dMax = largest)
     return _compress(q.layout, d, q.lowRank, largest, coreTolerance,
                      _zerosLike(like, T, q.n, 0); normA, dMax, bracket,
-                     pairs, keptGram)
+                     pairs, keptGram, rotate)
 end
 
 # The structure of q in the factor basis of P − σ = T D_T Tᴴ: the diagonal is
@@ -96,22 +97,29 @@ end
 # `keptGram` (a `_KeptGram`): the groups' stacked Gram matrix over `pairs` and
 # its factored term as `_stackedGram` and `_factoredScale` form them, from a
 # caller that keeps them, which are read and never written; formed here when
-# nothing.
+# nothing. Without `rotate`, a group whose columns the compression would
+# rotate keeps them as they are stored, with the rotation beside them
+# (`_StoredGroup`; developer notes §6, "Factors not formed"): for a caller
+# whose every reading of the groups takes it.
 function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
                    coreTolerance::Real, prototype::AbstractMatrix{T};
                    normA = nothing, dMax = nothing,
                    workspace::Union{Nothing, Workspace} = nothing,
                    bracket::Bool = true,
                    pairs = _defaultPairs(layout, groups),
-                   keptGram = nothing)::_Compressed where {T}
+                   keptGram = nothing, rotate::Bool = true
+                   )::_Compressed where {T}
     RealT = real(T)
     TU = typeof(prototype)
     TB = typeof(_zerosLike(prototype, T, 0))
+    TG = rotate ? _CompressedGroup{TU, TB} :
+                  Union{_CompressedGroup{TU, TB},
+                        _StoredGroup{TU, TB, Matrix{T}}}
     if groups === nothing || sum(group -> size(group.U, 2), groups;
                                  init = 0) == 0
         normA = something(normA, pointwiseNorm)
         dMax = something(dMax, normA)
-        return _Compressed(layout, d, prototype, _CompressedGroup{TU, TB}[],
+        return _Compressed(layout, d, prototype, TG[],
                            Tuple{Int, Int}[], _zerosLike(prototype, RealT, 0),
                            RealT[],
                            zeros(T, 0, 0), normA, dMax, nothing)
@@ -150,17 +158,34 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
                       for (g, (group, core)) in enumerate(zip(groups, cores))]
     _checkIndependent(gram, [rawColumns[g] for (g, group) in enumerate(groups)
                              if _isHard(group)], coreTolerance)
-    compressedGroups = _CompressedGroup{TU, TB}[]
+    compressedGroups = TG[]
     kept = Int[]                                 # the groups that keep columns
     Λhost = RealT[]
     for (g, (group, core)) in enumerate(zip(groups, cores))
         values, Q, pieces = decompositions[g]
         isempty(values) && continue
         r = size(group.U, 2)
+        factors = nothing                        # (of a group not rotated)
         if Q === nothing                         # every column alone
             columns = core.kept[pieces]
             U = columns == 1:r ? group.U : group.U[:, columns]
             β = length(pieces) == length(core.kept) ? core.β : core.β[pieces]
+        elseif !rotate && length(values) > 1 &&
+               _storable(layout, group, T) &&
+               _congruenceHolds(view(gram, rawColumns[g], rawColumns[g]), Q)
+            # The columns stay, with their rotation beside them: Q over the
+            # columns kept, and zero rows for those that left. (A group of
+            # one factor is formed: one column, whose products the energy
+            # split fuses, `_subtractGroupProduct!`.)
+            U = group.U
+            factors = zeros(T, r, length(values))
+            factors[core.kept, :] .= Q
+            β = length(pieces) == 1 &&
+                length(first(only(pieces))) == length(core.kept) ?
+                multiply(_onDeviceOf(group.U, Q)', core.β) :
+                _componentOffsets(core.β, pieces, length(values),
+                                  promote_type(eltype(group.U),
+                                               eltype(core.C)))
         elseif length(pieces) == 1 &&
                length(first(only(pieces))) == length(core.kept)
             # One component of every column kept: one product, U₊ = UQ̂, with
@@ -188,7 +213,10 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
         end
         columns = length(Λhost)+1:length(Λhost)+length(values)
         append!(Λhost, values)
-        push!(compressedGroups, _CompressedGroup(group.support, U, β, columns))
+        push!(compressedGroups,
+              factors === nothing ?
+              _CompressedGroup(group.support, U, β, columns) :
+              _StoredGroup(group.support, U, factors, β, columns))
         push!(kept, g)
     end
     p = length(Λhost)
@@ -215,6 +243,190 @@ end
 function _normU²(compressed::_Compressed{RealT})::RealT where {RealT}
     gram₊ = compressed.gram₊
     return RealT(_gramNorm²(hermitianPart(gram₊)))
+end
+
+# =============================================================================
+# Factors not formed
+# =============================================================================
+
+# Whether the direct methods' compression of q rotates its groups' columns
+# into the factors, as a compression does, or leaves them as they are
+# stored with the rotation beside them: as stored where the passes over the
+# rows go in runs (src/solve/stages.jl), on the host with more rows than a
+# run holds, where the factors would be a second copy of the columns and a
+# product over all the rows.
+_rotatesColumns(q::Quadratic)::Bool =
+    q.n <= _RUN_ROWS[] || _isOnDevice(_prototype(q))
+
+# Whether the congruence by a group's rotation Q keeps its sums. A factor
+# is the group's columns summed by a column of Q, and its products over the
+# rows come from the stored columns' by that column on both sides,
+# Qᴴ(UᴴWU)Q: sums of terms of the size (Σⱼ |Qⱼₖ|‖uⱼ‖)², where the formed
+# factor's own products have terms of the size ‖UQₖ‖². The first within
+# `_STORED_TERMS` times the second for every factor, from the Gram matrix G
+# of the columns kept: the columns then stay as stored. Otherwise the
+# factor cancels among its columns, the congruence would square that loss
+# where a formed factor carries it once, and the factors are formed, as
+# they were (developer notes §6, "Factors not formed").
+function _congruenceHolds(G::AbstractMatrix, Q::AbstractMatrix)::Bool
+    norms = sqrt.(max.(real.(diag(G)), 0))
+    terms = vec(transpose(norms) * abs.(Q)) .^ 2
+    own = [real(dot(view(Q, :, k), G, view(Q, :, k))) for k in axes(Q, 2)]
+    return all(terms .<= _STORED_TERMS .* own)
+end
+
+# The most that the terms of a factor's products through the congruence may
+# exceed those of the formed factor's own for a group's columns to stay as
+# stored (`_congruenceHolds`): ten bits, as the columns' basis allows its
+# own pivots (`_PIVOT_TERMS`).
+const _STORED_TERMS = 1024
+
+# Whether a group's columns can stay as they are stored, with their
+# rotation beside them: on the host, on the flat x and of the structure's
+# own element type (a group on a device, a complex group on coordinates,
+# src/mixed.jl, and a group of another element type are rotated, as they
+# were).
+(_storable(layout::BlockLayout, group, ::Type{T})::Bool) where {T} =
+    !_isOnDevice(group.U) && !_onCoordinates(layout, group) &&
+    eltype(group.U) === T
+
+# A group's columns as they are stored, and a compressed group's factors on
+# them: U itself with nothing (a group whose factors are formed, and any
+# group that is not a compression's), or the columns as stored with L
+# (U₊ = stored·L).
+_storedColumns(group)::AbstractMatrix = group.U
+_storedColumns(group::_StoredGroup)::AbstractMatrix = group.stored
+_factorsOn(group)::Nothing = nothing
+_factorsOn(group::_StoredGroup)::Matrix = group.L
+
+# From the stored columns to the factors, M ↦ LᴴM (the rows of M, on the
+# host, are the stored columns') and M ↦ ML (its columns are), and from the
+# factors to the stored columns, C ↦ LC: M and C themselves for a group
+# without L. With `wide`, an element type above the structure's (the
+# extended precision's, for a matrix formed again): the products in that
+# type, of matrices that are in it already (`_addTimes!`).
+_ontoFactors(group, M::AbstractVecOrMat; wide = nothing)::AbstractVecOrMat =
+    M
+_ontoFactors(group::_StoredGroup, M::AbstractVecOrMat;
+             wide = nothing)::AbstractVecOrMat =
+    wide === nothing ? multiply(group.L', M) :
+    _addTimes!(zeros(wide, size(group.L, 2), size(M, 2)), group.L',
+               Matrix{wide}(M))
+_ontoColumns(group, C::AbstractVecOrMat; wide = nothing)::AbstractVecOrMat =
+    C
+_ontoColumns(group::_StoredGroup, C::AbstractVecOrMat;
+             wide = nothing)::AbstractVecOrMat =
+    wide === nothing ? multiply(group.L, C) :
+    _addTimes!(zeros(wide, size(group.L, 1), size(C, 2)), group.L,
+               Matrix{wide}(C))
+_timesFactors(group, M::AbstractMatrix; wide = nothing)::AbstractMatrix = M
+_timesFactors(group::_StoredGroup, M::AbstractMatrix;
+              wide = nothing)::AbstractMatrix =
+    wide === nothing ? multiply(M, group.L) :
+    Matrix(_addTimes!(zeros(wide, size(group.L, 2), size(M, 1)), group.L',
+                      Matrix{wide}(M'))')
+
+# The same with the magnitudes of L, for the bounds of what the two
+# products round: z ↦ |L|z and z ↦ |L|ᴴz.
+_ontoFactorsAbs(group, z::AbstractVecOrMat)::AbstractVecOrMat = z
+_ontoFactorsAbs(group::_StoredGroup, z::AbstractVecOrMat)::AbstractVecOrMat =
+    multiply(abs.(group.L)', z)
+_ontoColumnsAbs(group, z::AbstractVecOrMat)::AbstractVecOrMat = z
+_ontoColumnsAbs(group::_StoredGroup, z::AbstractVecOrMat)::AbstractVecOrMat =
+    multiply(abs.(group.L), z)
+
+# The magnitudes of the terms of the diagonal entries of a weighted Gram
+# matrix over a group's factors, from those of its stored columns, the
+# sums aⱼ = Σᵢ |wᵢ||Uᵢⱼ|²: themselves where the factors are the columns,
+# and for the factor k of a group on its stored columns (Σⱼ |Lⱼₖ|√aⱼ)²,
+# which bounds the terms Σⱼₗ |Lⱼₖ||Hⱼₗ||Lₗₖ| that the congruence adds,
+# |Hⱼₗ| ≤ √(aⱼaₗ).
+_factorTerms(group, sums::AbstractVector)::AbstractVector = sums
+_factorTerms(group::_StoredGroup, sums::AbstractVector)::AbstractVector =
+    vec(multiply(abs.(group.L)', sqrt.(sums))) .^ 2
+
+# The stored columns of a structure's groups one after another: each
+# group's range among them. They are the groups' `columns`, the factors'
+# own, where every group's factors are formed.
+function _storedRanges(groups)::Vector{UnitRange{Int}}
+    ends = cumsum([size(_storedColumns(group), 2) for group in groups])
+    return [end_-size(_storedColumns(group), 2)+1:end_
+            for (group, end_) in zip(groups, ends)]
+end
+
+# The number of the groups' stored columns.
+_storedCount(groups)::Int =
+    sum(group -> size(_storedColumns(group), 2), groups; init = 0)
+
+# A matrix over the groups' stored columns, rows and columns (`both`) or
+# rows alone, brought onto their factors: block by block L_gᴴ·H_gh·L_h, or
+# L_gᴴ·H_g. The matrix itself where every group's factors are formed.
+# `wide`: as the groups' own products take it.
+function _ontoFactors(groups::AbstractVector, H::Matrix, p::Integer;
+                      both::Bool = false, wide = nothing)::Matrix
+    any(group -> group isa _StoredGroup, groups) || return H
+    stored = _storedRanges(groups)
+    out = zeros(eltype(H), p, both ? p : size(H, 2))
+    for (g, group) in enumerate(groups)
+        if both
+            for (h, other) in enumerate(groups)
+                out[group.columns, other.columns] .= _timesFactors(
+                    other, _ontoFactors(group, H[stored[g], stored[h]];
+                                        wide); wide)
+            end
+        else
+            out[group.columns, :] .= _ontoFactors(group, H[stored[g], :];
+                                                  wide)
+        end
+    end
+    return out
+end
+
+# Coefficients over the factors (p rows, on the host) brought onto the
+# groups' stored columns, group by group L_g·C_g; themselves where every
+# group's factors are formed. With `magnitudes`, by |L_g|.
+function _ontoColumns(groups::AbstractVector, C::Matrix;
+                      magnitudes::Bool = false)::Matrix
+    any(group -> group isa _StoredGroup, groups) || return C
+    stored = _storedRanges(groups)
+    out = zeros(eltype(C), _storedCount(groups), size(C, 2))
+    for (g, group) in enumerate(groups)
+        out[stored[g], :] .= magnitudes ?
+                             _ontoColumnsAbs(group, C[group.columns, :]) :
+                             _ontoColumns(group, C[group.columns, :])
+    end
+    return out
+end
+
+# What stands for a group where its columns as they are stored are read by
+# their names (`support`, `U`): the group itself, or the two of a group on
+# its stored columns.
+_asColumns(group::_CompressedGroup)::_CompressedGroup = group
+_asColumns(group::_StoredGroup)::NamedTuple =
+    (; support = group.support, U = group.stored)
+
+# A group on its stored columns with its factors formed, U₊ = stored·L, as
+# the compression would have rotated the columns itself; a formed group is
+# itself.
+_formedGroup(group::_CompressedGroup)::_CompressedGroup = group
+_formedGroup(group::_StoredGroup)::_CompressedGroup =
+    _CompressedGroup(group.support,
+                     multiply(group.stored, _onDeviceOf(group.stored, group.L)),
+                     group.β, group.columns)
+
+# Whether a compressed structure holds a group whose factors are not
+# formed, and the structure with every group's formed: for what reads the
+# groups' columns without the channel (developer notes §6, "Factors not
+# formed").
+_hasStored(compressed::_Compressed)::Bool =
+    any(group -> group isa _StoredGroup, compressed.groups)
+function _formed(compressed::_Compressed)::_Compressed
+    _hasStored(compressed) || return compressed
+    (; layout, d, prototype, pairs, Λ, Λhost, gram₊, normA, dMax,
+     remainder) = compressed
+    return _Compressed(layout, d, prototype,
+                       map(_formedGroup, compressed.groups), pairs, Λ, Λhost,
+                       gram₊, normA, dMax, remainder)
 end
 
 # Whether a group of a compression's input is an equality group: a factor

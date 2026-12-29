@@ -56,7 +56,14 @@ end
 #     and its subtraction: γ_{k+1}(|L|ᴴ|R| + |R|ᴴ|L|)/2 at its columns, γ in
 #     the product's own arithmetic (complex for a chunk in complex
 #     coordinates, whose real part a real border takes);
-# U_S is copied exactly.
+# U_S is copied exactly. Where a group is on its stored columns (developer
+# notes §6, "Factors not formed") its factors are stored·L, and the two
+# products that take their place are bounded with it: the core is Lᴴ(G̃L)
+# over the stored columns' weighted Gram, three sums in a row, within γ of
+# K terms and of r, twice, on |L|ᴴ|U_rest|ᴴ|D_rest − σ|⁻¹|U_rest||L|
+# (`_congruenceTerms`; the magnitudes with |L| on both sides are
+# `_absWeightedGramTimes`'s), and its rows of U_S are the product U_S·L,
+# within γ_r|U_S||L| (`_factorRows`).
 function _formationTimes(formation::_Formation, ::Type{T}, z::AbstractMatrix,
                          terms::Int = formation.terms)::Matrix where {T}
     (; compressed, σ, S, dS, products) = formation
@@ -73,9 +80,17 @@ function _formationTimes(formation::_Formation, ::Type{T}, z::AbstractMatrix,
         core = z[m+1:m+p, :]
         unitsΛ = [isfinite(λ) ? unitΛ * R(ε) * abs(inv(R(λ))) : zero(R)
                   for λ in Λ]
-        x[m+1:m+p, :] .= γ(terms, a, b) .*
+        rotation = _congruenceTerms(compressed, a, b)
+        x[m+1:m+p, :] .= γ(terms + 2 * rotation, a, b) .*
                          R.(_absWeightedGramTimes(formation, core)) .+
                          unitsΛ .* core
+        if rotation > 0 && m > 0
+            # The rows of U_S that are products with L.
+            magnitudes = R.(_factorRows(compressed, S; magnitudes = true))
+            x[1:m, :] .+= γ(rotation, a, b) .* (magnitudes * core)
+            x[m+1:m+p, :] .+= γ(rotation, a, b) .*
+                              (transpose(magnitudes) * view(z, 1:m, :))
+        end
     end
     for (L, Rt, columns) in products
         # The product's own arithmetic: the working precision's, or for B
@@ -87,6 +102,18 @@ function _formationTimes(formation::_Formation, ::Type{T}, z::AbstractMatrix,
                           R.(_absProductTimes(L, Rt, z[columns, :]))
     end
     return x
+end
+
+# The rounded terms of a sum that a product with L takes, for a structure
+# with a group on its stored columns: the most stored columns among those
+# groups, and with them what stands for a sum's fixed part b in units of a
+# term's a (`_formationUnits`), so that γ of K terms and twice these bounds
+# the three sums of the core's congruence, (1 + γ_K)(1 + γ_r)² − 1. Zero
+# where every group's factors are formed.
+function _congruenceTerms(compressed::_Compressed, a::Real, b::Real)::Int
+    widths = [size(group.stored, 2) for group in compressed.groups
+              if group isa _StoredGroup]
+    return isempty(widths) ? 0 : maximum(widths) + ceil(Int, b / a)
 end
 
 # The bordered matrix of `formation`'s pieces formed again in the element
@@ -109,7 +136,7 @@ function _formedAgain(formation::_Formation, equilibration::Vector,
     end
     if p > 0
         if m > 0
-            US = _factorRows(compressed, S)
+            US = _factorRows(compressed, S; wide = TE)
             B[1:m, m+1:m+p] .= US
             B[m+1:m+p, 1:m] .= US'
         end
@@ -139,9 +166,13 @@ function _weightedGramAgain(formation::_Formation,
     (; layout, groups) = compressed
     weights = _weightsAgain(formation, real(TE))
     p = length(compressed.Λhost)
-    G = zeros(TE, p, p)
+    # Over the columns as they are stored, and then onto the factors by the
+    # same congruence in TE (`_ontoFactors`): the same matrix where no
+    # group is on its stored columns.
+    stored = _storedRanges(groups)
+    G = zeros(TE, _storedCount(groups), _storedCount(groups))
     pairs = length(groups) == 1 ? [(1, 1)] : compressed.pairs
-    U = [_onHost(group.U) for group in groups]
+    U = [_onHost(_storedColumns(group)) for group in groups]
     for (g, h) in pairs
         runs = _sharedRuns(layout, groups[g].support, groups[h].support)
         isempty(runs) && continue
@@ -151,10 +182,10 @@ function _weightedGramAgain(formation::_Formation,
             _addTimes!(block, view(U[g], rowsG, :)',
                        weights[rowsOf[rowsG]] .* TE.(view(U[h], rowsH, :)))
         end
-        G[groups[g].columns, groups[h].columns] .= block
-        g == h || (G[groups[h].columns, groups[g].columns] .= block')
+        G[stored[g], stored[h]] .= block
+        g == h || (G[stored[h], stored[g]] .= block')
     end
-    return G
+    return _ontoFactors(groups, G, p; both = true, wide = TE)
 end
 
 # (dᵢ − σ)⁻¹ in the type RE on the coordinates that `formation`'s matrix
@@ -186,20 +217,36 @@ function _formedTimes(formation::_Formation, equilibration::Vector,
     V = equilibration .* TE.(V)
     vS, η = V[1:m, :], V[m+1:m+p, :]
     weights = _weightsAgain(formation, RE)
-    U = [_onHost(group.U) for group in groups]
+    # The groups' columns as they are stored; a group on its stored columns
+    # takes η through L, and its products back through Lᴴ, in TE.
+    U = [_onHost(_storedColumns(group)) for group in groups]
     panels = [_panels(_sharedRuns(layout, group.support, _allBlocks(layout)))
               for group in groups]
     y = zeros(TE, length(weights), r)                       # Uη
-    for (group, Ug, panelsg) in zip(groups, U, panels), (rowsU, rows) in panelsg
-        _addTimes!(view(y, rows, :), view(Ug, rowsU, :), η[group.columns, :])
+    for (group, Ug, panelsg) in zip(groups, U, panels)
+        onColumns = _ontoColumns(group, η[group.columns, :]; wide = TE)
+        for (rowsU, rows) in panelsg
+            _addTimes!(view(y, rows, :), view(Ug, rowsU, :), onColumns)
+        end
     end
     KV = zeros(TE, m + p, r)
     KV[1:m, :] .= (RE.(dS) .- RE(σ)) .* vS .+ y[S, :]
     y .*= .-weights
     y[S, :] .= vS
-    for (group, Ug, panelsg) in zip(groups, U, panels), (rowsU, rows) in panelsg
-        _addTimes!(view(KV, m .+ group.columns, :), view(Ug, rowsU, :)',
-                   y[rows, :])
+    for (group, Ug, panelsg) in zip(groups, U, panels)
+        if group isa _StoredGroup
+            measured = zeros(TE, size(Ug, 2), r)
+            for (rowsU, rows) in panelsg
+                _addTimes!(measured, view(Ug, rowsU, :)', y[rows, :])
+            end
+            view(KV, m .+ group.columns, :) .+=
+                _ontoFactors(group, measured; wide = TE)
+            continue
+        end
+        for (rowsU, rows) in panelsg
+            _addTimes!(view(KV, m .+ group.columns, :), view(Ug, rowsU, :)',
+                       y[rows, :])
+        end
     end
     KV[m+1:m+p, :] .-= [isfinite(λ) ? inv(RE(λ)) : zero(RE)
                         for λ in Λhost] .* η
@@ -231,18 +278,23 @@ function _absWeightedGramTimes(formation::_Formation,
     end
     y = fill!(_scratch(workspace, :formationRows, d, RealT, length(d),
                        size(z, 2)), 0)
-    magnitudes = [_scratch(workspace, (:weightedGroup, g), group.U, RealT,
-                           size(group.U)...)
+    magnitudes = [_scratch(workspace, (:weightedGroup, g),
+                           _storedColumns(group), RealT,
+                           size(_storedColumns(group))...)
                   for (g, group) in enumerate(groups)]
     runs = [_sharedRuns(layout, group.support, _allBlocks(layout))
             for group in groups]
     # z crosses to the device once and the groups' parts come back together
     # (`_allOnHost`): a transfer each way per call, not per group
-    # (developer notes §9, "The direct methods on many groups").
-    zd = _onDeviceOf(d, RealT.(z))
-    for (group, A, groupRuns) in zip(groups, magnitudes, runs)
-        A .= abs.(group.U)
-        zg = zd[group.columns, :]
+    # (developer notes §9, "The direct methods on many groups"). Over the
+    # columns as they are stored, between |L|z and |L|ᴴ of the result where
+    # a group is on its stored columns.
+    stored = _storedRanges(groups)
+    zd = _onDeviceOf(d, _ontoColumns(groups, Matrix{RealT}(z);
+                                     magnitudes = true))
+    for (g, (group, A, groupRuns)) in enumerate(zip(groups, magnitudes, runs))
+        A .= abs.(_storedColumns(group))
+        zg = zd[stored[g], :]
         for (rowsU, rows) in groupRuns
             multiply!(view(y, rows, :), view(A, rowsU, :), zg, true, true)
         end
@@ -258,7 +310,7 @@ function _absWeightedGramTimes(formation::_Formation,
     end
     out = zeros(RealT, size(z))
     for (group, part) in zip(groups, _allOnHost(parts))
-        _setEntries!(out, group.columns, part)
+        _setEntries!(out, group.columns, _ontoFactorsAbs(group, part))
     end
     return out
 end

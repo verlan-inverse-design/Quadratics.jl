@@ -38,8 +38,9 @@ _rowRuns(compressed::_Compressed, runRows::Integer = _RUN_ROWS[]
 function _rowRuns(layout::BlockLayout, groups, n::Integer, ::Type{T},
                   runRows::Integer)::Union{Nothing, _RowRuns} where {T}
     (isempty(groups) || n <= runRows) && return nothing
-    any(group -> _isOnDevice(group.U) || _onCoordinates(layout, group) ||
-                 eltype(group.U) !== T, groups) && return nothing
+    any(group -> _isOnDevice(_storedColumns(group)) ||
+                 _onCoordinates(layout, group) ||
+                 eltype(_storedColumns(group)) !== T, groups) && return nothing
     stretches = _groupStretches(layout, groups)
     any(stretch -> length(stretch.rows) > runRows, stretches) ||
         return nothing
@@ -58,7 +59,9 @@ end
 # The stretches of the flat x's rows that the same groups meet, in the
 # rows' order: the blocks that some group's support holds, consecutive ones
 # joined where the same groups meet both and each of them stacks the second
-# right after the first. A block that no group meets is in none.
+# right after the first. A block that no group meets is in none. A
+# stretch's columns are the groups' columns as they are stored
+# (`_storedColumns`), side by side.
 function _groupStretches(layout::BlockLayout, groups)::Vector{_RowStretch}
     starts = [first(_stackingStarts(layout.sizes, group.support))
               for group in groups]
@@ -82,7 +85,7 @@ function _groupStretches(layout::BlockLayout, groups)::Vector{_RowStretch}
                 continue
             end
         end
-        widths = [size(groups[g].U, 2) for g in meeting]
+        widths = [size(_storedColumns(groups[g]), 2) for g in meeting]
         ends = cumsum(widths)
         push!(stretches,
               _RowStretch(rows, meeting, stacked,
@@ -186,12 +189,16 @@ function _weightedGramInRuns(weigh!, compressed::_Compressed, runs::_RowRuns,
                              workspace::Workspace)::Matrix
     (; groups, Λhost) = compressed
     T = eltype(compressed.prototype)
-    G = zeros(T, length(Λhost), length(Λhost))
+    # Over the columns as they are stored, and then onto the factors: the
+    # same matrix where every group's factors are formed.
+    stored = _storedRanges(groups)
+    G = zeros(T, _storedCount(groups), _storedCount(groups))
     for stretch in runs.stretches
         count = _runCount(stretch, runs)
         slots = _runSlots(count)
-        buffers = _slotBuffers(workspace, :weightedRun, first(groups).U, T,
-                               slots, runs.runRows, runs.widest)
+        buffers = _slotBuffers(workspace, :weightedRun,
+                               _storedColumns(first(groups)), T, slots,
+                               runs.runRows, runs.widest)
         total = _sumOfRuns(Matrix{T}, 1:count, 1, slots) do k, slot
             _weightedGramOfRun(weigh!, groups, stretch,
                                _runPiece(stretch, runs, k), buffers[slot])
@@ -199,11 +206,11 @@ function _weightedGramInRuns(weigh!, compressed::_Compressed, runs::_RowRuns,
         for (a, g) in enumerate(stretch.groups),
             (b, h) in enumerate(stretch.groups)
 
-            view(G, groups[g].columns, groups[h].columns) .+=
+            view(G, stored[g], stored[h]) .+=
                 view(total, stretch.columns[a], stretch.columns[b])
         end
     end
-    return G
+    return _ontoFactors(groups, G, length(Λhost); both = true)
 end
 
 # A run's part of the weighted Gram matrix, over the columns that meet its
@@ -224,7 +231,8 @@ function _weightedGramOfRun(weigh!, groups, stretch::_RowStretch,
     part = Matrix{T}(undef, P, P)
     for (a, g) in enumerate(stretch.groups)
         own = stretch.columns[a]
-        block = multiply(view(groups[g].U, stretch.stacked[a][piece], :)',
+        block = multiply(view(_storedColumns(groups[g]),
+                              stretch.stacked[a][piece], :)',
                          view(weighted, :, first(own):P))
         part[own, first(own):P] .= block
         after = last(own)+1:P
@@ -236,28 +244,31 @@ end
 # Σᵢ |wᵢ||U₊ᵢₖ|² over the rows for the columns k of group g: the magnitudes
 # of the terms of its diagonal entries of the weighted Gram matrix
 # (`_coreMagnitudes`), run by run, with `weigh!` as `_weightedGramInRuns`
-# takes it.
+# takes it. For a group on its stored columns, from the sums aⱼ of its stored
+# columns, the bound (Σⱼ |Lⱼₖ|√aⱼ)² of the terms that the congruence adds
+# for the factor k (`_factorTerms`).
 function _weightedSumsInRuns(weigh!, compressed::_Compressed, runs::_RowRuns,
                              workspace::Workspace, g::Integer)::Vector
     group = compressed.groups[g]
+    U = _storedColumns(group)
     T = eltype(compressed.prototype)
-    buffer = only(_slotBuffers(workspace, :weightedRun, group.U, T, 1,
+    buffer = only(_slotBuffers(workspace, :weightedRun, U, T, 1,
                                runs.runRows, runs.widest))
-    sums = zeros(real(T), size(group.U, 2))
+    sums = zeros(real(T), size(U, 2))
     for stretch in runs.stretches
         a = findfirst(==(g), stretch.groups)
         a === nothing && continue
         for k in 1:_runCount(stretch, runs)
             piece = _runPiece(stretch, runs, k)
-            weighted = view(buffer, 1:length(piece), 1:size(group.U, 2))
+            weighted = view(buffer, 1:length(piece), 1:size(U, 2))
             weigh!(weighted, group, stretch.stacked[a][piece],
                    stretch.rows[piece])
             sums .+= vec(sum(abs.(weighted) .*
-                             abs.(view(group.U, stretch.stacked[a][piece], :));
+                             abs.(view(U, stretch.stacked[a][piece], :));
                              dims = 1))
         end
     end
-    return sums
+    return _factorTerms(group, sums)
 end
 
 # =============================================================================
@@ -273,8 +284,12 @@ function _absWeightedGramTimesInRuns(formation::_Formation,
     (; compressed, σ, small, runs, workspace) = formation
     (; d, groups) = compressed
     RealT = eltype(d)
-    zHost = Matrix{RealT}(z)
-    out = zeros(RealT, size(z))
+    # Over the columns as they are stored, between |L|z and |L|ᴴ of the
+    # result where a group is on its stored columns (`_ontoColumns`,
+    # `_ontoFactorsAbs`).
+    stored = _storedRanges(groups)
+    zHost = _ontoColumns(groups, Matrix{RealT}(z); magnitudes = true)
+    out = zeros(RealT, size(zHost))
     weights(rows)::AbstractVector =
         ifelse.(.!view(small, rows) .& isfinite.(view(d, rows)),
                 inv.(abs.(view(d, rows) .- σ)), zero(RealT))
@@ -288,14 +303,15 @@ function _absWeightedGramTimesInRuns(formation::_Formation,
         P = _width(stretch)
         zStretch = zeros(RealT, P, size(z, 2))
         for (a, g) in enumerate(stretch.groups)
-            zStretch[stretch.columns[a], :] .= view(zHost, groups[g].columns, :)
+            zStretch[stretch.columns[a], :] .= view(zHost, stored[g], :)
         end
         total = _sumOfRuns(Matrix{RealT}, 1:count, 1, slots) do k, slot
             piece = _runPiece(stretch, runs, k)
             A = view(magnitudes[slot], 1:length(piece), 1:P)
             for (a, g) in enumerate(stretch.groups)
                 view(A, :, stretch.columns[a]) .=
-                    abs.(view(groups[g].U, stretch.stacked[a][piece], :))
+                    abs.(view(_storedColumns(groups[g]),
+                              stretch.stacked[a][piece], :))
             end
             y = view(products[slot], 1:length(piece), :)
             multiply!(y, A, zStretch)
@@ -303,11 +319,16 @@ function _absWeightedGramTimesInRuns(formation::_Formation,
             Matrix{RealT}(multiply(A', y))
         end
         for (a, g) in enumerate(stretch.groups)
-            view(out, groups[g].columns, :) .+=
-                view(total, stretch.columns[a], :)
+            view(out, stored[g], :) .+= view(total, stretch.columns[a], :)
         end
     end
-    return out
+    _hasStored(compressed) || return out
+    onFactors = zeros(RealT, size(z))
+    for (g, group) in enumerate(groups)
+        onFactors[group.columns, :] .= _ontoFactorsAbs(group,
+                                                       out[stored[g], :])
+    end
+    return onFactors
 end
 
 # =============================================================================
@@ -375,8 +396,14 @@ function _smallRightHandSideInRuns!(W::Union{Nothing, AbstractMatrix},
             view(W, rows, :) .= view(rhs, rows, :)
         end
     end
-    core = view(smallRhs, m+1:m+p, :)
     TM = promote_type(TR, T)
+    # The measurements over the columns as they are stored, brought onto
+    # the factors after the pass: the core's rows themselves where no group
+    # is on its stored columns.
+    stored = _storedRanges(groups)
+    onStored = _hasStored(compressed)
+    core = onStored ? zeros(TM, _storedCount(groups), columns) :
+                      view(smallRhs, m+1:m+p, :)
     for stretch in runs.stretches
         count = _runCount(stretch, runs)
         slots = _runSlots(count)
@@ -399,8 +426,15 @@ function _smallRightHandSideInRuns!(W::Union{Nothing, AbstractMatrix},
             _measuredRun(TM, groups, stretch, piece, x)
         end
         for (a, g) in enumerate(stretch.groups)
-            view(core, groups[g].columns, :) .+=
-                view(total, stretch.columns[a], :)
+            view(core, stored[g], :) .+= view(total, stretch.columns[a], :)
+        end
+    end
+    if onStored
+        measured = core
+        core = view(smallRhs, m+1:m+p, :)
+        for (g, group) in enumerate(groups)
+            view(core, group.columns, :) .= _ontoFactors(
+                group, measured[stored[g], :])
         end
     end
     if offsets === true
@@ -450,34 +484,39 @@ function _fromSmallSolutionInRuns!(X::AbstractMatrix,
 end
 
 # The rows of a host matrix over the stacked core (p rows) that belong to
-# the columns meeting a stretch, side by side, each group's as a matrix of
-# its own.
+# the groups meeting a stretch, each group's as a matrix of its own over
+# its columns as they are stored: L_g times its rows for a group that is on
+# its stored columns (`_ontoColumns`).
 _stretchRows(coefficients::Matrix, groups, stretch::_RowStretch)::Vector =
-    [coefficients[groups[g].columns, :] for g in stretch.groups]
+    [_ontoColumns(groups[g], coefficients[groups[g].columns, :])
+     for g in stretch.groups]
 
 # Σ_g U_g·coefficients_g on a run's rows, into `out` (a run's rows by the
 # coefficients' columns): the groups that meet the stretch, each with its
-# rows `piece` of it.
+# rows `piece` of it, U_g its columns as they are stored and the
+# coefficients over those (`_stretchRows`).
 function _factorTimesRun!(out::AbstractMatrix, groups, stretch::_RowStretch,
                           piece::UnitRange{Int},
                           coefficients::Vector)::AbstractMatrix
     for (a, g) in enumerate(stretch.groups)
-        U = view(groups[g].U, stretch.stacked[a][piece], :)
+        U = view(_storedColumns(groups[g]), stretch.stacked[a][piece], :)
         a == 1 ? multiply!(out, U, coefficients[a]) :
                  multiply!(out, U, coefficients[a], true, true)
     end
     return out
 end
 
-# U_gᴴx for the groups that meet a stretch, on a run's rows, their
-# measurements one below another in the stretch's order of columns.
+# U_gᴴx for the groups that meet a stretch, on a run's rows, U_g their
+# columns as they are stored: their measurements one below another in the
+# stretch's order of columns.
 function _measuredRun(::Type{TM}, groups, stretch::_RowStretch,
                       piece::UnitRange{Int},
                       x::AbstractMatrix)::Matrix{TM} where {TM}
     measured = Matrix{TM}(undef, _width(stretch), size(x, 2))
     for (a, g) in enumerate(stretch.groups)
         measured[stretch.columns[a], :] .=
-            multiply(view(groups[g].U, stretch.stacked[a][piece], :)', x)
+            multiply(view(_storedColumns(groups[g]),
+                          stretch.stacked[a][piece], :)', x)
     end
     return measured
 end

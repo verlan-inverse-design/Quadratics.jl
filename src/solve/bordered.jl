@@ -8,14 +8,26 @@
 # =============================================================================
 
 # The stacked U₊ times a block of host coefficients (p × m), into `out`
-# (n × m).
+# (n × m). A group on its stored columns takes its coefficients through L
+# first, on the host, and its columns as they are stored (`_ontoColumns`).
 function _factorTimes!(out::AbstractMatrix, compressed::_Compressed,
                        coefficients::AbstractMatrix)::AbstractMatrix
     (; layout, groups, d) = compressed
-    if length(groups) == 1 && size(only(groups).U, 1) == length(d)
-        return multiply!(out, only(groups).U, _onDeviceOf(out, coefficients))
+    if length(groups) == 1 &&
+       size(_storedColumns(only(groups)), 1) == length(d)
+        group = only(groups)
+        return multiply!(out, _storedColumns(group),
+                         _onDeviceOf(out, _ontoColumns(group, coefficients)))
     end
     fill!(out, 0)
+    if _hasStored(compressed)
+        for group in groups
+            onColumns = _ontoColumns(group, coefficients[group.columns, :])
+            _addFactorProduct!(out, layout, _asColumns(group),
+                               _onDeviceOf(out, onColumns), true)
+        end
+        return out
+    end
     # One transfer for all the groups' rows (developer notes §9, "The direct
     # methods on many groups"); each group's are a copy made on the device.
     onDevice = _onDeviceOf(out, coefficients)
@@ -38,7 +50,19 @@ function _factorDiagonal(compressed::_Compressed;
     diagonalOf(group)::AbstractVector =
         vec(sum(abs2.(group.U) .* transpose(view(Λ, group.columns));
                 dims = 2))
-    if length(groups) == 1 && size(only(groups).U, 1) == length(d)
+    # A group on its stored columns: the rows of stored·(LΛLᴴ) against the
+    # rows stored, the same sums without the factors.
+    function diagonalOf(group::_StoredGroup)::AbstractVector
+        Λhost = absolute ? abs.(_finiteCore(compressed.Λhost)) :
+                           _finiteCore(compressed.Λhost)
+        core = multiply(group.L .* transpose(Λhost[group.columns]), group.L')
+        U = group.stored
+        return vec(real.(sum(multiply(U, _onDeviceOf(U, core)) .* conj.(U);
+                             dims = 2)))
+    end
+    if length(groups) == 1 &&
+       size(_storedColumns(only(groups)), 1) == length(d)
+        only(groups) isa _StoredGroup && return diagonalOf(only(groups))
         return vec(sum(abs2.(only(groups).U) .* transpose(Λ); dims = 2))
     end
     out = _zerosLike(d, eltype(d), length(d))
@@ -53,19 +77,35 @@ function _factorDiagonal(compressed::_Compressed;
 end
 
 # The rows S (global indices, on the host) of the stacked U₊, |S| × p on the
-# host.
-function _factorRows(compressed::_Compressed, S)::Matrix
+# host. `wide` and `magnitudes`: for a matrix formed again and for the
+# bound of its formation (src/solve/formation.jl).
+function _factorRows(compressed::_Compressed, S; wide = nothing,
+                     magnitudes::Bool = false)::Matrix
     (; layout, groups, d) = compressed
-    if length(groups) == 1 && size(only(groups).U, 1) == length(d)
-        return Array(only(groups).U[S, :])
+    # A group's rows of U₊: its stored rows, times L where it is held (in
+    # the type `wide` for a matrix formed again); with `magnitudes`,
+    # |U_S||L| for a group on its stored columns and zero for one whose rows are
+    # copied.
+    function rowsOf(group, stored::Matrix)::Matrix
+        magnitudes || return _timesFactors(group, stored; wide)
+        return group isa _StoredGroup ? abs.(stored) * abs.(group.L) :
+                                      zeros(real(eltype(stored)),
+                                            size(stored)...)
+    end
+    if length(groups) == 1 &&
+       size(_storedColumns(only(groups)), 1) == length(d)
+        group = only(groups)
+        return rowsOf(group, Array(_storedColumns(group)[S, :]))
     end
     Shost = Array(S)
-    rows = zeros(eltype(compressed.prototype), length(Shost),
+    T = eltype(compressed.prototype)
+    rows = zeros(magnitudes ? real(T) : something(wide, T), length(Shost),
                  length(compressed.Λhost))
     for group in groups
         positions, local₀ = _localRows(layout, group.support, Shost)
         isempty(positions) && continue
-        rows[positions, group.columns] .= Array(group.U[local₀, :])
+        rows[positions, group.columns] .=
+            rowsOf(group, Array(_storedColumns(group)[local₀, :]))
     end
     return rows
 end
@@ -90,11 +130,18 @@ end
 # that may share a block; the blocks of the others are zero.
 function _weightedGram(compressed::_Compressed, work)::Matrix
     (; layout, groups, d) = compressed
-    if length(groups) == 1 && size(only(groups).U, 1) == length(d)
-        return _onHost(multiply(only(groups).U', only(work)))
-    end
     p = length(compressed.Λhost)
-    G = zeros(eltype(compressed.prototype), p, p)
+    if length(groups) == 1 &&
+       size(_storedColumns(only(groups)), 1) == length(d)
+        return _ontoFactors(
+            groups, _onHost(multiply(_storedColumns(only(groups))',
+                                     only(work))), p; both = true)
+    end
+    # Over the columns as they are stored, and then onto the factors: the
+    # same matrix where every group's factors are formed.
+    stored = _storedRanges(groups)
+    G = zeros(eltype(compressed.prototype), _storedCount(groups),
+              _storedCount(groups))
     # The pairs' blocks stay on their device until all are formed, and are
     # read with one transfer (`_allOnHost`; developer notes §9, "The direct
     # methods on many groups").
@@ -102,19 +149,19 @@ function _weightedGram(compressed::_Compressed, work)::Matrix
     for (g, h) in compressed.pairs
         runs = _sharedRuns(layout, groups[g].support, groups[h].support)
         isempty(runs) && continue
-        block = fill!(similar(work[h], size(groups[g].U, 2), size(work[h], 2)),
-                      0)
+        Ug = _storedColumns(groups[g])
+        block = fill!(similar(work[h], size(Ug, 2), size(work[h], 2)), 0)
         for (rowsG, rowsH) in runs
-            multiply!(block, view(groups[g].U, rowsG, :)',
-                      view(work[h], rowsH, :), true, true)
+            multiply!(block, view(Ug, rowsG, :)', view(work[h], rowsH, :),
+                      true, true)
         end
         push!(pairs, (g, h))
         push!(blocks, block)
     end
     for ((g, h), block) in zip(pairs, _allOnHost(blocks))
-        _placePair!(G, groups[g].columns, groups[h].columns, block, g == h)
+        _placePair!(G, stored[g], stored[h], block, g == h)
     end
-    return G
+    return _ontoFactors(groups, G, p; both = true)
 end
 
 # A pair's block of the weighted Gram and, off the diagonal, its mirror.
@@ -218,20 +265,22 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
     negativeRest = count(<(σ), d) - count(<(σ), part.dS)
     m = length(part.S)
     # (D_S̄ − σ)⁻¹U_g, zero on S: a group's whole, or its rows `stacked` on
-    # the flat x's `rows` (a run's), by the same operations entry by entry.
+    # the flat x's `rows` (a run's), by the same operations entry by entry;
+    # U_g the group's columns as they are stored.
     weigh!(scratch, group)::AbstractMatrix =
         forSolving ?
         (scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
-                    group.U) :
+                    _storedColumns(group)) :
         (scratch .= ifelse.(_supportRows(part.small, layout, group.support),
                             zero(T),
-                            group.U ./
+                            _storedColumns(group) ./
                             (_supportRows(d, layout, group.support) .- σ)))
     weigh!(scratch, group, stacked, rows)::AbstractMatrix =
         forSolving ?
-        (scratch .= view(inverseDiagonal, rows) .* view(group.U, stacked, :)) :
+        (scratch .= view(inverseDiagonal, rows) .*
+                    view(_storedColumns(group), stacked, :)) :
         (scratch .= ifelse.(view(part.small, rows), zero(T),
-                            view(group.U, stacked, :) ./
+                            view(_storedColumns(group), stacked, :) ./
                             (view(d, rows) .- σ)))
     runs = _rowRuns(compressed, runRows)
     B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, T,
@@ -281,8 +330,9 @@ function _borderedMatrix(weigh!, compressed::_Compressed, σ::Real,
                                            workspace, g)
     end
     # U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄ through the scratch blocks (D_S̄ − σ)⁻¹U_S̄.
-    work = [_scratch(workspace, (:weightedGroup, g), group.U,
-                     eltype(group.U), size(group.U)...)
+    work = [_scratch(workspace, (:weightedGroup, g), _storedColumns(group),
+                     eltype(_storedColumns(group)),
+                     size(_storedColumns(group))...)
             for (g, group) in enumerate(groups)]
     foreach(weigh!, work, groups)
     _coreBlock!(core, compressed, work)
@@ -302,7 +352,8 @@ function _formation(compressed::_Compressed, σ::Real, small, S,
     (; layout, d, groups) = compressed
     eliminated = loose === nothing ? length(d) - length(S) :
                                      count(loose .& .!small)
-    shared = length(groups) == 1 && size(only(groups).U, 1) == length(d) ? 1 :
+    shared = length(groups) == 1 &&
+             size(_storedColumns(only(groups)), 1) == length(d) ? 1 :
         maximum(((g, h),) -> length(_sharedRuns(layout, groups[g].support,
                                                 groups[h].support)),
                 compressed.pairs; init = 1)
@@ -359,7 +410,8 @@ function _coreMagnitudes(compressed::_Compressed{RealT}, B::AbstractMatrix,
         any(in(group.columns), zeroRows) || continue
         # (A function gives the sums where no block is held: taken by runs.)
         sums = work isa Function ? work(g) :
-               Array(vec(sum(abs.(work[g]) .* abs.(group.U); dims = 1)))
+               _factorTerms(group, Array(vec(sum(
+                   abs.(work[g]) .* abs.(_storedColumns(group)); dims = 1))))
         for k in zeroRows
             k in group.columns || continue
             magnitudes[k] = abs(inv(Λhost[k])) +
@@ -697,11 +749,17 @@ function _smallRightHandSide(X::AbstractMatrix, compressed::_Compressed, S,
     # are read with one transfer (`_allOnHost`).
     tops = AbstractMatrix[]
     for group in groups
-        top = _measure(layout, group, X)
-        offsets === true && (top .+= group.β)
+        top = _measure(layout, _asColumns(group), X)
+        offsets === true && !(group isa _StoredGroup) && (top .+= group.β)
         push!(tops, top)
     end
     for (group, top) in zip(groups, _allOnHost(tops))
+        if group isa _StoredGroup
+            # Its stored columns' measurements onto its factors, and its
+            # offsets, which are the factors'.
+            top = _ontoFactors(group, top)
+            offsets === true && (top = top .+ Array(group.β))
+        end
         _setEntries!(smallRhs, m .+ group.columns, top)
     end
     core = view(smallRhs, m+1:m+p, :)

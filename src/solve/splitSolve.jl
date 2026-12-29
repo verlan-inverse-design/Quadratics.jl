@@ -123,20 +123,25 @@ function _energySplit!(setup::_DirectSetup, q::Quadratic, G::AbstractMatrix,
     # The right-hand side of the bordered system, [g_S; −U_S̄ᴴWg_S̄].
     rhs = zeros(promote_type(T, eltype(B)), s + p, size(P, 2))
     s > 0 && (rhs[1:s, :] .= Array(P[S, :]))
+    # A group's columns as they are stored: one that keeps them with its
+    # rotation beside them (developer notes §6, "Factors not formed")
+    # measures by them and takes its coefficients through the rotation.
     for (g, group) in enumerate(groups)
-        weighted = _scratch(workspace, (role, :weightedGroup, g), group.U,
-                            eltype(group.U), size(group.U)...)
-        weighted .= _supportRows(inverseDiagonal, layout, group.support) .*
-                    group.U
+        U = _storedColumns(group)
+        weighted = _scratch(workspace, (role, :weightedGroup, g), U,
+                            eltype(U), size(U)...)
+        weighted .= _supportRows(inverseDiagonal, layout, group.support) .* U
         rhs[s .+ group.columns, :] .=
-            .-Array(_measure(layout, (; support = group.support,
-                                      U = weighted), P))
+            .-_ontoFactors(group,
+                           Array(_measure(layout, (; support = group.support,
+                                                   U = weighted), P)))
     end
     solution = s + p == 0 ? rhs : _smallSolve(system, rhs)
     XS, xS, η = rhs[1:s, :], solution[1:s, :], solution[s+1:s+p, :]
     # g′ = g − Uη, before the division by D.
     for group in groups
-        _subtractGroupProduct!(P, layout, group, η[group.columns, :])
+        _subtractGroupProduct!(P, layout, _asColumns(group),
+                               _ontoColumns(group, η[group.columns, :]))
     end
     WP = _scratch(workspace, (role, :weightedSplit), P, T, size(P)...)
     WP .= inverseDiagonal .* P
@@ -175,15 +180,17 @@ function _splitSolve!(Z::AbstractMatrix, setup::_DirectSetup, q::Quadratic,
         for group in groups
             residual[s .+ group.columns, :] .=
                 view(η, group.columns, :) ./ view(Λhost, group.columns) .-
-                Array(_measure(layout, group, WP))
+                _ontoFactors(group,
+                             Array(_measure(layout, _asColumns(group), WP)))
         end
         s > 0 && p > 0 &&
             (residual[s+1:s+p, :] .-= multiply(partition.US', xS))
         correction = _smallSolve(system, residual)
         xS .+= correction[1:s, :]
         for group in groups
-            _subtractGroupProduct!(P, layout, group,
-                                   correction[s .+ group.columns, :])
+            _subtractGroupProduct!(
+                P, layout, _asColumns(group),
+                _ontoColumns(group, correction[s .+ group.columns, :]))
         end
     end
     inner = factor === nothing ? Z :

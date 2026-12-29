@@ -15,6 +15,20 @@ struct _CompressedGroup{TU, TB}
     columns::UnitRange{Int}  # the group's columns in the stacked core Λ
 end
 
+# The same with its factors not formed (developer notes §6, "Factors not
+# formed"): the group's columns as they are stored, which nothing writes,
+# and the factors on them, L, so that U₊ = stored·L. It has no field `U`:
+# what reads a compressed group's columns either takes L in its small
+# products (`_storedColumns`, `_ontoFactors`, `_ontoColumns`) or asks for
+# formed columns (`_formedGroup`).
+struct _StoredGroup{TU, TB, TL}
+    support::Vector{Int}
+    stored::TU               # the rows of the support × r_g
+    L::TL                    # r_g × p_g, on the host
+    β::TB                    # p_g
+    columns::UnitRange{Int}  # the group's columns in the stacked core Λ
+end
+
 struct _Compressed{RealT, TD, TP, TG, TL, TGU, TR}
     layout::BlockLayout
     d::TD                    # n, real
