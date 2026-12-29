@@ -24,7 +24,13 @@
 #
 # The stiffest columns are taken first, and a column is folded onto those
 # before it alone, so that R carries no large core into a small one, where
-# the small one's digits would be lost. An equality is the stiffest of all:
+# the small one's digits would be lost. Among columns alike in stiffness
+# (within `_ALIKE` of each other) the one farthest from the span of those
+# taken comes first, a column as given before what a fold has left of
+# another: which of them leave is then what their directions say, and not
+# the order that they came in, which may leave the basis as skew as it
+# likes (developer notes §6, "What the basis's skew costs"). An equality is
+# the stiffest of all:
 # the columns F of the equalities beside a group (`_equalitiesBeside`) are
 # taken before its own, which are folded onto them too, and leave at the
 # end, since on S = {Fᴴx + φ = 0} their arguments are zero. The group is then
@@ -54,6 +60,12 @@
 # sine of its angle to it), a column is folded into them.
 const _NEAR = 1 / 8
 
+# How many times as stiff as another a column may be and count as alike to
+# it, for the order in which a pass takes them (`_takeFarthest`): what a
+# column loses of its core to a stiffer one of its like that is folded onto
+# it is that many times its rounding.
+const _ALIKE = 16
+
 # How many times a column's own weight, or what arrived on it when a held
 # basis was made, may arrive on it from the columns folded onto it before
 # the basis is made again (`_serves`): what the cores lose by it is that
@@ -70,6 +82,13 @@ const _CANCELLING = 8
 # that left the basis put on those kept (`_foldedOffsets`, `_entryOnBasis`):
 # the coefficients are right to their own rounding.
 const _LEFT_TO = 4
+
+# The part of a coefficient's mantissa, from its last bit, that is zero in
+# one taken for exact (`_isShort`): a column that leaves the basis with
+# such coefficients alone, none with a lost part beside it, has what their
+# rounding lost from the correction as it is, and the others from their
+# remainders (`_projectedOff`).
+const _SHORT_PART = 1 // 2
 
 # How far the terms that a pivot of a group's core on its basis was summed
 # from may exceed what is left of it and what the diagonal holds along its
@@ -553,10 +572,11 @@ end
 
 # The basis with every column apart from the span of those before it: its
 # columns already taken first (`order`), then the equalities' and then the
-# others, the stiffest first at each pass, whose near ones a pass folds. A
-# column in the span leaves, and a near one's remainder is at most `_NEAR` of
-# it, so that the passes end. `gram`: the group's (with the equalities'), for
-# the norms of the columns as given.
+# others, the stiffest first at each pass and those alike in stiffness by
+# their distance (`_takeFarthest`), whose near ones a pass folds. A column
+# in the span leaves, and a near one's remainder is at most `_NEAR` of it, so
+# that the passes end. `gram`: the group's (with the equalities'), for the
+# norms of the columns as given.
 #
 # A remainder may be folded again, and what is left of it then is smaller by
 # as much as it was itself of its column. So the passes hold the remainders
@@ -583,8 +603,10 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         stiffness = [own[a] > length(weights) ? real(T)(Inf) :
                      norms[a]^2 * sum(j -> abs2(R[a, j]) * weights[j],
                                       eachindex(weights)) for a in left]
-        left = left[sortperm(stiffness; rev = true)]
-        taken = _takeApart(basis.gram, norms, order, basis.L, left)
+        stiffest = sortperm(stiffness; rev = true)
+        taken = _takeFarthest(basis.gram, norms, order, basis.L,
+                              left[stiffest], stiffness[stiffest],
+                              [!iszero(rest[a]) for a in left[stiffest]])
         isempty(taken.folded) &&
             return _ColumnBasis{T, TU}(own, rest, rests, basis.gram, R,
                                        basis.lowR, basis.β, basis.δ,
@@ -592,6 +614,118 @@ function _apartBasis(U::AbstractMatrix, basis::_ColumnBasis{T, TU},
         basis, lost, done = _foldedOnce(U, basis, lost, norms, taken, given)
         done && return basis
     end
+end
+
+# `_takeApart` for the columns `left` with their `stiffness`, the stiffest
+# first, those alike in stiffness taken by their distance: of a run of
+# columns within `_ALIKE` of its first one's stiffness, the next is the one
+# farthest from the span of the columns taken (of several as far the
+# stiffest), and once none of the run is farther than `_NEAR` of its norm
+# the rest of it is folded onto all that are taken. The columns as given
+# come before the remainders of the run (`remainder`: which of `left` are
+# what a fold left of a column): a remainder stands across the columns it
+# was folded onto, so it is the farthest wherever it stands beside a column
+# as given, and would take the place of the one it is mostly made of, which
+# would then be folded onto it. By a Cholesky factorization of the unit
+# columns' Gram matrix with its pivots chosen within a run: for a run, its
+# columns in the coordinates of those taken before it (E), the squares of
+# their distances, and, pivot by pivot, what the column taken leaves of the
+# others along it (`own`). Where no two columns are alike it is `_takeApart`
+# itself.
+function _takeFarthest(G::AbstractMatrix{T}, norms::Vector,
+                       order::Vector{Int}, L::Matrix{T}, left::Vector{Int},
+                       stiffness::Vector, remainder::Vector{Bool}
+                       )::NamedTuple where {T}
+    runs = _alikeRuns(stiffness)
+    all(run -> length(run) == 1, runs) &&
+        return _takeApart(G, norms, order, L, left)
+    RealT = real(T)
+    apart² = RealT(_NEAR)^2
+    most = length(order) + length(left)
+    order, folded, before = copy(order), Int[], Int[]
+    factor = zeros(T, most, most)
+    factor[axes(L)...] .= L
+    for run in runs
+        members = left[run]
+        k, c = length(order), length(members)
+        E::Matrix{T} = LowerTriangular(view(factor, 1:k, 1:k)) \
+                       _unitGram(G, norms, order, members)
+        far² = RealT[one(RealT) - sum(abs2, view(E, :, i); init = zero(RealT))
+                     for i in 1:c]
+        own = zeros(T, c, c)
+        place = collect(1:c)              # in the run, of the column at i
+        remains = remainder[run]          # whether it is a remainder
+        taken = 0
+        while taken < c
+            p = taken + 1
+            j = 0
+            for i in p:c
+                far²[i] > apart² || continue
+                (j == 0 || _takenBefore(remains[i], far²[i], place[i],
+                                        remains[j], far²[j], place[j])) &&
+                    (j = i)
+            end
+            j == 0 && break
+            if j != p
+                for list in (members, far², place, remains)
+                    list[p], list[j] = list[j], list[p]
+                end
+                for row in 1:k
+                    E[row, p], E[row, j] = E[row, j], E[row, p]
+                end
+                for row in 1:taken
+                    own[row, p], own[row, j] = own[row, j], own[row, p]
+                end
+            end
+            t = k + p
+            factor[t, 1:k] .= conj.(view(E, :, p))
+            factor[t, k+1:t-1] .= view(own, 1:taken, p)
+            factor[t, t] = sqrt(far²[p])
+            a = members[p]
+            @inbounds for i in p+1:c
+                b = members[i]
+                along = G[b, a] / (norms[b] * norms[a])
+                for row in 1:k
+                    along -= conj(E[row, i]) * E[row, p]
+                end
+                for row in 1:taken
+                    along -= own[row, i] * conj(own[row, p])
+                end
+                own[p, i] = along / factor[t, t]
+                far²[i] -= abs2(own[p, i])
+            end
+            push!(order, a)
+            taken += 1
+        end
+        rest = sort(taken+1:c; by = i -> place[i])
+        append!(folded, members[rest])
+        append!(before, fill(length(order), length(rest)))
+    end
+    k = length(order)
+    return (; order, folded, before, L = factor[1:k, 1:k])
+end
+
+# Whether, of two columns of a run that are apart from the span of those
+# taken, the first is taken before the second (`_takeFarthest`): a column as
+# given before a remainder, then the farther, then the stiffer (`place`, in
+# the run). Each has whether it is a remainder, the square of its distance
+# and its place.
+_takenBefore(remains::Bool, far²::Real, place::Int, remains′::Bool,
+             far′²::Real, place′::Int)::Bool =
+    remains != remains′ ? remains′ :
+    far² != far′² ? far² > far′² : place < place′
+
+# The runs of columns alike in stiffness: for `stiffness` with the largest
+# first, the ranges whose members are within `_ALIKE` of their first.
+function _alikeRuns(stiffness::Vector)::Vector{UnitRange{Int}}
+    runs, start = UnitRange{Int}[], 1
+    for i in 2:length(stiffness)+1
+        i <= length(stiffness) &&
+            stiffness[i] * _ALIKE >= stiffness[start] && continue
+        push!(runs, start:i-1)
+        start = i
+    end
+    return runs
 end
 
 # The columns of `left`, in that order, whose distance to the span of those
@@ -715,23 +849,26 @@ function _lostCoefficients(basis::_ColumnBasis{T}, K::Vector{Int},
     return one(real(T)) .* T.(lost)          # (a BigFloat's, rounded here)
 end
 
-# The coefficients r (|K| × |J|) of a pass's folded columns on the columns
-# taken before each, which of them are in their span, and what the rounding
-# of r lost for those: a column that leaves is its multiples of those kept by
-# the coefficients before they are rounded, and so the core on the basis is
-# formed, where its terms cancel, from r with what it lost (`_ColumnBasis`,
-# `lowR`); a remainder that stays is formed with r as it is. The coefficients
-# are the Gram matrix's, corrected once from what they leave formed to more
-# than the working precision (`_leftOver`), and so right to their own
-# rounding: a column that leaves is then its multiples of those kept to that
-# rounding, along the columns kept, where the Gram matrix's leave a hundred
-# times as much of it in any direction. A coefficient zero to what the
-# correction rounds is zero, and a remainder has only to stay apart from the
-# span: the smallest coefficients are left out, one after another, while what
-# they take off together is no more than what is left off the span. So a
-# column that is the sum of two others stands on those two, whatever its
-# rounding has along the rest, and the core joins those columns alone, which
-# are all that a method then rotates.
+# The coefficients r (|K| × |J|) of a pass's folded columns on the columns taken
+# before each, which of them are in their span, and what the rounding of r lost
+# for those: a column that leaves is its multiples of those kept by the
+# coefficients before they are rounded, and so the core on the basis is formed,
+# where its terms cancel, from r with what it lost (`_ColumnBasis`, `lowR`); a
+# remainder that stays is formed with r as it is. What r lost is the
+# correction's part below r's rounding where every coefficient of the column is
+# exact by its bits, and otherwise the coefficients of the column's remainder on
+# r as it is rounded (`_remainders`, which forms it without rounding: developer
+# notes §6, "What a coefficient's rounding lost"). The coefficients are the Gram
+# matrix's, corrected once from what they leave formed to more than the working
+# precision (`_leftOver`), and so right to their own rounding: a column that
+# leaves is then its multiples of those kept to that rounding, along the columns
+# kept, where the Gram matrix's leave a hundred times as much of it in any
+# direction. A coefficient zero to what the correction rounds is zero, and a
+# remainder has only to stay apart from the span: the smallest coefficients are
+# left out, one after another, while what they take off together is no more than
+# what is left off the span. So a column that is the sum of two others stands on
+# those two, whatever its rounding has along the rest, and the core joins those
+# columns alone, which are all that a method then rotates.
 #
 # A column is in the span where nothing of it is left off the span to the
 # rounding of that residual, not to the working precision's: what is left at
@@ -790,9 +927,37 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
     largest = [maximum(abs(r[a, p]) * norms[k] for (a, k) in enumerate(K))
                for p in eachindex(J)]
     gone = off .<= eps(real(T)) .* rounding .* max.(given[own[J]], largest)
+    # A column that leaves with a coefficient that is not exact by its bits,
+    # or with one whose lost part the cut kept: what its coefficients lost
+    # is those of its remainder on them as they are rounded, formed without
+    # rounding, which the cut has no part in (an exact coefficient's
+    # remainder is exactly zero).
+    inexact(a, p)::Bool = !iszero(r[a, p]) &&
+                          (!_isShort(r[a, p]) || !iszero(lowr[a, p]))
+    needs = [gone[p] && any(a -> inexact(a, p), eachindex(K))
+             for p in eachindex(J)]
+    if any(needs)
+        high, low = _remainders(U, basis, lost, J[needs], K, r[:, needs])
+        products = zeros(T, length(K), length(J))
+        products[:, needs] .= view(_productsWith(U, own, basis.rest,
+                                                 basis.rests, high .+ low),
+                                   K, :)
+        lowr[:, needs] .= view(coefficients(products), :, needs)
+    end
     lowr[iszero.(r)] .= 0
     lowr[:, .!gone] .= 0
     return r, gone, lowr
+end
+
+# Whether a coefficient is exact by its bits: the last `_SHORT_PART` of its
+# mantissa is zero, in both parts of a complex one. A copy's 1, a sum's ±1,
+# a whole multiple and 3/4 are; a coefficient that its rounding cut is not,
+# but for one in 2^(p/2) of them at p bits.
+_isShort(x::Complex)::Bool = _isShort(real(x)) && _isShort(imag(x))
+function _isShort(x::Real)::Bool
+    iszero(x) && return true
+    kept = precision(x) - floor(Int, _SHORT_PART * precision(x))
+    return isinteger(ldexp(abs(x), kept - 1 - exponent(x)))
 end
 
 # The folded columns' offsets β′_J − rᴴβ′_K, formed in the extended
