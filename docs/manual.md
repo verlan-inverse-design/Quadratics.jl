@@ -503,8 +503,8 @@ Quad.solveLU(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]  # true
 F = Quad.factorLU(A)                          # an LUFactorization, to reuse
 Quad.solveLU(F, [1.0, 2.0]) == Quad.solveLU(A, [1.0, 2.0])   # true, bit for bit
 Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
-Quad.solveTriangular(A, [4.0, 7.0]) == [1.0, 2.0]     # true: A's lower triangle
-Quad.solveTriangular(A, [6.0, 6.0]; upper = true) == [1.0, 2.0]   # true: its upper one
+Quad.solveTriangular(A, [4.0, 7.0]) ≈ [1.0, 2.0]      # true: A's lower triangle
+Quad.solveTriangular(A, [6.0, 6.0]; upper = true) ≈ [1.0, 2.0]    # true: its upper one
 Quad.isPositiveDefinite(A), first(Quad.hermitianEigen(A)) ≈ eigvals(A)   # (true, true)
 Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
 Quad.hermitianPart([4.0 2.0; 0.0 3.0]) == [4.0 1.0; 1.0 3.0]   # true
