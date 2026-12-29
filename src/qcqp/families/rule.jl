@@ -99,14 +99,6 @@ function _update!(data::_RuleData, R::Quadratic,
     return R
 end
 
-function _combine!(::_RuleData, T::Quadratic, λ::Real, R::Quadratic,
-                   ν::Real, Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b .= λ .* R.b .+ ν .* Q.b
-    _combineRuleTerms!(T, λ, R, ν, Q)
-    return T
-end
-
 # The pairings of the columns (1, x) and (0, yₖ) of the moment with
 # themselves, from one product with each port on [x Y]
 # (`_addRulePairing!`).

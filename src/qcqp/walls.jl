@@ -245,17 +245,10 @@ function pairings!(P::AbstractArray{<:Real}, L::Lagrangian, evalSlot::Integer,
             "$(family.count) × $(1 + columns) × $(1 + columns)"))
     _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "pairings!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "pairings!")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    _sameDevice(P, s.x) && return _familyPairings!(P, family, x, Y, ws)
-    _warnDeviceCopy(
-        "pairings!",
-        "P is on $(_deviceName(P)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the pairings are formed there and copied")
-    inner = _familyPairings!(similar(s.x, eltype(P), size(P)), family, x, Y,
-                             ws)
-    copyto!(P, _onDeviceOf(P, inner))
-    return P
+    return _familyOperation!(P, L, s, f, ws, fields, point, "pairings!",
+                             "P", "pairings") do out, x, Y
+        _familyPairings!(out, family, x, Y, ws)
+    end
 end
 
 # =============================================================================
@@ -569,7 +562,7 @@ function _termCrossGrams(L::Lagrangian{T}, s::_EvalSlot, Y::AbstractMatrix,
 end
 
 # The cross pairings of a family without its own function: closed forms for
-# the built-in structures, by their errors function's type, and otherwise
+# the built-in structures, by their data (`_kernelData`), and otherwise
 # the polarization of the point errors.
 
 # DiagonalFamily: A_{f,i} = d₀ᵢeᵢeᵢᴴ, so the pairing is d₀ᵢRe(ȳₖᵢyₗᵢ).
@@ -813,9 +806,9 @@ function _familyPairings!(P::AbstractArray, family::ConstraintFamily,
 end
 
 # The pairings of a family without its own function. The diagonal of each
-# P[i, :, :] is the point errors, from `errors` itself, so that it is
+# P[i, :, :] is the point errors, from `_errors!` itself, so that it is
 # errors!'s to the bit; the strict upper triangle is the built-in
-# structure's closed form, by its errors function's type, or otherwise the
+# structure's closed form, by its data, or otherwise the
 # polarization of the point errors (`_upperPairings!`), and the lower one
 # its copy, so that P is symmetric to the bit.
 function _pairings!(P::AbstractArray, data, family, x::AbstractVector,

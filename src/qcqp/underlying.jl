@@ -16,7 +16,7 @@
 #   rows, column by column.
 #
 # The last two come from the family's own function where it has one, from
-# the built-in structures' closed forms by their errors function's type, and
+# the built-in structures' closed forms by their data (`_kernelData`), and
 # otherwise from the family's point errors: the derivative by their
 # polarization, the norms estimated from derivatives along random motions.
 
@@ -124,20 +124,12 @@ function errorsAlong!(dE::AbstractMatrix{<:Real}, L::Lagrangian,
         "Z has size $(size(Z)); a motion of the factor is " *
         "$(L.objective.n) × $(1 + columns)"))
     _needStage(L, evalSlot, :solved, "errorsAlong!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "errorsAlong!")
-    Z = _matchDevice(s.x, Z, "errorsAlong!", "Z")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    Zf = _familyRows(L, f, Z, ws, :familyZ)
-    _sameDevice(dE, s.x) &&
-        return _familyErrorsAlong!(dE, family, x, Y, Zf, ws)
-    _warnDeviceCopy(
-        "errorsAlong!",
-        "dE is on $(_deviceName(dE)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the derivative is formed there and copied")
-    inner = _familyErrorsAlong!(similar(s.x, eltype(dE), size(dE)), family, x,
-                                Y, Zf, ws)
-    copyto!(dE, _onDeviceOf(dE, inner))
-    return dE
+    return _familyOperation!(dE, L, s, f, ws, fields, point, "errorsAlong!",
+                             "dE", "derivative") do out, x, Y
+        Zf = _familyRows(L, f, _matchDevice(s.x, Z, "errorsAlong!", "Z"), ws,
+                         :familyZ)
+        _familyErrorsAlong!(out, family, x, Y, Zf, ws)
+    end
 end
 
 """
@@ -180,22 +172,39 @@ function gradientNorms!(N::AbstractMatrix{<:Real}, L::Lagrangian,
         "N has size $(size(N)); family $f's point errors are " *
         "$(family.count) × $(1 + columns)"))
     _needStage(L, evalSlot, :solved, "gradientNorms!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "gradientNorms!")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    _sameDevice(N, s.x) && return _familyGradientNorms!(N, family, x, Y, ws)
-    _warnDeviceCopy(
-        "gradientNorms!",
-        "N is on $(_deviceName(N)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the norms are formed there and copied")
-    inner = _familyGradientNorms!(similar(s.x, eltype(N), size(N)), family, x,
-                                  Y, ws)
-    copyto!(N, _onDeviceOf(N, inner))
-    return N
+    return _familyOperation!(N, L, s, f, ws, fields, point, "gradientNorms!",
+                             "N", "norms") do out, x, Y
+        _familyGradientNorms!(out, family, x, Y, ws)
+    end
 end
 
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# What four of a family's operations at a slot share once their arguments
+# are checked (errors!, pairings!, errorsAlong! and gradientNorms!): the
+# factor that the operation reads (`_givenFactor`) on the rows of the
+# family's blocks, the kernel `kernel!(out, x, Y)`, which returns its
+# output, and, where the caller's array `out` (which the messages call
+# `name`) is on another device than the Lagrangian, the result formed on
+# the Lagrangian's and copied, with a warning.
+function _familyOperation!(kernel!, out::AbstractArray, L::Lagrangian,
+                           s::_EvalSlot, f::Integer, workspace::Workspace,
+                           fields, point, operation::String, name::String,
+                           what::String)::AbstractArray
+    x, Y = _givenFactor(L, s, workspace, fields, point, operation)
+    x, Y = _familyRows(L, f, x, Y, workspace)
+    _sameDevice(out, s.x) && return kernel!(out, x, Y)
+    plural = what == "derivative" ? "is" : "are"
+    _warnDeviceCopy(
+        operation,
+        "$name is on $(_deviceName(out)) but the Lagrangian is on " *
+        "$(_deviceName(s.x)), so the $what $plural formed there and copied")
+    inner = kernel!(similar(s.x, eltype(out), size(out)), x, Y)
+    copyto!(out, _onDeviceOf(out, inner))
+    return out
+end
 
 # The factor an operation reads at a slot: the slot's x⊛ and scaled fields,
 # or the caller's `point` and `fields` in their place, checked and on the

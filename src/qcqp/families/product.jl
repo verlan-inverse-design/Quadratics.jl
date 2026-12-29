@@ -167,22 +167,6 @@ function _update!(data::_ProductData, R::Quadratic,
     return R
 end
 
-function _combine!(::_ProductData, T::Quadratic, λ::Real, R::Quadratic,
-                   ν::Real, Q::Quadratic)::Quadratic
-    target, representative, compressed =
-        only(T.lowRank), only(R.lowRank), only(Q.lowRank)
-    view(target.U, :, 1) .= λ .* view(representative.U, :, 1) .+
-                            ν .* view(compressed.U, :, 1)
-    view(target.β, 1:1) .= λ .* view(representative.β, 1:1) .+
-                           ν .* view(compressed.β, 1:1)
-    # The fixed side and the core, copied, never rounded.
-    view(target.U, :, 2) .= view(representative.U, :, 2)
-    view(target.β, 2:2) .= view(representative.β, 2:2)
-    target.C .= representative.C
-    T.c = λ * R.c + ν * Q.c
-    return T
-end
-
 function _errors!(data::_ProductData, E::AbstractMatrix, x::AbstractVector,
                   Y::AbstractMatrix)::AbstractMatrix
     (; s, t, a, α, rows) = data
@@ -214,21 +198,6 @@ function _update!(data::_DefinitionData, R::Quadratic,
     view(R.b, nx+1:2nx) .= r ./ 2
     view(only(R.lowRank).U, :, 1) .= r
     return R
-end
-
-function _combine!(::_DefinitionData, T::Quadratic, λ::Real, R::Quadratic,
-                   ν::Real, Q::Quadratic)::Quadratic
-    target, representative, compressed =
-        only(T.lowRank), only(R.lowRank), only(Q.lowRank)
-    T.c = λ * R.c + ν * Q.c
-    T.b .= λ .* R.b .+ ν .* Q.b
-    view(target.U, :, 1) .= λ .* view(representative.U, :, 1) .+
-                            ν .* view(compressed.U, :, 1)
-    # The direction and the core, copied, never rounded.
-    view(target.U, :, 2) .= view(representative.U, :, 2)
-    target.β .= representative.β
-    target.C .= representative.C
-    return T
 end
 
 # The complex lift's: the real parts of yᵢ − xᵢ(xᴴw) and of −ξᵢ(ξᴴw) in the

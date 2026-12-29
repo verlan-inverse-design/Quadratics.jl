@@ -629,16 +629,10 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
         "$(family.count) × $(1 + columns)"))
     _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "errors!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "errors!")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    _sameDevice(E, s.x) && return _errors!(family.data, E, x, Y)
-    _warnDeviceCopy(
-        "errors!",
-        "E is on $(_deviceName(E)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the errors are formed there and copied")
-    inner = _errors!(family.data, similar(s.x, eltype(E), size(E)), x, Y)
-    copyto!(E, _onDeviceOf(E, inner))
-    return E
+    return _familyOperation!(E, L, s, f, ws, fields, point, "errors!", "E",
+                             "errors") do out, x, Y
+        _errors!(family.data, out, x, Y)
+    end
 end
 
 """

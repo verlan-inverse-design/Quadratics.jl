@@ -232,40 +232,14 @@ function _update!(copies::_LiftedCopies, R::Quadratic,
     return R
 end
 
-# Every part of the representative is linear in r: the core of the group
-# that carries Σᵢ rᵢcᵢ, whose columns are the directions, and the first
-# column of every other group (the first two for complex data), whose
-# other columns are a direction's and whose core is fixed; and a rule
-# family's copies' rule term.
-function _combine!(copies::_LiftedCopies, T::Quadratic, λ::Real,
-                   R::Quadratic, ν::Real, Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b === nothing || (T.b .= λ .* R.b .+ ν .* Q.b)
-    T.D === nothing || (T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag)
-    for (target, x, y) in zip(something(T.couplings, ()),
-                              something(R.couplings, ()),
-                              something(Q.couplings, ()))
-        target.ξ .= λ .* x.ξ .+ ν .* y.ξ
-    end
-    T.rules === nothing || _combineRuleTerms!(T, λ, R, ν, Q)
-    w = copies.data.complex ? 2 : 1
-    for (g, (target, x, y)) in enumerate(zip(something(T.lowRank, ()),
-                                             something(R.lowRank, ()),
-                                             something(Q.lowRank, ())))
-        if g == copies.coreGroup
-            target.C .= λ .* x.C .+ ν .* y.C
-            target.U .= x.U
-        else
-            fixed = w+1:size(target.U, 2)
-            view(target.U, :, 1:w) .= λ .* view(x.U, :, 1:w) .+
-                                      ν .* view(y.U, :, 1:w)
-            view(target.U, :, fixed) .= view(x.U, :, fixed)
-            target.C .= x.C
-        end
-        target.β .= x.β
-    end
-    return T
-end
+# Every part of the representative is linear in r, so that the built-in
+# combine rule applies (`_combine!`, src/qcqp/families/family.jl): the core
+# of the group that carries Σᵢ rᵢcᵢ, whose columns are the directions, and
+# the first column of every other group (the first two for complex data),
+# whose other columns are a direction's and whose core is fixed
+# (`_writtenColumns`); and a rule family's copies' rule term.
+_writtenColumns(copies::_LiftedCopies, g::Integer)::UnitRange{Int} =
+    g == copies.coreGroup ? (1:0) : (1:(copies.data.complex ? 2 : 1))
 
 # The copies at the point, the pairing of its two columns, and at each
 # field of the moment, the pairing of the field's (`_liftedColumns`), the

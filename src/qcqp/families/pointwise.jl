@@ -168,14 +168,6 @@ function _update!(data::_DiagonalData, R::Quadratic,
     return R
 end
 
-function _combine!(::_DiagonalData, T::Quadratic, λ::Real, R::Quadratic,
-                   ν::Real, Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b .= λ .* R.b .+ ν .* Q.b
-    T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag
-    return T
-end
-
 function _errors!(data::_DiagonalData, E::AbstractMatrix, x::AbstractVector,
                   Y::AbstractMatrix)::AbstractMatrix
     (; c₀, b₀, d₀) = data
@@ -200,19 +192,6 @@ function _update!(data::_PointwiseData, R::Quadratic,
         coupling.ξ .= r .* (eltype(coupling.ξ) <: Real ? real.(ξ) : ξ)
     end
     return R
-end
-
-function _combine!(::_PointwiseData, T::Quadratic, λ::Real, R::Quadratic,
-                   ν::Real, Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b .= λ .* R.b .+ ν .* Q.b
-    T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag
-    for (target, x, y) in zip(something(T.couplings, ()),
-                              something(R.couplings, ()),
-                              something(Q.couplings, ()))
-        target.ξ .= λ .* x.ξ .+ ν .* y.ξ
-    end
-    return T
 end
 
 function _errors!(data::_PointwiseData, E::AbstractMatrix,

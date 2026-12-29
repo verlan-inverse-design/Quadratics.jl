@@ -131,6 +131,66 @@ end
            Q::Quadratic)::Any) = data.combine!(T, λ, R, ν, Q)
 (_errors!(data::_OwnFunctions, E, x, Y)::Any) = data.errors!(E, x, Y)
 
+# The combine rule of the built-in structures, λR + νQ into T within the
+# structure: what the update writes is combined, and what nothing writes is
+# R's. The constant, the linear part, the diagonal, the couplings' values
+# and the rule terms' parameters are written wherever they are present. Of
+# a factor group, the leading columns that the update writes
+# (`_writtenColumns`) are combined, its other columns and its core being
+# R's; a group without a written column holds what is written in its core,
+# which is combined. A written column's offset is combined where the update
+# writes it (`_writesOffsets`), and is R's otherwise. Each part is read
+# before it is written, so that T may be Q (a fold).
+function _combine!(data::_BuiltInData, T::Quadratic, λ::Real, R::Quadratic,
+                   ν::Real, Q::Quadratic)::Quadratic
+    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
+    T.b === nothing || (T.b .= λ .* R.b .+ ν .* Q.b)
+    T.D === nothing || (T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag)
+    for (target, x, y) in zip(something(T.couplings, ()),
+                              something(R.couplings, ()),
+                              something(Q.couplings, ()))
+        target.ξ .= λ .* x.ξ .+ ν .* y.ξ
+    end
+    T.rules === nothing || _combineRuleTerms!(T, λ, R, ν, Q)
+    for (g, (target, x, y)) in enumerate(zip(something(T.lowRank, ()),
+                                             something(R.lowRank, ()),
+                                             something(Q.lowRank, ())))
+        written = _writtenColumns(data, g)
+        if isempty(written)
+            target.C .= λ .* x.C .+ ν .* y.C
+            target.U .= x.U
+            target.β .= x.β
+            continue
+        end
+        fixed = last(written)+1:size(target.U, 2)
+        view(target.U, :, written) .= λ .* view(x.U, :, written) .+
+                                      ν .* view(y.U, :, written)
+        view(target.U, :, fixed) .= view(x.U, :, fixed)
+        if _writesOffsets(data)
+            view(target.β, written) .= λ .* view(x.β, written) .+
+                                       ν .* view(y.β, written)
+            view(target.β, fixed) .= view(x.β, fixed)
+        else
+            target.β .= x.β
+        end
+        target.C .= x.C
+    end
+    return T
+end
+
+# The leading columns of factor group g that a built-in structure's update
+# writes; its other columns are the fixed ones that the family names
+# (`fixedColumns`). The product and the definition structures have one
+# group, whose first column is written; the lifted copies have theirs in
+# lifted.jl.
+_writtenColumns(::Union{_ProductData, _DefinitionData},
+                g::Integer)::UnitRange{Int} = 1:1
+
+# Whether a built-in structure's update writes the offsets of its written
+# columns: the product structure's does (Σᵢ rᵢtᵢ); the others leave them
+# zero.
+_writesOffsets(data::_BuiltInData)::Bool = data isa _ProductData
+
 # A family's functions as values, read off the family: a caller's own as
 # they were given, a built-in structure's first three as the functions on
 # its data (`_FamilyFunction`) and its last four nothing, its closed forms

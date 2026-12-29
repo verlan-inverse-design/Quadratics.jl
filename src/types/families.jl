@@ -192,6 +192,11 @@ struct _DefinitionData{TW}
     complex::Bool
 end
 
+# The data of the built-in structures that have a compressed constraint,
+# which one combine rule serves (`_combine!`).
+const _BuiltInData = Union{_DiagonalData, _ProductData, _PointwiseData,
+                           _RuleData, _LiftedCopies, _DefinitionData}
+
 # The built-in structures, as aliases of ConstraintFamily with their data's
 # type and the representative's element type T:
 # `family isa DiagonalFamily` tests a family's structure,
