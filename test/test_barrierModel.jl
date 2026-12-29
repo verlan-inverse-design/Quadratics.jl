@@ -791,6 +791,7 @@ DEBUGGING &&
     @test barrierModel(plain) === nothing
     # The options, checked; the update's eigenpair method.
     @test_throws ArgumentError BarrierOptions(budget = 1, coveredFraction = 0)
+    @test_throws ArgumentError BarrierOptions(budget = 1, packOverlap = -0.1)
     @test_throws ArgumentError BarrierOptions(budget = 1,
                                               eigenMethod = InertiaCount())
     @test_throws ArgumentError setBarrier!(L, BarrierOptions(
@@ -1195,6 +1196,83 @@ DEBUGGING &&
     @test report.graph[1, 2] && report.colours[1] != report.colours[2]
     @test Quadratics._packWalls!(L, 1).packable == 0 &&
           length(wallSources(L)[2]) == 2
+end
+
+DEBUGGING &&
+@testset "packing: an edge where two fields' pairing with the constraints \
+          passes a share of the fields' own, whatever the fields' sizes \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(507)
+    RealT = real(T)
+    tol = 1e3 * eps(RealT)
+    m = 5
+    # The binary constraints on the first block; no constraint sees the
+    # second.
+    families = [DiagonalFamily{T}(zeros(m), fill(1 // 2, m), ones(m);
+                                  label = :equality, into = [1])]
+    objective = Quadratic{T}(2m; D = rand(rng, 2m) .+ 1, b = rnd(rng, T, 2m),
+                             blockSizes = [m, m])
+    function build(sources; options...)
+        built = Lagrangian(B.to(objective), families; multipliers = [9.0],
+                           evalSlots = 1, wallCapacity = 3)
+        foreach(w -> addWallSource!(built, B.to(w); μ = norm(w)), sources)
+        solved!(built, 1)
+        definiteCheck!(built, 1)
+        attach!(built; budget = 1e-2, memoryCapacity = 5, options...)
+        return built
+    end
+    A = denseA(build([]), 1)
+    phases = (p = rnd(rng, T, m); p ./ abs.(p))
+    # Two fields on the constrained block whose products coordinate by
+    # coordinate are size²·(θ, −θ, 0, …): the pairing with the constraints
+    # is θ of the fields' own, size² each, and the weighted sum, which the
+    # gap term's bound sees, is zero. A third field on the other block.
+    function fields(θ, size)
+        y₁ = vcat(size .* phases .* [1, θ, 0, 0, 0], zeros(T, m))
+        y₂ = vcat(size .* phases .* [θ, -1, 0, 0, 0], zeros(T, m))
+        return [y₁, y₂, vcat(zeros(T, m), rnd(rng, T, m))]
+    end
+    for size in (1.0, 1e-3), θ in (0.1, 0.3)
+        Y = fields(θ, size)
+        L = build([A * y for y in Y])
+        @test scaledFields(L, 1) ≈ reduce(hcat, Y) rtol = 1e2 * tol
+        report = Quadratics._packingReport(L, 1)
+        @test within(report.pairings[1, 2], 2θ * size^2) rtol = 1e2 * tol
+        @test within(report.overlaps[1, 2], θ) rtol = 1e2 * tol
+        @test abs(report.gap[1, 2]) <= 1e2 * tol * 9 * size^2
+        # A field that no constraint sees overlaps nothing, itself included.
+        @test all(isfinite, report.overlaps) &&
+              iszero(report.overlaps[1, 3]) && iszero(report.overlaps[3, 3])
+        @test !report.graph[1, 3] && !report.graph[2, 3]
+        # The default, a share of 0.2: the same graph at both sizes.
+        @test report.graph[1, 2] == (θ > 0.2)
+        @test (report.colours[1] == report.colours[2]) == (θ <= 0.2)
+        # A smaller share; a bound on the pairings themselves, alone (the
+        # test before 2026-12-29, which the fields' sizes decide) and with
+        # the share.
+        edge(; options...) = Quadratics._packingReport(
+            build([A * y for y in Y]; options...), 1).graph[1, 2]
+        @test edge(packOverlap = 0.05)
+        @test edge(packOverlap = Inf, packTolerance = 1e-6) ==
+              (2θ * size^2 > 1e-6)
+        @test edge(packTolerance = 1e-6) == (θ > 0.2 || 2θ * size^2 > 1e-6)
+        @test !edge(packOverlap = Inf)
+        θ <= 0.2 || continue
+        # The pack moves the family's point errors by the pairings: here
+        # by ∓2θ·size² on the first two coordinates (the fields' columns of
+        # the errors, summed; the point's own column stays).
+        errorsOf(Lx) = vec(sum(Array(errors!(
+            B.to(zeros(RealT, m, 1 + length(wallSources(Lx)[2]))), Lx, 1,
+            1))[:, 2:end]; dims = 2))
+        before = errorsOf(L)
+        Quadratics._packWalls!(L, 1)
+        @test barrierReport(L).packSizes == [3]
+        moved = errorsOf(L) .- before
+        @test moved ≈ size^2 .* [-2θ, 2θ, 0, 0, 0] rtol = 1e2 * tol atol =
+            1e2 * tol * size^2
+        @test within(maximum(abs, moved), report.pairings[1, 2]) rtol =
+            1e2 * tol
+    end
 end
 
 DEBUGGING &&

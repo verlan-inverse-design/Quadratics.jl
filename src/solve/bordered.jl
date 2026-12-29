@@ -468,13 +468,103 @@ end
 
 # The number of eigenvalues of A below the shift of `system`, with i₋(B)
 # from an LBLᴴ factorization of B (Sylvester's law of inertia), certified
-# for the matrix that B's pieces form (`_negativeInertia`).
+# for the matrix that B's pieces form (`_negativeInertia`). Where the
+# system's small set is large, by the count with the small set emptied
+# first (`_emptiedCount`), and by B's wherever that one is left open.
 function _inertiaCount(compressed::_Compressed,
                        system::_BorderedSystem)::_Count
+    emptied = _emptiedCount(compressed, system.formation)
+    emptied === nothing || return emptied
+    return _systemCount(compressed, system)
+end
+
+# The count of `_inertiaCount` from the system's own matrix.
+function _systemCount(compressed::_Compressed,
+                      system::_BorderedSystem)::_Count
     negativeB = isempty(system.B) ? _Count(0) :
                 _negativeInertia(system.B, system.formation,
                                  system.equilibration)
     return _offsetCount(negativeB, _countOffset(compressed, system))
+end
+
+# The count of A below a bordered system's shift taken with the small set
+# emptied, for a system of the pieces `formation` whose small set holds
+# `_EMPTIED_FROM` coordinates or more (developer notes §6, "The count where
+# the diagonal is flat"); nothing for any other system, for a border's
+# (its loose coordinates) and a coupled one's (its product terms), and
+# where the count is left open.
+#
+# A count needs no small set: every coordinate with dᵢ ≠ σ can leave
+# through the diagonal, since the bound of the core's formation is
+# entrywise in the magnitudes of the eliminated terms and so holds for a
+# small pivot as it stands (`_formationTimes`). The small set is then the
+# coordinates with dᵢ = σ exactly, m₀ of them, and the bordered matrix
+# [0 U₀; U₀ᴴ −G] of the order m₀ + p, where the system's own has the order
+# of its small set: all of the rows where the diagonal is flat, a matrix
+# that is allocated and factored dense and whose n − p eigenvalues at
+# d − σ lie under that factorization's backward error.
+#
+# Where U₀ has full column rank, [0 U₀; U₀ᴴ −G] has p negative eigenvalues
+# whatever G is: it is congruent to [0 R; Rᴴ 0] and m₀ − p zeros, R the
+# invertible factor of U₀. The count is then #{dᵢ < σ} + p − i₊(Λ), with
+# nothing formed over the rows (`_fullColumnRank`). Otherwise, with fewer
+# than `_EMPTIED_FROM` exact zeros, it is the count of that matrix
+# (`_systemCount`), where it is certain.
+function _emptiedCount(compressed::_Compressed,
+                       formation)::Union{Nothing, _Count}
+    (formation isa _Formation && formation.loose === nothing &&
+     isempty(formation.products) &&
+     length(formation.S) >= _EMPTIED_FROM) || return nothing
+    return _emptiedCount(compressed, formation.σ,
+                         _subWorkspace(formation.workspace, :emptied))
+end
+
+function _emptiedCount(compressed::_Compressed{RealT}, σ::Real,
+                       workspace::Workspace
+                       )::Union{Nothing, _Count} where {RealT}
+    σ = RealT(σ)
+    # (A core that is zero has no inverse for the bordered matrix to hold:
+    # left to the system's own count, which says so.)
+    any(iszero, compressed.Λhost) && return nothing
+    part = _partition(compressed, σ, zero(RealT))
+    m₀, p = length(part.S), length(compressed.Λhost)
+    _fullColumnRank(part.US) &&
+        return _Count(count(<(σ), compressed.d) + p -
+                      count(>(0), compressed.Λhost))
+    m₀ < _EMPTIED_FROM || return nothing
+    system = _borderedSystem(compressed, σ, part, workspace;
+                             forSolving = false)
+    all(isfinite, system.B) || return nothing
+    kept = _systemCount(compressed, system)
+    return _isCertain(kept) ? kept : nothing
+end
+
+# The least small set of a bordered system whose count is taken with the
+# small set emptied first (`_emptiedCount`), and the most exact zeros that
+# such a count keeps in a matrix of its own: below it a system's own matrix
+# is small, and its count is the one that the working precision's
+# certificate or the extended precision settles.
+const _EMPTIED_FROM = 64
+
+# Whether U (m × p, on the host) certainly has full column rank: UᴴU has no
+# eigenvalue at or below zero, certified by its factorization within the
+# rounding of its product, γ_{m+1}|U|ᴴ|U| entrywise in the arithmetic's
+# units (`_formationUnits`, as a product term's of the bordered matrix). A
+# U without columns has; one with fewer rows than columns has not.
+function _fullColumnRank(U::Matrix{T})::Bool where {T}
+    m, p = size(U)
+    p == 0 && return true
+    m >= p || return false
+    a, b = _formationUnits(T)
+    c = (a * (m + 1) + b) * eps(real(T))
+    c < 1 || return false
+    H = hermitianPart(U' * U)
+    all(isfinite, H) || return false
+    absU = abs.(U)
+    E = (c / (1 - c)) .* (absU' * absU)
+    F = _factorLBLt(H)
+    return F.inertia[2] == 0 && F.inertia[3] == 0 &&
+           _certified(H, F, z -> E * z)
 end
 
 # The rest of Haynsworth's formula beside i₋(B), #{i ∈ S̄: dᵢ < σ} − i₊(Λ).
@@ -605,11 +695,24 @@ _isCertain(c::_Count)::Bool = c.low == c.high
 _certainValue(c::_Count)::Union{Int, Nothing} =
     _isCertain(c) ? c.value : nothing
 
-_inertiaCount(compressed::_Compressed, σ::Real, threshold::Real,
-              workspace::Workspace = Workspace(); pivot::Real = 0)::_Count =
-    _inertiaCount(compressed, _borderedSystem(compressed, σ, threshold,
-                                              workspace; forSolving = false,
-                                              pivot))
+# The count of A below σ taken alone, with no system to solve with: with
+# the small set emptied where the small set at `threshold` is large
+# (`_emptiedCount`), before a system of that order is built, and from the
+# bordered system at `threshold` otherwise and where that count is left
+# open.
+function _inertiaCount(compressed::_Compressed, σ::Real, threshold::Real,
+                       workspace::Workspace = Workspace();
+                       pivot::Real = 0)::_Count
+    part = _partition(compressed, σ, threshold; pivot)
+    if length(part.S) >= _EMPTIED_FROM
+        emptied = _emptiedCount(compressed, σ,
+                                _subWorkspace(workspace, :emptied))
+        emptied === nothing || return emptied
+    end
+    return _systemCount(compressed,
+                        _borderedSystem(compressed, σ, part, workspace;
+                                        forSolving = false))
+end
 
 # Solve (A − σI) X = rhs (offsets = false), or the stationarity system with
 # the groups' offsets β (offsets = true, solve(q)), through the bordered
