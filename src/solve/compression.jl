@@ -170,16 +170,19 @@ function _compress(layout::BlockLayout, d, groups, pointwiseNorm,
             columns = core.kept[pieces]
             U = columns == 1:r ? group.U : group.U[:, columns]
             β = length(pieces) == length(core.kept) ? core.β : core.β[pieces]
-        elseif !rotate && length(values) > 1 &&
+        elseif !rotate && length(values) == r > 1 &&
                _storable(layout, group, T) &&
                _congruenceHolds(view(gram, rawColumns[g], rawColumns[g]), Q)
-            # The columns stay, with their rotation beside them: Q over the
-            # columns kept, and zero rows for those that left. (A group of
-            # one factor is formed: one column, whose products the energy
-            # split fuses, `_subtractGroupProduct!`.)
+            # The columns stay, with their rotation beside them, where
+            # every column has a factor: a shift's products over the rows
+            # are then as many as the formed factors' would be. (With
+            # fewer factors than columns, a core of lower rank or a
+            # column of zeros, each shift would pay for the columns, by
+            # the square of their ratio in a count: such a group is
+            # formed, as one of a single factor is, whose products the
+            # energy split fuses, `_subtractGroupProduct!`.)
             U = group.U
-            factors = zeros(T, r, length(values))
-            factors[core.kept, :] .= Q
+            factors = Matrix{T}(Q)
             β = length(pieces) == 1 &&
                 length(first(only(pieces))) == length(core.kept) ?
                 multiply(_onDeviceOf(group.U, Q)', core.β) :

@@ -40,9 +40,10 @@ function _ShiftedSystems(q::Quadratic{T}, method, workspace::Workspace,
         return _checkFinite(_ruleShiftedSystems(q, method, workspace, plan;
                                                 norms))
     if q.pointwise === nothing
-        # (The groups' columns as they are stored where the passes over the
-        # rows go in runs: developer notes §6, "Factors not formed".)
-        rotate = _rotatesColumns(q)
+        # (A solve's groups keep their columns as they are stored where
+        # the passes over the rows go in runs: developer notes §6,
+        # "Factors not formed".)
+        rotate = !_keepsStored(method) || _rotatesColumns(q)
         compressed = scales === nothing ?
                      _compress(q, method.coreTolerance; pairs = plan.pairs,
                                keptGram, rotate) :
@@ -94,12 +95,19 @@ _ShiftedSystems(q, method, workspace::Workspace, pairs, onPairs, fixed, normA,
 # coreTolerance (`_sharesCompression`); the method, the workspace and the
 # certificates are the later call's, the certificates starting as
 # _ShiftedSystems(q, method, workspace) would start them. Its results are that
-# call's, bit for bit.
+# call's, bit for bit. (A solve's compression that left columns as stored
+# is not shared with a method that counts through many shifts,
+# `_keepsStored`: its systems are made from the quadratic, with the scales
+# that the solve found.)
 function _ShiftedSystems(systems::_ShiftedSystems, method,
                          workspace::Workspace)::_ShiftedSystems
     _sharesCompression(systems, method) || throw(ArgumentError(
         "the shifted systems were compressed with another coreTolerance"))
     (; q, pairs, onPairs, fixed, normA, scale, dMax, rules, plan) = systems
+    fixed !== nothing && !_keepsStored(method) &&
+        _hasStored(last(fixed)) &&
+        return _ShiftedSystems(q, method, workspace, plan;
+                               scales = (; normA, scale, dMax))
     # A solve's systems hold a rule without a factorization by MINRES,
     # which counts nothing: refused as from the quadratic.
     rules === nothing || _checkCountable(q, method, rules)
@@ -120,6 +128,15 @@ _sharesCompression(systems::_ShiftedSystems, method)::Bool =
     (systems.fixed === nothing &&
      (systems.rules === nothing || systems.rules.fixedPackage === nothing)) ||
     systems.method.coreTolerance == method.coreTolerance
+
+# Whether the systems of `method` may leave the groups' columns as they are
+# stored (`_rotatesColumns`): a solve's, whose shifts are few. A check's
+# counts go through many shifts, and the last ones of a search are certain
+# in the working precision on formed factors alone: with the rotation in
+# the bound of a matrix's formation, more of them are formed again in the
+# extended precision, each at the price of many counts (developer notes §6,
+# "Factors not formed").
+_keepsStored(method)::Bool = method isa DirectSolve
 
 # Coordinates with |dᵢ − σ| below this stay in the bordered systems (S).
 _threshold(systems::_ShiftedSystems)::Real =

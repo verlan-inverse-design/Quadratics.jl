@@ -285,9 +285,12 @@ end
         formed = Quadratics._compress(form, 100 * ε(T))
         stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
         @test !Quadratics._hasStored(formed)
-        # On a device the columns are rotated whatever is asked.
-        @test Quadratics._hasStored(stored) == (B.name == "CPU")
-        B.name == "CPU" || continue
+        # On a device the columns are rotated whatever is asked, and so are
+        # those of a group with fewer factors than columns, here one with a
+        # column of zeros: a shift's products over the rows would pay for
+        # the columns.
+        @test Quadratics._hasStored(stored) == (B.name == "CPU" && !hollow)
+        (B.name == "CPU" && !hollow) || continue
         # The same structure: the diagonal, the core, the offsets and the
         # columns' ranges, and factors that are the formed ones to the
         # rounding of their product.
@@ -300,15 +303,11 @@ end
             @test Quadratics._storedColumns(held) === form.lowRank[g].U
             @test held.columns == group.columns &&
                   held.support == group.support
-            @test size(held.L) == (3, length(group.columns))
+            @test size(held.L) == (3, 3) && length(group.columns) == 3
             @test norm(held.β .- group.β) <= 16 * ε(T) * norm(group.β)
             made = Quadratics._formedGroup(held)
             @test norm(made.U .- group.U) <= 16 * ε(T) * norm(group.U)
         end
-        # A column of zeros has left: two factors, and nothing of the
-        # rotation on that column.
-        hollow && @test all(g -> length(g.columns) == 2 &&
-                                 all(iszero, g.L[2, :]), stored.groups)
         @test !Quadratics._hasStored(Quadratics._formed(stored))
     end
     B.name == "CPU" || return
@@ -338,6 +337,15 @@ end
                                             v * v'))
     compressed = Quadratics._compress(single, 100 * ε(T); rotate = false)
     @test length(compressed.Λhost) == 1 && !Quadratics._hasStored(compressed)
+    # And so is one with fewer factors than columns, a core of rank two on
+    # three columns.
+    V = rnd(rng, T, 3, 2)
+    M = V * Diagonal(real(T)[2, -1]) * V'
+    low = Quadratic{T}(n; D = ones(real(T), n),
+                       lowRank = LowRank(rnd(rng, T, n, 3), zeros(T, 3),
+                                         (M + M') / 2))
+    compressed = Quadratics._compress(low, 100 * ε(T); rotate = false)
+    @test length(compressed.Λhost) == 2 && !Quadratics._hasStored(compressed)
 end
 
 @testset "the bordered matrix on columns as stored, and the bound of its \
@@ -347,11 +355,12 @@ end
     rng = Xoshiro(86)
     RealT = real(T)
     TE = Quadratics._extendedType(T)
-    for (sizes, supports) in RUNS_LAYOUTS, hollow in (false, true)
-        q = storedQuadratic(rng, T, sizes, supports; hollow)
+    for (sizes, supports) in RUNS_LAYOUTS
+        q = storedQuadratic(rng, T, sizes, supports)
         form = Quadratics._solvedForm(q)
         formed = Quadratics._compress(form, 100 * ε(T))
         stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
+        @test Quadratics._hasStored(stored)
         A = exactSystem(q)[1]
         λ = hermitianEigen(JuliaBackend(), A)[1]
         # At shifts off the spectrum, and on an eigenvalue, where the core
@@ -423,11 +432,30 @@ end
         Wc = rnd(rng, T, n, 3)
         whole, wholeFields, check = solve(q), solve(q, Wc), definiteCheck(q)
         withRunRows(5) do
-            # The direct methods' structure holds the columns as stored.
-            systems = Quadratics._ShiftedSystems(
-                Quadratics._solvedForm(q), DirectSolve(T),
-                Quadratics.Workspace())
-            @test Quadratics._hasStored(last(systems.fixed))
+            # A solve's structure holds the columns as stored (but those
+            # of a group with a column of zeros, which is formed).
+            form = Quadratics._solvedForm(q)
+            systems = Quadratics._ShiftedSystems(form, DirectSolve(T),
+                                                 Quadratics.Workspace())
+            @test Quadratics._hasStored(last(systems.fixed)) == !hollow
+            # A check's holds formed factors, and a solve's structure
+            # serves it only where it does: the systems of a check from a
+            # solve's are those from the quadratic, to the bit.
+            eigen = DirectEigen(real(T))
+            fresh = last(Quadratics._ShiftedSystems(
+                form, eigen, Quadratics.Workspace()).fixed)
+            later = Quadratics._ShiftedSystems(systems, eigen,
+                                               Quadratics.Workspace())
+            @test !Quadratics._hasStored(fresh)
+            @test hollow == (last(later.fixed) === last(systems.fixed))
+            @test later.normA == systems.normA && later.dMax == systems.dMax
+            @test last(later.fixed).Λhost == fresh.Λhost
+            @test all(zip(last(later.fixed).groups, fresh.groups)) do (a, b)
+                a.U == b.U && a.β == b.β && a.columns == b.columns
+            end
+            @test last(Quadratics._ShiftedSystems(
+                systems, DirectSolve(T), Quadratics.Workspace()).fixed) ===
+                  last(systems.fixed)
             result, fields = solve(q), solve(q, Wc)
             @test relativeError(result.x, A \ rhs) <= 1e3 * condition * ε(T)
             @test result.residual <= 100 * ε(T)
@@ -443,10 +471,9 @@ end
             @test abs(inRuns.λ - check.λ) <= 1e3 * ε(T) * normBound(q)
             # The energy split, which a Lagrangian's products take, through
             # the same structure: A⁻¹C for given columns.
-            form = Quadratics._solvedForm(q)
             workspace = Quadratics.Workspace()
             setup = Quadratics._directSetup(DirectSolve(T), form, workspace)
-            @test Quadratics._hasStored(setup.compressed)
+            @test Quadratics._hasStored(setup.compressed) == !hollow
             Z = Quadratics._splitSolve!(similar(Wc), setup, form, copy(Wc),
                                         workspace)
             @test relativeError(Z, A \ big.(Wc)) <= 1e3 * condition * ε(T)
@@ -493,9 +520,10 @@ end
     B.name == "CPU" || continue
     # D + UCUᴴ of 96 rows whose diagonal is flat, or a cluster, with three
     # columns and a dense core, which the compression rotates: with the run
-    # length lowered the columns stay as stored, and the rows of U₊ that
-    # the count with the small set emptied reads (developer notes §6, "The
-    # count where the diagonal is flat") are products with L. On the flat
+    # length lowered the columns of a solve's systems stay as stored (a
+    # check's are formed), and the rows of U₊ that the count with the small
+    # set emptied reads (developer notes §6, "The count where the diagonal
+    # is flat") are products with L. On the flat
     # value and beside it, on a cluster's entry, inside the cluster and
     # outside, the count is certain and the exact count of the structure
     # as compressed, taken alone and read off a system built for solving.
@@ -513,10 +541,12 @@ end
                  [lo + k * eps(lo) for k in (-4096, -1, 0, 1, 4096)] :
                  [lo; [lo + place * (hi - lo) for place in (-0.5, 0.3, 1.5)]]
         withRunRows(5) do
-            systems = Quadratics._ShiftedSystems(q, InertiaCount(real(T)),
+            systems = Quadratics._ShiftedSystems(q, DirectSolve(T),
                                                  Quadratics.Workspace())
             compressed = last(systems.fixed)
             @test Quadratics._hasStored(compressed)
+            @test !Quadratics._hasStored(last(Quadratics._ShiftedSystems(
+                q, InertiaCount(real(T)), Quadratics.Workspace()).fixed))
             for σ in shifts
                 reference = exactCountBelow(compressed, σ)
                 alone = Quadratics._countBelowAt(systems, σ)
@@ -571,7 +601,7 @@ end
     rng = Xoshiro(88)
     T = ComplexF64
     sizes, supports = RUNS_LAYOUTS[2]
-    q = storedQuadratic(rng, T, sizes, supports; hollow = true)
+    q = storedQuadratic(rng, T, sizes, supports)
     form = Quadratics._solvedForm(q)
     stored = Quadratics._compress(form, 100 * ε(T); rotate = false)
     @test Quadratics._hasStored(stored)

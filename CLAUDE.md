@@ -52,6 +52,16 @@ before changing any solver, and keep both documents in step with the code.
   repository and subSetSum-playground (its items marked Q and P); once an
   item is built, its decisions move into the developer notes of its
   repository and the item leaves the plan.
+- Generated code uses the repository's existing functions wherever possible
+  (Sean, 2026-12-29). Before writing a function, look for the one that
+  already does the job, in the module file's lists of the interface and of
+  the lower-level names by file, and in `test/helpers.jl` for the tests, and
+  call it or extend it rather than write a second.
+- A serious effort goes into conforming to the repository's structural
+  ideas, which the developer notes and the sections below set out
+  (Structure, Conventions, Style): new code takes the place and the form
+  that its kind already has here, and a change that needs another structure
+  says so in its pull request.
 
 ## Structure
 
