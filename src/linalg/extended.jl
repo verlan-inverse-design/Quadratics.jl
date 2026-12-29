@@ -1,17 +1,26 @@
 # Twice the working precision (developer notes §1, "Into the working type",
 # and §6): the extended type of each working type, the computations in it,
 # what comes back into the working type, and the product of a matrix of the
-# working type with one of the extended type. Its kernel for Double64,
-# `_addTwiceTimes!`, is in julia.jl.
+# working type with one of the extended type. Its kernel for Float64,
+# `_addTwiceTimes!`, is in julia.jl, and Float64's extended type itself,
+# `Twice64`, in twice.jl.
 
-# Twice the working precision, where the package has it: Float64 for Float16
-# and Float32, Double64 for Float64, BigFloat beyond, and for BigFloat
-# itself BigFloat at twice the precision in force (`_extended`).
-_extendedType(::Type{<:Union{Float16, Float32}})::Type = Float64
-_extendedType(::Type{Float64})::Type = Double64
-_extendedType(::Type{<:AbstractFloat})::Type = BigFloat
-(_extendedType(::Type{Complex{T}})::Type) where {T} =
-    Complex{_extendedType(T)}
+"""
+    extendedType(T) -> Type
+
+The type with twice the precision of the element type `T`, in which the
+package computes what `T`'s rounding would decide (developer notes §1, "Into
+the working type", and §6): Float64 for Float16 and Float32, [`Twice64`](@ref)
+for Float64, BigFloat beyond, and for BigFloat itself BigFloat at twice the
+precision in force; a complex type's is the complex type of its parts'.
+"""
+extendedType(::Type{<:Union{Float16, Float32}})::Type = Float64
+extendedType(::Type{Float64})::Type = Twice64
+extendedType(::Type{<:AbstractFloat})::Type = BigFloat
+(extendedType(::Type{Complex{T}})::Type) where {T} =
+    Complex{extendedType(T)}
+# (The name inside the package until the solve's files are rewritten.)
+const _extendedType = extendedType
 
 # f(), the computations in the extended type, at twice BigFloat's precision
 # where the working type is BigFloat: a BigFloat rounds to the precision in
@@ -33,11 +42,12 @@ _roundedTo(::Type{Complex{BigFloat}}, X::AbstractArray) =
 
 # A bound computed in the extended type, in the working type RealT without
 # rounding down: RealT's nearest value, or the next one up where that lies
-# below the bound, compared after converting it back to the extended type
-# (DoubleFloats compares a Double64 with a BigFloat in Double64). A Double64's
-# next value steps its low word, by more than its rounding from BigFloat.
-# Rounded to nearest, a refined bound tight to less than half an ulp would
-# fall below what it bounds (developer notes §1, "Into the working type").
+# below the bound, compared in the extended type. (`Twice64` holds any pair
+# of Float64s that do not overlap, so that its values are not at one
+# spacing: its next value steps the second by its own spacing, which is
+# what its rounding from BigFloat leaves.) Rounded to nearest, a
+# refined bound tight to less than half an ulp would fall below what it
+# bounds (developer notes §1, "Into the working type").
 function _upperBound(::Type{RealT}, x::Real)::RealT where {RealT <: Real}
     r = RealT(x)
     return typeof(x)(r) < x ? nextfloat(r) : r
@@ -53,7 +63,7 @@ _panels(runs::Vector)::Vector =
 const _PANEL = 256
 
 # Y += MX in the element type of Y and X, wider than M's: by a product where
-# the hardware has it, for Double64 by `_addTwiceTimes!`, and term by term
+# the hardware has it, for `Twice64` by `_addTwiceTimes!`, and term by term
 # otherwise.
 _addTimes!(Y::AbstractMatrix{TE}, M::AbstractMatrix,
            X::Matrix{TE}) where {TE <: LinearAlgebra.BlasFloat} =
@@ -65,11 +75,11 @@ function _addTimes!(Y::AbstractMatrix{TE}, M::AbstractMatrix,
     end
     return Y
 end
-_addTimes!(Y::AbstractMatrix{Double64}, M::AbstractMatrix{Float64},
-           X::Matrix{Double64}) = _addTwiceTimes!(Y, Matrix(M), X)
-function _addTimes!(Y::AbstractMatrix{Complex{Double64}},
+_addTimes!(Y::AbstractMatrix{Twice64}, M::AbstractMatrix{Float64},
+           X::Matrix{Twice64}) = _addTwiceTimes!(Y, Matrix(M), X)
+function _addTimes!(Y::AbstractMatrix{Complex{Twice64}},
                     M::AbstractMatrix{<:Union{Float64, ComplexF64}},
-                    X::Matrix{Complex{Double64}})
+                    X::Matrix{Complex{Twice64}})
     # By the real and the imaginary parts of the sums over M's.
     parts = [real.(M) imag.(M)]
     Y .= complex.(_addTwiceTimes!(real.(Y), parts, [real.(X); .-imag.(X)]),

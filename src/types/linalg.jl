@@ -61,12 +61,12 @@ struct DeviceBackend <: LinearAlgebraBackend end
     JuliaBackend()
 
 Plain Julia loops for any element type: the pipeline of the two
-high-precision tiers, `Double64` and `Complex{Double64}` (double-double, about
-32 digits, from DoubleFloats.jl) and BigFloat. Products, LU with partial
-pivoting, Cholesky, Bunch–Kaufman inertia and the cyclic Jacobi method for
-Hermitian eigendecompositions, written independently of faer and of
-LinearAlgebra's factorizations as a reference for testing; it also accepts
-machine floats, for comparing pipelines.
+high-precision tiers, [`Twice64`](@ref) and its complex type (double-double,
+about 32 digits) and BigFloat. Products, LU with partial pivoting, Cholesky,
+Bunch–Kaufman inertia and the cyclic Jacobi method for Hermitian
+eigendecompositions, written independently of faer and of LinearAlgebra's
+factorizations as a reference for testing; it also accepts machine floats,
+for comparing pipelines.
 """
 struct JuliaBackend <: LinearAlgebraBackend end
 
@@ -99,6 +99,32 @@ struct LUFactorization{T, B<:LinearAlgebraBackend, P}
     factors::Matrix{T}
     pivots::P
     info::Int
+end
+
+"""
+    Twice64
+
+Twice Float64's precision, the double-double tier: a pair of Float64s whose
+sum is the number, the first that sum rounded, so that the second is at most
+half a unit in the first's last place (about 32 digits; `eps` is 2⁻¹⁰⁴). It
+is `extendedType(Float64)`, the type in which the package computes what
+Float64's rounding would decide, and a working type of its own:
+`Quadratic{Twice64}(q)` is `q` in it, solved by the pure-Julia pipeline.
+
+Its arithmetic on finite numbers is MultiFloats.jl's (`Float64x2`), word for
+word, whose sums and products are within 2u²(1 + 2u) and 8u² of the exact
+ones (u = 2⁻⁵³), the bounds the certified counts take (developer notes §8,
+"The extended type's arithmetic"). Outside them it is IEEE arithmetic's on
+the first words, as Float64's is: a sum or a product with an infinity, or
+one that overflows, is that infinity; the reciprocal of an infinity is zero
+and that of zero an infinity; a zero keeps its sign; and the square root of
+a negative number throws. It converts to and from the integers and the other
+real types, and has the elementary and the trigonometric functions (the
+latter through BigFloat).
+"""
+struct Twice64 <: AbstractFloat
+    value::Float64x2
+    Twice64(value::Float64x2) = new(value)
 end
 
 # Internal: the factorization PAPᵀ = LBLᴴ of a Hermitian matrix A by

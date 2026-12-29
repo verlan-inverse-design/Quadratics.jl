@@ -3,7 +3,7 @@
 import Quadratics
 using Quadratics: BlockLayout, CarriedSplit, ComplexQuadratic,
     ConjugateGradient,
-    DeviceBackend, DirectEigen, DirectSolve, Double64, FaerBackend,
+    DeviceBackend, DirectEigen, DirectSolve, FaerBackend,
     JuliaBackend, LUFactorization, LapackBackend, Lifted, LowRank,
     PointwiseCoupling, PointwiseFactorization, PointwiseStructure,
     PreconditionedLanczos, Quadratic, RuleUndefinedError, SplitLanczos,
@@ -18,8 +18,11 @@ using Quadratics: BlockLayout, CarriedSplit, ComplexQuadratic,
     weightedSum,
     weightedSum!, solve!, definiteCheck!, sumPlan, SumPlan, InertiaCount,
     workspaceArray, constantTerm, linearTerm, OffsetDiagonal, blockPlan,
-    BlockPlan
+    BlockPlan, Twice64, extendedType
 using Adapt
+# LinearAlgebra's eigenvalues and singular values of dense matrices in the
+# high-precision types, for the references.
+using GenericLinearAlgebra
 using JLArrays
 using LinearAlgebra
 using Random

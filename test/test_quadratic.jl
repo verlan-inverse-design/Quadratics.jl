@@ -139,8 +139,8 @@ end
     end
     for q in map(B.to, cases)
         # A wider type holds the numbers exactly, and gives them back.
-        for wide in (RealT == BigFloat ? () : RealT == Double64 ?
-                     (BigFloat,) : (Double64,))
+        for wide in (RealT == BigFloat ? () : RealT == Twice64 ?
+                     (BigFloat,) : (Twice64,))
             W = T <: Complex ? Complex{wide} : wide
             wide == BigFloat && B.name != "CPU" && continue
             widened = Quadratic{W}(q)
@@ -288,18 +288,22 @@ end
     # The module exports nothing (a module always lists its own name), so
     # callers qualify names or import them; the interface is declared public
     # instead, which Base.ispublic sees from Julia 1.11 (Compat's @compat
-    # public is a no-op on 1.10). Adapt's adapt and Double64 are reachable
-    # through the module.
+    # public is a no-op on 1.10). Adapt's adapt is reachable through the
+    # module, and so are Twice64 and each type's extended type.
     @test isempty(filter(name -> name !== :Quadratics &&
                                  Base.isexported(Quadratics, name),
                          names(Quadratics; all = true)))
     @test Quadratics.adapt === Adapt.adapt
-    @test Quadratics.Double64 === Double64
+    @test Quadratics.Twice64 === Twice64 === extendedType(Float64) &&
+          extendedType(ComplexF64) === Complex{Twice64} &&
+          extendedType(Float32) === Float64 &&
+          extendedType(Twice64) === BigFloat
     if VERSION >= v"1.11"
         for name in (:Quadratic, :LowRank, :evaluate, :pair, :weightedSum!,
                      :solve, :definiteCheck, :DirectSolve, :Workspace, :adapt,
-                     :Double64, :setCPUBackend!, :hMul!, :applyA!, :multiply!,
-                     :hermitianInertia, :Lagrangian, :certificates)
+                     :Twice64, :extendedType, :setCPUBackend!, :hMul!,
+                     :applyA!, :multiply!, :hermitianInertia, :Lagrangian,
+                     :certificates)
             @test Base.ispublic(Quadratics, name)
         end
         @test !Base.ispublic(Quadratics, :_compress)

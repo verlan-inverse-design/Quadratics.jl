@@ -10,8 +10,9 @@
 #                  is not built (an install without Rust).
 #   DeviceBackend  GPU arrays: the vendor libraries through `mul!`, with small
 #                  factorizations copied to the host (device.jl).
-#   JuliaBackend   everything else, in particular the high-precision tiers
-#                  Double64 (double-double) and BigFloat: plain Julia loops,
+#   JuliaBackend   everything else, in particular the high-precision tiers,
+#                  Float64's extended type (double-double) and BigFloat:
+#                  plain Julia loops,
 #                  written independently of faer and of LinearAlgebra's
 #                  factorizations, so that they are a reference (julia.jl).
 #

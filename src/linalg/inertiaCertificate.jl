@@ -180,13 +180,14 @@ end
 # |PAPᵀ − LBLᴴ| ≤ γ(|PAPᵀ| + |L||B||Lᴴ|), at order N in the arithmetic of
 # RealT: (2N + 40)ε, which covers the three factorizations as they run,
 # faer's, LAPACK's sytrf/hetrf (blocked beyond order 64) and the Julia
-# reference, in Double64 too (developer notes §6, "The elimination's
-# constant"). To first order an entry's sums round it once per pivot in
-# real arithmetic and twice per part in complex (a complex product's fused
-# multiply–adds), ≈ 1.41Nε, and a 2 × 2 pivot's multipliers, which
-# Higham's analysis asks to be solved backward stably componentwise, add up
-# to 25ε (faer's complex) given the pivots' |ac| < α²|b|²; in Double64,
-# whose sums round by 3u² and ε = 4u², 0.75Nε and 33ε.
+# reference, in Float64's extended type too (developer notes §6, "The
+# elimination's constant"). To first order an entry's sums round it once
+# per pivot in real arithmetic and twice per part in complex (a complex
+# product's fused multiply–adds), ≈ 1.41Nε, and a 2 × 2 pivot's
+# multipliers, which Higham's analysis asks to be solved backward stably
+# componentwise, add up to 25ε (faer's complex) given the pivots'
+# |ac| < α²|b|²; in Float64's extended type, whose sums round by 2u² and
+# ε = 4u², 0.5Nε and 39ε.
 _eliminationConstant(::Type{RealT}, N::Integer) where {RealT} =
     ((2N + 40) * eps(RealT))::RealT
 

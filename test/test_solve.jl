@@ -3,7 +3,7 @@
 # References are exact for the stored data: the quadratic's components are
 # converted to BigFloat (256 bits) and the dense A and right-hand side formed
 # from them, so rounding in the reference is ~1e-77, far below anything tested
-# in Float64 and Double64. That is BigFloat's own working precision, so where
+# in Float64 and Twice64. That is BigFloat's own working precision, so where
 # BigFloat results are held to a few ε, the references are formed at four
 # times that precision (`exactly`). Direct methods are checked against these
 # references; iterative methods
@@ -12,7 +12,7 @@
 
 
 # The negative-curvature direction (or any vector) as a Rayleigh quotient of the
-# exact A, in BigFloat: rounded to Float64 it could not check Double64's.
+# exact A, in BigFloat: rounded to Float64 it could not check Twice64's.
 rayleigh(q, p) = (A = exactSystem(q)[1]; pc = big.(Array(p));
                   real(dot(pc, A * pc)) / real(dot(pc, pc)))
 
@@ -470,7 +470,7 @@ end
     # counts are certified now (developer notes §6, "Certified counts"): on
     # the dense path, where the working precision's certificate fails on
     # these bordered systems of order 3 to 6, by B formed again from its
-    # pieces in Double64 ("B formed again"), so that both paths decide
+    # pieces in Twice64 ("B formed again"), so that both paths decide
     # λ_min's sign; up to a Lagrangian's label.
     difference(n, i) = [j == i ? 1.0 : j == i + 1 ? -1.0 : 0.0 for j in 1:n]
     stiff(d) = Quadratic(length(d); D = Diagonal(d), lowRank = [
@@ -1117,7 +1117,7 @@ end
     Q, rng = Quadratics, Xoshiro(57)
     for (TM, T) in ((Float64, Float64), (ComplexF64, ComplexF64),
                     (Float64, ComplexF64), (Float32, Float32),
-                    (ComplexF32, ComplexF32), (Double64, Double64)),
+                    (ComplexF32, ComplexF32), (Twice64, Twice64)),
         (rows, terms) in ((1, 3), (3, 100), (9, 1)), adjoint in (false, true)
         TE = Q._extendedType(T)
         M = rnd(rng, TM, rows, terms) .*
@@ -1286,7 +1286,7 @@ DEBUGGING &&
 end
 
 @testset "direct definiteCheck: a search whose solves are off stays near \
-          twice bisection's counts: $T" for T in (Float64, Float32, Double64)
+          twice bisection's counts: $T" for T in (Float64, Float32, Twice64)
     # An operator with its one eigenvalue at λ. What the solve at a shift
     # gives of the vector w is `solve(σ)·w`, so that w's Rayleigh quotient
     # reads as σ + 1/solve(σ).
@@ -1479,7 +1479,7 @@ DEBUGGING &&
     # ε²‖A‖/d_max, 10⁻⁹ at 30 bits in Float64. Held as an equality the
     # column is in no product, and the error is the iteration's tolerance,
     # ε where that is asked: in every precision, at 20 bits and at 30. The
-    # columns are held in every precision (Double64's own stiffness, 1/√ε,
+    # columns are held in every precision (Twice64's own stiffness, 1/√ε,
     # leaves the 20-bit one to the plain iteration).
     for bits in (20, 30)
         tolerance = 1e3 * ε(T)
@@ -2194,7 +2194,7 @@ DEBUGGING &&
           $(B.name), $T, $name" for B in BACKENDS,
                                     T in precisionTypes(B),
                                     (name, makeMethod) in ITERATIVE_METHODS
-    # see the Double64 testset
+    # see the Twice64 testset
     T <: Union{BigFloat, Complex{BigFloat}} && continue
     rng = Xoshiro(60)
     n = 24
@@ -3579,9 +3579,9 @@ DEBUGGING &&
         (PreconditionedLanczos(), PreconditionedLanczos(; blockSize = 1))
         @test definiteCheck(q; method).λ ≈ (6 - sqrt(8)) / 2 rtol = 1e-12
     end
-    # Double64: converges to its own (much smaller) default tolerance.
-    q = moderateQuadratic(rng, Double64, 16)
-    method = PreconditionedLanczos(Double64)
+    # Twice64: converges to its own (much smaller) default tolerance.
+    q = moderateQuadratic(rng, Twice64, 16)
+    method = PreconditionedLanczos(Twice64)
     result = definiteCheck(q; method)
     @test result.status === :converged && method.tolerance < 1e-20
     @test abs(result.λ - definiteCheck(q).λ) <=
@@ -4082,15 +4082,15 @@ DEBUGGING &&
 @testset "method objects" begin
     # Defaults follow the precision, and every tolerance is a visible field.
     @test DirectSolve(BigFloat).smallDiagonal <
-          DirectSolve(Double64).smallDiagonal <
+          DirectSolve(Twice64).smallDiagonal <
           DirectSolve().smallDiagonal
-    @test DirectEigen(Double64).tolerance == 4 * eps(Double64)
+    @test DirectEigen(Twice64).tolerance == 4 * eps(Twice64)
     @test ConjugateGradient().tolerance ≈ eps()^(2 / 3)
     @test DirectSolve(; smallDiagonal = 0.5).smallDiagonal == 0.5
     @test_throws ArgumentError DirectSolve(; smallDiagonal = -1)
     @test_throws ArgumentError DirectEigen(; inverseIterations = -1)
     @test_throws ArgumentError ConjugateGradient(; preconditioner = :ilu)
-    @test PreconditionedLanczos(Double64).tolerance <
+    @test PreconditionedLanczos(Twice64).tolerance <
           PreconditionedLanczos().tolerance
     @test PreconditionedLanczos().preconditioner === :diagonal &&
           PreconditionedLanczos().blockSize == 2
@@ -4140,9 +4140,9 @@ end
 
 @testset "high-precision tiers: every operation once \
           ($T)" for T in (EXTENDED ? () :
-                          (Double64, BigFloat, Complex{BigFloat}))
+                          (Twice64, BigFloat, Complex{BigFloat}))
     # The debugging tier runs the batteries above in Float64 and ComplexF64;
-    # this covers Double64 and BigFloat once per operation (Complex{Double64}
+    # this covers Twice64 and BigFloat once per operation (Complex{Twice64}
     # meets the new code in test_pointwise.jl; the extended tier runs the
     # batteries in all of them).
     rng = Xoshiro(90)

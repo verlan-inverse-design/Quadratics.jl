@@ -75,7 +75,7 @@ DEBUGGING &&
     # In Float64 and above the eigenvalue checks keep 10⁻⁹ and 10⁻⁷.
     @test Quadratics._eigenCheckTolerances(Float64) ==
           (tolerance = 1e-9, threshold = 1e-7)
-    @test Quadratics._eigenCheckTolerances(Double64) ==
+    @test Quadratics._eigenCheckTolerances(Twice64) ==
           (tolerance = 1e-9, threshold = 1e-7)
 end
 
