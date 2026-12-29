@@ -182,6 +182,7 @@ function solveTriangular(::JuliaBackend, A::AbstractMatrix,
                          unit::Bool = false)::AbstractVecOrMat
     T = promote_type(eltype(A), eltype(B))
     solution = _triangularSolution(T, A, B, unit)
+    isempty(solution) && return solution
     n = size(A, 1)
     X = reshape(solution, n, :)
     # The unknowns in the order found: downward for the lower triangular of
