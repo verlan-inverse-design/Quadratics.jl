@@ -792,31 +792,40 @@ end
 
 DEBUGGING &&
 @testset "the span's counts by inertia: the extended type of $T" for T in
-        (Float32, Float64, ComplexF32, ComplexF64)
+        (Float32, Float64, BigFloat, ComplexF32, ComplexF64,
+         Complex{BigFloat})
     # The number of S̃'s eigenvalues below a threshold, which is all that a
     # count beside the wall reads of them, by the inertia of S̃ less the
     # threshold, beside the eigenvalues' own count: at thresholds 64
     # roundings of ‖S̃‖ to either side of every eigenvalue, on matrices of
     # eigenvalues of both signs, of one scale and graded over twelve orders
-    # of magnitude, in the extended type that a count's S̃ has.
-    RX = Quadratics._extendedType(real(T))
+    # of magnitude, in the extended type that a count's S̃ has and at its
+    # precision. BigFloat's extended type is itself at twice the precision
+    # in force (`_extended`), so that S̃, its eigenvalues and the thresholds
+    # are made there, as a count's parts are, and the counts are asked for
+    # outside, as a count asks: at the working precision the difference
+    # S̃ − tI would lose the thresholds' offsets.
+    RealT = real(T)
+    RX = Quadratics._extendedType(RealT)
     X = T <: Complex ? Complex{RX} : RX
     rng = Xoshiro(41)
     for K in (1, 2, 5, 12), graded in (false, true)
-        Q = X.(Matrix(qr(randn(rng, T <: Complex ? ComplexF64 : Float64, K,
-                                 K)).Q))
-        values = graded ? [(-1)^k * exp10(-k) for k in 1:K] : randn(rng, K)
-        S = hermitianPart(Q * Diagonal(RX.(values)) * Q')
-        λ = hermitianEigenvalues(JuliaBackend(), S)
-        scale = maximum(abs, λ)
-        for θ in λ, s in (-64, 64)
-            t = θ + s * eps(RX) * scale
-            @test Quadratics._spanBelow(S, t) == count(<(t), λ)
+        S, λ, thresholds = Quadratics._extended(RealT) do
+            Q = X.(Matrix(qr(randn(rng, T <: Complex ? ComplexF64 : Float64,
+                                     K, K)).Q))
+            values = graded ? [(-1)^k * exp10(-k) for k in 1:K] :
+                              randn(rng, K)
+            S = hermitianPart(Q * Diagonal(RX.(values)) * Q')
+            λ = hermitianEigenvalues(JuliaBackend(), S)
+            scale = maximum(abs, λ)
+            S, λ, [[θ + s * eps(RX) * scale for θ in λ for s in (-64, 64)];
+                   2 * scale; -2 * scale]
         end
-        @test Quadratics._spanBelow(S, 2 * scale) == K
-        @test Quadratics._spanBelow(S, -2 * scale) == 0
+        for t in thresholds
+            @test Quadratics._spanBelow(S, t, RealT) == count(<(t), λ)
+        end
     end
-    @test Quadratics._spanBelow(zeros(X, 0, 0), 0) == 0
+    @test Quadratics._spanBelow(zeros(X, 0, 0), 0, RealT) == 0
 end
 
 DEBUGGING &&
@@ -886,7 +895,7 @@ DEBUGGING &&
         @test norm(parts.S * u₁ .- θ .* u₁) <= tolerance
         @test within(norm(u₁), 1; rtol = 64 * eps(RX))
         @test within(norm(u₀), 1; rtol = 64 * eps(RX))
-        @test Quadratics._spanBelow(parts.S, θ - 2 * tolerance) == 0
+        @test Quadratics._spanBelow(parts.S, θ - 2 * tolerance, Float64) == 0
     end
     # Clusters that the working precision does not resolve are left to the
     # rotations in some of the cases at least: a step from a vector that
