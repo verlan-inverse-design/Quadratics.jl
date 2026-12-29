@@ -75,7 +75,10 @@
 # A round of refinement takes the errors of a solution in factored form,
 # b − Ax = ρ₀ + U′σ: ρ₀ over the rows, small, and σ the stiff columns'
 # forces, which enter the small system in the wide type and are never
-# multiplied out over the rows, where they would round the rest away.
+# multiplied out over the rows, where they would round the rest away. It
+# takes them of the form on the basis first, and then of the quadratic as
+# stored, which is what the form represents to its columns' rounding: near
+# a wall that rounding shows in the solution.
 #
 # What is new here is the factor read off the basis, the equalities by
 # their coordinates, the guard, the rows raised, the factored errors and
@@ -595,13 +598,16 @@ end
 # x for q's own right-hand side, b with the force of the groups' offsets
 # and the equalities' own, at the point; or A⁻¹w on the equalities'
 # directions for a column w, or the columns of a matrix. With `rounds`, the
-# rounds of experimental/columnFactor (`refinedRounds`, column by column),
-# on the errors in factored form (`factoredErrors`) or, `residual = :given`
-# and no equalities, multiplied out by the package (`packageErrors`).
-# Returns x and (; rounds, estimate, cancellation, steps, widened): the
-# rounds kept (the fewest of the columns), their estimate of x's error (Inf
-# without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum that forms x
-# cancels, and the small system's steps and solves in the wide type so far.
+# rounds of experimental/columnFactor (`refinedRounds`, column by column):
+# on the errors of the form on the basis, in factored form
+# (`factoredErrors`), and then as many on those of the quadratic as stored
+# (`storedErrors`); or, `residual = :given` and no equalities, on the stored
+# quadratic's multiplied out and rounded by the package (`packageErrors`).
+# Returns x and (; rounds, stored, estimate, cancellation, steps, widened):
+# the rounds kept of each kind (the fewest of the columns), their estimate
+# of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum
+# that forms x cancels, and the small system's steps and solves in the wide
+# type so far.
 function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
@@ -614,27 +620,35 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
     largest = maximum(abs, x)
     cancellation = iszero(largest) ? zero(RealT) :
                    maximum(abs, b ./ point.d̂) / largest
-    kept, estimate = 0, Inf
+    kept, stored, estimate = 0, 0, Inf
     if rounds > 0
         given = residual === :given && point.setup.p == 0
-        kept, estimate = rounds, 0.0
+        kept, stored, estimate = rounds, rounds, 0.0
+        through(errors)::AbstractVector = applyInverse(point, errors...)
         for j in axes(x, 2)
             rhs = b isa Vector ? b : b[:, j]
-            correction(y::AbstractVector)::AbstractVector =
-                given ? applyInverse(point,
-                                     CS.packageErrors(q, y, own ? nothing :
-                                                               rhs),
-                                     nothing, nothing) :
-                        applyInverse(point,
-                                     factoredErrors(point, q, rhs, y,
-                                                    own)...)
-            y, k, e = CS.refinedRounds(correction, x isa Vector ? x : x[:, j],
-                                       CS.unitOf(T), rounds)
+            y = x isa Vector ? x : x[:, j]
+            if given
+                y, k, e = CS.refinedRounds(
+                    z -> applyInverse(point, CS.packageErrors(
+                             q, z, own ? nothing : rhs), nothing, nothing),
+                    y, CS.unitOf(T), rounds)
+                k₂ = 0
+            else
+                y, k, e = CS.refinedRounds(
+                    z -> through(factoredErrors(point, rhs, z, own)), y,
+                    CS.unitOf(T), rounds)
+                y, k₂, e₂ = CS.refinedRounds(
+                    z -> through(storedErrors(point, q, rhs, z, own)), y,
+                    CS.unitOf(T), rounds)
+                k₂ > 0 && (e = e₂)
+            end
             x isa Vector ? (x = y) : (x[:, j] .= y)
-            kept, estimate = min(kept, k), max(estimate, e)
+            kept, stored = min(kept, k), min(stored, k₂)
+            estimate = max(estimate, e)
         end
     end
-    return x, (; rounds = kept, estimate, cancellation,
+    return x, (; rounds = kept, stored, estimate, cancellation,
                steps = point.small.steps, widened = point.small.widened)
 end
 
@@ -1070,26 +1084,49 @@ function wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
     return Y
 end
 
-# The errors of a solution x of q as stored, in factored form. The errors
-# themselves, r = rhs − Dx − Σ U_gC_g(U_gᴴx + β_g), are the package's, in the
-# wide type (`_refinedErrors`, as its own refinement forms them); and for
-# any σ on the columns,
+# The errors of a solution x of the form on the basis, for the right-hand
+# side rhs, in factored form: with a = Uᴴx the columns' arguments in the
+# wide type and any ψ̄ on the columns,
 #
-#     r = ρ₀ + F′σ_F + U′σ_U,   ρ₀ = r − [F′ U′]σ,
+#     rhs − Dx − U′(W a_U + f) = ρ₀ + F′ψ̄_F + U′σ,
+#     ρ₀ = rhs − Dx − Uψ̄,   σ = ψ̄_U − (W a_U + f),
 #
-# exactly. σ = T_E⁻¹Q_Eᴴr leaves ρ₀ small, the part of r off the columns: it
-# is formed in the wide type and rounded once, at its own size. σ_U stays in
-# the wide type, for the small system: rounded with the rest over the rows,
-# the stiff columns' part would round the weak rows' errors away. (F′σ_F is
-# the equalities' to take.) The errors are those of the quadratic as
-# stored, not of its form on the basis: near a wall the two solutions
-# differ by more than a rounding, and the stored one is the reference.
-# Returns ρ₀, the force −σ_U and the equalities' errors F′ᴴx + φ′ (`own`:
-# for the quadratic's own right-hand side, with the groups' offsets and φ′;
-# else without).
-function factoredErrors(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
-                        rhs::Vector{T}, x::AbstractVector{T}, own::Bool
+# exactly. ψ̄ = T_E⁻¹Q_Eᴴ(rhs − Dx) leaves ρ₀ small, the part of rhs − Dx
+# off the columns and what x's own rounding left: it is formed in the wide
+# type and rounded once, at its own size. σ stays in the wide type, for the
+# small system: multiplied out over the rows, the stiff columns' part would
+# round the rest of the errors away. (F′ψ̄_F is the equalities' to take.)
+# Returns ρ₀, the force −σ and the equalities' errors F′ᴴx + φ′ (`own`: for
+# the quadratic's own right-hand side, with f and φ′; else without).
+function factoredErrors(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
+                        x::AbstractVector{T}, own::Bool
                         )::Tuple where {T, RealT, TW}
+    (; setup, small, d) = point
+    p, k = setup.p, size(setup.QE, 2)
+    ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * (rhs .- d .* x))
+    ρ₀ = TW.(rhs) .- TW.(d) .* TW.(x) .- vec(wideTimes(setup.U, ψ̄))
+    a = vec(wideTimes(setup.Ut, TW.(x)))
+    forces = small.W * a[p+1:k]
+    own && (forces .+= point.f)
+    errors = own ? a[1:p] .+ setup.φ : a[1:p]
+    return T.(ρ₀), forces .- ψ̄[p+1:k], errors
+end
+
+# The errors of x for q as stored, split the same way. The form on the
+# basis is the stored quadratic to the rounding of its columns'
+# representation, which a quadratic near a wall multiplies: there the two
+# solutions differ by more than a rounding, and the stored one is the
+# reference. The errors themselves, r = rhs − Dx − Σ U_gC_g(U_gᴴx + β_g), are
+# the package's, in the wide type (`_refinedErrors`, as its own refinement
+# forms them); σ = T_E⁻¹Q_Eᴴr and ρ₀ = r − [F′ U′]σ, rounded once. Their
+# stiff terms are multiplied out over the rows, in the wide type: under a
+# diagonal spread over many decades beside stiff cores that type's own
+# rounding of them covers the weak rows' errors, the round does not
+# contract and is not kept (`refinedRounds`), which is why these come
+# second, after the form's own.
+function storedErrors(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
+                      rhs::Vector{T}, x::AbstractVector{T}, own::Bool
+                      )::Tuple where {T, RealT, TW}
     setup = point.setup
     p, k = setup.p, size(setup.QE, 2)
     wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
@@ -1314,8 +1351,8 @@ function solveAt(point::ReducedPoint{T, TW}, q::Quadratic{T},
     lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
                         N * reshape(Y, size(Y, 1), :)
-    taken = (; rounds = 0, estimate = Inf, cancellation = NaN, steps = 0,
-             widened = 1)
+    taken = (; rounds = 0, stored = 0, estimate = Inf, cancellation = NaN,
+             steps = 0, widened = 1)
     if w === nothing
         x = vec(lifted(F \ point.force))
         origin === nothing || (x .+= origin)
