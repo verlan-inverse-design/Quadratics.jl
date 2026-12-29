@@ -59,12 +59,12 @@
 # the reading is within its own rounding of zero), so D̂ ≻ 0 always and the
 # small system is I + Ŝ always.
 #
-# Where the columns span half the rows or more the factored form has
-# nothing to gain, and neither has it on a quadratic of a few dozen rows:
-# there the quadratic is solved on the equalities' subspace as a dense
-# matrix in the wide type (`reducedPoint`), where that matrix's condition
-# number leaves the working precision's digits, and by the factored form
-# otherwise.
+# Where nearly every row would be raised (as many columns as rows) the
+# factored form has nothing to gain: there the quadratic is solved on the
+# equalities' subspace as a dense matrix in the wide type (`reducedPoint`),
+# where that matrix's condition number leaves the working precision's
+# digits, and by the factored form otherwise. A dozen rows with as many
+# columns go there before anything else.
 #
 # The wall's span is eliminated as the package eliminates it (developer
 # notes §6, "The wall's span eliminated"), by the package's own parts: the
@@ -273,16 +273,21 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
             done = merge(point.done, taken))
 end
 
-# The subspaces up to which a quadratic is solved densely whatever its
-# columns (`_SMALL`), and where its columns span half of the subspace or
-# more, or more than half its rows would be raised (`_DENSE`): a dense
-# solve in the wide type is of the order of the cube of the subspace's
-# dimension.
-const _SMALL = 64
+# The subspaces up to which a quadratic with as many stored columns as free
+# rows is solved densely before anything else (`_SMALL`), and up to which
+# the dense solve takes one more than half of whose rows would be raised
+# (`_DENSE`). A dense solve in the wide type is of the order of the cube of
+# the subspace's dimension, in an arithmetic some twenty times the working
+# precision's: on seven columns it is 1.6 times `solve(q)` at 12 rows, 12
+# times at 32 and 61 times at 64, where the factored form stays at one
+# (README, "What it costs"). It is the faster where the columns' basis is
+# most of a solve, as many columns as rows on a dozen rows or so (the dual
+# solves' slots), and it is the solve where nearly every row is raised.
+const _SMALL = 16
 const _DENSE = 256
 
 # The point of q: the dense one in the wide type where it suits (a small
-# subspace; columns that span half of it or more; more than half the rows
+# subspace with as many stored columns as rows, or more than half the rows
 # raised) and its matrix is well enough conditioned (`reducedPoint`); with
 # a wall, the wall's (`wallPoint`); else the form on the package's basis,
 # the factor (held or made), the core, and the point at q's diagonal; or
@@ -297,7 +302,8 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     why = unsupported(q)
     why === nothing || return why
     free = freedom(q)
-    if dense && free <= _SMALL
+    stored = sum(g -> g.hard ? 0 : size(g.U, 2), q.lowRank)
+    if dense && free <= _SMALL && stored >= free
         point = reducedPoint(q)
         point === nothing || return point
     end
@@ -306,10 +312,6 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                          diagnose)
     form, one = formOf(q, held)
     size(form.U′, 2) == 0 && return :unsupported
-    if dense && _SMALL < free <= _DENSE && 2 * size(form.U′, 2) >= free
-        point = reducedPoint(q)
-        point === nothing || return point
-    end
     setup = setupOf(held, form, one; passes)
     setup isa Symbol && return setup
     W, f = coreOf(form, setup, T; byEntries)

@@ -214,10 +214,9 @@ end
                 @test e(mergedSolve(q; rounds = 1, dense = false)) <= 2
                 sure = mergedSolve(q; count = :certified, dense = false)
                 @test sure.negativeCount == exactInertia(A)[1]
-                chosen = mergedSolve(q)
-                @test chosen.done.factor === :dense
-                @test e(chosen) <= 2
-                @test chosen.negativeCount == exactInertia(A)[1]
+                dense = MF.reducedPoint(q)
+                @test errorIn(first(MF.solveAt(dense, q)), x, ComplexF64) <= 2
+                @test MF.negativeCount(dense) == exactInertia(A)[1]
             end
         end
     end
@@ -364,16 +363,49 @@ end
     end
 
     @testset "the dense solve in the wide type" begin
-        # A quadratic of a few dozen rows is solved densely where its
-        # condition number allows, with a wall or without.
+        # The solve itself, on any quadratic whose condition number allows:
+        # with a wall's conditioning, held to equalities, on a complex field
+        # (above).
+        dense(q) = begin
+            at = MF.reducedPoint(q)
+            setprecision(BigFloat, BITS) do
+                errorIn(first(MF.solveAt(at, q)), first(exactHeld(q)), Float64)
+            end
+        end
         q, Z = wallProgram(24, 1e-9, 1)
-        found = mergedSolve(q)
-        @test found.done.factor === :dense
-        @test errorOfMerged(q) <= 2
-        @test errorOfMerged(q; wall = Z) <= 2
-        @test MF.pointOf(q; wall = Z) isa MF.ReducedPoint
-        held = heldProgram(32, 50, 4, 4)
-        @test errorOfMerged(held) <= 2
+        @test dense(q) <= 2
+        @test dense(heldProgram(32, 50, 4, 4)) <= 2
+        @test MF.negativeCount(MF.reducedPoint(q)) == 0
+        # Where it is taken: before anything else on a dozen rows with as
+        # many stored columns, with a wall or without; not on few columns,
+        # where the factored form is the faster by far; and where more than
+        # half the rows would be raised.
+        rng = Xoshiro(4)
+        many = Quadratic{Float64}(12; b = randn(rng, 12),
+                                  D = Diagonal(1 .+ rand(rng, 12)),
+                                  lowRank = [LowRank{Float64}(
+                                      randn(rng, 12, 14), randn(rng, 14),
+                                      Matrix(Diagonal(10 .^ (6 .* rand(rng,
+                                                                       14)))))])
+        @test mergedSolve(many).done.factor === :dense
+        @test errorOfMerged(many) <= 2
+        @test MF.pointOf(many; wall = randn(rng, 12)) isa MF.ReducedPoint
+        @test mergedSolve(q).done.factor === :held
+        @test MF.pointOf(q; wall = Z) isa MF.WallPoint
+        @test errorOfMerged(q; wall = Z, rounds = 1) <= 10
+        full = Quadratic{Float64}(24; b = randn(rng, 24),
+                                  D = Diagonal(1 .+ rand(rng, 24)),
+                                  lowRank = [LowRank{Float64}(
+                                      randn(rng, 24, 26), randn(rng, 26),
+                                      Matrix(Diagonal(10 .^ (3 .+ 3 .* rand(
+                                          rng, 26)))))])
+        @test MF.pointOf(full; dense = false).done.raised > 12
+        @test mergedSolve(full).done.factor === :dense
+        @test errorOfMerged(full) <= 2
+        # (Where the dense solve declines such a quadratic, the factored
+        # form takes it with every row raised.)
+        stiffFull = grown(32; n = 32)(Xoshiro(1))
+        @test errorOfMerged(stiffFull; rounds = 1) <= 2
         # Not where the wide type's own rounding would show: a family of
         # weight 1e15 beside a diagonal of ones.
         rng = Xoshiro(2)
@@ -404,6 +436,7 @@ end
         end
         q, _ = wallProgram(24, 1e-9, 1)
         @test mergedSolve(q; count = :certified).status === :converged
+        @test first(MF.certifiedCount(MF.reducedPoint(q))) == 0
         # Where the rows raised and the columns outnumber the rows the
         # factored form has no certificate, and the quadratic formed densely
         # in the wide type has, whatever its condition number; but for a
