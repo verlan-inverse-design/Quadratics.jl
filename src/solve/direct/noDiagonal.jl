@@ -15,7 +15,8 @@
 # of it for what the test drops, a residual of up to 100ε of its column).
 # Where that does not resolve λ_min relative to itself, as for a small
 # eigenvalue beside a large one of the other sign, one-sided hyperbolic Jacobi
-# (Veselić; Slapničar; `_hyperbolicJacobi!`) on B with independent columns
+# (Veselić; Slapničar; `_hyperbolicJacobi!`, src/linalg/subspace.jl) on B
+# with independent columns
 # rotates them, keeping BJBᴴ, until they are orthogonal: the eigenvalues are
 # J_i‖b_i‖² with eigenvectors Qb_i/‖b_i‖, each to about ε times the condition
 # κ_s of B with its columns scaled to one, relative to itself, and the bracket
@@ -120,61 +121,6 @@ function _columnQR(G::AbstractMatrix)::Tuple{AbstractMatrix, Matrix}
         end
     end
     return Q, R
-end
-
-# One-sided J-orthogonal Jacobi on the columns of the host matrix B with the
-# signs J (Veselić 1993; Slapničar 1998): each pair whose columns are not
-# orthogonal to the type's resolution, relative to their norms, is rotated,
-# trigonometrically where the signs agree and hyperbolically where they
-# differ, by a transformation T with TJTᴴ = J, so that BJBᴴ stays; in place.
-# A pair of opposite signs on equal columns (isotropic: it adds nothing to
-# BJBᴴ, and its hyperbolic rotation would be infinite) becomes two zero
-# columns. Returns the number of sweeps, at most `sweeps`.
-function _hyperbolicJacobi!(B::Matrix, J::AbstractVector;
-                            sweeps::Integer = 30)::Int
-    p = size(B, 2)
-    RealT = real(eltype(B))
-    tolerance = p * eps(RealT)
-    for sweep in 1:sweeps
-        rotated = false
-        for i in 1:p-1, j in i+1:p
-            bi, bj = view(B, :, i), view(B, :, j)
-            a, b = real(dot(bi, bi)), real(dot(bj, bj))
-            c = dot(bi, bj)
-            κ = abs(c)
-            (a > 0 && b > 0 && κ > tolerance * sqrt(a) * sqrt(b)) || continue
-            rotated = true
-            # With bj's phase taken out, the pair's inner product is κ > 0.
-            x, y = B[:, i], B[:, j] .* conj(c / κ)
-            if J[i] == J[j]
-                ζ = (b - a) / (2κ)
-                t = (ζ < 0 ? -one(RealT) : one(RealT)) /
-                    (abs(ζ) + sqrt(1 + ζ^2))
-                cs = inv(sqrt(1 + t^2))
-                bi .= cs .* x .- (cs * t) .* y
-                bj .= (cs * t) .* x .+ cs .* y
-            else
-                # ζ = (a + b)/2κ ≥ 1, with ζ − 1 = ‖x − y‖²/2κ from the
-                # difference itself, which a + b − 2κ would lose to
-                # cancellation; the rotation's tanh is −1/(ζ + √(ζ² − 1)).
-                d² = real(sum(abs2, x .- y))
-                if iszero(d²)
-                    fill!(bi, 0)
-                    fill!(bj, 0)
-                    continue
-                end
-                ζ₋ = d² / (2κ)
-                ζ = 1 + ζ₋
-                s = sqrt(ζ₋ * (ζ + 1))
-                ch = sqrt((ζ + s) / (2s))
-                sh = -ch / (ζ + s)
-                bi .= ch .* x .+ sh .* y
-                bj .= sh .* x .+ ch .* y
-            end
-        end
-        rotated || return sweep
-    end
-    return sweeps
 end
 
 # The condition number of the upper triangular B with its columns scaled to
