@@ -1127,7 +1127,11 @@ _leading(x::Complex, shift::Real) =
 # (`lost`), as if in twice the working precision, rounded once, and what that
 # rounding lost: by a product in double precision for single precision's, and
 # otherwise the columns less one kept column's multiples after another, with
-# what each step rounds off (`_lostTo`) summed apart, by broadcasts.
+# what each step rounds off (`_lostTo`) summed apart, by broadcasts. Every
+# entry is its own row's and its own column's alone, so the rows of a long
+# array on the host are taken a run at a time (`_rowPieces`), all the kept
+# columns off a run while its rows are at hand, on Julia's threads: the same
+# bits whatever the runs (developer notes §6, "The basis's passes in runs").
 function _remainders(U::AbstractMatrix{T}, basis::_ColumnBasis, lost,
                      J::Vector{Int}, K::Vector{Int}, r::Matrix{T}
                      )::Tuple where {T<:Union{Float32, ComplexF32}}
@@ -1149,15 +1153,30 @@ function _remainders(U::AbstractMatrix{T}, basis::_ColumnBasis, lost,
         high = _basisColumns(U, basis, J)
         low = _lostColumns(basis, lost, J)
         low === nothing && (low = zero(high))
-        for (a, k) in enumerate(K)
-            all(iszero, view(r, a, :)) && continue
-            row = _deviceRow(U, r[a, :])
-            u = iszero(rest[k]) ? view(U, :, own[k]:own[k]) :
-                                  view(rests, :, rest[k]:rest[k])
-            low .+= _lostTo.(high, u, row)
-            high .= _fusedSubtract.(high, u, row)
-            iszero(rest[k]) || lost === nothing || (low .= _fusedSubtract.(
-                low, view(lost, :, rest[k]:rest[k]), row))
+        multiples = [(k, _deviceRow(U, r[a, :])) for (a, k) in enumerate(K)
+                     if any(!iszero, view(r, a, :))]
+        # The kept columns' multiples off the rows `rows`, one after another.
+        function less!(rows)::Nothing
+            whole = rows isa Colon
+            h = whole ? high : view(high, rows, :)
+            l = whole ? low : view(low, rows, :)
+            for (k, row) in multiples
+                u = iszero(rest[k]) ? view(U, rows, own[k]:own[k]) :
+                                      view(rests, rows, rest[k]:rest[k])
+                l .+= _lostTo.(h, u, row)
+                h .= _fusedSubtract.(h, u, row)
+                iszero(rest[k]) || lost === nothing ||
+                    (l .= _fusedSubtract.(
+                        l, view(lost, rows, rest[k]:rest[k]), row))
+            end
+            return nothing
+        end
+        pieces = _rowPieces(high)
+        if pieces === nothing
+            less!(:)
+        else
+            _eachRun((piece, _) -> less!(pieces[piece]), 1:length(pieces),
+                     1, _runSlots(length(pieces)))
         end
         high, low, high .+ low
     end
