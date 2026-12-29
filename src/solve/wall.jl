@@ -608,7 +608,7 @@ function _wallCount(shifts::_Shifts, span::_WallSpan, μ::Real,
         _boundedCount(value, below.low, above.high + K)
     all(isfinite, schur.S) || return interlaced(above.value)
     (none || (above.low == above.high == below.low == below.high && δ > 0)) ||
-        return interlaced(above.value + _spanBelow(schur.S, 0))
+        return interlaced(above.value + _spanBelow(schur.S, 0, RealT))
     # S̃'s eigenvalues are read by how many lie below a threshold alone, the
     # inertia of S̃ less the threshold (`_spanBelow`); the count of the last
     # S̃ is kept, which is read where it settles and where it is returned.
@@ -619,9 +619,9 @@ function _wallCount(shifts::_Shifts, span::_WallSpan, μ::Real,
         e = ρ² / δ + allowance
         b = none ? 0 : above.value
         c = all(isfinite, S) && isfinite(e) ?
-            _Count(b + _spanBelow(S, 0),
-                   b + _spanBelow(S, none ? -allowance : -e),
-                   b + _spanBelow(S, e)) : interlaced(above.value)
+            _Count(b + _spanBelow(S, 0, RealT),
+                   b + _spanBelow(S, none ? -allowance : -e, RealT),
+                   b + _spanBelow(S, e, RealT)) : interlaced(above.value)
         kept[] = (S, c)
         return c
     end
@@ -790,10 +790,16 @@ end
 # the inertia of its Bunch–Kaufman factorization in S̃'s own type (the
 # reference backend's, `hermitianInertia`), which is all that a count reads
 # of them, at a fiftieth of a decomposition's cost (developer notes §6,
-# "The span's counts by inertia").
-function _spanBelow(S::Matrix{TE}, t::Real)::Int where {TE}
+# "The span's counts by inertia"). In the extended precision, as the parts
+# are made (within `_extended`, for the working type RealT: a BigFloat's
+# difference and its factorization round to the precision in force, and at
+# the working one the count would be that of S̃ rounded to it).
+function _spanBelow(S::Matrix{TE}, t::Real,
+                    ::Type{RealT})::Int where {TE, RealT}
     isempty(S) && return 0
-    return hermitianInertia(JuliaBackend(), S - real(TE)(t) * I)[2]
+    return _extended(RealT) do
+        hermitianInertia(JuliaBackend(), S - real(TE)(t) * I)[2]
+    end
 end
 
 # The parts of `_wallSchur` for Y corrected from its residual
