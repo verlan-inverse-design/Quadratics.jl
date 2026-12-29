@@ -975,6 +975,23 @@ The coefficients have their low words from the passes (`lowR` in `_ColumnBasis`)
 A correction below what it rounds is zero, as the coefficient is: noise of $10^{-22}$ on the coefficients of an exact copy cost $10^{6}$ to $`10^{7}\varepsilon`$ at a weight of $10^{15}$.
 An entry of $\mathbf{W}$ or $\mathbf{f}$ is zero where it is so to the rounding of its sum in the extended type, or to that of the coefficients of the columns that left: $4\varepsilon$ times what a residual keeps of the working precision's rounding (`_leftRounding`, $\sqrt{\varepsilon}$ at the least). So cores that cancel exactly on equal columns leave nothing, as before; a coefficient one rounding below 1 with its low word beside it had left a value of $10^{-32}$ of the terms, with an offset of $10^{32}$.
 
+*The wide core by its entries* (2026-12-29; `_wideCore`, `_WIDE_SUM`).
+$\mathbf{W}$, $\mathbf{f}$ and the constant $`\tilde{\boldsymbol{\beta}}^{\dagger}\mathbf{C}\tilde{\boldsymbol{\beta}}`$ are formed by a function of their own, for a caller that takes the core on the unit columns before it is decomposed (the merged-factor prototype copied this half of `_decomposedForm`).
+They were products of whole matrices in the extended type, with five more for the sizes of the terms, which the rule for a zero entry reads.
+They are two products now, $`\tilde{\mathbf{R}}\mathbf{C}`$ and then $`(\tilde{\mathbf{R}}\mathbf{C})\tilde{\mathbf{R}}^{\dagger}`$, each summed over the entries that are not zero: those of $\mathbf{C}$, whose blocks are the families', and those of a column of $`\tilde{\mathbf{R}}`$ from its first to its last, one for a column that the basis kept.
+The terms of an entry are added in the order of the columns, whatever is zero beside them, so that the sums are the package's own: LinearAlgebra's generic products skip zeros or not, and associate a complex multiply-add one way or another, by the version of Julia and the size of the matrices.
+The sizes of the terms go in the type of the extended one's first word (Float64 for `Twice64`, which has its range): they are compared to one figure, and what passes through a column that left is summed as it comes, where it was the difference of two sums.
+Against the products that it replaces (Julia 1.13.5, 400 random cores a type, of 2 to 12 columns, dense, in two blocks and diagonal): the same to the bit in Float64, $\mathbf{W}$, $\mathbf{f}$, the constant and the entries that are zero; in ComplexF64 within 1.7 of the extended type's $\varepsilon$ of the largest entry, and in Float32 and ComplexF32, whose products were BLAS's, within 23.
+Timed with half of the columns kept and half folded on all of them, a dense core and one in blocks of two (milliseconds; one thread):
+
+| columns | Float64, dense | in blocks | ComplexF64, dense | in blocks |
+|---|---|---|---|---|
+| 8 | 0.011 → 0.004 | 0.007 → 0.003 | 0.050 → 0.020 | 0.058 → 0.011 |
+| 32 | 0.51 → 0.11 | 0.16 → 0.050 | 1.7 → 0.78 | 1.7 → 0.29 |
+| 128 | 31 → 3.1 | 6.7 → 1.1 | 88 → 44 | 78 → 15 |
+
+A sum over the pairs of the core's entries and then over the pairs of their rows, the first form tried here, after the prototype's, takes the square of this on a dense core (164 ms at 128 columns in Float64, where the products took 31): it suits cores in small blocks alone.
+
 **What a coefficient's rounding lost** (2026-12-28; `_projectedOff`, `_isShort`, `_remainders`).
 The correction gives what the rounding of $\mathbf{r}$ lost only above what it rounds itself, $100\varepsilon$ times `_leftRounding` of the column ($`4\times 10^{-20}`$ of a coefficient of 1 on four columns, in double precision): below that it is noise, which an exact coefficient must not have beside it (above).
 That cut is absolute, and a rounding's lost part lies anywhere in half a last place, so that an ordinary coefficient lost its correction whenever its lost part happened to be small: one near 0.03 one time in forty, one near a third one time in 700.
