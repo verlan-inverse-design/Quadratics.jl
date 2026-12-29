@@ -108,6 +108,7 @@ include("solve/certificates.jl")     # what every result reports,
 include("solve/columnBasis.jl")      # the factored part's columns' basis,
 include("solve/compression.jl")      # the compression
 include("solve/bordered.jl")         # and the bordered systems,
+include("solve/stages.jl")           # their passes over the rows in runs,
 include("solve/formation.jl")        # the bound of their formation,
 include("solve/refinement.jl")       # the refinement in extended precision,
 include("solve/direct/shifts.jl")    # the shifted systems of a call,

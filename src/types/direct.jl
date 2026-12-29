@@ -36,6 +36,30 @@ struct _Compressed{RealT, TD, TP, TG, TL, TGU, TR}
     remainder::TR
 end
 
+# A stretch of rows of the flat x: consecutive blocks that the same factor
+# groups meet, each group stacking its rows of the stretch one after
+# another. `groups` are the compressed groups that meet it, in their order,
+# `stacked` the stretch's rows in each one's U, and `columns` each one's
+# place among the columns that meet the stretch, side by side.
+struct _RowStretch
+    rows::UnitRange{Int}
+    groups::Vector{Int}
+    stacked::Vector{UnitRange{Int}}
+    columns::Vector{UnitRange{Int}}
+end
+
+# The rows of a compressed structure as the direct methods' passes take
+# them where they are long (src/solve/stages.jl; developer notes §6, "The
+# passes over the rows in runs"): the stretches that factor groups meet,
+# each cut from its first row into runs of `runRows` rows, the unit of a
+# pass, and the rows that no group meets (`bare`).
+struct _RowRuns
+    stretches::Vector{_RowStretch}
+    bare::Vector{UnitRange{Int}}
+    runRows::Int
+    widest::Int              # the most columns that meet a stretch
+end
+
 # The split of the coordinates into the small set S, |dᵢ − center| ≤
 # threshold or failing the pivot test (`_smallPivots`; with rule parts also
 # the rows that keep a rule's reduced parameter proper,
@@ -74,6 +98,9 @@ struct _Formation{TC, TM, TL, RealT}
     terms::Int
     products::Vector{Any}
     workspace::Workspace
+    # The rows in runs where the matrix was formed so (`_rowRuns`), and
+    # nothing where by whole arrays: its bound's products go the same way.
+    runs::Union{Nothing, _RowRuns}
 end
 
 # The bordered system of A − σI: the coordinates of S stay in the system and

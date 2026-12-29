@@ -1287,7 +1287,7 @@ end
                     products = Q._Formation(f.compressed, f.σ, f.small,
                                             f.loose, f.S, f.dS, f.terms,
                                             Any[(L, R, columns)],
-                                            f.workspace)
+                                            f.workspace, f.runs)
                     term = Array(Q.multiply(L', R))
                     termExact = big.(L)' * big.(R)
                     if T <: Real

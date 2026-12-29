@@ -187,16 +187,24 @@ _smallPivots(compressed::_Compressed{RealT}, center::Real,
 # by a small dᵢ − σ ever happens. B is equilibrated by a congruence with a
 # diagonal of powers of two (`_equilibration`), which introduces no rounding
 # and changes neither the solution (rescaled back) nor the inertia.
+#
+# Where a stretch of the rows is longer than a run (`runRows`; `_rowRuns`,
+# src/solve/stages.jl) the weighted Gram matrix is taken run by run and the
+# weighted rows are held a run at a time; otherwise by one product a pair
+# of groups, as it was. The system's solves and its formation's bound then
+# take their passes in the same runs.
 _borderedSystem(compressed::_Compressed, σ::Real, threshold::Real,
                 workspace::Workspace = Workspace();
-                forSolving::Bool = true, pivot::Real = 0)::_BorderedSystem =
+                forSolving::Bool = true, pivot::Real = 0,
+                runRows::Integer = _RUN_ROWS[])::_BorderedSystem =
     _borderedSystem(compressed, σ, _partition(compressed, σ, threshold;
                                               pivot),
-                    workspace; forSolving)
+                    workspace; forSolving, runRows)
 
 function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                          part::_Partition, workspace::Workspace = Workspace();
-                         forSolving::Bool = true
+                         forSolving::Bool = true,
+                         runRows::Integer = _RUN_ROWS[]
                          )::_BorderedSystem where {RealT}
     (; layout, d) = compressed
     T = eltype(compressed.prototype)
@@ -209,7 +217,8 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
     # #{i ∈ S̄: dᵢ < σ}, as the count over all i less the count over S.
     negativeRest = count(<(σ), d) - count(<(σ), part.dS)
     m = length(part.S)
-    # (D_S̄ − σ)⁻¹U_g, zero on S.
+    # (D_S̄ − σ)⁻¹U_g, zero on S: a group's whole, or its rows `stacked` on
+    # the flat x's `rows` (a run's), by the same operations entry by entry.
     weigh!(scratch, group)::AbstractMatrix =
         forSolving ?
         (scratch .= _supportRows(inverseDiagonal, layout, group.support) .*
@@ -218,14 +227,22 @@ function _borderedSystem(compressed::_Compressed{RealT}, σ::Real,
                             zero(T),
                             group.U ./
                             (_supportRows(d, layout, group.support) .- σ)))
-    B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, T)
+    weigh!(scratch, group, stacked, rows)::AbstractMatrix =
+        forSolving ?
+        (scratch .= view(inverseDiagonal, rows) .* view(group.U, stacked, :)) :
+        (scratch .= ifelse.(view(part.small, rows), zero(T),
+                            view(group.U, stacked, :) ./
+                            (view(d, rows) .- σ)))
+    runs = _rowRuns(compressed, runRows)
+    B, work = _borderedMatrix(weigh!, compressed, σ, part, workspace, T,
+                              runs)
     equilibration = _equilibration(B, m, _coreMagnitudes(compressed, B, m,
                                                          work))
     B .= equilibration .* B .* transpose(equilibration)
     return _BorderedSystem(inverseDiagonal, part.S, B, equilibration,
                            negativeRest,
                            _formation(compressed, σ, part.small, part.S,
-                                      part.dS, nothing, workspace),
+                                      part.dS, nothing, workspace; runs),
                            _noFactorization())
 end
 
@@ -237,9 +254,16 @@ end
 # Returns the matrix and the blocks. It is the one assembly of the whole
 # quadratic's system, a chunk's (`_borderedSystem`) and a border's
 # (`_borderSystem`, src/solve/border.jl).
+#
+# With `runs` (`_rowRuns`) the weighted Gram matrix is taken run by run,
+# `weigh!(buffer, group, stacked, rows)` writing a run's weighted rows, and
+# no block is held whole: in the blocks' place it returns the function
+# g ↦ Σᵢ |work_g|ᵢₖ|U_g|ᵢₖ, the column sums that `_coreMagnitudes` reads of
+# them.
 function _borderedMatrix(weigh!, compressed::_Compressed, σ::Real,
-                         part::_Partition, workspace::Workspace,
-                         ::Type{TB})::Tuple{Matrix{TB}, Vector} where {TB}
+                         part::_Partition, workspace::Workspace, ::Type{TB},
+                         runs::Union{Nothing, _RowRuns} = nothing
+                         )::Tuple{Matrix{TB}, Any} where {TB}
     (; groups, Λhost) = compressed
     m, p = length(part.S), length(Λhost)
     B = zeros(TB, m + p, m + p)
@@ -249,12 +273,19 @@ function _borderedMatrix(weigh!, compressed::_Compressed, σ::Real,
     p > 0 || return B, Any[]
     B[1:m, m+1:m+p] .= part.US
     B[m+1:m+p, 1:m] .= part.US'
+    core = view(B, m+1:m+p, m+1:m+p)
+    if runs !== nothing
+        _coreBlock!(core, compressed,
+                    _weightedGramInRuns(weigh!, compressed, runs, workspace))
+        return B, g -> _weightedSumsInRuns(weigh!, compressed, runs,
+                                           workspace, g)
+    end
     # U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄ through the scratch blocks (D_S̄ − σ)⁻¹U_S̄.
     work = [_scratch(workspace, (:weightedGroup, g), group.U,
                      eltype(group.U), size(group.U)...)
             for (g, group) in enumerate(groups)]
     foreach(weigh!, work, groups)
-    _coreBlock!(view(B, m+1:m+p, m+1:m+p), compressed, work)
+    _coreBlock!(core, compressed, work)
     return B, work
 end
 
@@ -263,19 +294,26 @@ end
 # eliminated through the diagonal: the others, or those of them that `loose`
 # marks (a border's). Its weighted Gram's sums run over at most `terms`
 # rounded terms and runs: the eliminated rows, and the most runs of shared
-# blocks over the pairs of groups (`_weightedGram`).
+# blocks over the pairs of groups (`_weightedGram`), or, for a matrix
+# formed with its rows in runs (`runs`, `_rowRuns`), all of those.
 function _formation(compressed::_Compressed, σ::Real, small, S,
-                    dS::Vector, loose, workspace::Workspace)::_Formation
+                    dS::Vector, loose, workspace::Workspace;
+                    runs::Union{Nothing, _RowRuns} = nothing)::_Formation
     (; layout, d, groups) = compressed
     eliminated = loose === nothing ? length(d) - length(S) :
                                      count(loose .& .!small)
-    runs = length(groups) == 1 && size(only(groups).U, 1) == length(d) ? 1 :
+    shared = length(groups) == 1 && size(only(groups).U, 1) == length(d) ? 1 :
         maximum(((g, h),) -> length(_sharedRuns(layout, groups[g].support,
                                                 groups[h].support)),
                 compressed.pairs; init = 1)
+    # (With its rows in runs a sum has one more rounded term for each of
+    # the products that it adds.)
+    pieces = runs === nothing ? 0 :
+             sum(stretch -> _runCount(stretch, runs), runs.stretches)
     return _Formation(compressed, real(eltype(d))(σ), small, loose,
-                      Vector{Int}(Array(S)), dS, eliminated + runs, Any[],
-                      workspace)
+                      Vector{Int}(Array(S)), dS,
+                      eliminated + max(shared, pieces), Any[], workspace,
+                      runs)
 end
 
 # The core block −G of a bordered matrix, G = Λ⁻¹ + U_S̄ᴴ(D_S̄ − σ)⁻¹U_S̄,
@@ -284,9 +322,13 @@ end
 # Hermitian part of their weighted Gram, less Λ⁻¹ on the diagonal
 # (`_borderedSystem`; a block plan's border, `_borderSystem` of
 # src/solve/border.jl).
+_coreBlock!(core::AbstractMatrix, compressed::_Compressed,
+            work::AbstractVector)::AbstractMatrix =
+    _coreBlock!(core, compressed, _weightedGram(compressed, work))
+
+# The same from the weighted Gram matrix itself.
 function _coreBlock!(core::AbstractMatrix, compressed::_Compressed,
-                     work)::AbstractMatrix
-    weightedGram = _weightedGram(compressed, work)
+                     weightedGram::Matrix)::AbstractMatrix
     core .= .-(weightedGram .+ weightedGram') ./ 2
     for (i, λ) in enumerate(compressed.Λhost)
         core[i, i] -= inv(λ)
@@ -313,9 +355,11 @@ function _coreMagnitudes(compressed::_Compressed{RealT}, B::AbstractMatrix,
     zeroRows = [k for k in eachindex(Λhost) if all(iszero, view(core, k, :))]
     isempty(zeroRows) && return nothing
     magnitudes = zeros(RealT, length(Λhost))
-    for (group, scratch) in zip(groups, work)
+    for (g, group) in enumerate(groups)
         any(in(group.columns), zeroRows) || continue
-        sums = Array(vec(sum(abs.(scratch) .* abs.(group.U); dims = 1)))
+        # (A function gives the sums where no block is held: taken by runs.)
+        sums = work isa Function ? work(g) :
+               Array(vec(sum(abs.(work[g]) .* abs.(group.U); dims = 1)))
         for k in zeroRows
             k in group.columns || continue
             magnitudes[k] = abs(inv(Λhost[k])) +
@@ -695,6 +739,10 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
                          workspace::Workspace; again::Bool = false
                          )::AbstractMatrix
     rhs = _lessRemainder(rhs, compressed, offsets, workspace)
+    runs = _runsOf(system)
+    runs === nothing ||
+        return _solveInRuns!(X, compressed, system, runs, rhs, offsets,
+                             workspace; again)
     solution = _smallSolution!(X, compressed, system, rhs, offsets, workspace)
     again && (solution = _smallSolution!(
         X, compressed, system,
@@ -702,6 +750,12 @@ function _borderedSolve!(X::AbstractMatrix, compressed::_Compressed,
         workspace))
     return _fromSmallSolution!(X, compressed, system, solution..., workspace)
 end
+
+# The runs in which a bordered system's rows are taken (`_rowRuns`), or
+# nothing: by whole arrays, as a coupled system's always are.
+_runsOf(system::_BorderedSystem)::Union{Nothing, _RowRuns} =
+    system.formation.runs
+_runsOf(::_CoupledSystem)::Nothing = nothing
 
 # What a second pass solves for, from the small system's solution of the
 # first, whose last rows are the columns' forces η: W = rhs − U₊η, in the
