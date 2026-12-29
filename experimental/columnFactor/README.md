@@ -1,5 +1,13 @@
 # The columns' basis after PR 45: the proposal checked on the package
 
+**Status (2026-12-29): a studied option, kept here at Sean's word and not
+built into the package.** After the third round below he wrote: "keep the
+column factor experiment in the repository. by my reading it's not quite
+ready yet, but it could be useful." What would have to come first if it is
+taken up: its refinement rounds' own estimate as the guard, in the
+diagonal spread's place, and a version that reuses the package's setup and
+the wall's span, before any claim on time.
+
 An independent check of the note "The columns' basis after PR 45" (an
 orthonormal factor of the reduced columns under D⁻¹ in the working
 precision, then the small system in the wide type) on the real package at

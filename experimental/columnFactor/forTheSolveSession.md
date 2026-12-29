@@ -29,6 +29,10 @@ rounds' own estimate as the guard nothing bad was seen. As it was joined
 (after the package's solve, without the span) it doubles a dual solve's
 seconds at twelve variables. The sub-agent's recommendation, which I
 share after checking: not to hand it over.
+SEAN, HAVING READ THAT (2026-12-29): "keep the column factor experiment in
+the repository. by my reading it's not quite ready yet, but it could be
+useful." So the folder stays as it is, a studied option and nothing to
+build now; III.5 says what would have to come first if it is taken up.
 AND ONE THING FOUND IN CHECKING THAT IS YOURS WHATEVER BECOMES OF THE
 FACTOR (III.4): on main's source the dual solves of these sets turn on
 the BLAS threads. One solve of the playground's own set does not
