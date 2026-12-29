@@ -58,6 +58,11 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
          mergedPoint = best(() -> mergedSolve(q; held, count = false)),
          mergedEntries = best(() -> mergedSolve(q; held, count = false,
                                                 byEntries = true)),
+         mergedRound = best(() -> mergedSolve(q; count = false, rounds = 1)),
+         pointRound = best(() -> mergedSolve(q; held, count = false,
+                                             rounds = 1)),
+         entriesRound = best(() -> mergedSolve(q; held, count = false,
+                                               rounds = 1, byEntries = true)),
          coreEntries = best(() -> MF.coreOf(form, setup, Float64;
                                             byEntries = true)),
          basis = best(() -> MF.formOf(q)),
@@ -86,10 +91,16 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
     line("  the solve at the point", t.apply)
     line("merged at a point, W by its entries", t.mergedEntries)
     line("  W and f by the entries that are not zero", t.coreEntries)
+    line("merged with one round, all made at the call", t.mergedRound)
+    line("merged with one round at a point, held", t.pointRound)
+    line("merged with one round at a point, W by its entries", t.entriesRound)
     @printf("  merged point / package point: %.2f (W by its entries: %.2f); %s",
             t.mergedPoint / t.packagePoint,
             t.mergedEntries / t.packagePoint,
             @sprintf("merged / solve(q): %.2f\n", t.merged / t.solve))
+    @printf("  with one round: %.2f (W by its entries: %.2f); %.2f\n",
+            t.pointRound / t.packagePoint, t.entriesRound / t.packagePoint,
+            t.mergedRound / t.solve)
     flush(stdout)
     return nothing
 end
@@ -123,7 +134,7 @@ function pointsFile(file::String)::Nothing
     for r in records
         push!(get!(Vector{Any}, solves, (r.w, r.seed)), r)
     end
-    total = zeros(9)
+    total = zeros(11)
     worst = zeros(3)
     points, made, served, declined = 0, 0, 0, 0
     for key in sort(collect(keys(solves)); by = string)
@@ -145,6 +156,12 @@ function pointsFile(file::String)::Nothing
                                                       count = false,
                                                       byEntries = true),
                              MF.Held, k)
+        total[10] += each(q -> mergedSolve(q; count = false, rounds = 1))
+        total[11] += sequence((i, held) -> mergedSolve(qs[i]; held,
+                                                       count = false,
+                                                       rounds = 1,
+                                                       byEntries = true),
+                              MF.Held, k)
         total[7] += each(q -> Quad._solvedForm(q))
         total[8] += sequence((i, bases) -> Quad._solvedForm(qs[i], bases),
                              heldBases, k)
@@ -152,7 +169,8 @@ function pointsFile(file::String)::Nothing
         held = MF.Held()
         for q in qs
             x, _ = exactDense(q; bits = 320)
-            fresh, kept = mergedSolve(q), mergedSolve(q; held)
+            fresh = mergedSolve(q)
+            kept = mergedSolve(q; held, rounds = 1, byEntries = true)
             worst[1] = max(worst[1], errorIn(fresh.x, x, Float64))
             worst[2] = max(worst[2], errorIn(kept.x, x, Float64))
             worst[3] = max(worst[3], errorIn(solve(q).x, x, Float64))
@@ -175,10 +193,14 @@ function pointsFile(file::String)::Nothing
     line("merged, all made at the call", total[5])
     line("merged at a point, basis and factor held", total[6])
     line("merged at a point, W by its entries", total[9])
+    line("merged with one round, all made at the call", total[10])
+    line("merged with one round at a point, W by entries", total[11])
     @printf("  merged point / package point: %.2f; the factor made %d times, %s",
             total[6] / total[2], made, "served $served\n")
-    @printf("  worst error in ε: merged fresh %.2f, held %.2f, solve(q) %.3g; %s",
-            worst..., "columnSolve declined $declined\n")
+    @printf("  worst error in ε: merged, no round %.2f; held, one round, %s",
+            worst[1], @sprintf("W by its entries %.2f; solve(q) %.3g; ",
+                               worst[2], worst[3]))
+    println("columnSolve declined ", declined)
     flush(stdout)
     return nothing
 end

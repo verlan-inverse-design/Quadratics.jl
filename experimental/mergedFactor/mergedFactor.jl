@@ -407,7 +407,7 @@ end
 # x for q's own right-hand side, b with the force of the groups' offsets,
 # at the point; or A⁻¹w for a column w, or the columns of a matrix (no
 # force). With `rounds`, the rounds of experimental/columnFactor on the
-# errors of q as given in the wide type (`refinedRounds`; a vector alone).
+# errors of q as given in the wide type (`refinedRounds`).
 # Returns x and (; rounds, estimate, cancellation, steps, widened): the
 # rounds kept, their estimate of x's error (Inf without rounds),
 # max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum that forms x cancels, and the small
@@ -427,6 +427,16 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
             applyInverse(point, CS.packageErrors(q, y, w), nothing)
         x, kept, estimate = CS.refinedRounds(correction, x, CS.unitOf(T),
                                              rounds)
+    elseif rounds > 0
+        # (Column by column; the fewest rounds kept and the largest estimate.)
+        kept, estimate = rounds, 0.0
+        for j in axes(x, 2)
+            column(y::AbstractVector)::AbstractVector =
+                applyInverse(point, CS.packageErrors(q, y, b[:, j]), nothing)
+            y, k, e = CS.refinedRounds(column, x[:, j], CS.unitOf(T), rounds)
+            x[:, j] .= y
+            kept, estimate = min(kept, k), max(estimate, e)
+        end
     end
     return x, (; rounds = kept, estimate, cancellation,
                steps = point.small.steps, widened = point.small.widened)

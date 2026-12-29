@@ -153,8 +153,10 @@ end
             exact = A \ big.(G)
             for j in 1:3
                 @test errorIn(Y[:, j], exact[:, j], Float64) <= 100
+                # (A column alone goes through other products of the
+                # same sums: equal to their rounding, not bit for bit.)
                 y, _ = MF.solveAt(at, q, G[:, j])
-                @test y == Y[:, j]
+                @test isapprox(y, Y[:, j]; rtol = 1e-10)
             end
         end
     end

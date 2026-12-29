@@ -23,6 +23,10 @@ include(joinpath(@__DIR__, "mergedFactor.jl"))
 using .MergedFactor: MergedFactor
 const MF = MergedFactor
 
+# The rounds of each merged solve (MERGED_ROUNDS; the package's solves
+# refine once by default).
+const ROUNDS = parse(Int, get(ENV, "MERGED_ROUNDS", "1"))
+
 # What is held for each slot of each Lagrangian, from solve to solve.
 const HELDS = Dict{Tuple{UInt, Int}, MF.Held}()
 
@@ -39,7 +43,7 @@ function mergedPoint(L, evalSlot::Integer, s, method
     form, one = MF.formOf(q, held)
     size(form.U′, 2) == 0 && return :unsupported
     setup = MF.setupOf(held, form, one)
-    W, f = MF.coreOf(form, setup, eltype(q))
+    W, f = MF.coreOf(form, setup, eltype(q); byEntries = true)
     point = MF.pointFactor(setup, Vector(q.D.diag), W, f; from = held.point)
     point isa Symbol || (held.point = point)
     return point
@@ -76,11 +80,12 @@ function afterSlotSolve!(L, evalSlot::Integer, method, wall, results,
         note!(:factor_s, time() - t)
         return nothing
     end
-    x, _ = MF.solveAt(point, q)
+    x, _ = MF.solveAt(point, q; rounds = ROUNDS)
     _, fields = results
     K = length(L.μ)
     Y = fields === nothing || K == 0 ? nothing :
-        first(MF.solveAt(point, q, Matrix(view(L.Ŵ, :, 1:K))))
+        first(MF.solveAt(point, q, Matrix(view(L.Ŵ, :, 1:K));
+                         rounds = ROUNDS))
     note!(:factor_s, time() - t)
     KEPT[] = (; L, evalSlot, solves = s.solves, fac = point)
     note!(:taken)
@@ -110,7 +115,7 @@ function afterColumnsSolve!(Z, L, evalSlot::Integer, G, method, wall,
         note!(:factor_s, time() - t)
         return nothing
     end
-    Y, _ = MF.solveAt(point, s.quadratic, Matrix(G))
+    Y, _ = MF.solveAt(point, s.quadratic, Matrix(G); rounds = ROUNDS)
     note!(:factor_s, time() - t)
     note!(:columns_taken)
     noteChange!(Y, Array(Z))
@@ -122,7 +127,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     hookSlotSolves!()
     FACTOR[] = true
     println("threads: Julia ", Threads.nthreads(), ", BLAS ",
-            BLAS.get_num_threads())
+            BLAS.get_num_threads(), "; rounds of a merged solve: ", ROUNDS)
     open(path, "w") do io
         println(io, join(["set", "program", "start", "stop", "moment",
                           "outer", "steps", "K", "checks", "margin",
