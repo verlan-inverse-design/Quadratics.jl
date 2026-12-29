@@ -643,16 +643,87 @@ end
         end
     end
 
+    @testset "rule parts" begin
+        Q = Quadratics
+        # An operator rule wR₀ + Diag(e) on a block of ten pixels, coupled
+        # entry by entry to a block of six, a diagonal on both and four
+        # columns across them under cores of both signs; the exact solution
+        # from the matrix built by hand.
+        program(seed; stiff = 1e8, factorization = true, shift = 3.0) = begin
+            rng = Xoshiro(seed)
+            n1, n2 = 10, 6
+            R₀ = Matrix(Symmetric(randn(rng, n1, n1)))
+            w, e = 0.5, shift .+ rand(rng, n1)
+            d = [rand(rng, n1); 1 .+ rand(rng, n2)]
+            ξ = 0.3 .* randn(rng, n2)
+            U, β = randn(rng, n1 + n2, 4), randn(rng, 4)
+            C = Matrix(Diagonal([stiff, 1e3, 1.0, -0.5]))
+            b = randn(rng, n1 + n2)
+            q = Q.Quadratic(n1 + n2; b, D = d, blockSizes = [n1, n2],
+                            couplings = Q.PointwiseCoupling(
+                                1, 2, collect(1:n2), collect(1:n2), ξ),
+                            rules = Q.RuleTerm(1, Q.DenseRule(R₀;
+                                                              factorization),
+                                               Q.DiagonalParameter(w, e)),
+                            lowRank = Q.LowRank(U, β, C; support = [1, 2]))
+            exact = setprecision(BigFloat, BITS) do
+                A = Matrix{BigFloat}(Diagonal(big.(d)))
+                A[1:n1, 1:n1] .+= big(w) .* big.(R₀) .+ Diagonal(big.(e))
+                for i in 1:n2
+                    A[i, n1+i] += big(ξ[i])
+                    A[n1+i, i] += big(ξ[i])
+                end
+                UC = big.(U) * big.(C)
+                A = A .+ UC * big.(U)'
+                A = (A .+ A') ./ 2
+                (A \ (big.(b) .- UC * big.(β)), exactInertia(A)[1], A)
+            end
+            (q, exact...)
+        end
+        for (o, counted) in (((;), true), ((; stiff = 1e12), true),
+                             ((; factorization = false), false),
+                             ((; shift = 0.0), true)), seed in 1:2
+            q, x, count, _ = program(seed; o...)
+            setprecision(BigFloat, BITS) do
+                found = mergedSolve(q)
+                @test found.done.factor === :rules
+                @test errorIn(found.x, x, Float64) <= 2000
+                @test errorIn(mergedSolve(q; rounds = 1).x, x, Float64) <= 2
+                # The count is the package's for the rule block and the
+                # pointwise part, with the columns' by Haynsworth; none
+                # where the rule gives products alone.
+                @test found.negativeCount === (counted ? count : nothing)
+            end
+        end
+        # A column of right-hand sides.
+        q, _, _, A = program(1)
+        at = MF.pointOf(q)
+        @test at isa MF.RulePoint
+        w = randn(Xoshiro(2), 16)
+        y, _ = MF.solveAt(at, q, w; rounds = 1)
+        setprecision(BigFloat, BITS) do
+            @test errorIn(y, A \ big.(w), Float64) <= 2
+        end
+        # What is declined with rule parts: equalities, a wall's span.
+        held = Q.Quadratic(16; b = Array(q.b), D = Array(q.D.diag),
+                           blockSizes = [10, 6], couplings = q.couplings,
+                           rules = q.rules,
+                           lowRank = [q.lowRank;
+                                      Q.Equalities(randn(Xoshiro(3), 16, 1),
+                                                   zeros(1);
+                                                   support = [1, 2])])
+        @test mergedSolve(held).done.declined === :rules
+        @test MF.pointOf(q; wall = randn(Xoshiro(4), 16)) === :rules
+    end
+
     @testset "what it declines" begin
+        # No entry of the diagonal positive beyond the dense solve's size
+        # (rule parts beside equalities or a wall's span: above).
         rng = Xoshiro(9)
-        # Rule parts.
-        ruled = Quadratic{Float64}(
-            3; b = ones(3), D = ones(3),
-            lowRank = [LowRank{Float64}(randn(rng, 3, 1), zeros(1),
-                                        ones(1, 1))],
-            rules = Quadratics.RuleTerm(1, Quadratics.DenseRule(
-                [2.0 1.0 0.0; 1.0 2.0 1.0; 0.0 1.0 2.0]),
-                Quadratics.DiagonalParameter(0.5, ones(3))))
-        @test mergedSolve(ruled).done.declined === :rules
+        bare = Quadratic{Float64}(300; b = randn(rng, 300),
+                                  lowRank = [LowRank{Float64}(
+                                      randn(rng, 300, 4), zeros(4),
+                                      Matrix(Diagonal(ones(4))))])
+        @test mergedSolve(bare).done.declined === :unsupported
     end
 end
