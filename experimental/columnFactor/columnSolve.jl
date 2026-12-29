@@ -196,19 +196,32 @@ end
 # its unit columns U′ on the group's rows, the coefficients R̃ and offsets β̃
 # in the wide type, the stored core C; a group with nothing folded is its
 # own columns at unit norms (the zero ones left out).
-function reducedForm(q::Quadratic{T}, g::Integer)::NamedTuple where {T}
+#
+# `holds`: the package's held bases by the group's number, kept up here as
+# `_onColumnBasis` keeps them up for a caller that assembles its quadratic
+# again and again (`SolveSetup`); nothing for a basis made of all the
+# columns. With the form: the `basis` itself (nothing where nothing is
+# folded), its unit columns as the package handed them (`columns`: the same
+# array from point to point while a held basis serves) and the group's Gram
+# matrix on the host (experimental/mergedFactor reads the factor off them).
+function reducedForm(q::Quadratic{T}, g::Integer,
+                     holds::Union{Nothing, Dict} = nothing
+                     )::NamedTuple where {T}
     TW = wideType(T)
     qe = Quad._evenColumns(q)
     group = qe.lowRank[g]
     beside = Quad._equalitiesBeside(qe)[g]
+    hold = Quad._heldFor(holds, g, group)
     # (The Gram matrix, core and offsets on the host, as the package's
-    # callers hand them to `_groupBasis!`.)
+    # callers hand them to `_groupBasis!`; of a held basis, the products of
+    # the columns known to change and which of the others did.)
     part = Tuple(a isa AbstractArray ? onHost(a) : a
-                 for a in Quad._basisParts(qe, g, beside, nothing, nothing))
-    gram, C = Matrix(part[1]), Matrix(part[end-1])
+                 for a in Quad._basisParts(qe, g, beside, hold, nothing))
+    C = Matrix(part[end-1])
     β = Vector(part[end][axes(C, 1)])
     found = size(group.U, 2) > 1 ?
-            Quad._groupBasis!(nothing, g, nothing, qe, beside, part) : nothing
+            Quad._groupBasis!(holds, g, hold, qe, beside, part) : nothing
+    gram = hold === nothing ? Matrix(part[1]) : hold.gram
     rows = Quad._supportRows(collect(1:q.n), q.layout, group.support)
     if found === nothing
         keep = [j for j in axes(group.U, 2) if !iszero(gram[j, j])]
@@ -219,7 +232,7 @@ function reducedForm(q::Quadratic{T}, g::Integer)::NamedTuple where {T}
             R̃[a, j] = inv(TW(units[a]))
         end
         return (; U′, R̃, β̃ = TW.(β), C, rows, left = falses(size(C, 1)),
-                rounding = 0)
+                rounding = 0, basis = nothing, columns = nothing, gram)
     end
     alone, U′, basis = found
     R̃, β̃ = Quad._onUnitColumns(TW, alone, basis, β)
@@ -227,7 +240,8 @@ function reducedForm(q::Quadratic{T}, g::Integer)::NamedTuple where {T}
     # basis, and the rounding of their coefficients.
     left = .!insorted.(axes(C, 1), Ref(sort(alone.own)))
     rounding = Quad._leftRounding(T, length(basis.own))
-    return (; U′ = Matrix(U′), R̃, β̃, C, rows, left, rounding)
+    return (; U′ = Matrix(U′), R̃, β̃, C, rows, left, rounding, basis = alone,
+            columns = U′, gram)
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, an entry zero where it is so to
@@ -338,17 +352,19 @@ end
 # type: converged when a step is at most a quarter of the working
 # precision's ulp of ‖z‖ (u/2 relative: the step no longer changes z rounded
 # to the working precision); abandoned where a step is not at most
-# `contraction` times the one before it, or after `refinementSteps`.
+# `contraction` times the one before it, or after `refinementSteps`. `to`:
+# the size of a step relative to ‖z‖ at which it has converged, for a z
+# wanted to more than the working precision (experimental/mergedFactor: the
+# small matrices of its raised rows).
 function refine(times::Function, F::Factorization, v::Vector{TW},
-                ::Type{T})::Tuple where {T, TW}
-    u = unitOf(T)
+                ::Type{T}; to::Float64 = unitOf(T) / 2)::Tuple where {T, TW}
     z = TW.(F \ T.(v))
     previous = Inf
     for step in 1:LIMITS.refinementSteps
         δ = F \ T.(v .- times(z))
         z .+= TW.(δ)
         ν = Float64(norm(δ))
-        ν <= u / 2 * Float64(norm(z)) && return z, step, true
+        ν <= to * Float64(norm(z)) && return z, step, true
         ν <= LIMITS.contraction * previous || return z, step, false
         previous = ν
     end
@@ -644,34 +660,46 @@ function columnSolveWith(fac::NamedTuple, q::Quadratic{T},
         # residual fell, 15 of 153 kept none and the worst error went from
         # 0.49 ε to 64). They stop where a correction is at most u/2 of x (it
         # no longer changes x rounded) or after `rounds`.
-        u = unitOf(T)
         zeroForce = zero(f)
-        relative(ν::Float64, y::AbstractVector)::Float64 =
-            ν / max(Float64(norm(y)), floatmin(Float64))
         correction(y::AbstractVector)::Union{Nothing, AbstractVector} =
             first(formSolve(d̃, y isa Array ? packageErrors(q, y, w) :
                                    wideErrors(q, y, w),
                             U′, W, zeroForce, Q, T̂, J, K; small))
-        δ = correction(x)
-        for round in 1:rounds
-            δ === nothing && break
-            ν = Float64(norm(δ))
-            isfinite(ν) || break
-            remaining = relative(ν, x)
-            moved = x .+ δ
-            if ν <= u / 2 * Float64(norm(moved))
-                x, roundsTaken = moved, round
-                remaining = relative(ν, x)
-                break
-            end
-            next = correction(moved)
-            (next !== nothing &&
-             Float64(norm(next)) <= LIMITS.contraction * ν) || break
-            x, roundsTaken, δ = moved, round, next
-            remaining = relative(Float64(norm(next)), x)
-        end
+        x, roundsTaken, remaining = refinedRounds(correction, x, unitOf(T),
+                                                  rounds)
     end
     return x, path, steps, roundsTaken, remaining
+end
+
+# The rounds of `columnSolveWith` on x: `correction(y)` is the solve of the
+# errors of the quadratic as given at y through the same elimination
+# (nothing where it cannot be formed), u the working precision's unit
+# roundoff. Returns x, the rounds kept and the estimate (the last correction
+# formed relative to ‖x‖; Inf where none could be).
+function refinedRounds(correction::Function, x::AbstractVector, u::Float64,
+                       rounds::Integer)::Tuple
+    roundsTaken, remaining = 0, Inf
+    relative(ν::Float64, y::AbstractVector)::Float64 =
+        ν / max(Float64(norm(y)), floatmin(Float64))
+    δ = correction(x)
+    for round in 1:rounds
+        δ === nothing && break
+        ν = Float64(norm(δ))
+        isfinite(ν) || break
+        remaining = relative(ν, x)
+        moved = x .+ δ
+        if ν <= u / 2 * Float64(norm(moved))
+            x, roundsTaken = moved, round
+            remaining = relative(ν, x)
+            break
+        end
+        next = correction(moved)
+        (next !== nothing &&
+         Float64(norm(next)) <= LIMITS.contraction * ν) || break
+        x, roundsTaken, δ = moved, round, next
+        remaining = relative(Float64(norm(next)), x)
+    end
+    return x, roundsTaken, remaining
 end
 
 # The solve of q (D diagonal, groups of columns without equalities or rule

@@ -1,0 +1,135 @@
+# The merged solve beside the package's slot solves inside the playground's
+# dual solves: experimental/columnFactor/dualSolves.jl's hooks, sets and
+# table, with the merged solve run after each of the package's slot solves
+# on the same quadratic and nothing written back. The dual solve's path is
+# then the shipped one, and the seconds of the two are of the same points:
+# `package_s` in the package's slot and column solves, `factor_s` in the
+# merged solve of the same right-hand sides (x, the wall's fields, the
+# columns of a caller's G), with the basis, the factor and the last point
+# held for each slot from solve to solve. `change`: the most that a
+# solution of the merged solve differs from the package's, relative to its
+# size. From the repository's root, with the playground's experiments
+# environment:
+#
+#     COLUMN_FACTOR_PLAYGROUND=<the playground's root> BLAS_THREADS=4 \
+#         julia --project=ENV experimental/mergedFactor/dualSolves.jl OUT SET...
+#
+# SET, and WIDTHS to narrow one: as the earlier script's. What the two
+# solves do is not the same work: the package's eliminates the wall's span
+# where the solve names one, certifies its counts and refines; the merged
+# solve takes A whole, as the column factor did there, and counts nothing.
+include(joinpath(@__DIR__, "..", "columnFactor", "dualSolves.jl"))
+include(joinpath(@__DIR__, "mergedFactor.jl"))
+using .MergedFactor: MergedFactor
+const MF = MergedFactor
+
+# What is held for each slot of each Lagrangian, from solve to solve.
+const HELDS = Dict{Tuple{UInt, Int}, MF.Held}()
+
+# The merged point for the slot's quadratic as given, or why there is none.
+function mergedPoint(L, evalSlot::Integer, s, method
+                     )::Union{Symbol, MF.PointFactor}
+    method isa Quad.DirectSolve || return :method
+    Quad._slotProjector(L, s) === nothing || return :equalities
+    q = s.quadratic
+    eltype(q) <: Real || return :complex
+    why = MF.unsupported(q)
+    why === nothing || return why
+    held = get!(MF.Held, HELDS, (objectid(L), Int(evalSlot)))
+    form, one = MF.formOf(q, held)
+    size(form.U′, 2) == 0 && return :unsupported
+    setup = MF.setupOf(held, form, one)
+    W, f = MF.coreOf(form, setup, eltype(q))
+    point = MF.pointFactor(setup, Vector(q.D.diag), W, f; from = held.point)
+    point isa Symbol || (held.point = point)
+    return point
+end
+
+# How far a solution of the merged solve is from the package's, relative to
+# its size: the largest is kept.
+function noteChange!(mine::AbstractArray, package::AbstractArray)::Nothing
+    change = norm(mine .- package) / max(norm(package), floatmin())
+    isfinite(change) &&
+        (NOTE[:change] = max(get(NOTE, :change, 0.0), change))
+    return nothing
+end
+
+# (These take the places of the earlier script's: they time and compare,
+# and write nothing back.)
+function afterSlotSolve!(L, evalSlot::Integer, method, wall, results,
+                         seconds::Float64)::Nothing
+    note!(:package_s, seconds)
+    note!(:slot_solves)
+    s = Quad._evalSlot(L, evalSlot)
+    wall === nothing || note!(:with_span)
+    FACTOR[] || return nothing
+    t = time()
+    q = s.quadratic
+    point = try
+        mergedPoint(L, evalSlot, s, method)
+    catch err
+        noteError(err)
+        :error
+    end
+    if point isa Symbol
+        note!(Symbol("declined_", point))
+        note!(:factor_s, time() - t)
+        return nothing
+    end
+    x, _ = MF.solveAt(point, q)
+    _, fields = results
+    K = length(L.μ)
+    Y = fields === nothing || K == 0 ? nothing :
+        first(MF.solveAt(point, q, Matrix(view(L.Ŵ, :, 1:K))))
+    note!(:factor_s, time() - t)
+    KEPT[] = (; L, evalSlot, solves = s.solves, fac = point)
+    note!(:taken)
+    noteChange!(x, Array(s.x))
+    Y === nothing || noteChange!(Y, Array(view(s.Ŷ, :, 1:K)))
+    return nothing
+end
+
+function afterColumnsSolve!(Z, L, evalSlot::Integer, G, method, wall,
+                            seconds::Float64)::Nothing
+    note!(:package_s, seconds)
+    note!(:column_solves)
+    FACTOR[] || return nothing
+    t = time()
+    s = Quad._evalSlot(L, evalSlot)
+    kept = KEPT[]
+    point = try
+        kept !== nothing && kept.L === L && kept.evalSlot == evalSlot &&
+            kept.solves == s.solves ? kept.fac :
+            mergedPoint(L, evalSlot, s, method)
+    catch err
+        noteError(err)
+        :error
+    end
+    if point isa Symbol
+        note!(Symbol("columns_declined_", point))
+        note!(:factor_s, time() - t)
+        return nothing
+    end
+    Y, _ = MF.solveAt(point, s.quadratic, Matrix(G))
+    note!(:factor_s, time() - t)
+    note!(:columns_taken)
+    noteChange!(Y, Array(Z))
+    return nothing
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    path = ARGS[1]
+    hookSlotSolves!()
+    FACTOR[] = true
+    println("threads: Julia ", Threads.nthreads(), ", BLAS ",
+            BLAS.get_num_threads())
+    open(path, "w") do io
+        println(io, join(["set", "program", "start", "stop", "moment",
+                          "outer", "steps", "K", "checks", "margin",
+                          "counts", "refines", "best", "gap", "residual",
+                          "seconds", string.(KEYS)...], '\t'))
+        for set in ARGS[2:end]
+            Base.invokelatest(dualSolves, io, set)
+        end
+    end
+end
