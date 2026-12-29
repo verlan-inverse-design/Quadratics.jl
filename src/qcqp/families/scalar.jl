@@ -24,8 +24,7 @@ function (::Type{ScalarConstraint{T}})(q::Quadratic; label::Symbol,
                                        into = nothing
                                        )::ConstraintFamily where {T}
     R = Quadratic{T}(q)                                  # a copy
-    return _newFamily(R, _ScalarUpdate(), nothing, _ScalarErrors(R), 1, label,
-                      into, :all)
+    return _newFamily(R, _ScalarData(R), 1, label, into, :all)
 end
 
 ((::Type{ScalarConstraint})(q::Quadratic{T};
@@ -33,11 +32,11 @@ end
     ScalarConstraint{T}(q; options...)
 
 # ScalarConstraint: nothing to write, and the pairing of q with each column.
-(::_ScalarUpdate)(R::Quadratic, r)::Quadratic = R
+_update!(::_ScalarData, R::Quadratic, r)::Quadratic = R
 
-function (errors::_ScalarErrors)(E::AbstractMatrix, x::AbstractVector,
-                                 Y::AbstractMatrix)::AbstractMatrix
-    q = errors.q
+function _errors!(data::_ScalarData, E::AbstractMatrix, x::AbstractVector,
+                  Y::AbstractMatrix)::AbstractMatrix
+    q = data.q
     values = [evaluate(q, x)]
     if size(Y, 2) > 0
         # ŷₖ = (0, yₖ): the quadratic part alone.

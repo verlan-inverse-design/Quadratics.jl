@@ -504,8 +504,8 @@ function checkRetraction(L, X, blocks, families, sources, underlying, B, T;
           X.stores == L.stores[families] &&
           [x.label for x in X.families] == [L.families[f].label
                                             for f in families] &&
-          all(typeof(X.families[g].update!) ==
-              typeof(L.families[f].update!) for (g, f) in enumerate(families))
+          all(typeof(X.families[g].data) ==
+              typeof(L.families[f].data) for (g, f) in enumerate(families))
     M = length(L.representatives)
     MX = length(X.representatives)
     λL, νL = carried[1:MX], carried[MX+1:end] .- M
@@ -981,10 +981,9 @@ DEBUGGING &&
             @test Q === nothing ||
                   (eltype(Q) == S && onDevice(Quadratics._deviceArray(Q)))
         end
-        # The families' functions hold their data in S's precision, on the
-        # device.
+        # The families hold their data in S's precision, on the device.
         for family in X.families
-            arrays = floatArrays((family.update!, family.errors!))
+            arrays = floatArrays(family.data)
             @test all(a -> real(eltype(a)) == real(S) && onDevice(a), arrays)
         end
         (ŴX, μX), (ŴL, μL) = wallSources(X), wallSources(L)

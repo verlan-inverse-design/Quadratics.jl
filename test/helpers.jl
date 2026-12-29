@@ -866,21 +866,21 @@ end
 # ScalarConstraint's is its quadratic; a PointwiseFamily's on blocks of one
 # field).
 function underlyingConstraints(family)
-    errors = adapt(Array, family.errors!)
+    data = adapt(Array, family.data)
     R = family.representative
     n, sizes, T = R.n, R.layout.sizes, eltype(R)
     unit(i) = T.(1:n .== i)
     if family isa DiagonalFamily
-        return [Quadratic{T}(n; c = errors.c₀[i], b = errors.b₀[i] .* unit(i),
-                             D = errors.d₀[i] .* real.(unit(i)))
+        return [Quadratic{T}(n; c = data.c₀[i], b = data.b₀[i] .* unit(i),
+                             D = data.d₀[i] .* real.(unit(i)))
                 for i in 1:family.count]
     elseif family isa ProductFamily
         return [Quadratic{T}(n; blockSizes = sizes, lowRank = LowRank(
-                    [((conj(errors.s[i]) .* unit(errors.rows[i]), errors.t[i]),
-                      (errors.a, errors.α))]; weights = [-1]))
+                    [((conj(data.s[i]) .* unit(data.rows[i]), data.t[i]),
+                      (data.a, data.α))]; weights = [-1]))
                 for i in 1:family.count]
     elseif family isa PointwiseFamily
-        (; c, B, D, pairs, Ξ) = errors
+        (; c, B, D, pairs, Ξ) = data
         count = family.count
         at(i) = 1:count .== i          # constraint i's coordinate of a block
         coupled(i) = isempty(pairs) ? nothing :
@@ -892,7 +892,7 @@ function underlyingConstraints(family)
                              couplings = coupled(i))
                 for i in 1:count]
     end
-    return [adapt(Array, errors.q)]
+    return [adapt(Array, data.q)]
 end
 
 # Point errors that no closed form knows: a built-in family's function behind

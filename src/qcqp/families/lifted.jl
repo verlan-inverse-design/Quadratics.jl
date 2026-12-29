@@ -177,12 +177,11 @@ function (::Type{LiftedFamily{T}})(base::ConstraintFamily, w,
                        complex, rule)
     count = complex && kind !== :square ? 2n : n
     r = _familyWeights(weights, count, c, T)
-    representative, update, fixedColumns = complex ?
+    representative, copies, fixedColumns = complex ?
         _complexLiftedRepresentative(T, data, sizes, blocks, r) :
         _liftedRepresentative(T, data, sizes, blocks, r)
-    return _newFamily(representative, update,
-                      _LiftedCombine(update.coreGroup, complex ? 2 : 1),
-                      _LiftedErrors(data), count, label, into, fixedColumns)
+    return _newFamily(representative, copies, count, label, into,
+                      fixedColumns)
 end
 
 function (::Type{LiftedFamily})(base::ConstraintFamily, w, w′::AbstractVector;
@@ -196,14 +195,15 @@ function (::Type{LiftedFamily})(base::ConstraintFamily, w, w′::AbstractVector;
 end
 
 # LiftedFamily: the representative for r is Σᵢ rᵢ times the pairing of the
-# family's two columns under Q̂ᵢ, written part by part (`_LiftedUpdate`,
+# family's two columns under Q̂ᵢ, written part by part (`_LiftedCopies`,
 # src/types/): the linear part of the point's column, the diagonal or the
 # couplings' values, the core that carries Σᵢ rᵢcᵢ and the written columns
 # r ∘ Bₖ; for complex data the complex lift's (`_writeComplexLifted!`).
-function (update::_LiftedUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
-    update.data.complex && return _writeComplexLifted!(R, update, r)
+function _update!(copies::_LiftedCopies, R::Quadratic,
+                  r::AbstractVector)::Quadratic
+    copies.data.complex && return _writeComplexLifted!(R, copies, r)
     (; data, coreGroup, pattern, columnGroups, written, diagonalRows,
-     couplingSources, halved) = update
+     couplingSources, halved) = copies
     (; kind, c, B, D, Ξ, W, nx) = data
     n = length(c)
     constant = sum(r .* c)
@@ -237,8 +237,8 @@ end
 # column of every other group (the first two for complex data), whose
 # other columns are a direction's and whose core is fixed; and a rule
 # family's copies' rule term.
-function (combine::_LiftedCombine)(T::Quadratic, λ::Real, R::Quadratic,
-                                   ν::Real, Q::Quadratic)::Quadratic
+function _combine!(copies::_LiftedCopies, T::Quadratic, λ::Real,
+                   R::Quadratic, ν::Real, Q::Quadratic)::Quadratic
     T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
     T.b === nothing || (T.b .= λ .* R.b .+ ν .* Q.b)
     T.D === nothing || (T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag)
@@ -248,11 +248,11 @@ function (combine::_LiftedCombine)(T::Quadratic, λ::Real, R::Quadratic,
         target.ξ .= λ .* x.ξ .+ ν .* y.ξ
     end
     T.rules === nothing || _combineRuleTerms!(T, λ, R, ν, Q)
-    w = combine.written
+    w = copies.data.complex ? 2 : 1
     for (g, (target, x, y)) in enumerate(zip(something(T.lowRank, ()),
                                              something(R.lowRank, ()),
                                              something(Q.lowRank, ())))
-        if g == combine.coreGroup
+        if g == copies.coreGroup
             target.C .= λ .* x.C .+ ν .* y.C
             target.U .= x.U
         else
@@ -271,9 +271,9 @@ end
 # field of the moment, the pairing of the field's (`_liftedColumns`), the
 # real parts and, for a complex copy, the imaginary parts below them
 # (`_addLiftedPairing!`).
-function (errors::_LiftedErrors)(E::AbstractMatrix, x::AbstractVector,
-                                 Y::AbstractMatrix)::AbstractMatrix
-    data = errors.data
+function _errors!(copies::_LiftedCopies, E::AbstractMatrix,
+                  x::AbstractVector, Y::AbstractMatrix)::AbstractMatrix
+    data = copies.data
     a, b = _liftedColumns(data, x, 1)
     _addLiftedPairing!(fill!(view(E, :, 1), 0), data, 1, a, b)
     size(Y, 2) == 0 && return E
@@ -285,11 +285,10 @@ end
 # A rule family's copies: the same pairings, through the ports' values of
 # their two sides on [x Y], from one product with each port
 # (`_ruleLiftedSides`).
-function (errors::_LiftedErrors{<:_RuleLiftedData})(E::AbstractMatrix,
-                                                    x::AbstractVector,
-                                                    Y::AbstractMatrix
-                                                    )::AbstractMatrix
-    data = errors.data
+function _errors!(copies::_LiftedCopies{<:_RuleLiftedData},
+                  E::AbstractMatrix, x::AbstractVector,
+                  Y::AbstractMatrix)::AbstractMatrix
+    data = copies.data
     a, b = _ruleLiftedSides(data, _withPoint(x, Y), _topRow(Y))
     _addRulePairing!(fill!(E, 0), data.rule, 1, a, b)
     return E
@@ -318,7 +317,7 @@ end
 function _liftedRepresentative(::Type{T}, data::_LiftedData,
                                sizes::Vector{Int}, blocks::Vector{Int},
                                r::AbstractVector
-                               )::Tuple{Quadratic, _LiftedUpdate,
+                               )::Tuple{Quadratic, _LiftedCopies,
                                         Vector{Vector{Int}}} where {T}
     (; kind, c, B, D, pairs, Ξ, W, at, nx) = data
     n, m = size(B)
@@ -430,10 +429,10 @@ function _liftedRepresentative(::Type{T}, data::_LiftedData,
         error("internal: the representative's couplings are reordered")
     length(something(representative.lowRank, ())) == length(groups) ||
         error("internal: the representative's factor groups are merged")
-    update = _LiftedUpdate(data, coreGroup, pattern, like(0, 0), columnGroups,
+    copies = _LiftedCopies(data, coreGroup, pattern, like(0, 0), columnGroups,
                            written, fill(false, length(columnGroups)),
                            diagonalRows, sources, halved)
-    return representative, update, fixedColumns
+    return representative, copies, fixedColumns
 end
 
 # The representative of the complex lift's family of lifted copies for the
@@ -460,7 +459,7 @@ end
 function _complexLiftedRepresentative(::Type{T}, data::_LiftedData,
                                       sizes::Vector{Int},
                                       blocks::Vector{Int}, r::AbstractVector
-                                      )::Tuple{Quadratic, _LiftedUpdate,
+                                      )::Tuple{Quadratic, _LiftedCopies,
                                                Vector{Vector{Int}}} where {T}
     (; kind, c, B, D, pairs, W, at, nx) = data
     n, m = size(B)
@@ -563,11 +562,11 @@ function _complexLiftedRepresentative(::Type{T}, data::_LiftedData,
         error("internal: the representative's couplings are reordered")
     length(something(representative.lowRank, ())) == length(groups) ||
         error("internal: the representative's factor groups are merged")
-    update = _LiftedUpdate(data, coreGroup, pattern, conjugatePattern,
+    copies = _LiftedCopies(data, coreGroup, pattern, conjugatePattern,
                            columnGroups, written, conjugated, diagonalRows,
                            sources, kind !== :square)
-    update(representative, r)
-    return representative, update, fixedColumns
+    _update!(copies, representative, r)
+    return representative, copies, fixedColumns
 end
 
 # The complex lift's update (`_complexLiftedRepresentative`): every part of
@@ -577,10 +576,10 @@ end
 # coordinate's first row and their imaginary parts on its second, and a
 # written group's two columns are those of Re(vᴴη) and Im(vᴴη),
 # (Re v, Im v) and (−Im v, Re v) on each coordinate's rows.
-function _writeComplexLifted!(R::Quadratic, update::_LiftedUpdate,
+function _writeComplexLifted!(R::Quadratic, copies::_LiftedCopies,
                               r::AbstractVector)::Quadratic
     (; data, coreGroup, pattern, conjugatePattern, columnGroups, written,
-     conjugated, diagonalRows, couplingSources, halved) = update
+     conjugated, diagonalRows, couplingSources, halved) = copies
     (; kind, c, B, D, Ξ, W, nx) = data
     n = length(c)
     r₁ = view(r, 1:n)

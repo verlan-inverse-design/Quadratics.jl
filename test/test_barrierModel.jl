@@ -405,7 +405,7 @@ DEBUGGING &&
         polarized = invoke(Quadratics._crossPairings!,
                            Tuple{AbstractMatrix, Any, Any, AbstractVector,
                                  AbstractMatrix, Quadratics.Workspace},
-                           zeros(RealT, 3, 3), family.errors!, family, xf, Yf,
+                           zeros(RealT, 3, 3), family.data, family, xf, Yf,
                            L.workspaces[1])
         @test polarized ≈ dense rtol = 1e-8 atol = 1e-8 * maximum(dense)
     end

@@ -76,8 +76,7 @@ function (::Type{RuleFamily{T}})(rule::PortRule, Θ::AbstractArray{<:Number, 3};
                                   b = weights .* b,
                                   rules = RuleTerm(1, rule, PortParameter(
                                       weights .* Θ)))
-    return _newFamily(representative, _RuleUpdate(data), _RuleCombine(),
-                      _RuleErrors(data), n, label, into, nothing)
+    return _newFamily(representative, data, n, label, into, nothing)
 end
 
 function (::Type{RuleFamily})(rule::PortRule, Θ::AbstractArray{<:Number, 3};
@@ -91,16 +90,17 @@ end
 
 # RuleFamily: the representative for r is Σᵢ rᵢqᵢ, its rule term's
 # parameter r ∘ Θ.
-function (update::_RuleUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
-    (; c, b, Θ) = update.data
+function _update!(data::_RuleData, R::Quadratic,
+                  r::AbstractVector)::Quadratic
+    (; c, b, Θ) = data
     R.c = sum(r .* c)
     R.b .= r .* b
     only(R.rules).ϑ.blocks .= r .* Θ
     return R
 end
 
-function (::_RuleCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                          Q::Quadratic)::Quadratic
+function _combine!(::_RuleData, T::Quadratic, λ::Real, R::Quadratic,
+                   ν::Real, Q::Quadratic)::Quadratic
     T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
     T.b .= λ .* R.b .+ ν .* Q.b
     _combineRuleTerms!(T, λ, R, ν, Q)
@@ -110,10 +110,10 @@ end
 # The pairings of the columns (1, x) and (0, yₖ) of the moment with
 # themselves, from one product with each port on [x Y]
 # (`_addRulePairing!`).
-function (errors::_RuleErrors)(E::AbstractMatrix, x::AbstractVector,
-                               Y::AbstractMatrix)::AbstractMatrix
-    side = _ruleSide(errors.data, _withPoint(x, Y), _topRow(Y))
-    _addRulePairing!(fill!(E, 0), errors.data, 1, side, side)
+function _errors!(data::_RuleData, E::AbstractMatrix, x::AbstractVector,
+                  Y::AbstractMatrix)::AbstractMatrix
+    side = _ruleSide(data, _withPoint(x, Y), _topRow(Y))
+    _addRulePairing!(fill!(E, 0), data, 1, side, side)
     return E
 end
 

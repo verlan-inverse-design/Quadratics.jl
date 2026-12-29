@@ -1755,12 +1755,12 @@ DEBUGGING &&
                  atol = tol * scale * 10)
     # The closed-form cross pairings against the polarization.
     workspace = Quadratics.Workspace()
-    closed = Quadratics._crossPairings!(zeros(T, 2, 2), family.errors!,
+    closed = Quadratics._crossPairings!(zeros(T, 2, 2), family.data,
                                         family, B.to(x), B.to(Y), workspace)
     polarized = invoke(Quadratics._crossPairings!,
                        Tuple{AbstractMatrix, Any, Any, AbstractVector,
                              AbstractMatrix, Quadratics.Workspace},
-                       zeros(T, 2, 2), family.errors!, family, B.to(x),
+                       zeros(T, 2, 2), family.data, family, B.to(x),
                        B.to(Y), workspace)
     @test within(closed, polarized; atol = sqrt(tol) * scale)
     # The pairings of [x̂ ŷ₁ ŷ₂] with each constraint, in closed form,
@@ -1768,7 +1768,7 @@ DEBUGGING &&
     # P[i, 1, 1] = qᵢ(x), P[i, 1, 1 + l] = (qᵢ(x + yₗ) − qᵢ(x) − aᵢ(yₗ))/2 and
     # P[i, 1 + k, 1 + l] = (aᵢ(yₖ + yₗ) − aᵢ(yₖ) − aᵢ(yₗ))/2, aᵢ the
     # quadratic part; the diagonal is errors!'s to the bit.
-    P = Array(Quadratics._pairings!(B.to(zeros(T, n, 3, 3)), family.errors!,
+    P = Array(Quadratics._pairings!(B.to(zeros(T, n, 3, 3)), family.data,
                                     family, B.to(x), B.to(Y), workspace))
     zs = (parts(x), parts(Y[:, 1]), parts(Y[:, 2]))
     plus(u, v) = map(.+, u, v)
@@ -1794,10 +1794,10 @@ DEBUGGING &&
     # real block's coordinate, two for a complex one's).
     motion = rnd(Xoshiro(54), T, 15, 3)
     dE = Array(Quadratics._errorsAlong!(
-        B.to(zeros(T, n, 3)), family.errors!, family, B.to(x), B.to(Y),
+        B.to(zeros(T, n, 3)), family.data, family, B.to(x), B.to(Y),
         B.to(motion), workspace))
     norms = Array(Quadratics._gradientNorms!(
-        B.to(zeros(T, n, 3)), family.errors!, family, B.to(x), B.to(Y),
+        B.to(zeros(T, n, 3)), family.data, family, B.to(x), B.to(Y),
         workspace))
     minus(u, v) = map(.-, u, v)
     column(k) = k == 1 ? x : Y[:, k - 1]

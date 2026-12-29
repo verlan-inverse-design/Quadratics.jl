@@ -2,8 +2,7 @@
 # structure, each with a representative quadratic and the functions that
 # write into it, combine it with its compressed constraint and give the point
 # errors of the underlying constraints (developer notes §10). The types
-# (ConstraintFamily and the built-in structures' callable structs) are in
-# src/types/.
+# (ConstraintFamily and the built-in structures' data) are in src/types/.
 #
 # A family f holds n_f underlying constraints q_{f,i}(x) ≥ 0 (or = 0). Its
 # representative R_f is one quadratic of the family's structure on the
@@ -16,10 +15,12 @@
 # Lagrangian's structure is fixed once it is built.
 #
 # This file holds what every structure shares: the family's constructor and
-# its helpers, and the built-in structures' functions on a device and in a
-# precision. Each built-in structure has a file beside it: pointwise.jl (the
-# diagonal and the pointwise families), product.jl (the product and the
-# definition families), scalar.jl, rule.jl and lifted.jl.
+# its helpers, a family's functions as methods on its structure's data
+# (`_update!`, `_combine!`, `_errors!`) and as values read off the family,
+# and the built-in structures' data on a device and in a precision. Each
+# built-in structure has a file beside it: pointwise.jl (the diagonal and
+# the pointwise families), product.jl (the product and the definition
+# families), scalar.jl, rule.jl and lifted.jl.
 
 """
     ConstraintFamily(representative, update!, combine!, errors!; count, label,
@@ -97,8 +98,16 @@ not change it. Keeping an inequality representative, and every fold of one, a
 valid constraint is the caller's responsibility. Arrays the functions hold
 should be on the Lagrangian's device; the built-in structures
 ([`DiagonalFamily`](@ref), [`ProductFamily`](@ref),
-[`ScalarConstraint`](@ref)) hold theirs in callable structs that move with
-the Lagrangian.
+[`ScalarConstraint`](@ref)) hold theirs as data that move with the
+Lagrangian.
+
+A family's functions are read off it as they were given, `family.update!`,
+`family.combine!`, `family.errors!` and, where it has them,
+`family.crossPairings!`, `family.pairings!`, `family.errorsAlong!` and
+`family.gradientNorms!` (`nothing` otherwise, and for a built-in structure,
+whose closed forms the operations find by its data). The first three of a
+built-in structure given back to this constructor together make a family
+of that structure again, on another representative.
 """
 function ConstraintFamily(representative::Quadratic, update!, combine!,
                           errors!; count::Integer, label::Symbol,
@@ -109,9 +118,73 @@ function ConstraintFamily(representative::Quadratic, update!, combine!,
     combine! === nothing && throw(ArgumentError(
         "a family needs a combine function; a single constraint without one " *
         "is a ScalarConstraint"))
-    return _newFamily(representative, update!, combine!, errors!, count, label,
-                      into, fixedColumns, crossPairings, pairings,
-                      errorsAlong, gradientNorms)
+    data = _structureData(update!, combine!, errors!, crossPairings,
+                          pairings, errorsAlong, gradientNorms)
+    return _newFamily(representative, data, count, label, into, fixedColumns)
+end
+
+# A family's functions, on its structure's data: each built-in structure has
+# its methods in its file; a caller's own structure calls the functions it
+# was given.
+(_update!(data::_OwnFunctions, R::Quadratic, r)::Any) = data.update!(R, r)
+(_combine!(data::_OwnFunctions, T::Quadratic, λ, R::Quadratic, ν,
+           Q::Quadratic)::Any) = data.combine!(T, λ, R, ν, Q)
+(_errors!(data::_OwnFunctions, E, x, Y)::Any) = data.errors!(E, x, Y)
+
+# A family's functions as values, read off the family: a caller's own as
+# they were given, a built-in structure's first three as the functions on
+# its data (`_FamilyFunction`) and its last four nothing, its closed forms
+# being found by the data. A scalar constraint has no combine function.
+const _FAMILY_FUNCTIONS = (:update!, :combine!, :errors!, :crossPairings!,
+                           :pairings!, :errorsAlong!, :gradientNorms!)
+
+function Base.getproperty(family::ConstraintFamily, name::Symbol)::Any
+    (name === :update! || name === :combine! || name === :errors! ||
+     name === :crossPairings! || name === :pairings! ||
+     name === :errorsAlong! || name === :gradientNorms!) ||
+        return getfield(family, name)
+    return _familyFunction(getfield(family, :data), Val(name))
+end
+
+Base.propertynames(::ConstraintFamily)::Tuple =
+    (fieldnames(ConstraintFamily)..., _FAMILY_FUNCTIONS...)
+
+(_familyFunction(data::_OwnFunctions, ::Val{name})::Any) where {name} =
+    getfield(data, name)
+(_familyFunction(data, ::Val{name})::Any) where {name} =
+    name in (:update!, :combine!, :errors!) ?
+    _FamilyFunction{name, typeof(data)}(data) : nothing
+_familyFunction(::_ScalarData, ::Val{:combine!})::Nothing = nothing
+
+(f::_FamilyFunction{:update!})(R::Quadratic, r)::Any = _update!(f.data, R, r)
+(f::_FamilyFunction{:combine!})(T::Quadratic, λ, R::Quadratic, ν,
+                                Q::Quadratic)::Any =
+    _combine!(f.data, T, λ, R, ν, Q)
+(f::_FamilyFunction{:errors!})(E, x, Y)::Any = _errors!(f.data, E, x, Y)
+
+# What a family's closed forms are found by (the operations' kernels take
+# it): a built-in structure's data, also where a caller's own structure
+# holds a built-in structure's errors function, and a caller's functions
+# otherwise, for which the operations go by errors! alone.
+_kernelData(family::ConstraintFamily)::Any = _kernelData(family.data)
+_kernelData(data)::Any = data
+_kernelData(own::_OwnFunctions)::Any =
+    own.errors! isa _FamilyFunction ? own.errors!.data : own
+
+# The data of a structure from the functions given to the constructor: a
+# built-in structure's own three, read off one family, are that structure
+# again; anything else is a caller's own structure.
+function _structureData(update!, combine!, errors!, crossPairings, pairings,
+                        errorsAlong, gradientNorms)::Any
+    if update! isa _FamilyFunction{:update!} &&
+       combine! isa _FamilyFunction{:combine!} &&
+       errors! isa _FamilyFunction{:errors!} &&
+       update!.data === combine!.data === errors!.data &&
+       all(isnothing, (crossPairings, pairings, errorsAlong, gradientNorms))
+        return update!.data
+    end
+    return _OwnFunctions(update!, combine!, errors!, crossPairings, pairings,
+                         errorsAlong, gradientNorms)
 end
 
 function Base.show(io::IO, family::ConstraintFamily)::Nothing
@@ -135,65 +208,46 @@ end
 
 Adapt.adapt_structure(to, family::ConstraintFamily)::ConstraintFamily =
     ConstraintFamily(adapt(to, family.representative),
-                     adapt(to, family.update!), adapt(to, family.combine!),
-                     adapt(to, family.errors!), family.count, family.into,
-                     family.label, family.fixedColumns,
-                     adapt(to, family.crossPairings!),
-                     adapt(to, family.pairings!),
-                     adapt(to, family.errorsAlong!),
-                     adapt(to, family.gradientNorms!))
+                     adapt(to, family.data), family.count, family.into,
+                     family.label, family.fixedColumns)
 
-Adapt.adapt_structure(to, update::_DiagonalUpdate)::_DiagonalUpdate =
-    _DiagonalUpdate(adapt(to, update.c₀), adapt(to, update.b₀),
-                    adapt(to, update.d₀))
-Adapt.adapt_structure(to, errors::_DiagonalErrors)::_DiagonalErrors =
-    _DiagonalErrors(adapt(to, errors.c₀), adapt(to, errors.b₀),
-                    adapt(to, errors.d₀))
-Adapt.adapt_structure(to, update::_ProductUpdate)::_ProductUpdate =
-    _ProductUpdate(adapt(to, update.s), adapt(to, update.t), update.rows)
-Adapt.adapt_structure(to, errors::_ProductErrors)::_ProductErrors =
-    _ProductErrors(adapt(to, errors.s), adapt(to, errors.t),
-                   adapt(to, errors.a), errors.α, errors.rows)
-Adapt.adapt_structure(to, errors::_ScalarErrors)::_ScalarErrors =
-    _ScalarErrors(adapt(to, errors.q))
-Adapt.adapt_structure(to, update::_PointwiseUpdate)::_PointwiseUpdate =
-    _PointwiseUpdate(adapt(to, update.c), adapt(to, update.B),
-                     adapt(to, update.D), update.pairs, adapt(to, update.Ξ),
-                     update.layout)
-Adapt.adapt_structure(to, errors::_PointwiseErrors)::_PointwiseErrors =
-    _PointwiseErrors(adapt(to, errors.c), adapt(to, errors.B),
-                     adapt(to, errors.D), errors.pairs, adapt(to, errors.Ξ),
-                     errors.layout)
+Adapt.adapt_structure(to, own::_OwnFunctions)::_OwnFunctions =
+    _OwnFunctions((adapt(to, getfield(own, name))
+                   for name in fieldnames(_OwnFunctions))...)
+(Adapt.adapt_structure(to, f::_FamilyFunction{name})::_FamilyFunction
+ ) where {name} = _familyFunction(adapt(to, f.data), Val(name))
+Adapt.adapt_structure(to, data::_DiagonalData)::_DiagonalData =
+    _DiagonalData(adapt(to, data.c₀), adapt(to, data.b₀),
+                  adapt(to, data.d₀))
+Adapt.adapt_structure(to, data::_ProductData)::_ProductData =
+    _ProductData(adapt(to, data.s), adapt(to, data.t), adapt(to, data.a),
+                 data.α, data.rows)
+Adapt.adapt_structure(to, data::_ScalarData)::_ScalarData =
+    _ScalarData(adapt(to, data.q))
+Adapt.adapt_structure(to, data::_PointwiseData)::_PointwiseData =
+    _PointwiseData(adapt(to, data.c), adapt(to, data.B), adapt(to, data.D),
+                   data.pairs, adapt(to, data.Ξ), data.layout)
 Adapt.adapt_structure(to, data::_RuleData)::_RuleData =
     _RuleData(adapt(to, data.c), adapt(to, data.b), adapt(to, data.Θ),
               adapt(to, data.G), adapt(to, data.rule))
-Adapt.adapt_structure(to, update::_RuleUpdate)::_RuleUpdate =
-    _RuleUpdate(adapt(to, update.data))
-Adapt.adapt_structure(to, errors::_RuleErrors)::_RuleErrors =
-    _RuleErrors(adapt(to, errors.data))
 Adapt.adapt_structure(to, data::_LiftedData)::_LiftedData =
     _LiftedData(data.kind, adapt(to, data.c), adapt(to, data.B),
                 adapt(to, data.D), data.pairs, adapt(to, data.Ξ),
                 adapt(to, data.W), data.at, data.nx, data.complex,
                 adapt(to, data.rule))
-Adapt.adapt_structure(to, update::_LiftedUpdate)::_LiftedUpdate =
-    _LiftedUpdate(adapt(to, update.data), update.coreGroup,
-                  adapt(to, update.pattern),
-                  adapt(to, update.conjugatePattern), update.columnGroups,
-                  update.written, update.conjugated, update.diagonalRows,
-                  update.couplingSources, update.halved)
-Adapt.adapt_structure(to, errors::_LiftedErrors)::_LiftedErrors =
-    _LiftedErrors(adapt(to, errors.data))
-Adapt.adapt_structure(to, errors::_DefinitionErrors)::_DefinitionErrors =
-    _DefinitionErrors(adapt(to, errors.w), errors.complex)
+Adapt.adapt_structure(to, copies::_LiftedCopies)::_LiftedCopies =
+    _LiftedCopies(adapt(to, copies.data), copies.coreGroup,
+                  adapt(to, copies.pattern),
+                  adapt(to, copies.conjugatePattern), copies.columnGroups,
+                  copies.written, copies.conjugated, copies.diagonalRows,
+                  copies.couplingSources, copies.halved)
+Adapt.adapt_structure(to, data::_DefinitionData)::_DefinitionData =
+    _DefinitionData(adapt(to, data.w), data.complex)
 
 # A family, checked: its label, its count, and its placement (the blocks it
 # goes to, if given: one per block of the representative, distinct).
-function _newFamily(representative::Quadratic, update!, combine!, errors!,
-                    count::Integer, label::Symbol, into, fixedColumns,
-                    crossPairings = nothing, pairings = nothing,
-                    errorsAlong = nothing,
-                    gradientNorms = nothing)::ConstraintFamily
+function _newFamily(representative::Quadratic, data, count::Integer,
+                    label::Symbol, into, fixedColumns)::ConstraintFamily
     label in (:equality, :inequality) || throw(ArgumentError(
         "a family's label is :equality or :inequality; got :$label"))
     count >= 1 || throw(ArgumentError(
@@ -206,15 +260,13 @@ function _newFamily(representative::Quadratic, update!, combine!, errors!,
         # Checks the length and that it is injective.
         place(representative, into)
     end
-    return ConstraintFamily(representative, update!, combine!, errors!,
-                            Int(count), into, label, fixedColumns,
-                            crossPairings, pairings, errorsAlong,
-                            gradientNorms)
+    return ConstraintFamily(representative, data, Int(count), into, label,
+                            fixedColumns)
 end
 
 # A family with the named fields replaced and the others kept: how a family
 # is carried to another placement, element type or Lagrangian with whatever
-# functions it holds.
+# structure it has.
 function _familyWith(family::ConstraintFamily; changes...)::ConstraintFamily
     return ConstraintFamily((get(changes, name, getfield(family, name))
                              for name in fieldnames(ConstraintFamily))...)
@@ -232,8 +284,8 @@ function _familyWeights(weights, n::Integer, like::AbstractVector,
     return _movedTo(like, RealT.(real.(weights)))
 end
 
-# A family is a scalar constraint when it has no combine function.
-_isScalar(family::ConstraintFamily)::Bool = family.combine! === nothing
+# A scalar constraint: one constraint, with no combine function.
+_isScalar(family::ConstraintFamily)::Bool = family.data isa _ScalarData
 
 # Arrays and numbers in the precision of T, keeping whether they are real:
 # real ones in real(T), complex ones in T (new arrays, on the arrays'
@@ -246,32 +298,30 @@ end
 (_inPrecision(::Type{T}, a::Real)::Real) where {T} = real(T)(a)
 (_inPrecision(::Type{T}, a::Number)::Number) where {T} = T(a)
 
-# The built-in structures' functions with their data in the precision of T,
-# so that a family adopted by a Lagrangian of another element type mixes no
-# precisions in its updates and point errors; functions that hold no data,
-# and a caller's own, are kept as they are.
+# The built-in structures' data in the precision of T, so that a family
+# adopted by a Lagrangian of another element type mixes no precisions in its
+# updates and point errors. A caller's own functions are kept as they are,
+# but for a built-in structure's among them (`_FamilyFunction`), whose data
+# are converted: its update and its errors, as a built-in family's are.
 _inPrecision(::Type, f)::Any = f
-(_inPrecision(::Type{T}, u::_DiagonalUpdate)::_DiagonalUpdate) where {T} =
-    _DiagonalUpdate(_inPrecision(T, u.c₀), _inPrecision(T, u.b₀),
-                    _inPrecision(T, u.d₀))
-(_inPrecision(::Type{T}, e::_DiagonalErrors)::_DiagonalErrors) where {T} =
-    _DiagonalErrors(_inPrecision(T, e.c₀), _inPrecision(T, e.b₀),
-                    _inPrecision(T, e.d₀))
-(_inPrecision(::Type{T}, u::_ProductUpdate)::_ProductUpdate) where {T} =
-    _ProductUpdate(_inPrecision(T, u.s), _inPrecision(T, u.t), u.rows)
-(_inPrecision(::Type{T}, e::_ProductErrors)::_ProductErrors) where {T} =
-    _ProductErrors(_inPrecision(T, e.s), _inPrecision(T, e.t),
-                   _inPrecision(T, e.a), _inPrecision(T, e.α), e.rows)
+(_inPrecision(::Type{T}, own::_OwnFunctions)::_OwnFunctions) where {T} =
+    _OwnFunctions(_inPrecision(T, own.update!), own.combine!,
+                  _inPrecision(T, own.errors!), own.crossPairings!,
+                  own.pairings!, own.errorsAlong!, own.gradientNorms!)
+(_inPrecision(::Type{T}, f::_FamilyFunction{name})::_FamilyFunction
+ ) where {T, name} = _familyFunction(_inPrecision(T, f.data), Val(name))
+(_inPrecision(::Type{T}, d::_DiagonalData)::_DiagonalData) where {T} =
+    _DiagonalData(_inPrecision(T, d.c₀), _inPrecision(T, d.b₀),
+                  _inPrecision(T, d.d₀))
+(_inPrecision(::Type{T}, d::_ProductData)::_ProductData) where {T} =
+    _ProductData(_inPrecision(T, d.s), _inPrecision(T, d.t),
+                 _inPrecision(T, d.a), _inPrecision(T, d.α), d.rows)
 # A pointwise family's data each in its field: a mixed family's T is real,
 # and its complex data take complex(T).
-(_inPrecision(::Type{T}, u::_PointwiseUpdate)::_PointwiseUpdate) where {T} =
-    _PointwiseUpdate(_inFieldPrecision(T, u.c), _inFieldPrecision(T, u.B),
-                     _inFieldPrecision(T, u.D), u.pairs,
-                     _inFieldPrecision(T, u.Ξ), u.layout)
-(_inPrecision(::Type{T}, e::_PointwiseErrors)::_PointwiseErrors) where {T} =
-    _PointwiseErrors(_inFieldPrecision(T, e.c), _inFieldPrecision(T, e.B),
-                     _inFieldPrecision(T, e.D), e.pairs,
-                     _inFieldPrecision(T, e.Ξ), e.layout)
+(_inPrecision(::Type{T}, d::_PointwiseData)::_PointwiseData) where {T} =
+    _PointwiseData(_inFieldPrecision(T, d.c), _inFieldPrecision(T, d.B),
+                   _inFieldPrecision(T, d.D), d.pairs,
+                   _inFieldPrecision(T, d.Ξ), d.layout)
 (_inFieldPrecision(::Type{T}, A::AbstractArray)::AbstractArray) where {T} =
     _inPrecision(eltype(A) <: Complex ? complex(T) : real(T), A)
 # A lifted family's data each in its field too: the complex lift's family is
@@ -282,21 +332,15 @@ _inPrecision(::Type, f)::Any = f
                 _inFieldPrecision(T, d.W), d.at, d.nx, d.complex,
                 _inPrecision(T, d.rule))
 # A rule family's data each in its field (the rule kept, as a quadratic
-# keeps its rule terms' rules), and its functions'.
+# keeps its rule terms' rules).
 (_inPrecision(::Type{T}, d::_RuleData)::_RuleData) where {T} =
     _RuleData(_inPrecision(T, d.c), _inFieldPrecision(T, d.b),
               _inFieldPrecision(T, d.Θ), _inFieldPrecision(T, d.G), d.rule)
-(_inPrecision(::Type{T}, u::_RuleUpdate)::_RuleUpdate) where {T} =
-    _RuleUpdate(_inPrecision(T, u.data))
-(_inPrecision(::Type{T}, e::_RuleErrors)::_RuleErrors) where {T} =
-    _RuleErrors(_inPrecision(T, e.data))
-(_inPrecision(::Type{T}, u::_LiftedUpdate)::_LiftedUpdate) where {T} =
-    _LiftedUpdate(_inPrecision(T, u.data), u.coreGroup,
-                  _inFieldPrecision(T, u.pattern),
-                  _inFieldPrecision(T, u.conjugatePattern), u.columnGroups,
-                  u.written, u.conjugated, u.diagonalRows,
-                  u.couplingSources, u.halved)
-(_inPrecision(::Type{T}, e::_LiftedErrors)::_LiftedErrors) where {T} =
-    _LiftedErrors(_inPrecision(T, e.data))
-(_inPrecision(::Type{T}, e::_DefinitionErrors)::_DefinitionErrors) where {T} =
-    _DefinitionErrors(_inFieldPrecision(T, e.w), e.complex)
+(_inPrecision(::Type{T}, c::_LiftedCopies)::_LiftedCopies) where {T} =
+    _LiftedCopies(_inPrecision(T, c.data), c.coreGroup,
+                  _inFieldPrecision(T, c.pattern),
+                  _inFieldPrecision(T, c.conjugatePattern), c.columnGroups,
+                  c.written, c.conjugated, c.diagonalRows,
+                  c.couplingSources, c.halved)
+(_inPrecision(::Type{T}, d::_DefinitionData)::_DefinitionData) where {T} =
+    _DefinitionData(_inFieldPrecision(T, d.w), d.complex)

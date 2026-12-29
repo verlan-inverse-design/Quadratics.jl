@@ -170,12 +170,13 @@ function crossPairings!(P::AbstractMatrix, L::Lagrangian{T, RealT},
     host = zeros(RealT, columns, columns)
     if columns > 0
         x, Yf = _familyRows(L, f, s.x, Y, ws)
-        if family.crossPairings! !== nothing
-            family.crossPairings!(host, x, Yf)
+        own = family.crossPairings!
+        if own !== nothing
+            own(host, x, Yf)
         elseif family.pairings! !== nothing
             _crossPairingsFrom!(host, family, x, Yf, ws)
         else
-            _crossPairings!(host, family.errors!, family, x, Yf, ws)
+            _crossPairings!(host, _kernelData(family), family, x, Yf, ws)
         end
     end
     copyto!(P, host)
@@ -572,12 +573,12 @@ end
 # the polarization of the point errors.
 
 # DiagonalFamily: A_{f,i} = d₀ᵢeᵢeᵢᴴ, so the pairing is d₀ᵢRe(ȳₖᵢyₗᵢ).
-function _crossPairings!(P::AbstractMatrix, errors::_DiagonalErrors, family,
+function _crossPairings!(P::AbstractMatrix, data::_DiagonalData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     K = size(Y, 2)
     for k in 1:K
-        maxima = vec(Array(_columnMaxima(_diagonalCross, errors.d₀,
+        maxima = vec(Array(_columnMaxima(_diagonalCross, data.d₀,
                                          view(Y, :, k), view(Y, :, k:K))))
         P[k, k:K] .= maxima
         P[k:K, k] .= maxima
@@ -589,13 +590,13 @@ end
 # so the cross pairing is
 # −Re[conj(sᵢyₖᵢ)(aᴴyₗ) + conj(sᵢyₗᵢ)(aᴴyₖ)]/2, from the K inner products
 # aᴴyₖ and entrywise products.
-function _crossPairings!(P::AbstractMatrix, errors::_ProductErrors, family,
+function _crossPairings!(P::AbstractMatrix, data::_ProductData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    K, rows = size(Y, 2), errors.rows
-    h = vec(Array(_columnSums(_innerTerm, errors.a, Y)))     # aᴴyₖ
+    K, rows = size(Y, 2), data.rows
+    h = vec(Array(_columnSums(_innerTerm, data.a, Y)))     # aᴴyₖ
     for k in 1:K
-        maxima = vec(Array(_columnMaxima(_productCross, errors.s,
+        maxima = vec(Array(_columnMaxima(_productCross, data.s,
                                          view(Y, rows, k), h[k],
                                          view(Y, rows, k:K),
                                          _deviceRow(Y, h[k:K]))))
@@ -612,13 +613,13 @@ end
 # over the blocks b and the coupled pairs (a, b), summed from the blocks'
 # coordinates (gathered from the rows for a mixed family) into the columns
 # l ≥ k of a workspace.
-function _crossPairings!(P::AbstractMatrix, errors::_PointwiseErrors, family,
+function _crossPairings!(P::AbstractMatrix, data::_PointwiseData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     K = size(Y, 2)
-    (; D, pairs, Ξ) = errors
-    Z = _pointwiseCoordinates(errors, Y)
-    block(j::Integer)::AbstractMatrix = _pointwiseBlock(Z, errors, j)
+    (; D, pairs, Ξ) = data
+    Z = _pointwiseCoordinates(data, Y)
+    block(j::Integer)::AbstractMatrix = _pointwiseBlock(Z, data, j)
     sums = workspaceArray(workspace, (:walls, :pointwiseCross), Y,
                           promote_type(eltype(Z), eltype(Ξ)), family.count, K)
     for k in 1:K
@@ -641,12 +642,12 @@ function _crossPairings!(P::AbstractMatrix, errors::_PointwiseErrors, family,
 end
 
 # ScalarConstraint: one constraint, |Re(YᴴAY)|.
-function _crossPairings!(P::AbstractMatrix, errors::_ScalarErrors, family,
+function _crossPairings!(P::AbstractMatrix, data::_ScalarData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     AY = workspaceArray(workspace, (:walls, :scalarProduct), Y,
-                        promote_type(eltype(errors.q), eltype(Y)), size(Y)...)
-    applyA!(AY, errors.q, Y)
+                        promote_type(eltype(data.q), eltype(Y)), size(Y)...)
+    applyA!(AY, data.q, Y)
     H = _onHost(multiply(Y', AY))
     P .= abs.(real.(H .+ H')) ./ 2
     return P
@@ -656,11 +657,11 @@ end
 # columns do under Q̂ᵢ, half the first of each with the second of the other
 # (`_addLiftedPairings!`, src/qcqp/families/lifted.jl), summed into the columns
 # l ≥ k of a workspace.
-function _crossPairings!(P::AbstractMatrix, errors::_LiftedErrors, family,
+function _crossPairings!(P::AbstractMatrix, copies::_LiftedCopies, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     K = size(Y, 2)
-    data = errors.data
+    data = copies.data
     sums = workspaceArray(workspace, (:walls, :liftedCross), Y,
                           promote_type(real(eltype(Y)), eltype(data.c)),
                           family.count, K)
@@ -680,10 +681,9 @@ end
 # src/qcqp/families/rule.jl), summed into the columns l ≥ k of a workspace;
 # and a rule family's lifted copies through the ports' values of their two
 # sides (`_addRuleLiftedPairings!`).
-function _crossPairings!(P::AbstractMatrix, errors::_RuleErrors, family,
+function _crossPairings!(P::AbstractMatrix, data::_RuleData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    data = errors.data
     side = _ruleSide(data, Y, zero(real(eltype(Y))))
     pair!(W, k, K)::AbstractMatrix =
         _addRulePairing!(W, data, 1, _sideColumns(side, k:k),
@@ -692,10 +692,10 @@ function _crossPairings!(P::AbstractMatrix, errors::_RuleErrors, family,
 end
 
 function _crossPairings!(P::AbstractMatrix,
-                         errors::_LiftedErrors{<:_RuleLiftedData}, family,
+                         copies::_LiftedCopies{<:_RuleLiftedData}, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    data = errors.data
+    data = copies.data
     a, b = _ruleLiftedSides(data, Y, zero(real(eltype(Y))))
     pair!(W, k, K)::AbstractMatrix = _addRuleLiftedPairings!(
         W, data.rule, (_sideColumns(a, k:k), _sideColumns(b, k:k)),
@@ -727,13 +727,13 @@ end
 # |Re[conj(ξₖᵢ)(wᵀξₗ) + conj(ξₗᵢ)(wᵀξₖ)]|/2. For the complex lift the
 # fields pair to −[ξₖᵢ(ξₗᴴw) + ξₗᵢ(ξₖᴴw)]/2, the conjugate of the same sum
 # with wᴴξ: its real and imaginary parts, the larger of the two.
-function _crossPairings!(P::AbstractMatrix, errors::_DefinitionErrors,
+function _crossPairings!(P::AbstractMatrix, data::_DefinitionData,
                          family, x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    K, w = size(Y, 2), errors.w
+    K, w = size(Y, 2), data.w
     rows = 1:length(w)
     h = vec(Array(_columnSums(_innerTerm, w, view(Y, rows, :))))   # wᵀξₖ
-    cross = errors.complex ? _complexProductCross : _productCross
+    cross = data.complex ? _complexProductCross : _productCross
     for k in 1:K
         maxima = vec(Array(_columnMaxima(cross, true,
                                          view(Y, rows, k), h[k],
@@ -748,14 +748,14 @@ end
 # Any other family: Re(yₖᴴA_{f,i}yₗ) = (eₖ + eₗ − e_{k+l})/2 from the point
 # errors e of the fields alone and of their sums, one call of errors! per k
 # with the K − k sums.
-function _crossPairings!(P::AbstractMatrix, errors, family,
+function _crossPairings!(P::AbstractMatrix, data, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     K = size(Y, 2)
     RealT = real(eltype(Y))
     single = workspaceArray(workspace, (:walls, :crossErrors), Y, RealT,
                             family.count, 1 + K)
-    errors(single, x, Y)
+    _errors!(data, single, x, Y)
     alone = view(single, :, 2:1+K)
     diagonal = vec(Array(_columnMaxima(abs, alone)))
     foreach(k -> P[k, k] = diagonal[k], 1:K)
@@ -766,7 +766,7 @@ function _crossPairings!(P::AbstractMatrix, errors, family,
         sums .= view(Y, :, k:k) .+ view(Y, :, k+1:K)
         pairs = workspaceArray(workspace, (:walls, :pairErrors), Y, RealT,
                                family.count, 1 + m)
-        errors(pairs, x, sums)
+        _errors!(data, pairs, x, sums)
         maxima = vec(Array(_columnMaxima(_polarized, view(alone, :, k:k),
                                          view(alone, :, k+1:K),
                                          view(pairs, :, 2:1+m))))
@@ -807,9 +807,9 @@ end
 function _familyPairings!(P::AbstractArray, family::ConstraintFamily,
                           x::AbstractVector, Y::AbstractMatrix,
                           workspace::Workspace)::AbstractArray
-    family.pairings! === nothing ||
-        return (family.pairings!(P, x, Y); P)
-    return _pairings!(P, family.errors!, family, x, Y, workspace)
+    own = family.pairings!
+    own === nothing || return (own(P, x, Y); P)
+    return _pairings!(P, _kernelData(family), family, x, Y, workspace)
 end
 
 # The pairings of a family without its own function. The diagonal of each
@@ -818,13 +818,13 @@ end
 # structure's closed form, by its errors function's type, or otherwise the
 # polarization of the point errors (`_upperPairings!`), and the lower one
 # its copy, so that P is symmetric to the bit.
-function _pairings!(P::AbstractArray, errors, family, x::AbstractVector,
+function _pairings!(P::AbstractArray, data, family, x::AbstractVector,
                     Y::AbstractMatrix, workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     E = workspaceArray(workspace, (:walls, :pairingErrors), Y, eltype(P),
                        family.count, 1 + K)
-    errors(E, x, Y)
-    _upperPairings!(P, errors, family, x, Y, workspace)
+    _errors!(data, E, x, Y)
+    _upperPairings!(P, data, family, x, Y, workspace)
     for j in 1:1+K
         view(P, :, j, j) .= view(E, :, j)
         j <= K || continue
@@ -839,10 +839,10 @@ end
 # DiagonalFamily: Q̂ᵢ joins the homogeneous coordinate and xᵢ alone,
 # [c₀ᵢ conj(b₀ᵢ); b₀ᵢ −d₀ᵢ], so the point–wall pairing is
 # Re(conj(b₀ᵢ − d₀ᵢxᵢ)yₗᵢ) and the wall–wall one −d₀ᵢRe(ȳₖᵢyₗᵢ).
-function _upperPairings!(P::AbstractArray, errors::_DiagonalErrors, family,
+function _upperPairings!(P::AbstractArray, data::_DiagonalData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
-    (; b₀, d₀) = errors
+    (; b₀, d₀) = data
     K = size(Y, 2)
     K == 0 && return P
     view(P, :, 1, 2:1+K) .= real.(conj.(b₀ .- d₀ .* x) .* Y)
@@ -858,10 +858,10 @@ end
 # v(ẑ) = aᴴz + αz₀, so the pairing of ẑₖ and ẑₗ is
 # Re[conj(uᵢ(ẑₖ))v(ẑₗ) + conj(uᵢ(ẑₗ))v(ẑₖ)]/2: from the 1 + K inner
 # products v(ẑₖ), aᴴx + α and aᴴyₖ, and entrywise products.
-function _upperPairings!(P::AbstractArray, errors::_ProductErrors, family,
+function _upperPairings!(P::AbstractArray, data::_ProductData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
-    (; s, t, a, α, rows) = errors
+    (; s, t, a, α, rows) = data
     K = size(Y, 2)
     K == 0 && return P
     v₀ = _sumOf(_innerTerm, a, x) + α                    # aᴴx + α
@@ -887,19 +887,19 @@ end
 # and the point's row adds the linear part, Re(Σ_b conj(b_{b,i})y_{l,b,i}):
 # from the blocks' coordinates of Ẑ (gathered from the rows for a mixed
 # family), summed into the columns l > j of a workspace.
-function _upperPairings!(P::AbstractArray, errors::_PointwiseErrors, family,
+function _upperPairings!(P::AbstractArray, data::_PointwiseData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     K == 0 && return P
-    (; B, D, pairs, Ξ) = errors
+    (; B, D, pairs, Ξ) = data
     columns = workspaceArray(workspace, (:walls, :pointwiseColumns), Y,
                              promote_type(eltype(x), eltype(Y)), length(x),
                              1 + K)
     view(columns, :, 1) .= x
     view(columns, :, 2:1+K) .= Y
-    Z = _pointwiseCoordinates(errors, columns)
-    block(j::Integer)::AbstractMatrix = _pointwiseBlock(Z, errors, j)
+    Z = _pointwiseCoordinates(data, columns)
+    block(j::Integer)::AbstractMatrix = _pointwiseBlock(Z, data, j)
     sums = workspaceArray(workspace, (:walls, :pointwisePairings), Y,
                           promote_type(eltype(Z), eltype(B), eltype(Ξ)),
                           family.count, K)
@@ -929,12 +929,12 @@ end
 # ScalarConstraint: one constraint, H = ẐᴴQ̂Ẑ for the lifted columns
 # Ẑ = [ẑ₀ … ẑ_K] from one product with Q̂ (hMul!), on the host, its real
 # part's two triangles averaged.
-function _upperPairings!(P::AbstractArray, errors::_ScalarErrors, family,
+function _upperPairings!(P::AbstractArray, data::_ScalarData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     K == 0 && return P
-    q = errors.q
+    q = data.q
     T = promote_type(eltype(q), eltype(x), eltype(Y))
     n = length(x)
     top = fill!(workspaceArray(workspace, (:walls, :scalarTop), Y, T, 1 + K),
@@ -958,12 +958,12 @@ end
 # LiftedFamily: the moment's columns k and l pair under a copy as their
 # homogeneous columns do under Q̂ᵢ (`_addLiftedPairings!`), the point's
 # first column with the top entry 1 and a field's with 0.
-function _upperPairings!(P::AbstractArray, errors::_LiftedErrors, family,
+function _upperPairings!(P::AbstractArray, copies::_LiftedCopies, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     K == 0 && return P
-    data = errors.data
+    data = copies.data
     _addLiftedPairings!(fill!(view(P, :, 1, 2:1+K), 0), data,
                         _liftedColumns(data, x, 1),
                         _liftedColumns(data, Y, 0))
@@ -980,12 +980,11 @@ end
 # the point's column with the top entry 1 and a field's with 0; and a rule
 # family's lifted copies through those of their two sides
 # (`_addRuleLiftedPairings!`).
-function _upperPairings!(P::AbstractArray, errors::_RuleErrors, family,
+function _upperPairings!(P::AbstractArray, data::_RuleData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     K == 0 && return P
-    data = errors.data
     side = _ruleSide(data, _withPoint(x, Y), _topRow(Y))
     for k in 1:K
         _addRulePairing!(fill!(view(P, :, k, k+1:1+K), 0), data, 1,
@@ -996,12 +995,12 @@ function _upperPairings!(P::AbstractArray, errors::_RuleErrors, family,
 end
 
 function _upperPairings!(P::AbstractArray,
-                         errors::_LiftedErrors{<:_RuleLiftedData}, family,
+                         copies::_LiftedCopies{<:_RuleLiftedData}, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
     K == 0 && return P
-    data = errors.data
+    data = copies.data
     a, b = _ruleLiftedSides(data, _withPoint(x, Y), _topRow(Y))
     for k in 1:K
         _addRuleLiftedPairings!(
@@ -1018,14 +1017,14 @@ end
 # with z₀ = 1 for the point's column and 0 for a field's. For the complex
 # lift, q̂ᵢ(ẑ) = z₀ηᵢ − ξᵢ(ξᴴw), real-bilinear in the realified rows: the
 # real and imaginary parts of [z₀ₖηₗᵢ + z₀ₗηₖᵢ − ξₖᵢ(ξₗᴴw) − ξₗᵢ(ξₖᴴw)]/2.
-function _upperPairings!(P::AbstractArray, errors::_DefinitionErrors, family,
+function _upperPairings!(P::AbstractArray, data::_DefinitionData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
-    K, w = size(Y, 2), errors.w
+    K, w = size(Y, 2), data.w
     K == 0 && return P
     nx = length(w)
     ξ₀, ξ = view(x, 1:nx), view(Y, 1:nx, :)
-    if errors.complex
+    if data.complex
         re, im = 1:nx, nx+1:2nx
         t₀ = _sumOf(_innerTerm, ξ₀, w)                   # xᴴw
         t = _columnSums(_innerTerm, ξ, w)                # ξₗᴴw, 1 × K
@@ -1063,7 +1062,7 @@ end
 # so that graded fields round at their own scales, one call of errors! per k
 # with the K − k sums (norms on the family's rows). Each rounds at ε times
 # the constraints' terms at the points it evaluates (developer notes §10).
-function _upperPairings!(P::AbstractArray, errors, family, x::AbstractVector,
+function _upperPairings!(P::AbstractArray, data, family, x::AbstractVector,
                          Y::AbstractMatrix,
                          workspace::Workspace)::AbstractArray
     K = size(Y, 2)
@@ -1082,9 +1081,9 @@ function _upperPairings!(P::AbstractArray, errors, family, x::AbstractVector,
     for l in 1:K
         t = norms[l] > 0 ? max(one(RealT), pointNorm / norms[l]) : one(RealT)
         shifted .= x .+ t .* view(Y, :, l)
-        errors(above, shifted, none)
+        _errors!(data, above, shifted, none)
         shifted .= x .- t .* view(Y, :, l)
-        errors(below, shifted, none)
+        _errors!(data, below, shifted, none)
         view(P, :, 1, 1+l) .= (view(above, :, 1) .- view(below, :, 1)) ./
                               (4 * t)
     end
@@ -1093,7 +1092,7 @@ function _upperPairings!(P::AbstractArray, errors, family, x::AbstractVector,
     unit .= Y .* _deviceRow(Y, [ν > 0 ? inv(ν) : zero(RealT) for ν in norms])
     alone = workspaceArray(workspace, (:walls, :unitErrors), Y, eltype(P),
                            family.count, 1 + K)
-    errors(alone, x, unit)
+    _errors!(data, alone, x, unit)
     for k in 1:K-1
         m = K - k
         sums = workspaceArray(workspace, (:walls, :unitSums), Y, eltype(Y),
@@ -1101,7 +1100,7 @@ function _upperPairings!(P::AbstractArray, errors, family, x::AbstractVector,
         sums .= view(unit, :, k:k) .+ view(unit, :, k+1:K)
         pairs = workspaceArray(workspace, (:walls, :unitSumErrors), Y,
                                eltype(P), family.count, 1 + m)
-        errors(pairs, x, sums)
+        _errors!(data, pairs, x, sums)
         view(P, :, 1+k, 2+k:1+K) .=
             (view(pairs, :, 2:1+m) .- view(alone, :, 1+k) .-
              view(alone, :, 2+k:1+K)) .*
