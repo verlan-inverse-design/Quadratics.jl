@@ -1,4 +1,4 @@
-# Retraction (`retract`, src/placement.jl and src/qcqp/lagrangian.jl): a
+# Retraction (`retract`, src/retract.jl and src/qcqp/lagrangian.jl): a
 # quadratic and a Lagrangian on some of their blocks, the others fixed at
 # zero or at given values, the inverse of embedding (developer notes §4,
 # "Retraction", and §10). The references: the dense homogeneous matrix with
@@ -180,7 +180,7 @@ end
 
 DEBUGGING &&
 @testset "retracting a quadratic in the high-precision tiers \
-          ($T)" for T in (EXTENDED ? () : (Double64, BigFloat))
+          ($T)" for T in (EXTENDED ? () : (Twice64, BigFloat))
     rng = Xoshiro(7104)
     q = everyPart(rng, T)
     sizes, _, into = largerLayout(rng, q)

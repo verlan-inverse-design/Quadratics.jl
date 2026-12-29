@@ -41,8 +41,8 @@ const DEBUGGING = EXTENDED ||
 # (developer notes §9).
 const BACKENDS = NamedTuple[
     (name = "CPU", to = identity, array = Array, fuses = false,
-     eltypes = EXTENDED ? (Float64, Double64, BigFloat, ComplexF64,
-                           Complex{Double64}, Complex{BigFloat}) :
+     eltypes = EXTENDED ? (Float64, Twice64, BigFloat, ComplexF64,
+                           Complex{Twice64}, Complex{BigFloat}) :
                           (Float64,)),
     (name = "JLArray", to = x -> adapt(JLArray, x), array = JLArray,
      fuses = false, eltypes = EXTENDED ? (Float64, ComplexF64) :
@@ -64,9 +64,9 @@ singleTypes(B) = map(T -> T <: Complex ? ComplexF32 : Float32, machineTypes(B))
 
 # The element types of the batteries whose claims are about precision (the
 # solvers on plain quadratics; a Lagrangian's certificates and its Hessian's
-# energy split): on the CPU they keep Double64 outside the extended tier,
+# energy split): on the CPU they keep Twice64 outside the extended tier,
 # where a tolerance written for Float64 passes every test in Float64.
-precisionTypes(B) = B.name == "CPU" && !EXTENDED ? (B.eltypes..., Double64) :
+precisionTypes(B) = B.name == "CPU" && !EXTENDED ? (B.eltypes..., Twice64) :
                                                    B.eltypes
 
 # The element types of the batteries on mixed quadratics, whose element type
@@ -135,11 +135,11 @@ agree(a, b, scale, T) = abs(a - b) <= tolerance(T) * scale
 
 # Whether two scalars agree to a tolerance as `isapprox` defines it for
 # numbers: equal, or finite with |x − y| ≤ max(atol, rtol·max(|x|, |y|)).
-# DoubleFloats' method for two Double64s, which its methods for a Double64
-# and another real call, passes whenever the high parts are equal, whatever
-# rtol asks, and never asks less than 1e-32: a scalar held to a few of
-# Double64's ε by `≈` was held to Float64's. A scalar that is or may be a
-# Double64 is compared with this (developer notes §9).
+# A scalar that is or may be of a high-precision type is compared with
+# this, which asks of every type what it says. (The `isapprox` of the
+# double-double tier's first supplier passed two numbers whose first words
+# were equal, whatever rtol asked: a scalar held to a few of that type's ε
+# by `≈` was held to Float64's; developer notes §9.)
 within(x::Number, y::Number; rtol::Real = 0, atol::Real = 0)::Bool =
     x == y || (isfinite(x) && isfinite(y) &&
                abs(x - y) <= max(atol, rtol * max(abs(x), abs(y))))

@@ -124,11 +124,11 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 runs the standard tier, the checks up the chain: the Lagrangian and its slots
 against dense references, the lifted and held programs, the barrier model's
 loop, the randomized campaigns and every example of the manual, on plain
-arrays in Float64 (and Double64 where a claim is about precision) and on
+arrays in Float64 (and Twice64 where a claim is about precision) and on
 JLArrays (a CPU-hosted GPU array, with scalar indexing disabled) in
 ComplexF64; and one compact check of each contract that nothing above reaches:
 the interface and its refusals, the linear algebra backends, a device, each
-operation once in Double64 and BigFloat. It takes about 40 minutes with four
+operation once in Twice64 and BigFloat. It takes about 40 minutes with four
 threads on a desktop processor and about 50 in CI, mostly compilation. A check
 up the chain flags what goes wrong lower down it; to pinpoint the error,
 `QUADRATICS_DEBUGGING=true` runs the debugging tier, which adds the
@@ -185,26 +185,39 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   using Quadratics: Quadratic, solve        # or bring in what you use
   ```
 
-  `types.jl` holds every struct and abstract type. `quadratic.jl` holds the
-  quadratic's constructors, its evaluations and the operator A; its variable
+  `types/` holds every struct and abstract type, a file a layer.
+  `quadratic/` holds the
+  quadratic: its factored part (`factored.jl`), its constructors
+  (`construct.jl`), its evaluations and the operator A (`operations.jl`),
+  the bounds on A (`bounds.jl`), its dense homogeneous matrix
+  (`reference.jl`) and the projector of the equalities it is held to
+  (`equalities.jl`); its variable
   splits into blocks (`blocks.jl`), smaller quadratics are placed into larger
-  ones by weighted sums (`placement.jl`), and `pointwise.jl` factors the
+  ones by weighted sums (`placement.jl`) and read back on some of their
+  blocks (`retract.jl`), and `pointwise.jl` factors the
   pointwise part D + Ξ at the shifts the solvers need; `mixed.jl` holds
   the quadratics on real and complex blocks at once, and their
   realification. `solve/` holds the
-  solves and definiteness checks, direct and iterative, `blockPlan.jl` the
+  solves and definiteness checks: their interface, the direct methods
+  (`direct/`, with the bordered system, its formation and its refinement
+  beside it), the methods by products (`iterative/`), the columns' basis,
+  the wall's span and a block plan's border; `blockPlan.jl` and `chunks.jl`
+  hold the
   chunks of blocks the direct methods split their work into,
   `splitCertificate.jl` the split certificate of λ_min, `wallComplement.jl`
   the check on the wall's complement, `workspace.jl` the storage they
   reuse, and `linalg/` the linear algebra pipelines behind one interface: faer
   or LAPACK for CPU arrays of machine floats, the vendor libraries for GPU
   arrays, and plain Julia for everything else, in particular the high-precision
-  tiers Double64 and BigFloat (`arrays.jl` holds the array helpers they share,
-  `device.jl` the copies between host and device). `rules/` holds the rule
+  tiers Twice64 and BigFloat (`arrays.jl` holds the array helpers they share,
+  `device.jl` the copies between host and device, `twice.jl` the package's
+  double-double number, `Twice64`). `rules/` holds the rule
   parts: operators known only through their own code, such as Green functions,
   with their interface, solvers and conformance kit. `qcqp/` holds the
-  Lagrangian: constraint families (`families.jl`), the type and its shared state
-  (`lagrangian.jl`), the operations on an evaluation slot (`evalSlots.jl`), the
+  Lagrangian: constraint families (`families/`, a file a kind), the type and
+  its shared state (`lagrangian.jl`), the operations on an evaluation slot
+  (`slots.jl`, with the bounds behind its certificates, what a caller keeps
+  between calls and the assembly of its sums in files of their own), the
   wall sources' recombination (`walls.jl`), the full dual's operations in
   the underlying multipliers (`underlying.jl`) and the barrier model
   (`barrierModel.jl`).

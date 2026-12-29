@@ -214,7 +214,7 @@ end
 # never pays for its eigenvalues (developer notes §6).
 function _normU²(compressed::_Compressed{RealT})::RealT where {RealT}
     gram₊ = compressed.gram₊
-    return RealT(_gramNorm²((gram₊ + gram₊') / 2))
+    return RealT(_gramNorm²(hermitianPart(gram₊)))
 end
 
 # Whether a group of a compression's input is an equality group: a factor
@@ -228,31 +228,6 @@ _isHard(group::NamedTuple)::Bool = get(group, :hard, false)
 _hasHardColumns(compressed::_Compressed)::Bool = any(isinf, compressed.Λhost)
 _finiteCore(Λ::AbstractVector)::AbstractVector =
     ifelse.(isinf.(Λ), zero(eltype(Λ)), Λ)
-
-# The equality columns of a compression's input must be independent: with
-# the columns `ranges` of the stacked Gram matrix scaled to unit norm, the
-# least eigenvalue of their Gram matrix exceeds `tolerance`. A zero column
-# and a set that spans less than its number are refused here, where the
-# bordered systems would be singular and their counts wrong by the columns
-# in excess.
-function _checkIndependent(gram::AbstractMatrix, ranges::AbstractVector,
-                           tolerance::Real)::Nothing
-    isempty(ranges) && return nothing
-    columns = reduce(vcat, collect.(ranges))
-    G = Array(gram)[columns, columns]
-    norms = sqrt.(real.(diag(G)))
-    all(ν -> ν > 0 && isfinite(ν), norms) || throw(ArgumentError(
-        "an equality (Equalities) has a zero column, or one that is not " *
-        "finite"))
-    scaled = G ./ norms ./ transpose(norms)
-    least = minimum(hermitianEigenvalues((scaled .+ scaled') ./ 2))
-    least > tolerance || throw(ArgumentError(
-        "the quadratic's equalities (Equalities) are not independent: the " *
-        "least eigenvalue of their columns' Gram matrix, columns of unit " *
-        "norm, is $(Float64(least)), within the tolerance $tolerance of " *
-        "zero. State each identity once"))
-    return nothing
-end
 
 # The Gram matrix of a compression's stacked U₊, Q₊ᴴ(UᴴU)Q₊, block by block
 # (Q₊ is block diagonal: a selection of columns for a diagonal core), over

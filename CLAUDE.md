@@ -68,11 +68,12 @@ before changing any solver, and keep both documents in step with the code.
   (Compat.jl; a no-op on Julia 1.10), and callers qualify names or import them:
   `import Quadratics as Quad`, `Quad.solve(q)`. Tests import what they use
   explicitly and reach internals as `Quadratics._name`.
-- Every struct and abstract type is defined in `src/types.jl`; every other file
-  puts its core functions first and the helpers they share after them; every
-  function definition declares its return type (abstract where an exact type
-  would convert a value). The module file lists the public interface apart
-  from the lower-level names, each group naming its file.
+- Every struct and abstract type is defined in `src/types/`, a file a layer,
+  included in the order in which the types build on each other; every other
+  file puts its core functions first and the helpers they share after them;
+  every function definition declares its return type (abstract where an exact
+  type would convert a value). The module file lists the public interface
+  apart from the lower-level names, each group naming its file.
 - Do not commit the package's `Manifest.toml`.
 
 ## Conventions
@@ -94,9 +95,16 @@ before changing any solver, and keep both documents in step with the code.
   install without Rust (developer notes §8). Keep the two in step: new
   routines go through the shared interface, for both.
 - Keep a separate pure-Julia pipeline for the high-precision tiers, double-double
-  (`Double64`) and BigFloat, as an independent reference for testing. faer's own
+  (`Twice64`) and BigFloat, as an independent reference for testing. faer's own
   double-double (`fx128`) is broken in faer 0.24.4 (developer notes §8); do not
   route double-double through faer until that is fixed upstream.
+- `Twice64` (`src/linalg/twice.jl`) is the package's own number:
+  MultiFloats.jl's two-word arithmetic on finite numbers, word for word, with
+  IEEE arithmetic's results where an infinity, a zero or a NaN is involved,
+  as every element type has them. No other file names the supplier. The
+  certified counts rest on its operations' rounding bounds (developer notes
+  §8, "The extended type's arithmetic"): a change of supplier, or of its
+  version, reads them again.
 - Naming: camelCase for functions and variables; Greek letters where the notes
   use them (`β`, not `beta`); capitals for matrices and operators (`D`, not
   `d`); notation from the notes, e.g. `wₖ` for the wall sources and
@@ -172,8 +180,8 @@ before changing any solver, and keep both documents in step with the code.
   `src/linalg/` the package is one code path for both kinds of array; the
   backends' own routines are tested in every element type
   (`test/test_linalg.jl`, in the debugging tier), compact testsets run each
-  operation once in Double64 and BigFloat, and the batteries whose claims
-  are about precision keep Double64 on the CPU (`precisionTypes`).
+  operation once in Twice64 and BigFloat, and the batteries whose claims
+  are about precision keep Twice64 on the CPU (`precisionTypes`).
 - The tests run at a standard thread count, four: `test/runtests.jl` sets
   four BLAS threads (OpenBLAS's default count is the machine's, and the
   count can steer a solve's path, the plan's W8), and CI runs four Julia
@@ -209,18 +217,19 @@ before changing any solver, and keep both documents in step with the code.
   runs: a testset that names element types of its own compiles
   combinations nothing else shares.
 - References are independent of the code under test: dense matrices, the
-  pure-Julia pipeline in BigFloat or Double64, and closed forms. The dense
+  pure-Julia pipeline in BigFloat or Twice64, and closed forms. The dense
   reference of a quadratic is `denseHomogeneous(q)` (`test/helpers.jl`):
   its homogeneous matrix built from the stored parts by loops, in BigFloat,
   every part included (offsets, couplings on rules' ports, rule terms), with
   the magnitudes of each entry's terms; `exactSystem`, `denseRuleA` and
   `denseLinear` are views of it. No battery's reference goes through
   `homogeneousMatrix`, `linearTerm` or another operation under test.
-- A scalar that is or may be a Double64 (a battery's `T`) is compared with
-  `within(x, y; rtol, atol)` (`test/helpers.jl`), never with `≈`:
-  DoubleFloats' `isapprox` passes two Double64s whose high words agree,
-  whatever `rtol` asks (developer notes §9). Arrays compare norms and may
-  use `≈`.
+- A scalar that is or may be of a high-precision type (a battery's `T`) is
+  compared with `within(x, y; rtol, atol)` (`test/helpers.jl`), never with
+  `≈`, so that every type is asked what the test says (the `isapprox` of the
+  double-double tier's first supplier passed two numbers whose high words
+  agreed, whatever `rtol` asked; developer notes §9). Arrays compare norms
+  and may use `≈`.
 - `test/test_stress.jl` runs randomized campaigns (random quadratics with the
   hard features at once, the same on mixed real and complex quadratics with
   and without rules, subset-sum Lagrangians tuned to the wall, quadratics

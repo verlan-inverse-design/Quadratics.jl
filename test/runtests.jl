@@ -3,22 +3,26 @@
 import Quadratics
 using Quadratics: BlockLayout, CarriedSplit, ComplexQuadratic,
     ConjugateGradient,
-    DeviceBackend, DirectEigen, DirectSolve, Double64, FaerBackend,
+    DeviceBackend, DirectEigen, DirectSolve, FaerBackend,
     JuliaBackend, LUFactorization, LapackBackend, Lifted, LowRank,
     PointwiseCoupling, PointwiseFactorization, PointwiseStructure,
     PreconditionedLanczos, Quadratic, RuleUndefinedError, SplitLanczos,
     WallComplement, Workspace, applyA,
     applyA!, blockCount, blockRange, blockView, choleskySolve, cpuBackend,
-    definiteCheck, embed, evaluate, factorLU, hMul, hMul!, hPair,
+    definiteCheck, embed, evaluate, factorLU, gramRange, hMul, hMul!, hPair,
     hasNormBound, hermitianEigen, hermitianEigenvalues, hermitianInertia,
-    homogeneousMatrix, innerProduct, isPositiveDefinite, lift, liftedFactor,
+    hermitianPart, hermitianPencil, homogeneousMatrix, innerProduct,
+    isPositiveDefinite, lift, liftedFactor,
     linearAlgebraBackend, multiply, multiply!, normBound, pair, place, scale,
     scale!, setCPUBackend!, solve, solveLU, spectrumBounds, traceInner,
     weightedSum,
     weightedSum!, solve!, definiteCheck!, sumPlan, SumPlan, InertiaCount,
     workspaceArray, constantTerm, linearTerm, OffsetDiagonal, blockPlan,
-    BlockPlan
+    BlockPlan, Twice64, extendedType
 using Adapt
+# LinearAlgebra's eigenvalues and singular values of dense matrices in the
+# high-precision types, for the references.
+using GenericLinearAlgebra
 using JLArrays
 using LinearAlgebra
 using Random
@@ -63,6 +67,15 @@ BLAS.set_num_threads(TEST_THREADS)
 @info "CPU: $(Sys.cpu_info()[1].model) ($(Sys.CPU_NAME)), " *
       "$(Sys.CPU_THREADS) logical processors; $(Threads.nthreads()) Julia " *
       "threads, $(BLAS.get_num_threads()) BLAS threads"
+# How this process compiles, for reading a run's time, which is mostly the
+# compiler's: the optimization level (CI's standard tier runs at 1,
+# developer notes §9, "The tests' optimization level"), whether bounds are
+# checked everywhere, as `Pkg.test` asks, and whether lines are counted for
+# coverage.
+@info "Julia $VERSION at -O$(Base.JLOptions().opt_level); bounds checked " *
+      ("as written", "everywhere", "nowhere")[
+          Base.JLOptions().check_bounds + 1] * "; coverage " *
+      (Base.JLOptions().code_coverage == 0 ? "not counted" : "counted")
 
 # The test files, in the order of a whole run. A run may name some of them,
 # `Pkg.test(test_args = ["test_solve.jl"])` or, from an environment with the
@@ -76,6 +89,7 @@ const TEST_FILES = [
     "test_linalg.jl",          # the linear algebra backends
     "test_solve.jl",           # solve and definiteCheck
     "test_blockedSolve.jl",    # the solvers on blocks and couplings
+    "test_runs.jl",            # the passes over the rows in runs
     "test_blockPlan.jl",       # block plans and the block path
     "test_columnBasis.jl",     # the factored part's columns' basis
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
@@ -100,9 +114,9 @@ const TEST_FILES = [
 # (helpers.jl, the tiers): the debugging tier runs them, and so does a run
 # that names them.
 const DEBUGGING_FILES = [
-    "test_pointwise.jl", "test_blockPlan.jl", "test_lagrangianNeeds.jl",
-    "test_rules.jl", "test_ruleSolve.jl", "test_ruleParameter.jl",
-    "test_equalities.jl"]
+    "test_pointwise.jl", "test_runs.jl", "test_blockPlan.jl",
+    "test_lagrangianNeeds.jl", "test_rules.jl", "test_ruleSolve.jl",
+    "test_ruleParameter.jl", "test_equalities.jl"]
 @assert DEBUGGING_FILES ⊆ TEST_FILES
 unknown = setdiff(ARGS, TEST_FILES)
 isempty(unknown) || error("no test file named $(join(unknown, ", ")); the " *

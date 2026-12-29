@@ -1,6 +1,6 @@
 # Blocks of the variable, rule labels and pointwise couplings (developer
 # notes §3). The types (BlockLayout, RuleUndefinedError, PointwiseCoupling)
-# are in src/types.jl.
+# are in src/types/.
 #
 # The variable x splits into K blocks, one per optimization variable: the
 # design variable and its auxiliaries. x, b and D stay flat arrays and the
@@ -257,9 +257,12 @@ _dimension(layout::BlockLayout)::Int = sum(layout.sizes; init = 0)
 _defaultSizes(n::Integer)::Vector{Int} = n == 0 ? Int[] : [Int(n)]
 
 # The K × K label matrix: all :matrix by default; otherwise checked to be
-# symmetric with entries :matrix or :rule, and copied.
-function _checkLabels(labels, K::Integer)::Matrix{Symbol}
-    labels === nothing && return fill(:matrix, K, K)
+# symmetric with entries :matrix or :rule, and copied, as the pairs
+# labelled :rule (`_RuleLabels`; another quadratic's labels are checked
+# already).
+function _checkLabels(labels, K::Integer)::_RuleLabels
+    labels === nothing && return _RuleLabels(K, Set{Tuple{Int, Int}}())
+    labels isa _RuleLabels && labels.blocks == K && return copy(labels)
     labels isa AbstractMatrix || throw(ArgumentError(
         "labels must be a K × K matrix of Symbols"))
     size(labels) == (K, K) || throw(DimensionMismatch(
@@ -274,7 +277,26 @@ function _checkLabels(labels, K::Integer)::Matrix{Symbol}
             "labels must be symmetric; block ($k, $l) is " *
             ":$(labels[k, l]) but ($l, $k) is :$(labels[l, k])"))
     end
-    return Matrix{Symbol}(labels)
+    return _RuleLabels(K, Set{Tuple{Int, Int}}(
+        (k, l) for k in 1:K for l in k:K if labels[k, l] === :rule))
+end
+
+# The labels as a matrix: :rule at the pairs kept, :matrix elsewhere.
+Base.size(labels::_RuleLabels)::Tuple{Int, Int} =
+    (labels.blocks, labels.blocks)
+function Base.getindex(labels::_RuleLabels, k::Int, l::Int)::Symbol
+    @boundscheck checkbounds(labels, k, l)
+    return minmax(k, l) in labels.rule ? :rule : :matrix
+end
+Base.copy(labels::_RuleLabels)::_RuleLabels =
+    _RuleLabels(labels.blocks, copy(labels.rule))
+
+# Label every pair of `blocks` :rule (a rule term's blocks).
+function _labelRule!(labels::_RuleLabels, blocks)::_RuleLabels
+    for k in blocks, l in blocks
+        k <= l && push!(labels.rule, (Int(k), Int(l)))
+    end
+    return labels
 end
 
 # The fields of a mixed layout, checked: one per block, :real or :complex.

@@ -1,6 +1,6 @@
 # The conformance kit (developer notes §11): the checks every new rule runs
 # first, against references built from its own products. The type
-# (RuleReport) is in src/types.jl.
+# (RuleReport) is in src/types/.
 
 """
     checkRule(rule, ϑ; σ = 0, T = nothing, rng = Xoshiro(0), tolerance,
@@ -84,7 +84,8 @@ parameter that declares none. `T` is the element type of the checks and the
 coupled quadratic (by default promoted from the rule's, the parameter's and
 `like`'s); give it for a complex rule with a real parameter. The kit converts
 the built-in parameters to T, as a quadratic converts its rule terms' (a
-Float64 parameter of a Double64 rule is checked in Double64); a parameter of
+Float64 parameter of a rule in a wider type is checked in that type); a
+parameter of
 another kind is checked as it is, so one that rounds to a coarser type than
 T fails `:linear` and `:absorb`, as it would lose those digits in the
 solves.
@@ -133,8 +134,8 @@ function checkRule(rule::RulePart, ϑ; σ::Real = 0, T = nothing,
     bound = RealT(_ruleNormBound(rule, ϑ, probe))
     dense = m <= denseLimit ? _denseOperator(X -> apply(ϑ, X), like, T, m) :
                               nothing
-    normR = dense === nothing ? bound : RealT(opnorm(Hermitian(
-                                            (dense + dense') / 2)))
+    normR = dense === nothing ? bound :
+            RealT(_denseNorm(Hermitian((dense + dense') / 2)))
     scale = max(normR, floatmin(RealT))
 
     # The products: Hermitian, linear in ϑ, closed under the updates.
@@ -232,7 +233,7 @@ function checkRule(rule::RulePart, ϑ; σ::Real = 0, T = nothing,
             quotients = [real(dot(w, Hermitian((dense + dense') / 2) * w)) /
                          real(dot(w, w)) for w in eachcol(Wh)]
             detail = "best Rayleigh quotient $(minimum(quotients)), λ_min " *
-                     "$(eigmin(Hermitian((dense + dense') / 2)))"
+                     "$(_denseLeast(Hermitian((dense + dense') / 2)))"
         end
         record(:witnesses, good ? 0 : Inf, 0, detail)
     end
@@ -294,7 +295,8 @@ function _checkCoupled!(record, guarded, rule::RulePart, ϑ, ::Type{T}, dense,
     m = parameterSize(ϑ)
     r = portCount(rule)
     ports = [j for j in 1:r if absorbsPorts(ϑ, (j,))]
-    scale = max(RealT(opnorm(Hermitian((dense + dense') / 2))), one(RealT))
+    scale = max(RealT(_denseNorm(Hermitian((dense + dense') / 2))),
+                one(RealT))
     k = length(ports)
     n = m + k * m
     # Block 1 is the rule; block 2 the auxiliaries, its g-th run of m coupled
@@ -340,14 +342,15 @@ function _checkCoupled!(record, guarded, rule::RulePart, ϑ, ::Type{T}, dense,
            "the quadratic's products against its dense form")
     reference = A \ (b .- U * (C * β))
     values = sort(real.(eigvals(Hermitian(ComplexF64.(A)))))
-    guarded(:coupledSolve, tolerance * cond(A), () -> begin
+    condition = _denseCondition(A)
+    guarded(:coupledSolve, tolerance * condition, () -> begin
         worst = zero(RealT)
         for route in (hasRuleFactorization(rule) ? (q, withheld) :
                                                    (withheld,))
             x = Array(solve(route).x)
             worst = max(worst, norm(x - reference) / norm(reference))
         end
-        record(:coupledSolve, worst, tolerance * cond(A),
+        record(:coupledSolve, worst, tolerance * condition,
                "the direct solve" * (hasRuleFactorization(rule) ?
                                      " (factored and by MINRES)" :
                                      " (by MINRES)") *
@@ -466,7 +469,7 @@ function _checkRealified!(record, guarded, rule::RulePart, ϑ, K, ϑ₂,
                norm(realified - reference) / norm(reference), tolerance,
                "against R(ϑ)x + Σⱼₗ Lⱼᴴ(conj(Kⱼₗ) ∘ conj(Lₗx)), dense")
         symmetric = Symmetric((reference + reference') / 2)
-        normR̃ = RealT(opnorm(symmetric))
+        normR̃ = RealT(_denseNorm(symmetric))
         estimated = !_ruleBounded(rule, improper)
         record(:realifiedNormBound, normR̃ > bound * (1 + 10 * eps(RealT)) ?
                                     (normR̃ - bound) / normR̃ : zero(RealT),
@@ -538,7 +541,8 @@ function _checkMixedCoupled!(record, guarded, rule::RulePart, ϑ, K,
     m = parameterSize(ϑ)
     r = portCount(rule)
     ports = [j for j in 1:r if absorbsPorts(ϑ, (j,))]
-    scale = max(RealT(opnorm(Hermitian((dense + dense') / 2))), one(RealT))
+    scale = max(RealT(_denseNorm(Hermitian((dense + dense') / 2))),
+                one(RealT))
     k = length(ports)
     auxiliary = max(k, 1) * m
     nc, n = m + auxiliary, 2m + auxiliary          # coordinates, rows
@@ -773,4 +777,22 @@ function _realifiedDense(v::AbstractVector)::Vector
     R[1:2:end] .= real.(v)
     R[2:2:end] .= imag.(v)
     return R
+end
+
+# ‖H‖₂ and λ_min of a dense Hermitian matrix on the host, and the condition
+# number of one: LinearAlgebra's where it has the element type, and from
+# the package's own eigenvalues (`hermitianEigenvalues`, the pure-Julia
+# pipeline's) in the high-precision types, which LinearAlgebra does not
+# factor.
+const _DenseHermitian = Union{Hermitian, Symmetric}
+_denseNorm(H::_DenseHermitian)::Real =
+    eltype(H) <: LinearAlgebra.BlasFloat ? opnorm(H) :
+    maximum(abs, hermitianEigenvalues(Matrix(H)))
+_denseLeast(H::_DenseHermitian)::Real =
+    eltype(H) <: LinearAlgebra.BlasFloat ? eigmin(H) :
+    minimum(hermitianEigenvalues(Matrix(H)))
+function _denseCondition(A::AbstractMatrix)::Real
+    eltype(A) <: LinearAlgebra.BlasFloat && return cond(A)
+    sizes = abs.(hermitianEigenvalues(Matrix(A)))
+    return maximum(sizes) / minimum(sizes)
 end

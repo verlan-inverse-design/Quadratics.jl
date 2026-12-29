@@ -80,7 +80,7 @@ function _restricted(q::Quadratic{T},
     F = _subtractEqualities!(_zerosLike(like, T, n, m), projector,
                              -Matrix{T}(I, m, m))
     Ginv = _gramSolve(projector, Matrix{T}(I, m, m))
-    Ginv = (Ginv .+ Ginv') ./ 2
+    Ginv = hermitianPart(Ginv)
     φ = _equalityOffsets(projector)
     shifted = any(!iszero, φ)
     x₀ = _subtractEqualities!(_zerosLike(like, T, n, 1), projector,
@@ -100,13 +100,13 @@ function _restricted(q::Quadratic{T},
     q.D === nothing || (BF .= q.D.diag .* F)
     q.couplings === nothing || _applyCouplings!(BF, q, F)
     q.rules === nothing || _applyRules!(BF, q, F)
-    FBF = Array(multiply(F', BF))
-    top = Ginv * ((FBF .+ FBF') ./ 2) * Ginv .+ σ .* Ginv
+    FBF = _onHost(multiply(F', BF))
+    top = Ginv * hermitianPart(FBF) * Ginv .+ σ .* Ginv
     core = [top (-σ) .* Ginv; (-σ) .* Ginv zeros(T, m, m)]
     columns = _zerosLike(like, T, n, 2m)
     view(columns, :, 1:m) .= F
     view(columns, :, m+1:2m) .= BF ./ σ
-    push!(groups, LowRank(columns, onDevice((core .+ core') ./ 2)))
+    push!(groups, LowRank(columns, onDevice(hermitianPart(core))))
 
     # The linear part, Pb − Πg − Ξx₀ (with rule parts R, g less Rx₀ and
     # the last term (Ξ + R)x₀: a rule term has no offsets, as a coupling
@@ -203,15 +203,15 @@ end
 # slot), is formed here when nothing; the results are the same either way,
 # its products with the pointwise part counted as when it is formed.
 # `kept`: what a caller keeps of conjugate gradients' set-up from one call
-# to the next (`_CGKept`, src/solve/iterative.jl), or nothing. `given`: the
-# quadratic whose solved form q is.
+# to the next (`_CGKept`, src/solve/iterative/kept.jl), or nothing. `given`:
+# the quadratic whose solved form q is.
 function _heldSolve!(method::SolveMethod, q::Quadratic, X::AbstractVecOrMat,
                      W, workspace::Workspace; deflation = nothing,
                      restricted::Union{Nothing, _Restricted} = nothing,
                      kept::Union{Nothing, _CGKept} = nothing,
                      given::Quadratic = q)::SolveResult
     # The stiff columns are held with the equalities (`_stiffHeld`,
-    # src/solve/iterative.jl).
+    # src/solve/iterative/stiff.jl).
     stiff, made = method isa ConjugateGradient ?
                   _keptStiff!(kept, method, q, nothing) : (nothing, false)
     stiff === nothing ||
@@ -361,7 +361,7 @@ end
 # columns: the held quadratic's own search came first (`_heldSolve!`), and
 # the search would compress the group of the equalities' columns, 2m
 # columns on every row, to find none. Lanczos holds its congruence
-# (`_heldCongruence`, src/solve/iterative.jl; the split's first run is
+# (`_heldCongruence`, src/solve/iterative/lanczos.jl; the split's first run is
 # Lanczos's).
 _heldKeyword(method, restricted::_Restricted)::NamedTuple = (;)
 _heldKeyword(::Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos},
@@ -401,8 +401,8 @@ function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
     RealT = real(T)
     onDevice(A)::AbstractMatrix = _onDeviceOf(F, A)
     MF = bare!(similar(F, TZ), F)
-    gram = Array(multiply(F', MF))
-    gram = (gram .+ gram') ./ 2
+    gram = _onHost(multiply(F', MF))
+    gram = hermitianPart(gram)
     lengths = abs.(real.(diag(gram)))
     (all(isfinite, gram) && all(>(0), lengths)) || return nothing
     scaling = inv.(sqrt.(lengths))
@@ -412,7 +412,7 @@ function _heldPreconditioner(restricted::_Restricted, bare!, ::Type{TZ};
      count(<(0), values) == negativeCount) || return nothing
     inverse = vectors * Diagonal(inv.(values)) * vectors'
     V = multiply(MF, onDevice(inverse .* scaling .* scaling'))
-    FV = Array(multiply(F', V))
+    FV = _onHost(multiply(F', V))
     # FᴴV = I but for the rounding of G̃'s inverse: where it is far from
     # that, the inverse resolved nothing.
     (all(isfinite, FV) && opnorm(FV - I, 1) < 1 / 2) || return nothing

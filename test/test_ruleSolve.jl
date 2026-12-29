@@ -752,7 +752,7 @@ denseRule(rule::WitnessRule, ϑ::DiagonalParameter, W = nothing) =
     values = hermitianEigen(JuliaBackend(), denseRuleA(build(false);
                                                       W = BigFloat))[1]
     λmin, normA = values[1], maximum(abs, values)
-    # Float64's √ε in every type: at Double64's the search fills all 15
+    # Float64's √ε in every type: at Twice64's the search fills all 15
     # coordinates from either start, in as many products.
     tolerance = RealT(sqrt(eps()))
     for method in (TwoPathDavidson(T; tolerance, blockSize = 1),

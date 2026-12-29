@@ -1,5 +1,6 @@
 # The pure-Julia pipeline: plain loops for any element type, in particular
-# the high-precision tiers Double64 and BigFloat (developer notes §8). It
+# the high-precision tiers, `Twice64` (double-double) and BigFloat
+# (developer notes §8). It
 # deliberately uses neither faer nor LinearAlgebra's factorizations, so that
 # it is an independent reference for testing: each routine is the textbook
 # algorithm, written for clarity over speed.
@@ -22,9 +23,9 @@ end
 # Of a real factor in double precision and columns in twice it, as the
 # errors of a refinement and the projections beside a wall's span take them,
 # by the sums' own kernel.
-function multiply!(::JuliaBackend, C::AbstractMatrix{Double64},
-                   A::AbstractMatrix{Float64}, B::AbstractMatrix{Double64},
-                   α::Real, β::Real)::AbstractMatrix{Double64}
+function multiply!(::JuliaBackend, C::AbstractMatrix{Twice64},
+                   A::AbstractMatrix{Float64}, B::AbstractMatrix{Twice64},
+                   α::Real, β::Real)::AbstractMatrix{Twice64}
     _checkProduct(C, A, B)
     B = isone(α) ? Matrix(B) : α .* B
     iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
@@ -38,16 +39,42 @@ end
 # arithmetic's floor shows in the projections beside its wall's span. The
 # innermost loop is over the sums, which are independent, so that it is
 # compiled to vector instructions (developer notes §6, "The revision: B
-# formed again").
-function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
-                         X::Matrix{Double64})::AbstractMatrix{Double64}
+# formed again"). A product of `_TWICE_TERMS` terms or more takes its rows in
+# pieces of `_TWICE_ROWS`, all of a piece's sums before the next piece, on
+# Julia's threads where there are several: a row's sum takes its terms in
+# the same order whichever piece and thread it is on, so that the bits are
+# those of one pass (§9, "The product in twice the precision in pieces").
+function _addTwiceTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
+                         X::Matrix{Twice64})::AbstractMatrix{Twice64}
     size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
-    high, low = [y.hi for y in Y], [y.lo for y in Y]
+    high, low = [_words(y)[1] for y in Y], [_words(y)[2] for y in Y]
     rest = zeros(size(Y))
+    n = size(M, 1)
+    piece = length(M) * size(X, 2) < _TWICE_TERMS ? max(n, 1) : _TWICE_ROWS
+    _forEachChunk(cld(n, piece)) do c
+        _addTwiceRows!(high, low, rest, M, X, (c-1)*piece+1:min(c * piece, n))
+    end
+    # The first sum is exact, and the second rounds once.
+    Y .= Twice64.(high) .+ low .+ rest
+    return Y
+end
+
+# How many rows of a product in twice the precision are taken at a time
+# (`_addTwiceTimes!`): a piece of them, with its sums' three words, stays in
+# a core's cache for all of its columns. And the terms from which a product
+# is taken in pieces: about a millisecond of them, under which the threads
+# do not pay.
+const _TWICE_ROWS = 1024
+const _TWICE_TERMS = 2^20
+
+# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words.
+function _addTwiceRows!(high::Matrix{Float64}, low::Matrix{Float64},
+                        rest::Matrix{Float64}, M::Matrix{Float64},
+                        X::Matrix{Twice64}, rows::UnitRange{Int})::Nothing
     @inbounds for c in axes(X, 2), l in axes(X, 1)
-        t, tₗ = X[l, c].hi, X[l, c].lo
-        @simd ivdep for k in axes(M, 1)
+        t, tₗ = _words(X[l, c])
+        @simd ivdep for k in rows
             u = M[k, l]
             q, qₗ = u * t, u * tₗ
             high[k, c], e = _twoSum(high[k, c], q)
@@ -57,8 +84,7 @@ function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
             rest[k, c] += (e₁ + e₂) + (e₃ + fma(u, tₗ, -qₗ))
         end
     end
-    Y .= Double64.(high) .+ low .+ rest
-    return Y
+    return nothing
 end
 
 # a + b as it rounds, and what that leaves of it, exactly.
@@ -227,11 +253,47 @@ function hermitianEigenvalues(::JuliaBackend, A::AbstractMatrix;
     return sort!([real(H[i, i]) for i in 1:n])
 end
 
+# The eigenvalues alone, with the rotations that gave them: for a caller
+# that needs the eigenvectors of some of its matrices only, and learns which
+# from the eigenvalues. The vectors are the rotations' product
+# (`_accumulatedVectors`), `hermitianEigen`'s bit for bit, at the cost that
+# they add to the sweeps and without a second run of them.
+function _recordedEigenvalues(A::AbstractMatrix; maxSweeps::Integer = 100
+                              )::Tuple{Vector, _JacobiRotations}
+    n = _checkSquare(A)
+    H = _hermitianFromLower(A)
+    T = eltype(H)
+    rotations = _JacobiRotations(real(T)[], Tuple{Int, Int}[],
+                                 NTuple{4, T}[])
+    _jacobi!(H, nothing, maxSweeps, rotations)
+    append!(rotations.values, (real(H[i, i]) for i in 1:n))
+    return sort(rotations.values), rotations
+end
+
+# The eigenvectors that recorded rotations accumulate, in the order of the
+# sorted eigenvalues: each rotation on the columns (p, q) of the identity,
+# in the sweeps' order and with their operations.
+function _accumulatedVectors(rotations::_JacobiRotations{T}
+                             )::Matrix{T} where {T}
+    n = length(rotations.values)
+    V = Matrix{T}(I, n, n)
+    for ((p, q), (J11, J12, J21, J22)) in
+            zip(rotations.pairs, rotations.entries)
+        for k in 1:n
+            vp, vq = V[k, p], V[k, q]
+            V[k, p], V[k, q] = vp * J11 + vq * J21, vp * J12 + vq * J22
+        end
+    end
+    return V[:, sortperm(rotations.values)]
+end
+
 # The cyclic Jacobi sweeps of `hermitianEigen` (its docstring) on H in place,
-# with the rotations accumulated into V unless V is nothing, until a sweep
-# makes no rotation.
+# with the rotations accumulated into V unless V is nothing, and recorded in
+# `rotations` where given, until a sweep makes no rotation.
 function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
-                  maxSweeps::Integer)::Nothing
+                  maxSweeps::Integer,
+                  rotations::Union{Nothing, _JacobiRotations} = nothing
+                  )::Nothing
     n = size(H, 1)
     T = eltype(H)
     RealT = real(T)
@@ -258,6 +320,10 @@ function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
             c = inv(sqrt(1 + t^2))
             s = t * c
             J11, J12, J21, J22 = T(c), T(s), -s * conj(e), c * conj(e)
+            if rotations !== nothing
+                push!(rotations.pairs, (p, q))
+                push!(rotations.entries, (J11, J12, J21, J22))
+            end
             for k in 1:n                             # columns p, q of H and V
                 hp, hq = H[k, p], H[k, q]
                 H[k, p], H[k, q] = hp * J11 + hq * J21, hp * J12 + hq * J22

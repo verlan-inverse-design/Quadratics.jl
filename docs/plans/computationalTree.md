@@ -108,7 +108,7 @@ q(x) = c + 2Re(bᴴx) − xᴴAx with A = D + Ξ + Σ_g U_g C_g U_gᴴ + rule pa
 | `_Partition` | the small set S (rows where D − σ is small) and its complement S̄ | `_partition` | `_borderedSystem` |
 | `_BorderedSystem`, `_Formation` | the bordered matrix B of order \|S\| + p, its scaling, the rounding of its formation, its LU once a solve asked | `_borderedSystem`; `_borderSystem` (block plan); `_arrowBlock` (a chunk with the border's columns on it, for a composition's count); `_coupledSystem` (rules) | counts, solves |
 | `_Count`, `_CountBracket` | the number of eigenvalues below a shift with its certified lower and upper ends; a bracket of λ_min by counts | `_inertiaCount`, `_wallCount`, `_arrowCount`; the searches | the searches, a solve's status |
-| `_DirectSetup`, `_ChunkedSetup` (`_BorderedShift`), `_WallSetup` (`_WallSpan`, `_WallShifts`) | a factored A at shift 0, whole, by chunks, or with the wall's span eliminated | `_directSetup`, `_chunkedSetup`, `_wallSetup` | `_directSolve!`; kept in a `SolveSetup` |
+| `_DirectSetup`, `_ChunkedSetup` (`_BorderedShift`), `_WallSetup` (`_WallSpan`, `_Shifts`) | a factored A at shift 0, whole, by chunks, or with the wall's span eliminated | `_directSetup`, `_chunkedSetup`, `_wallSetup` | `_directSolve!`; kept in a `SolveSetup` |
 | `_Restricted` | q held to equalities as an operator of its own, PAP + σΠ | `_restricted` | conjugate gradients and the checks by products on a held quadratic |
 | `_CGSetup`, `_CGKept`, `_ColumnsPreconditioner`, `_HeldPreconditioner` | the iteration's norm, preconditioner and deflation space; what is kept of them from solve to solve | `_cgSetup`, `_cgKept` | `_cgSolve!` |
 
@@ -369,7 +369,7 @@ Everything the dual solve asks of Quadratics, by what it is for. The callers are
 
 | purpose | Quadratics' names | callers |
 |---|---|---|
-| building a program | `Quadratic`, `LowRank`, `Equalities`, `ConstraintFamily` (and the built-in families through `quadraticsFamily`), `Lagrangian`, `SolveSetup`, `BarrierOptions`, `DirectSolve`, `DirectEigen`, `InertiaCount`, `ConjugateGradient`, `SplitLanczos`, `CarriedSplit`, `Double64` | `startDual`, `_buildLagrangian`, `_generatorLagrangian`, `_ownLagrangian`, `_ownReaches`, `lifted.jl`, `_methodFor`, `_freshMethod`, `_checkMethod` |
+| building a program | `Quadratic`, `LowRank`, `Equalities`, `ConstraintFamily` (and the built-in families through `quadraticsFamily`), `Lagrangian`, `SolveSetup`, `BarrierOptions`, `DirectSolve`, `DirectEigen`, `InertiaCount`, `ConjugateGradient`, `SplitLanczos`, `CarriedSplit`, `Twice64`, `extendedType` | `startDual`, `_buildLagrangian`, `_generatorLagrangian`, `_ownLagrangian`, `_ownReaches`, `lifted.jl`, `_methodFor`, `_freshMethod`, `_checkMethod` |
 | a slot's life | `setMultipliers!`, `assemble!`, `solve!`, `definiteCheck!`, `certificates`, `gradient!`, `accept!`, `updateRepresentative!` | `_evaluate!`, `_check!`, `_readSlot!`, `_takeTrial!`, `_boundary!`, `_writeGenerator!` |
 | reading a slot | `moments`, `multipliers`, `quadratic`, `definiteness`, `wallDirection` | throughout |
 | the full dual's products | `underlyingQuadratic!`, `directionQuadratic!`, `lift`, `hMul`, `errors!`, `errorsAlong!`, `pairings!`, `gradientNorms!`, `hessianColumns!`, `solve!(Z, L, k, G)` | `constraints.jl`, `fullDual.jl`, `cap.jl`, `lockIn.jl`, `restore.jl` |
@@ -433,7 +433,7 @@ solve!(L, k) ── direct ──→ _solveKeepingSetup!        solve/direct.jl:
   │ ├ _wallSpan                                       wall.jl:67    Z, AZ, ZᴴAZ, ‖A‖
   │ ├ _wallQuadratic → _heldToSpan                    wall.jl:113   q with Equalities(Z) beside its own
   │ ├ _directSetup of the held quadratic              direct.jl:125   ── the core, below
-  │ ├ _wallInverse                                    wall.jl:196   Ṽ and S̃ in Double64 on the host:
+  │ ├ _wallInverse                                    wall.jl:196   Ṽ and S̃ in Twice64 on the host:
   │ │ │                                               applyA!, Ṽᴴ(AṼ), a Jacobi eigendecomposition
   │ │ └ _wallRefined, _leastResidual!                 wall.jl:785   Ṽ corrected against its residual
   │ └ _wallShifts, _wallCount at 0 and at ±window     the solve's status
@@ -483,7 +483,7 @@ definiteCheck!(L, k) → _definiteCheckInto! → _checkedDefiniteCheck     solve
 │   │ ├ _wallShifted(shifts, ν)                 wall.jl:988   the held quadratic's structure at ν:
 │   │ │                                         _shifted, _partition, _borderedSystem, _inertiaCount
 │   │ ├ solve(ΠW)                               Y = B_ν⁺ΠW by that structure: K columns
-│   │ ├ _wallSchur → _wallParts                 wall.jl:729, 739   in Double64 on the host: Ṽ = Z − P⊥Y,
+│   │ ├ _wallSchur → _wallParts                 wall.jl:729, 739   in Twice64 on the host: Ṽ = Z − P⊥Y,
 │   │ │                                         applyA!, S̃ = Ṽᴴ(A − μ)Ṽ, r = P⊥(A − μ)Ṽ, and S̃'s
 │   │ │                                         eigenvalues (hermitianEigenvalues, JuliaBackend: Jacobi)
 │   │ ├ _wallRefined                            wall.jl:785   while ‖r‖²/δ leaves an eigenvalue undecided:
@@ -509,7 +509,7 @@ definiteCheck!(L, k) → _definiteCheckInto! → _checkedDefiniteCheck     solve
   └ _inverseIteration → _ladderIteration        direct.jl:1071, 1110
 ```
 
-On the subset-sum and cut instances profiled, this branch is where a direct dual solve spends 64 to 92 % of its time: the K × K eigendecompositions and the n × K products in Double64 that `_wallCount` makes at every count, in the pure-Julia backend (`restructure.md`, §2.1).
+On the subset-sum and cut instances profiled, this branch is where a direct dual solve spends 64 to 92 % of its time: the K × K eigendecompositions and the n × K products in the extended type that `_wallCount` makes at every count, in the pure-Julia backend (`restructure.md`, §2.1).
 
 ### 4.4 By products
 
@@ -602,7 +602,7 @@ embed, retract            placement.jl:50, 99    a quadratic on more blocks, or 
 linearAlgebraBackend(arrays...)    linalg/backends.jl:68   chosen from storage and element type
 ├ any array on a GPU                           → DeviceBackend   products on the device; the rest on the host
 ├ strided arrays of one machine float type     → FaerBackend (default) or LapackBackend
-└ anything else (Double64, BigFloat, mixtures) → JuliaBackend    triple loops, cyclic Jacobi, Bunch–Kaufman
+└ anything else (Twice64, BigFloat, mixtures)  → JuliaBackend    triple loops, cyclic Jacobi, Bunch–Kaufman
 ```
 
 | routine | used by |
@@ -682,7 +682,7 @@ The Lagrangian's arrays live on its device; the dual solve's own algebra is on t
 
 Five users, each with its own helpers: the refinement of cancelled solutions (`refinement.jl`), the wall's span (`wall.jl`: `_wallParts`, `_wallRefined`), the columns' basis, the refined certificates (`evalSlots.jl`: `_refinedBounds`, `_refinedEnergy`), and the counts formed again, a composition's among them (`bordered.jl`: `_formedAgain`, `_formedTimes`; `blockPlan.jl`: `_arrowCountAgain`). They share `_extended`, `_inPrecision` and `_projectorIn` (refinement.jl:714–777), and all run through `JuliaBackend`, the "reference" backend, but for the last, whose products go by a kernel of their own (`_addTwiceTimes!`).
 Above them, the playground keeps a whole Lagrangian in that precision for its counts under the margin (`_ownLagrangian`).
-The type is DoubleFloats' `Double64`, named in 30 lines of `src`; Sean's direction of 2026-12-26 is MultiFloats' `Float64x2` in its place (`restructure.md`, §2.9).
+The type is `Twice64` since 2026-12-28, the package's own around MultiFloats' `Float64x2` (the notes' §8, "The extended type's arithmetic"), where it was DoubleFloats' `Double64`; `extendedType(T)` names twice the precision of any element type.
 
 ## 6. Sizes and dependencies
 

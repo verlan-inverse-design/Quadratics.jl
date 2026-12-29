@@ -1,10 +1,73 @@
 # The energy split of the direct methods' bordered system: A⁻¹ read through
 # given columns, with one step of refinement of the split (developer notes
 # §10). It is the solve of a Lagrangian's evaluation slot for a caller's
-# right-hand sides, `solve!(Z, L, k, G)` (src/qcqp/evalSlots.jl), from which
-# a dual program forms its Hessian with the columns of `hessianColumns!`. On
-# a block plan's chunks and with the wall's span the split is composed in
-# src/blockPlan.jl and src/solve/wall.jl.
+# right-hand sides, `solve!(Z, L, k, G)` (src/qcqp/slots.jl), from which
+# a dual program forms its Hessian with the columns of `hessianColumns!`:
+# first the solve with its certificates, then the split of a whole
+# quadratic's setup. On a block plan's chunks and with the wall's span the
+# split is composed in src/solve/chunked.jl, src/solve/border.jl and
+# src/solve/wall.jl.
+
+# The solve of given columns through a direct method's setup, with its
+# certificates: AZ = G by the split (`_splitSolve!`, of the setup's kind),
+# those of its columns whose terms cancel refined as `_directSolve!`
+# refines its own (`_refineCancelled!`), and a solve that breaks down taken
+# again where the certified counts find A itself not singular
+# (`_solveBrokenDown!`; src/solve/refinement.jl). `projector`: that of the
+# equalities, onto whose directions the errors are projected; `given`: the
+# quadratic whose solved form q is. For a refinement's `correction`, G the
+# errors of solutions, a setup with the span solves the complement's part
+# alone (`_setupCorrection!`, src/solve/wall.jl) and nothing is refined.
+# The status is `:converged`, `:unsettled` where the refinement left a
+# column short of the working precision, or `:singular` where the solution
+# is not finite; the result counts a product a column and the refinement's,
+# and states the backward error of the setup's factorization at 0. (The
+# split refines itself by one step, so that no step of the working
+# precision's refinement follows it as one follows `_directSolve!`'s solve;
+# and a setup's counts, made for the slot's own solve, are not read again.)
+function _splitSolveCertified!(Z::AbstractMatrix, setup, method::DirectSolve,
+                               q::Quadratic, G::AbstractMatrix,
+                               workspace::Workspace; projector,
+                               given::Quadratic = q,
+                               correction::Bool = false)::SolveResult
+    # What the refinement in twice the working precision did (below).
+    refined, brokenDown = nothing, false
+    try
+        setup isa _WallSetup ?
+            _splitSolve!(Z, setup, q, G, workspace; correction) :
+            _splitSolve!(Z, setup, q, G, workspace)
+    catch err
+        err isa SingularException || rethrow()
+        # A is singular, and so is the solve's Z, but where the certified
+        # counts find A itself not to be (as in `_directSolve!`).
+        brokenDown = true
+        correction || (refined = _solveBrokenDown!(Z, setup, method, q,
+                                                   given, G, G))
+        refined === nothing && fill!(Z, NaN)
+    end
+    # (With equalities, on S's directions: the error projected.)
+    normA = _setupNormA(setup)
+    certified()::Tuple = _solutionCertificates(q, Z, G, projector, normA,
+                                               workspace, :splitErrors)
+    residuals, residual, equalityError = certified()
+    products = size(G, 2)
+    if isfinite(residual) && !brokenDown && !correction &&
+       method.refinementSteps > 0
+        refined = _refineCancelled!(Z, setup, method, q, given, G, G,
+                                    workspace, nothing, residuals)
+        if refined !== nothing
+            residuals, residual, equalityError = certified()
+            products += refined.products + size(G, 2)
+        end
+    end
+    details = refined === nothing ? (;) : refined.details
+    status = !isfinite(residual) ? :singular :
+             _leftUnsettled(details) ? :unsettled : :converged
+    return SolveResult(Z, status, residual,
+                       refined === nothing ? 0 : refined.rounds, products,
+                       nothing, nothing, _setupZeroShiftError(setup), nothing,
+                       equalityError, 0, details)
+end
 
 # =============================================================================
 # The energy split: A⁻¹ read through given columns

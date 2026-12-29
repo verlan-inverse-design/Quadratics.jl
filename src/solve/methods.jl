@@ -1,5 +1,5 @@
 # The methods of solve and definiteCheck: their options, defaults and
-# checks (developer notes §6 and §7). The types are in src/types.jl.
+# checks (developer notes §6 and §7). The types are in src/types/.
 
 # =============================================================================
 # Methods: options and defaults
@@ -266,7 +266,7 @@ for its eigenvector. `negativeCount = count(0)` decides definiteness up to
 rounding in the formation of the small system, which the sign of a computed
 λ_min cannot: each count is certified against the rounding of its
 factorization, and where the working precision's is not, the same system is
-factored again in the extended one (Double64 for Float64; developer notes
+factored again in the extended one (`Twice64` for Float64; developer notes
 §6, "Certified counts"). A count that neither certifies moves neither end of
 the bracket: bisection closes the bracket on the shifts it could not decide,
 which can leave it wider than the tolerance, and `negativeCount` is then
@@ -551,3 +551,8 @@ function Base.show(io::IO, result::EigenResult)::Nothing
     isempty(result.details) || print(io, ", details = ", result.details)
     print(io, ")")
 end
+
+# The method with `statusCounts = false` and every other option as it is
+# (field by field, so that an option added to DirectSolve is kept too).
+_withoutStatusCounts(method::DirectSolve)::DirectSolve =
+    _withFields(method; statusCounts = false)

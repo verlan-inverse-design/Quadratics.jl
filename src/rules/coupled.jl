@@ -1,7 +1,7 @@
 # The direct methods with rule parts (developer notes §11): solves, counts
 # and the minimum eigenvalue of a quadratic whose rule blocks are coupled to
 # the package's parts, from the rules' own factorizations. The types
-# (_RuleBase, _RuleBlockSystem, _CoupledSystem) are in src/types.jl.
+# (_RuleBase, _RuleBlockSystem, _CoupledSystem) are in src/types/.
 #
 # With the package side y split at the shift σ into the small set S and the
 # rest S̄ as in §6, in the factor basis z = Tᴴy of its pointwise part, and a
@@ -279,7 +279,7 @@ function _coupledSystem(systems::_ShiftedSystems, factor, compressed, σᵦ, σ,
                                                  init = eltype(B)))}(B)
     for block in blocks
         s + p > 0 || break
-        correction = Array(multiply(block.W', block.Z))
+        correction = _onHost(multiply(block.W', block.Z))
         B .-= (correction .+ correction') ./ 2
     end
     equilibration = _equilibration(B, s)
@@ -457,7 +457,7 @@ function _coupledFormation(system::_CoupledSystem)::_Formation
     products = Any[f.products;
                    [(block.W, block.Z, rows) for block in system.rules]]
     return _Formation(f.compressed, f.σ, f.small, f.loose, f.S, f.dS, f.terms,
-                      products, f.workspace)
+                      products, f.workspace, f.runs)
 end
 
 # The two halves of a solve (A − σ)X = rhs (`_borderedSolve!`) through a
@@ -485,7 +485,7 @@ function _smallSolution!(X::AbstractMatrix, compressed::_Compressed,
         end
         Y = similar(g, promote_type(eltype(g), eltype(block.Z)))
         ldiv!(Y, block.factorization, g)
-        isempty(smallRhs) || (smallRhs .-= Array(multiply(block.W', Y)))
+        isempty(smallRhs) || (smallRhs .-= _onHost(multiply(block.W', Y)))
         Y
     end
     return isempty(smallRhs) ? smallRhs : _smallSolve(system, smallRhs), solves

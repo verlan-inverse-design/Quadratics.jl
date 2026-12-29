@@ -253,6 +253,33 @@ end
           [fill(1, r - 2); 3]
 end
 
+@testset "columns alike in stiffness are taken by their distance, whatever \
+          order they come in ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # Three columns of one stiffness on blocks of rows of their own, and a
+    # heavy one a = 4v₁ + 3v₂ + v₃: beside it v₃ is the farthest from the
+    # span of those taken, then v₂, and v₁ leaves, where the first two as
+    # they came would stay, with a at a fifth of its length from their span.
+    # With a = 6v₁ + 5v₂ + 5v₃ the three are within an eighth of each other's
+    # distance, and it is still v₁ that leaves.
+    n = 12
+    v = [T[2^10 * (i in rows) for i in 1:n] for rows in (1:4, 5:8, 9:12)]
+    C = Matrix{T}(Diagonal(T[2^20, 1, 1, 1]))
+    for (shares, apart) in (((4, 3, 1), 3 / 4), ((6, 5, 5), 3 / 5)),
+        family in ([1, 2, 3], [3, 1, 2], [2, 3, 1])
+
+        a = shares[1] .* v[1] .+ shares[2] .* v[2] .+ shares[3] .* v[3]
+        U = hcat(a, v[family]...)
+        basis = Quadratics._madeBasis(B.to(U), U' * U, C, zeros(T, 4))
+        @test all(iszero, basis.rest)
+        @test sort(basis.own) == [1; 1 .+ findall(in((2, 3)), family)]
+        @test apartness(big.(U[:, basis.own])) > apart
+    end
+    # The runs of columns alike: within 16 of their first one's stiffness.
+    @test Quadratics._alikeRuns([Inf, Inf, 100.0, 10.0, 1.0, 0.5, 0.0, 0.0]) ==
+          [1:2, 3:4, 5:6, 7:8]
+    @test isempty(Quadratics._alikeRuns(Float64[]))
+end
+
 @testset "what a column folded again puts on a soft one is right to its own \
           rounding ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
     # c = a + b/16 + v, exactly, a, c and b ever less stiff and v short and
@@ -1334,16 +1361,16 @@ end
 @testset "a program's own matrix counted in twice the precision beside such a \
           border ($T)" for T in (Float64, ComplexF64)
     # At a stiffness that leaves Float64 nothing of λ_min, as a caller asks
-    # whether what it assembled in Float64 is inside: the counts in Double64
+    # whether what it assembled in Float64 is inside: the counts in Twice64
     # said that it was with λ_min below zero, too.
     for name in (:near, :opposed), side in (1, -1),
         seed in 1:(DEBUGGING ? 4 : 2)
 
         q, λ = pairedQuadratic(name, Xoshiro(seed), T, side * 1e-10, -3 / 4)
-        own = Quadratic{T <: Complex ? Complex{Double64} : Double64}(q)
+        own = Quadratic{T <: Complex ? Complex{Twice64} : Twice64}(q)
         plan = blockPlan(own; path = :blocks)
         reaches(above) = definiteCheck(own; plan, method = InertiaCount(
-            Double64; above)).status === :definite
+            Twice64; above)).status === :definite
         @test reaches(max(λ, 0) / 2) == (side > 0)
         @test !reaches(2 * abs(λ))
     end
@@ -2381,10 +2408,17 @@ end
         for t in 1:8
             # The cores move within a factor of two, and at the last two
             # points by ten orders, first as the columns kept allow, then
-            # so that a column folded onto them is far stiffer.
+            # so that a column folded onto them is far stiffer. Which of
+            # the three constraints' columns the basis keeps is read off
+            # it: they are alike in stiffness when it is made, so that
+            # their directions decide.
             λ = λ₀ .* 2 .^ (rand(rng, length(λ₀)) .- 0.5)
-            t > 6 && (λ[2:4] .= (1e-5, 1.0, 1e5)[t == 7 ? [1, 2, 3] :
-                                                 [3, 2, 1]])
+            if t > 6
+                kept = intersect(2:4, basis.own)
+                λ[setdiff(2:4, kept)] .= t == 7 ? 1e-5 : 1e5
+                λ[kept] .= (t == 7 ? (1.0, 1e5) : (1.0, 1e-5))[
+                    eachindex(kept)]
+            end
             placeAt!(L, 1, λ)
             solve!(L, 1; setup)
             q = quadratic(L, 1)
