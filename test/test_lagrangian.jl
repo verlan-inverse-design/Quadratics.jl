@@ -1055,7 +1055,7 @@ DEBUGGING &&
         @test P == permutedims(P, (1, 3, 2)) &&
               all(k -> P[:, k, k] == Ehost[:, k], 1:3)
         polar = Quadratics._pairings!(B.to(zeros(RealT, M, 3, 3)),
-                                      (E, x, Y) -> family.errors!(E, x, Y),
+                                      errorsAlone(family),
                                       family, B.to(x[rows]), B.to(Y[rows, :]),
                                       Workspace())
         @test all(abs.(big.(Array(polar)) .- exact) .<=

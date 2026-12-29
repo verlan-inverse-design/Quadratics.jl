@@ -1597,3 +1597,11 @@ function denseOperations(constraints, x, Y, Z)
     end
     return (; P, Pterms, dE, dEterms, N, Nterms)
 end
+
+# A caller's own structure that holds a family's point errors and nothing
+# else of it (`_OwnFunctions`): what the operations' kernels take for a
+# structure without closed forms, so that they go by the polarization of
+# the errors.
+errorsAlone(family) = Quadratics._OwnFunctions(
+    nothing, nothing, (E, x, Y) -> family.errors!(E, x, Y), nothing, nothing,
+    nothing, nothing)

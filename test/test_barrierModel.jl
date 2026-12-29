@@ -531,7 +531,7 @@ DEBUGGING &&
                                         B.to(Matrix{T}(Y)), L.workspaces[1])
         polarized = Array(Quadratics._pairings!(
             B.to(zeros(RealT, count, 1 + K, 1 + K)),
-            (E, x, Y) -> family.errors!(E, x, Y), family, xf, Yf,
+            errorsAlone(family), family, xf, Yf,
             Workspace()))
         @test all(abs.(big.(polarized) .- reference) .<=
                   1e3 * eps(RealT) .* maximum(terms; dims = (2, 3)))
@@ -546,7 +546,7 @@ DEBUGGING &&
                                         L.workspaces[1])
         tiny = Array(Quadratics._pairings!(
             B.to(zeros(RealT, count, 1 + K, 1 + K)),
-            (E, x, Y) -> family.errors!(E, x, Y), family, xs, Ys,
+            errorsAlone(family), family, xs, Ys,
             Workspace()))
         reference, terms = exactly(
             () -> densePairings(underlyingConstraints(family), x, small), T)
