@@ -404,6 +404,22 @@ end
         end
         q, _ = wallProgram(24, 1e-9, 1)
         @test mergedSolve(q; count = :certified).status === :converged
+        # Where the rows raised and the columns outnumber the rows the
+        # factored form has no certificate, and the quadratic formed densely
+        # in the wide type has, whatever its condition number; but for a
+        # diagonal over sixteen decades beside stiff cores, whose least
+        # eigenvalue is within that matrix's own rounding.
+        q = spreadProgram(:down, 32, 8, 4, 3)
+        at = MF.pointOf(q; dense = false)
+        @test length(at.raised) + size(at.setup.QE, 2) > 32
+        @test first(MF.certifiedCount(at)) === nothing
+        @test first(MF.certifiedCount(at, q)) == 0
+        @test mergedSolve(q; count = :certified).status === :converged
+        q = spreadProgram(:down, 32, 8, 16, 6)
+        sure = mergedSolve(q; count = :certified)
+        @test sure.status === :uncertified
+        @test sure.negativeCount === nothing
+        @test mergedSolve(q).negativeCount == 0
     end
 
     @testset "what it declines" begin

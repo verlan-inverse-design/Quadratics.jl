@@ -250,7 +250,7 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     x, taken = solveAt(point, q; rounds, residual)
     counted, status = nothing, :solved
     if count === :certified
-        counted, τ = certifiedCount(point)
+        counted, τ = certifiedCount(point, q)
         status = counted === nothing ? :uncertified :
                  counted == 0 ? :converged : :notConcave
         taken = merge(taken, (; τ))
@@ -284,7 +284,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                           WallPoint} where {T}
     why = unsupported(q)
     why === nothing || return why
-    free = q.n - sum(g -> g.hard ? size(g.U, 2) : 0, q.lowRank)
+    free = freedom(q)
     if dense && free <= _SMALL
         point = reducedPoint(q)
         point === nothing || return point
@@ -313,6 +313,10 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     point isa PointFactor && held !== nothing && (held.point = point)
     return point
 end
+
+# The dimension of q's equalities' subspace.
+freedom(q::Quadratic)::Int =
+    q.n - sum(g -> g.hard ? size(g.U, 2) : 0, q.lowRank)
 
 # Why q is outside what this covers, or nothing.
 function unsupported(q::Quadratic)::Union{Nothing, Symbol}
@@ -1103,12 +1107,16 @@ end
 # Ψ = R⁻ᴴ(G − RᴴR)R⁻¹ with G that Gram matrix of the exact
 # Q_⋆ = [F′ U′]T_E⁻¹: then the inertia wanted is that of the matrix above
 # plus one within ψ/(1 − ψ) of zero, ψ ≥ ‖Ψ‖ (Ostrowski and Weyl, as
-# experimental/columnFactor's `certifiedCount`). ‖G − RᴴR‖ is bounded by
-# its roundings, without a product over the rows in the wide type: the
-# triangular solve that made Q_E (row by row within γ_k|Q_E||T_E|: Higham,
-# Theorem 8.5), the Gram matrix's sums and scalings (γ_{n+4}), Cholesky's
-# backward error (γ_{k+s+1}|Rᴴ||R|: Theorem 10.3), each by Frobenius norms;
-# ‖R⁻¹‖ by an approximate inverse in the wide type (Neumann). The matrix is
+# experimental/columnFactor's `certifiedCount`). G − RᴴR is bounded by its
+# roundings entry by entry, without a product over the rows in the wide
+# type: the triangular solve that made Q_E (row by row within
+# γ_k|q||T_E||T_E⁻¹|: Higham, Theorem 8.5), the Gram matrix's sums and
+# scalings (γ_{n+4}|X̃|ᴴ|X̃|, one more product over the rows in the working
+# precision), Cholesky's backward error (γ_{k+s+1}|Rᴴ||R|: Theorem 10.3);
+# and Ψ by |Z|ᴴ(that bound)|Z| with Z an approximate inverse of R in the
+# wide type (Neumann for what it lacks). Entry by entry, so that a diagonal
+# graded over many decades costs the bound nothing: by norms it grew with
+# the condition number of the Gram matrix and gave up there. The matrix is
 # formed in the wide type by the congruences, with the bounds of its
 # formation entry by entry, and the package certifies its inertia for
 # every matrix within them (`_countWithin`). For a factor read off the
@@ -1130,17 +1138,27 @@ function certifiedCount(point::PointFactor{T, RealT, TW}
     issuccess(F) || return nothing, Inf
     R = Matrix(F.U)
     margin = 1 + 1e-6
-    trace = margin * Float64(real(tr(gram)))
-    lost = margin * CS.γ(k, u) * sqrt(trace) * Float64(norm(setup.TE)) *
-           Float64(norm(inv(UpperTriangular(setup.TE))))
-    off = 2 * sqrt(trace) * lost + lost^2 +
-          (CS.γ(n + 4, u) + CS.γ(k + s + 1, u)) * trace
+    # |G − RᴴR| entry by entry, G the Gram matrix of the exact Q_⋆: with
+    # P = |X̃|ᴴ|X̃|, X̃ = D̂^(-1/2)[Q_E E_S], and M = |T_E||T_E⁻¹| on the
+    # columns of Q_E (a row of Q_E is within γ_k|q||T_E||T_E⁻¹| of Q_⋆'s),
+    # γ_k(MᴴP + PM) + γ_k²MᴴPM + γ_{n+4}P + γ_{k+s+1}|Rᴴ||R|.
+    absX = abs.(scaled)
+    P = [absX' * absX abs.(G); abs.(G)' Matrix(Diagonal(inv.(d̂[raised])))]
+    P = margin * (1 + CS.γ(n + 2, u)) .* Float64.(P)
+    M = zeros(k + s, k + s)
+    M[1:k, 1:k] .= margin .* Float64.(abs.(setup.TE)) *
+                   Float64.(abs.(inv(UpperTriangular(setup.TE))))
+    γk = CS.γ(k, u)
+    sizeR = margin .* Float64.(abs.(R))
+    B = γk .* (M' * P .+ P * M) .+ γk^2 .* (M' * P * M) .+
+        CS.γ(n + 4, u) .* P .+ CS.γ(k + s + 1, u) .* (sizeR' * sizeR)
     Rw = TW.(R)
     Z = inv(UpperTriangular(Rw))
     left = CS.normAbove(Matrix{TW}(I, k + s, k + s) - Rw * Z, uw) +
            CS.γ(k + s + 1, uw) * CS.normAbove(R, u) * CS.normAbove(Z, uw)
     left < 1 || return nothing, Inf
-    ψ = off * (CS.normAbove(Z, uw) / (1 - left))^2
+    absZ = margin .* Float64.(abs.(Z))
+    ψ = margin * opnorm(absZ' * B * absZ, Inf) / (1 - left)^2
     ψ < 1 / 2 || return nothing, Inf
     τ = ψ / (1 - ψ)
     # The matrix in the wide type, and the bounds of its formation.
@@ -1170,6 +1188,18 @@ function certifiedCount(point::PointFactor{T, RealT, TW}
     return counted.value, τ
 end
 
+# The certified count for a solve of q: the point's own certificate, and
+# where that does not hold and the subspace is small enough (`_DENSE`), that
+# of q formed densely in the wide type, whatever its condition number. The
+# factored form's certificate takes the rows raised as columns of their
+# own, and has none once they and the columns outnumber the rows.
+function certifiedCount(point::PointFactor, q::Quadratic)::Tuple
+    counted, τ = certifiedCount(point)
+    (counted === nothing && freedom(q) <= _DENSE) || return counted, τ
+    dense = reducedPoint(q; conditioned = false)
+    return dense === nothing ? (nothing, τ) : certifiedCount(dense)
+end
+
 # =============================================================================
 # The dense solve on the equalities' subspace, in the wide type
 # =============================================================================
@@ -1189,8 +1219,12 @@ end
 # norm, exceeds ε/(64 ε_w): beyond that the wide type's own rounding shows
 # in the working precision's digits (stiff families and a wall at once),
 # and the factored form, which rounds each at its own size, is the solve.
-# Nothing too where the equalities' columns are dependent.
-function reducedPoint(q::Quadratic{T})::Union{Nothing, ReducedPoint} where {T}
+# Nothing too where the equalities' columns are dependent. `conditioned`:
+# false for the matrix whatever its condition number, which the count's
+# certificate reads where the factored form's does not hold: the signs of
+# the eigenvalues ask less of the matrix than the solution does.
+function reducedPoint(q::Quadratic{T}; conditioned::Bool = true
+                      )::Union{Nothing, ReducedPoint} where {T}
     TW, RealT = CS.wideType(T), real(T)
     n = q.n
     rowsOf(g)::Vector{Int} =
@@ -1241,7 +1275,7 @@ function reducedPoint(q::Quadratic{T})::Union{Nothing, ReducedPoint} where {T}
     F = lu(A; check = false)
     issuccess(F) || return nothing
     κ = Float64(opnorm(A, 1)) * Float64(opnorm(inv(F), 1))
-    κ <= eps(RealT) / (64 * eps(real(TW))) || return nothing
+    (!conditioned || κ <= eps(RealT) / (64 * eps(real(TW)))) || return nothing
     h = q.b === nothing ? zeros(TW, n) : TW.(Array(q.b))
     for (rows, U, C, β) in soft
         along = C * β
@@ -1287,6 +1321,8 @@ function certifiedCount(point::ReducedPoint)::Tuple
     counted = Quad._countWithin(point.A, within)
     return Quad._isCertain(counted) ? counted.value : nothing, 0.0
 end
+certifiedCount(point::ReducedPoint, q::Quadratic)::Tuple =
+    certifiedCount(point)
 
 # =============================================================================
 # The wall's span eliminated
@@ -1378,8 +1414,8 @@ end
 # beyond their signs (the package's `_wallCount` is).
 negativeCount(point::WallPoint)::Int =
     negativeCount(point.inner) + count(<(0), point.θ)
-function certifiedCount(point::WallPoint)::Tuple
-    counted, τ = certifiedCount(point.inner)
+function certifiedCount(point::WallPoint, q::Quadratic)::Tuple
+    counted, τ = certifiedCount(point.inner, point.held)
     return counted === nothing ? nothing : counted + count(<(0), point.θ), τ
 end
 
