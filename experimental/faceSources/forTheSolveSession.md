@@ -10,7 +10,7 @@ in the session, by defining a function again from the package's own text
 with a line or two replaced, so each is a reproducer and none is a patch.
 
 WHERE
-  Quadratics, claude/fan-out-study at 07df613 or later:
+  Quadratics, claude/fan-out-study at 02d0ca7 or later:
     experimental/faceSources/README.md    Part I, with every table
     experimental/eigenCore/README.md      Part II, sections 1 to 9
     experimental/eigenCore/leanRotations.jl, tests.jl, measure.jl
@@ -18,7 +18,7 @@ WHERE
     experimental/coreTail/costColumns.jl  item 1's one open sentence, seen
     experimental/dualSolveClocks/README.md  three lines: the solves its
                                           estimate foresaw
-  Playground, claude/fan-out-study at 763ccbc or later, experiments/:
+  Playground, claude/fan-out-study at d80fc22 or later, experiments/:
     faceSources.jl   a solve with, by option: the merge's measure, bound and
                      trigger; the source at a rank-up; the count and the
                      solve of a bordered system by its structure
@@ -239,23 +239,37 @@ C. WHAT IT DOES
   6. Seven more programs, at 0.2 (steps/walls; own and joint start
      without the script's hook on the checks, so only the merge acts on
      them):
-                  knap12    lift3      own    joint    lift6    lift7    lift8
-   as shipped       77/2     65/2   115/11   136/11   302/14   162/24   175/24
-   merge alone      82/3     65/2   144/11  3291/11   311/14   192/24   194/24
-   noise 1          82/3     65/2   144/11  3291/11   311/14   192/24   194/24
-   noise 3          79/3     65/2   144/11  3291/11   311/14   192/24   194/24
+                   knap12    lift3      own    joint    lift6    lift7    lift8
+   as shipped        77/2     65/2   115/11   136/11   302/14   162/24   175/24
+   merge alone       82/3     65/2   144/11  3291/11   311/14   192/24   194/24
+   noise 1           82/3     65/2   144/11  3291/11   311/14   192/24   194/24
+   noise 3           79/3     65/2   144/11  3291/11   311/14   192/24   194/24
+   noise 1, full     82/2     65/2   115/11   138/11   302/14   162/24   192/24
      Seconds of the three larger ones:
-                   lift6    lift7    lift8
-   as shipped      57.63    41.37   143.23
-   merge alone     58.81    48.86   111.01
-   noise 1         61.05    50.62   115.56
-   noise 3         59.20    50.29   124.00
-     own, joint, lifted3, lifted7 and lifted8 are one solve under the
-     merge alone and under either noise (the rule has nothing to act on
+                    lift6    lift7    lift8
+   as shipped       57.63    41.37   143.23
+   merge alone      58.81    48.86   111.01
+   noise 1          61.05    50.62   115.56
+   noise 3          59.20    50.29   124.00
+   noise 1, full    60.26    43.83   210.04
+     The first four lines are of the merge before every source. own,
+     joint, lifted3, lifted7 and lifted8 are one solve under the merge
+     alone and under either noise (the rule has nothing to act on
      there); it replaces six sources of lifted6 for the same steps, and
-     one of knap12's five. So what moves these programs is the merge:
-     knap12 79 to 82 steps for 77, level two of 6 to 8 3 to 19% more,
-     own 144 for 115, and joint 3291 for 136 (C.8).
+     one of knap12's five. So what moves these programs there is the
+     merge: knap12 79 to 82 steps for 77, level two of 6 to 8 3 to 19%
+     more, own 144 for 115, and joint 3291 for 136 (C.8).
+     "noise 1, full" is the noisy source with the measure at a full
+     model (records of 20:46 and 20:57, with eight Julia processes of
+     the accuracy study on the efficiency cores: its seconds are not to
+     be read beside the others'). Five programs are as shipped or within
+     two steps. knap12 takes 82 for 77 there too: no merge is tried (its
+     model holds 2 of 12), and the rule replaces one of its three
+     sources. lifted8, the one program whose model stays full, takes 192
+     for 175: the test packs two pairs at measures of 0.196 and 0.198,
+     and with the bound at 0.15, under which neither packs, the solve is
+     as shipped to the count (175 steps, 210 checks; 191 s on that busy
+     machine, where the solve at 0.2 took 210).
      own's seconds in these records are no measure: it is the first
      two-block program of its process and carries its compilation, some
      twenty seconds of it in the first count under the margin. Solved
@@ -317,6 +331,11 @@ C. WHAT IT DOES
    every source: bound 0         18 of 18   1908     102    148   9 to 11
    every source: 0.05            15 of 18   2481   116.5    387   4 to 11
                                  (2 in the polish, 1 at the resolution)
+   every source: 0.1             13 of 18  19108     135  15000   4 to 11
+                                 (1 ended `failure`, 1 in the polish, 2 at the
+                                 resolution, 1 at the step budget)
+   every source: 0.2             15 of 18   6202     151   3291   5 to 11
+                                 (1 ended `failure`, 2 in the polish)
    every source: 0.2, V          16 of 18   3262   146.5    738   5 to 11
                                  (1 ended `failure`, 1 in the polish)
    the same, the packing alone   16 of 18   4717     144   1647   5 to 11
@@ -331,9 +350,10 @@ C. WHAT IT DOES
    as shipped                     8 of 8    1004   121.5    145  17 to 22
    every source: 0.2, V           7 of 8    1621   170.5    458  11 to 17
                                  (1 in the polish)
-     No bound tried is safe before every source. The compaction is not
-     the cause: with a bound of zero, under which nothing packs, the
-     family is as shipped. The packs are.
+     No bound tried is safe before every source, and a smaller one is
+     not safer: thirteen of eighteen converge at 0.1, fifteen at 0.05
+     and at 0.2. The compaction is not the cause: with a bound of zero,
+     under which nothing packs, the family is as shipped. The packs are.
 
      8.3 What is safe, and what it costs the sums (the noisy source at
      noise 1 in every line; "every source" is the merge before every
@@ -373,6 +393,9 @@ C. WHAT IT DOES
      fills, and no merge is tried). The merge before every source then
      buys the smaller model: 4 to 8 walls for 8 to 14, and at 2049
      variables 125 ms a step for 237.
+     Safe means that every program converges, not that a pack is free:
+     at the package's own trigger lifted8 pays 17 steps in 175 for two
+     packs (C.6).
 
      8.4 What a pack does to such a solve (from --trace):
      - A late pack moves the dual's value by far more than its stage

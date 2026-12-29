@@ -18,6 +18,7 @@
 7. **With the bracket tied to the barrier's stage** (Sean's suggestion) every solve converges, to the default's gap and residual or better, and a check costs 1.5 to 2.5 times less while the barrier is far from its floor. **The last mile gains nothing from it and is the majority**: the passes under R/s = 10⁻³ and the feasibility phase are 53 to 73% of a sum's seconds with the default and 51 to 80% with a schedule. A late check is dear by what each S̃ costs, as the walls have grown, and not by how many it reads. With 2 as well a check costs about 3 times less before the last pass and 2 times less in it (sum81: 7.2 to 3.8 s; sum21: 0.67 to 0.24 s). *Section 5.*
 8. **As it ships the larger sum does not converge; a larger wall model is one way out, and both changes show there** (Sean's advice). sum257 spends its 300 outer passes at the limit of 24 walls; with the larger model (`--capacity=48`: 14 sources that may grow to 96) it converges in 148 s, in 55 s without a decomposition in a count (the same steps), in 9.0 s with the bracket tied to the stage, by a path of 27 walls for 56, and in 5.4 s with both. *Section 4.*
 9. **That shorter path is not the bracket's doing, and the sum does not need the larger model** (`experimental/faceSources`, which followed Sean's "dig in here"). A refused check gives the solve a source on one coordinate, and the sum's face cannot be held by such sources short of nearly one a variable; the path with the wide bracket happened to take two spread ones early. With a spread source in the refused check's place the sums of 256 to 2049 variables converge at the shipped capacity with 12 to 14 walls, and with four sources at most sum257 takes 1.6 to 1.7 s. Every end named in sections 4 and 5 for the default, the scheduled and the `none` solves was recomputed in BigFloat there and is as the solve says; the solves of the tolerance sweep and of the single levers were not audited.
+10. **At 2049 rows and four walls a check is the extended type's handling of arrays, and the decompositions are nothing.** With the count at a flat diagonal in (`experimental/faceSources`, finding 11) the checks are 77 to 89% of a solve of 2049 variables, and one of them under the profile (0.13 s, 32 counts) is 97% inside `_extended`, with 88% of its innermost frames in Julia outside the packages: `V' * AV` of `_wallParts` has a quarter, and the kernel's lines that split and join its arrays of two words 15%, against 12% for its loop. Without a decomposition in a count and with S̃'s product through the kernel the same check takes 0.13 s still, and the solves 7.7 to 10.3 s for 9.6 to 12.3. *Section 7.*
 
 ## 1. What a check is made of
 
@@ -326,13 +327,55 @@ And two that are the playground's, since the check's method is its solve's to gi
 8. **The checks' bracket tied to the barrier's stage** (`checkSchedule.jl`): `DirectEigen`'s tolerance is a number already, and the solve's outer loop knows R/s at every pass. 1.5 to 2.5 times a check while the barrier is far from its floor, the default's accuracy at the end, nothing in the last passes (section 5).
 9. **The wall's sources, before its size.** The seconds of a solve follow the walls it gathers, and the solves that reach the limit that a full model grows to are the slow ones and the ones that do not converge (sum129 at 9 ε, sum257 as it is). With the larger model sum257 converges (section 4); with a source spread over the face where the solve takes a refused check's eigenvector it converges with the shipped 12, and with four in a hundredth of the time (`experimental/faceSources`). A check's small problems are of the order of the wall count, so this multiplies everything above.
 
+## 7. A check at 2049 rows
+
+Sections 1 to 4 stop at 257 rows, where a check's small problems, of the order of the walls, are a large part of it. With the count at a flat diagonal in (`faceSources.jl --zeroSet=64`: `experimental/faceSources`, section 7) a sum of 2049 variables is solved in seconds, and its checks can be looked at. Two records of the evening of 2026-12-28, each of one process on the performance cores with no other Julia process running (their sheets): `dearCheck.jl --source=field --limit=4 --zeroSet=64 --nth=60 sum2049`, the solve with a spread source and four sources at most, its sixtieth check under the sampling profile, and the same with `--variant=none`, the levers of section 4 together (the counts by the inertia, the readings by Rayleigh quotients, the lean sweeps, S̃'s product through the kernel). They are `dearCheck-7145105-Q7125d3e-Pecae646-sourcefield-limit4-zeroSet64-nth60-sum2049.txt` and `…-zeroSet64-none-nth60-sum2049.txt` in the playground's `experiments/results/`.
+
+**The checks are most of such a solve, and a check costs by the walls.** From the ledgers of the solves in `experimental/faceSources` (one start each for the first two lines, three for the third; all three beside other Julia processes on the machine's efficiency cores):
+
+| the solve of 2049 variables | steps | walls at the end | seconds | of them checks | a check of the line search |
+|---|---|---|---|---|---|
+| noisy source, the measure at a full model | 85 | 12 | 20.1 | 80% | 144 ms |
+| noisy source, the merge before every source | 107 | 5 | 13.4 | 77% | 75 ms |
+| `field`, four sources at most | 82 to 90 | 4 | 9.6 to 12.3 | 86 to 89% | 68 to 95 ms |
+
+**The check under the profile** is a check of the line search (`verify`), at a point certified inside the wall: 0.134 s, 32 counts, 4 walls, 42 bordered systems built of 2049 rows, none of which keeps half of the rows (the core's order is 6). 91 samples.
+
+| | as the counts are | `none` |
+|---|---|---|
+| the check | 0.134 s | 0.129 s |
+| held inside `_extended` | 96.7% | 94.9% |
+| innermost frames in Julia outside the packages | 87.9% | 78.2% |
+| in the collector | 2.2% | 12.8% |
+| `_wallParts` innermost | 41.8% | 34.6% (at the call of the script's own form of it, `wall.jl:742`) |
+| of that, `St = V' * AV` (`wall.jl:752`) | 25.3% | through the kernel |
+| of that, the shift and the sum of squares (`:751`, `:762`) | 13.2% | |
+| `_addTwiceTimes!`, its lines 46 and 60 | 15.4% | 21.8% |
+| its loop (`julia.jl:57` and `_twoSum`) | 12.1% | 10.2% |
+| `_wallRefined` held | 50.5% | not listed |
+
+Lines 46 and 60 of `src/linalg/julia.jl` are where the kernel makes two arrays of Float64 from its result's two words and puts the result together again from three; `multiply!`'s copies of the factors (its lines 29 and 31) have 4.4% in the first profile and 3.8% in the second.
+
+**What it says.** At 257 rows the decompositions were a fifth to a half of a check (section 2). At 2049 rows with four walls they are not on the profile at all: the check is the products over the rows in the extended type, and more of it is spent around the kernel's loop than in it. Taking the decompositions out of the counts and S̃'s product through the kernel, which is 1.4 to 2.3 times a solve at 21 to 129 rows (section 4), leaves this check where it was, 0.129 s for 0.134 s: the product that left LinearAlgebra's generic method went into the kernel's copies.
+
+**The solves** with and without those levers, three starts each (`faceSources-63ab0f5-…-sourcefield-limit4-zeroSet64-seeds0-2-….txt` and `faceSources-3ec6cb8-…-zeroSet64-none-seeds0-2-sum1025-sum2049.txt`); the steps are the same in every pair, and the checks too in five of the six:
+
+| seconds | sum1025 | sum2049 |
+|---|---|---|
+| as the counts are (three other Julia processes on the machine) | 3.48, 3.87, 5.65 | 12.26, 9.57, 10.41 |
+| `none` (no other Julia process) | 3.43, 3.34, 4.79 | 10.32, 7.72, 9.00 |
+
+The two lines are not of one state of the machine, so the 1.0 to 1.2 times between them is an upper estimate of what the levers give there.
+
+**For the kernel**, then, at many rows and few walls: it takes and returns its two words as two arrays, so that nothing is split or joined at a call (item 6 of section 6, which at 81 and 129 rows was a seventh to a fifth of a check and here is more than the loop); and the shift, the sums of squares and the projection of `_wallParts` are done on that layout, by the kernel's kind of loop, where they are generic broadcasts of the extended type now. Not built, and measured by these two profiles of one check alone.
+
 ## What is open
 
 - **Not built**: the kernel on several threads for the wide products, its workspace, a first pass in the working precision, and a device's kernel (section 6, 4, 6 and 7; section 5). Their gains above are shares of the clocks, not solves that were run.
 - **Not traced**: why sum81 takes 143 steps with the rotations turned, and which count or shift of lifted5 falls the other way with S̃'s product or the readings taken otherwise. Both end in certified duals.
 - **What the solve does with a wider bracket** (section 5) is six cases from one start each at five tolerances: enough to say that the path depends on it and that the solves converge, not what tolerance or margin the playground should take.
 - **The counts themselves were not studied**: 14 to 17 a check, with the solve corrected at three of five. Fewer counts a check, or fewer corrections a count, would multiply everything here; the search is the notes' §6, "The walled check's search".
-- **Above 257 rows the clocks and the profiles of sections 1, 2 and 4 were not taken**; sums of 513 to 2049 variables were solved in `experimental/faceSources`, with a larger wall model or with other sources. The kernels are measured to 10⁵ rows, on one thread.
+- **Above 257 rows the clocks of sections 1, 2 and 4 were not taken**, and the profile is of one check of one solve at 2049 rows and four walls (section 7): no check with twelve walls there, where a check takes twice as long, and nothing between 257 and 2049 rows. The kernels are measured to 10⁵ rows, on one thread.
 - **In the solves only Double64 was run**: the kernels' test covers its complex type and BigFloat.
 - **The plain check and the setup**, which decompose in the extended type too, were not clocked: `lean` applies to them as it is.
 - sum257's sampling profile filled its buffer before the solve ended; its clocks are whole.
