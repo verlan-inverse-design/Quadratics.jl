@@ -203,7 +203,10 @@ end
 # columns. With the form: the `basis` itself (nothing where nothing is
 # folded), its unit columns as the package handed them (`columns`: the same
 # array from point to point while a held basis serves) and the group's Gram
-# matrix on the host (experimental/mergedFactor reads the factor off them).
+# matrix on the host (experimental/mergedFactor reads the factor off them);
+# and for a group with equalities beside it, their columns F and offsets φ
+# and the basis that has them, `full`, of whose columns the group's are
+# those that are not the equalities' (`fullColumns()`: its unit columns).
 function reducedForm(q::Quadratic{T}, g::Integer,
                      holds::Union{Nothing, Dict} = nothing
                      )::NamedTuple where {T}
@@ -219,10 +222,18 @@ function reducedForm(q::Quadratic{T}, g::Integer,
                  for a in Quad._basisParts(qe, g, beside, hold, nothing))
     C = Matrix(part[end-1])
     β = Vector(part[end][axes(C, 1)])
-    found = size(group.U, 2) > 1 ?
+    # (As `_onColumnBasis` chooses the groups it reads: one column alone is
+    # read where equalities stand beside it.)
+    found = size(group.U, 2) + length(beside) > 1 ?
             Quad._groupBasis!(holds, g, hold, qe, beside, part) : nothing
     gram = hold === nothing ? Matrix(part[1]) : hold.gram
     rows = Quad._supportRows(collect(1:q.n), q.layout, group.support)
+    # The equalities beside the group, for a solve on S: their columns on
+    # the group's rows and their offsets (nothing for none), and the basis
+    # that has them (`full`, with its unit columns where asked for).
+    F = isempty(beside) ? nothing :
+        onHost(Quad._equalityColumns(qe, group, beside))
+    φ = Vector(part[end][size(C, 1)+1:end])
     if found === nothing
         keep = [j for j in axes(group.U, 2) if !iszero(gram[j, j])]
         units = inv.(2 .* Quad._columnScales(gram))[keep]
@@ -232,7 +243,8 @@ function reducedForm(q::Quadratic{T}, g::Integer,
             R̃[a, j] = inv(TW(units[a]))
         end
         return (; U′, R̃, β̃ = TW.(β), C, rows, left = falses(size(C, 1)),
-                rounding = 0, basis = nothing, columns = nothing, gram)
+                rounding = 0, basis = nothing, columns = nothing, gram,
+                full = nothing, fullColumns = () -> nothing, F, φ)
     end
     alone, U′, basis = found
     R̃, β̃ = Quad._onUnitColumns(TW, alone, basis, β)
@@ -242,8 +254,10 @@ function reducedForm(q::Quadratic{T}, g::Integer,
     rounding = Quad._leftRounding(T, length(basis.own))
     # (On the host the columns are the package's own array, which nothing
     # writes: no copy.)
+    fullColumns() = onHost(Quad._unitColumns(group.U, basis))
     return (; U′ = U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows, left,
-            rounding, basis = alone, columns = U′, gram)
+            rounding, basis = alone, columns = U′, gram, full = basis,
+            fullColumns, F, φ)
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, an entry zero where it is so to

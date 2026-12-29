@@ -5,19 +5,17 @@
 # then the shipped one, and the seconds of the two are of the same points:
 # `package_s` in the package's slot and column solves, `factor_s` in the
 # merged solve of the same right-hand sides (x, the wall's fields, the
-# columns of a caller's G), with the basis, the factor and the last point
-# held for each slot from solve to solve. `change`: the most that a
-# solution of the merged solve differs from the package's, relative to its
-# size. From the repository's root, with the playground's experiments
+# columns of a caller's G), with the wall's span that the slot's solve
+# names eliminated. `change`: the most that a solution of the merged solve
+# differs from the package's, relative to its size. From the repository's root, with the playground's experiments
 # environment:
 #
 #     COLUMN_FACTOR_PLAYGROUND=<the playground's root> BLAS_THREADS=4 \
 #         julia --project=ENV experimental/mergedFactor/dualSolves.jl OUT SET...
 #
-# SET, and WIDTHS to narrow one: as the earlier script's. What the two
-# solves do is not the same work: the package's eliminates the wall's span
-# where the solve names one, certifies its counts and refines; the merged
-# solve takes A whole, as the column factor did there, and counts nothing.
+# SET, and WIDTHS to narrow one: as the earlier script's; MERGED_ROUNDS
+# (1), MERGED_WALL (1). The package's solves also certify their counts,
+# which the merged solve here does not take.
 include(joinpath(@__DIR__, "..", "columnFactor", "dualSolves.jl"))
 include(joinpath(@__DIR__, "mergedFactor.jl"))
 using .MergedFactor: MergedFactor
@@ -30,23 +28,24 @@ const ROUNDS = parse(Int, get(ENV, "MERGED_ROUNDS", "1"))
 # What is held for each slot of each Lagrangian, from solve to solve.
 const HELDS = Dict{Tuple{UInt, Int}, MF.Held}()
 
-# The merged point for the slot's quadratic as given, or why there is none.
-function mergedPoint(L, evalSlot::Integer, s, method
-                     )::Union{Symbol, MF.PointFactor}
+# The merged point for the slot's quadratic as given, with the wall's span
+# that the slot's solve names eliminated (MERGED_WALL=0: A whole, as the
+# column factor took it), or why there is none. Without a span the basis,
+# the factor and the last point are held for the slot from solve to solve;
+# with one they are made at the solve, since the span's columns stand
+# beside the basis as equalities and change with every solve.
+const WITH_WALL = get(ENV, "MERGED_WALL", "1") == "1"
+function mergedPoint(L, evalSlot::Integer, s, method, wall)
     method isa Quad.DirectSolve || return :method
     Quad._slotProjector(L, s) === nothing || return :equalities
     q = s.quadratic
     eltype(q) <: Real || return :complex
-    why = MF.unsupported(q)
-    why === nothing || return why
+    if wall !== nothing && WITH_WALL
+        note!(:merged_walls)
+        return MF.pointOf(q; wall, byEntries = true)
+    end
     held = get!(MF.Held, HELDS, (objectid(L), Int(evalSlot)))
-    form, one = MF.formOf(q, held)
-    size(form.U′, 2) == 0 && return :unsupported
-    setup = MF.setupOf(held, form, one)
-    W, f = MF.coreOf(form, setup, eltype(q); byEntries = true)
-    point = MF.pointFactor(setup, Vector(q.D.diag), W, f; from = held.point)
-    point isa Symbol || (held.point = point)
-    return point
+    return MF.pointOf(q; held, byEntries = true)
 end
 
 # How far a solution of the merged solve is from the package's, relative to
@@ -70,7 +69,7 @@ function afterSlotSolve!(L, evalSlot::Integer, method, wall, results,
     t = time()
     q = s.quadratic
     point = try
-        mergedPoint(L, evalSlot, s, method)
+        mergedPoint(L, evalSlot, s, method, wall)
     catch err
         noteError(err)
         :error
@@ -105,7 +104,7 @@ function afterColumnsSolve!(Z, L, evalSlot::Integer, G, method, wall,
     point = try
         kept !== nothing && kept.L === L && kept.evalSlot == evalSlot &&
             kept.solves == s.solves ? kept.fac :
-            mergedPoint(L, evalSlot, s, method)
+            mergedPoint(L, evalSlot, s, method, wall)
     catch err
         noteError(err)
         :error
@@ -127,7 +126,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
     hookSlotSolves!()
     FACTOR[] = true
     println("threads: Julia ", Threads.nthreads(), ", BLAS ",
-            BLAS.get_num_threads(), "; rounds of a merged solve: ", ROUNDS)
+            BLAS.get_num_threads(), "; rounds of a merged solve: ", ROUNDS,
+            "; the wall's span eliminated: ", WITH_WALL)
     open(path, "w") do io
         println(io, join(["set", "program", "start", "stop", "moment",
                           "outer", "steps", "K", "checks", "margin",

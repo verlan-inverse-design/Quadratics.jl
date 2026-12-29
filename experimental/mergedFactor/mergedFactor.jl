@@ -1,5 +1,6 @@
-# The families' basis and the column factor as one construction (README.md
-# beside this file): a quadratic with a diagonal and factor groups in, x out.
+# The columns' basis and the column factor as one construction (README.md
+# beside this file): a quadratic with a diagonal, factor groups and
+# equalities in, x out, with the wall's span eliminated where one is named.
 # Nothing in the package loads it.
 #
 # experimental/columnFactor makes the factor in a second step at every
@@ -7,57 +8,77 @@
 # "The columns' basis"), then X = |D|^(-1/2)U′ = QT̂ by two Gram matrices and
 # two recombinations over the rows. But the basis is a factorization
 # already: it takes its columns by a Cholesky factorization of their unit
-# Gram matrix with the pivots chosen (`_takeFarthest`, `_takeApart`), and
-# keeps the factor, `_ColumnBasis.L`, with the `order`. So the orthonormal
-# factor is the basis's own, at one triangular solve over the rows and no
-# Gram matrix beyond the basis's,
+# Gram matrix with the pivots chosen (`_takeFarthest`, `_takeApart`), the
+# equalities' columns first, and keeps the factor, `_ColumnBasis.L`, with
+# the `order`. So the orthonormal factor is the basis's own, at one
+# triangular solve over the rows and no Gram matrix beyond the basis's,
 #
-#     U = Q_E T_E R̃,   Q_E = U′T_E⁻¹,   T_E = Lᴴ (times the columns' norms),
+#     [F′ U′] = Q_E T_E,   T_E = Lᴴ (times the columns' norms),   U = U′R̃,
 #
 # and it is held with the basis, by the package's own `_HeldBasis`, while
 # the columns stay. A point has a diagonal and cores, and costs one Gram
 # matrix over the rows:
 #
-#     N = Q_EᴴD̂⁻¹Q_E = T_DᴴT_D,   T̂ = T_D T_E,   Ŝ = T̂WT̂ᴴ,   W = R̃CR̃ᴴ,
-#     (I + Ŝ)z = −T̂(Wg + f),   g = U′ᴴD̂⁻¹b,   f = R̃Cβ̃,
+#     N = Q_EᴴD̂⁻¹Q_E = T_DᴴT_D,   T̂ = T_D T_E,   Ŝ = T̂₂₂WT̂₂₂ᴴ,   W = R̃CR̃ᴴ,
+#     z₁ = −T̂₁₁⁻ᴴ(φ′ + F′ᴴD̂⁻¹b),
+#     (I + Ŝ)z₂ = −T̂₂₂(W(U′ᴴD̂⁻¹b + T̂₁₂ᴴz₁) + f),   f = R̃Cβ̃,
 #     x = D̂⁻¹(b + Q_E T_D⁻¹z),
 #
-# which is the column factor's X̂ = D̂^(-1/2)U′ = Q̂T̂ with
-# Q̂ = D̂^(-1/2)Q_E T_D⁻¹ never formed. Q_E T_E = U′ holds for any T_E, so
-# the basis's factor decides only how well N is conditioned, not whether
-# the solve is right: N is the identity over d where the diagonal is flat
-# and Q_E orthonormal, and its Cholesky factorization is the second pass of
-# a Cholesky QR whose first pass the basis made.
+# which is the column factor's X̂ = D̂^(-1/2)[F′ U′] = Q̂T̂ with
+# Q̂ = D̂^(-1/2)Q_E T_D⁻¹ never formed. The equalities F′ᴴx + φ′ = 0 prescribe
+# the leading coordinates z₁, and the small system is that of the columns'
+# block. Q_E T_E = [F′ U′] holds for any T_E, so the basis's factor decides
+# only how well N is conditioned, not whether the solve is right.
 #
 # The guard is the comparison of the two pieces. A row is divided by its
 # dᵢ, and what that amplifies of a rounding is
 #
-#     1/|dᵢ(A⁻¹)ᵢᵢ| = 1/|1 − λᵢ|,   λᵢ = q_EᵢᴴHq_Eᵢ/dᵢ,
-#     H = T_D⁻¹(I + Ŝ)⁻¹ŜT_D⁻ᴴ:
+#     ρᵢ = 1/(dᵢ(A⁻¹)ᵢᵢ) = 1/(1 − λᵢ),   λᵢ = q_EᵢᴴHq_Eᵢ/dᵢ,
+#     H = T_D⁻¹ diag(I, (I + Ŝ)⁻¹Ŝ) T_D⁻ᴴ
 #
-# the row of the held factor against what the point's small system holds
-# stiffly. Where it exceeds `amplification` (16) the row's dᵢ is raised to
-# about what the columns hold the row by (half of it where that is
-# negative: `raise`), D̂ = D + E_SΔE_Sᵀ, and A = Â − E_SΔE_Sᵀ is solved by
-# the small system of the rows raised,
+# (A⁻¹ the inverse on the equalities' subspace): the row of the held factor
+# against what the point's small system holds stiffly. Where |ρᵢ| exceeds
+# `amplification` (16) the row's dᵢ is raised (`raise`), D̂ = D + E_SΔE_Sᵀ,
+# and A = Â − E_SΔE_Sᵀ is solved by the small system of the rows raised,
 #
 #     Ky = x⁰_S,   K = diag(dᵢ/(d̂ᵢδᵢ)) − G_SᴴM_S,   x_S = Δ⁻¹y,
-#     x = x⁰ + D̂⁻¹(E_S y + Q_E M_S y),   x⁰ = Â⁻¹(b − U′f),
+#     x = x⁰ + D̂⁻¹(E_S y + Q_E M_S y),
 #
-# with G_S = Q_E,SᴴD̂_S⁻¹ and M_S = −T_D⁻¹(I + Ŝ)⁻¹T̂WT_EᴴG_S: K is
-# Δ⁻¹ − (Â⁻¹)_SS with the two terms that cancel taken together by hand. No
-# row is removed, so the factor keeps its rank; an entry dᵢ ≤ 0 is raised as
-# any other, so D̂ ≻ 0 always, the small system is I + Ŝ always, and the
-# count is i₋(A) = i₋(I + Ŝ) + i₋(K) (Haynsworth; not certified here).
+# with G_S = Q_E,SᴴD̂_S⁻¹ and Q_E M_S what the point's solve makes of unit
+# loads on the rows. Which rows, and to what, is settled from the first
+# factorization's small matrices (`sweptRaise`: the raise is a change of low
+# rank), so that a point takes two Gram matrices at the most as a rule. No
+# row is removed; an entry dᵢ ≤ 0 is raised as any other, so D̂ ≻ 0 always
+# and the small system is I + Ŝ always.
 #
-# What is new here is the factor read off the basis, the guard and the rows
-# raised. The rest is the package's and experimental/columnFactor's, called
-# as it is: the basis, held or made, and the form on it (`reducedForm`,
-# which calls `_groupBasis!`); W and f in the wide type (`wideCore`); the
-# small system's refinement, its GMRES and its congruence in twice the
-# precision (`refine`, `gmres`, `congruence`); the rungs of a factor made at
-# the point (`factorOf`); the rounds on the errors of the quadratic as given
-# (`refinedRounds`, `packageErrors`), which are off unless asked for.
+# Where the columns span half the rows or more the factored form has
+# nothing to gain, and neither has it on a quadratic of a few dozen rows:
+# there the quadratic is solved on the equalities' subspace as a dense
+# matrix in the wide type (`reducedPoint`), where that matrix's condition
+# number leaves the working precision's digits, and by the factored form
+# otherwise.
+#
+# The wall's span is eliminated as the package eliminates it (developer
+# notes §6, "The wall's span eliminated"), by the package's own parts: the
+# span's columns as equalities of the held quadratic, whose solve is the one
+# above, and A⁻¹ = B⁺ + VΘ⁻¹Vᴴ with the span's Schur complement formed and
+# diagonalized in the extended precision.
+#
+# A round of refinement takes the errors of a solution in factored form,
+# b − Ax = ρ₀ + U′σ: ρ₀ over the rows, small, and σ the stiff columns'
+# forces, which enter the small system in the wide type and are never
+# multiplied out over the rows, where they would round the rest away.
+#
+# What is new here is the factor read off the basis, the equalities by
+# their coordinates, the guard, the rows raised and the factored errors.
+# The rest is the package's and experimental/columnFactor's, called as it
+# is: the basis, held or made, and the form on it (`reducedForm`, which
+# calls `_groupBasis!`); W and f in the wide type (`wideCore`); the small
+# system's refinement, its GMRES and its congruence in twice the precision
+# (`refine`, `gmres`, `congruence`); the rungs of a factor made at the point
+# (`factorOf`); the rounds' rule (`refinedRounds`); the span's parts
+# (`_wallSpan`, `_heldToSpan`, `_wallSchur`, `_wallRefined`,
+# `_wallDiagonalized`); and the count's certificate (`_countWithin`).
 isdefined(@__MODULE__, :ColumnSolve) ||
     include(joinpath(@__DIR__, "..", "columnFactor", "columnSolve.jl"))
 
@@ -74,20 +95,27 @@ const CS = ColumnSolve
 # Types
 # =============================================================================
 
-# What is of the columns alone: the basis's unit columns in its own `order`
-# as Q_E T_E (`TEw`: T_E in the wide type), and the squared length of each
-# row of Q_E, its leverage. `columns`: the package's array of the unit
-# columns that it was made of, which is the same array from point to point
-# while the package's held basis serves; `given`: where the package folds
-# nothing and so holds nothing, the stored columns themselves, to compare.
-# `rung`: :basis (T_E read off the basis), :cholQR2 or :householder (the
-# basis had no factor: made of U′).
+# What is of the columns alone: the unit columns of the equalities (`p` of
+# them, first) and of the basis in the factor's order, U = Q_E T_E (`Ut`:
+# Uᴴ, for the products in the wide type; `TEw`: T_E in that type), the
+# equalities' offsets on their unit columns, φ′, and the squared length of
+# each row of Q_E, its leverage. `order`: the form's columns in the
+# factor's order. `columns`: the package's array of the unit columns that
+# the factor was made of, which is the same array from point to point while
+# the package's held basis serves; `given`: where the package folds nothing
+# and so holds nothing, the stored columns themselves, to compare. `rung`:
+# :basis (T_E read off the basis), :cholQR2 or :householder (the basis had
+# no factor: made of U).
 struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     n::Int
+    p::Int
     order::Vector{Int}
+    U::Matrix{T}
+    Ut::Matrix{T}
     QE::Matrix{T}
     TE::Matrix{T}
     TEw::Matrix{TW}
+    φ::Vector{TW}
     leverage::Vector{RealT}
     columns::Any
     given::Union{Nothing, Matrix{T}}
@@ -96,28 +124,34 @@ end
 
 # What a caller keeps from point to point: the package's held bases (of the
 # groups as one, by the group's number, as a `SolveSetup` keeps them), the
-# factor made of the basis's columns, and the last point, whose raised rows
-# the next starts from. `made`, `served`: how often the factor was made and
-# how often it served as it was.
+# equalities that they were made beside, the factor made of the basis's
+# columns, and the last point, whose raised rows the next starts from.
+# `made`, `served`: how often the factor was made and how often it served as
+# it was.
 mutable struct Held
     const bases::Dict{Int, Quad._HeldBasis}
+    beside::Any
     setup::Union{Nothing, ColumnSetup}
     point::Any
     made::Int
     served::Int
 end
-Held() = Held(Dict{Int, Quad._HeldBasis}(), nothing, nothing, 0, 0)
+Held() = Held(Dict{Int, Quad._HeldBasis}(), nothing, nothing, nothing, 0, 0)
 
-# The small system I + Ŝ of a point, Ŝ = T_D T_E W T_Eᴴ T_Dᴴ: the factors
-# and W in the wide type, the factorization of fl(I + Ŝ) in the working
-# precision (Cholesky's where it is positive definite, else LU), and
-# I + Ŝ's LU factorization in the wide type, formed only where the
-# iterations do not settle. `steps`, `widened`: the steps of refinement and
-# of GMRES taken, and the solves taken in the wide type.
+# The small system I + Ŝ of a point, Ŝ = T̂₂₂WT̂₂₂ᴴ with T̂ = T_D T_E and its
+# block of the columns that are not the `p` equalities': the factors and W
+# in the wide type, the factorization of fl(I + Ŝ) in the working precision
+# (Cholesky's where it is positive definite, else LU), and I + Ŝ's LU
+# factorization in the wide type, formed only where the iterations do not
+# settle. `steps`, `widened`: the steps of refinement and of GMRES taken,
+# and the solves taken in the wide type.
 mutable struct SmallSystem{T<:Number, TW<:Number}
+    const p::Int
     const TD::Matrix{T}
     const TDw::Matrix{TW}
     const TEw::Matrix{TW}
+    const TD22w::Matrix{TW}
+    const TE22w::Matrix{TW}
     const W::Matrix{TW}
     const F::Factorization
     const definite::Bool
@@ -129,8 +163,9 @@ end
 # A point: the setup at a diagonal d, raised to d̂ on the rows `raised`,
 # with its small system, the force f, and for the rows raised the small
 # matrices of their correction (δ, Q_E's rows, M_S and K with its
-# factorization, in the wide type; nothing where no row is raised).
-# `done`: what it took.
+# factorization, in the wide type; nothing where no row is raised). `form`:
+# the form on the basis that the core was taken from (the count's
+# certificate reads its coefficients). `done`: what it took.
 struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     setup::ColumnSetup{T, RealT, TW}
     d::Vector{RealT}
@@ -139,6 +174,36 @@ struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     small::SmallSystem{T, TW}
     f::Vector{TW}
     correction::Union{Nothing, NamedTuple}
+    form::Any
+    done::NamedTuple
+end
+
+# A point solved densely on the equalities' subspace, in the wide type: an
+# orthonormal basis N of the subspace's directions (nothing without
+# equalities: every direction), a point of the subspace (`origin`), NᴴAN
+# with its LU factorization, and q's own right-hand side on N.
+struct ReducedPoint{T<:Number, TW<:Number}
+    n::Int
+    N::Union{Nothing, Matrix{TW}}
+    origin::Union{Nothing, Vector{TW}}
+    A::Matrix{TW}
+    F::Factorization
+    force::Vector{TW}
+    bound::Matrix{Float64}
+    done::NamedTuple
+end
+
+# A point with the wall's span eliminated: the point of the quadratic held
+# to the span's complement (`held`, the span's columns its equalities), the
+# package's span, and the span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ with the span's
+# coefficients at the quadratic's own right-hand side (`stationary`).
+struct WallPoint
+    inner::Union{PointFactor, ReducedPoint}
+    held::Quadratic
+    span::Any
+    V::Matrix
+    θ::Vector
+    stationary::Vector
     done::NamedTuple
 end
 
@@ -146,80 +211,150 @@ end
 # The solve
 # =============================================================================
 
-# The solve of q (a diagonal and factor groups, without equalities,
+# The solve of q (a diagonal, factor groups and equalities, without
 # couplings, offset parts or rule parts): (; x, status, negativeCount,
-# done). `status`: :solved, or :unsupported (x nothing; `done.declined` says
-# why). `negativeCount`: the count of A's negative eigenvalues by the small
-# systems' inertias, not certified (nothing without `count`).
+# done). `status`: :solved; :converged or :notConcave where the count is
+# certified (`count = :certified`); or :unsupported (x nothing;
+# `done.declined` says why). `negativeCount`: the count of A's negative
+# eigenvalues (on the equalities' subspace) by the small systems' inertias;
+# nothing without `count`, and for `count = :certified` where the
+# certificate does not hold.
 #   held: what the caller keeps from point to point (`Held`); nothing for a
 #     basis and a factor made of all the columns at this call.
+#   wall: the wall's span, a vector or an n × K matrix, to eliminate.
 #   amplification: the bound τ on what dividing a row by its diagonal entry
 #     may amplify before the row is raised (Inf: none is raised but those
 #     with dᵢ ≤ 0).
-#   rounds: rounds of refinement on the errors of q as given.
+#   rounds: rounds of refinement; `residual`: on the errors in factored
+#     form (:factored), or multiplied out by the package (:given, without
+#     equalities).
 #   passes: 2 for a second Gram matrix over the rows when the factor is
 #     made, after which Q_E is orthonormal to its rounding.
 #   byEntries: W and f by the entries that are not zero (`coreByEntries`).
+#   dense: whether the dense solve in the wide type takes the quadratics
+#     that it suits (`pointOf`); false for the factored form always.
 #   diagnose: whether N's and K's condition numbers are taken, for the
 #     record (two small eigenvalue problems a point).
 function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
+                     wall::Union{Nothing, AbstractVecOrMat} = nothing,
                      amplification::Real = 16, rounds::Integer = 0,
-                     passes::Integer = 1, count::Bool = true,
-                     byEntries::Bool = false,
+                     residual::Symbol = :factored, passes::Integer = 1,
+                     count::Union{Bool, Symbol} = true,
+                     byEntries::Bool = false, dense::Bool = true,
                      diagnose::Bool = false)::NamedTuple where {T}
-    declined(why::Symbol)::NamedTuple =
-        (; x = nothing, status = :unsupported, negativeCount = nothing,
-         done = (; declined = why))
-    why = unsupported(q)
-    why === nothing || return declined(why)
-    form, one = formOf(q, held)
-    size(form.U′, 2) == 0 && return declined(:unsupported)
-    setup = setupOf(held, form, one; passes)
-    W, f = coreOf(form, setup, T; byEntries)
-    from = held === nothing ? nothing : held.point
-    point = pointFactor(setup, Vector{real(T)}(q.D.diag), W, f;
-                        amplification, from, diagnose)
-    point isa Symbol && return declined(point)
-    held === nothing || (held.point = point)
-    x, taken = solveAt(point, q; rounds)
-    return (; x, status = :solved,
-            negativeCount = count ? negativeCount(point) : nothing,
+    point = pointOf(q; held, wall, amplification, passes, byEntries, dense,
+                    diagnose)
+    point isa Symbol &&
+        return (; x = nothing, status = :unsupported, negativeCount = nothing,
+                done = (; declined = point))
+    x, taken = solveAt(point, q; rounds, residual)
+    counted, status = nothing, :solved
+    if count === :certified
+        counted, τ = certifiedCount(point)
+        status = counted === nothing ? :uncertified :
+                 counted == 0 ? :converged : :notConcave
+        taken = merge(taken, (; τ))
+    elseif count === true
+        counted = negativeCount(point)
+    end
+    return (; x, status, negativeCount = counted,
             done = merge(point.done, taken))
 end
 
-# Why q is outside what this covers (as `columnFactorOf` declines), or
-# nothing.
+# The subspaces up to which a quadratic is solved densely whatever its
+# columns (`_SMALL`), and where its columns span half of the subspace or
+# more, or more than half its rows would be raised (`_DENSE`): a dense
+# solve in the wide type is of the order of the cube of the subspace's
+# dimension.
+const _SMALL = 64
+const _DENSE = 256
+
+# The point of q: the dense one in the wide type where it suits (a small
+# subspace; columns that span half of it or more; more than half the rows
+# raised) and its matrix is well enough conditioned (`reducedPoint`); with
+# a wall, the wall's (`wallPoint`); else the form on the package's basis,
+# the factor (held or made), the core, and the point at q's diagonal; or
+# why there is none.
+function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
+                 wall::Union{Nothing, AbstractVecOrMat} = nothing,
+                 amplification::Real = 16, passes::Integer = 1,
+                 byEntries::Bool = false, dense::Bool = true,
+                 diagnose::Bool = false
+                 )::Union{Symbol, PointFactor, ReducedPoint,
+                          WallPoint} where {T}
+    why = unsupported(q)
+    why === nothing || return why
+    free = q.n - sum(g -> g.hard ? size(g.U, 2) : 0, q.lowRank)
+    if dense && free <= _SMALL
+        point = reducedPoint(q)
+        point === nothing || return point
+    end
+    wall === nothing ||
+        return wallPoint(q, wall; amplification, passes, byEntries, dense,
+                         diagnose)
+    form, one = formOf(q, held)
+    size(form.U′, 2) == 0 && return :unsupported
+    if dense && _SMALL < free <= _DENSE && 2 * size(form.U′, 2) >= free
+        point = reducedPoint(q)
+        point === nothing || return point
+    end
+    setup = setupOf(held, form, one; passes)
+    setup isa Symbol && return setup
+    W, f = coreOf(form, setup, T; byEntries)
+    from = held === nothing ? nothing : held.point
+    d = Vector{real(T)}(q.D.diag)
+    point = pointFactor(setup, d, W, f; amplification, from, diagnose, form)
+    if point === :dense
+        point = dense && free <= _DENSE ? reducedPoint(q) : nothing
+        point === nothing &&
+            (point = pointFactor(setup, d, W, f; amplification, from,
+                                 diagnose, form, most = q.n))
+    end
+    point isa PointFactor && held !== nothing && (held.point = point)
+    return point
+end
+
+# Why q is outside what this covers, or nothing.
 function unsupported(q::Quadratic)::Union{Nothing, Symbol}
-    (q.D === nothing || q.lowRank === nothing || isempty(q.lowRank)) &&
-        return :unsupported
+    (q.D === nothing || q.lowRank === nothing ||
+     !any(g -> !g.hard && size(g.U, 2) > 0, q.lowRank)) && return :unsupported
     q.couplings === nothing || return :couplings
     q.offsets === nothing || return :offsets
     q.rules === nothing || return :rules
     Quad.isMixed(q) && return :mixed
-    any(g -> g.hard, q.lowRank) && return :unsupported
     return nothing
 end
 
-# q's groups as one on the package's basis (`reducedForm`), the basis made
-# of all the columns or kept up from the caller's held one; with the
-# quadratic of the one group.
+# q's groups as one on the package's basis (`reducedForm`), beside its
+# equalities as one, the basis made of all the columns or kept up from the
+# caller's held one; with the quadratic of the one group. A held basis is
+# for the equalities that it was made beside: with others, the caller's
+# bases are dropped.
 function formOf(q::Quadratic{T}, held::Union{Nothing, Held} = nothing
                 )::Tuple{NamedTuple, Quadratic{T}} where {T}
     one = asOneGroup(q)
+    if held !== nothing
+        hard = length(one.lowRank) > 1 ?
+               (Array(one.lowRank[2].U), Array(one.lowRank[2].β)) : nothing
+        if !isequal(hard, held.beside)
+            empty!(held.bases)
+            held.beside, held.setup, held.point = hard, nothing, nothing
+        end
+    end
     return CS.reducedForm(one, 1, held === nothing ? nothing : held.bases),
            one
 end
 
 # The factor for a form: the caller's held one where it is of the same
-# columns, else made (and held). The same columns: the package's own array
-# of the held basis's unit columns, or, where the package folds nothing,
-# stored columns that differ in no bit (`_changedColumns`), unless the
-# package brought them to one by powers of two first (`_evenColumns`,
-# which reads the cores too).
+# columns, else made (and held); or why there is none. The same columns:
+# the package's own array of the held basis's unit columns, or, where the
+# package folds nothing, stored columns that differ in no bit
+# (`_changedColumns`), unless the package brought them to one by powers of
+# two first (`_evenColumns`, which reads the cores too).
 function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
                  one::Quadratic{T}; passes::Integer = 1
-                 )::ColumnSetup where {T}
-    U = only(one.lowRank).U
+                 )::Union{Symbol, ColumnSetup} where {T}
+    U = first(one.lowRank).U
     plain = form.columns === nothing && U isa Matrix{T} &&
             Quad._evenColumns(one) === one
     if held !== nothing && held.setup !== nothing
@@ -232,34 +367,40 @@ function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
     end
     setup = columnSetup(form, one.n, T; passes,
                         given = held !== nothing && plain ? copy(U) : nothing)
-    held === nothing || (held.setup = setup; held.made += 1)
+    setup isa Symbol ||
+        held === nothing || (held.setup = setup; held.made += 1)
     return setup
 end
 
-# The factor of a form's unit columns: Q_E = U′[:, order]T_E⁻¹ with the
-# basis's own order and factor (`basisFactor`), by one triangular solve
-# over the rows (`rightSolve`); with `passes` = 2, a Gram matrix of Q_E and
-# its Cholesky factor after it. Where the basis has no factor, Cholesky QR
-# twice of the columns as they stand, or Householder's reflections.
+# The factor of a form's unit columns, the equalities' first:
+# Q_E = [F′ U′]T_E⁻¹ with the basis's own order and factor (`basisFactor`),
+# by one triangular solve over the rows (`rightSolve`); with `passes` = 2, a
+# Gram matrix of Q_E and its Cholesky factor after it. Where the basis has
+# no factor: without equalities, Cholesky QR twice of the columns as they
+# stand, or Householder's reflections; with them, none (:equalities).
 function columnSetup(form::NamedTuple, n::Int, ::Type{T};
                      passes::Integer = 1,
                      given::Union{Nothing, Matrix} = nothing
-                     )::ColumnSetup where {T}
+                     )::Union{Symbol, ColumnSetup} where {T}
     TW = CS.wideType(T)
     m = size(form.U′, 2)
-    U′ = zeros(T, n, m)
-    U′[form.rows, :] .= form.U′
+    p = form.F === nothing ? 0 : size(form.F, 2)
     found = basisFactor(form, T)
     if found === nothing
-        order = collect(1:m)
-        made = CS.cholQR(U′, 2)
-        QE, TE = made === nothing ? CS.householderQR(U′) : made
+        p == 0 || return :equalities
+        order, φ = collect(1:m), zeros(TW, 0)
+        U = zeros(T, n, m)
+        U[form.rows, :] .= form.U′
+        made = CS.cholQR(U, 2)
+        QE, TE = made === nothing ? CS.householderQR(U) : made
         rung = made === nothing ? :householder : :cholQR2
         size(TE, 1) == size(TE, 2) ||
             error("the basis has more columns than rows")
     else
-        order, TE = found
-        QE, rung = CS.rightSolve(U′[:, order], TE), :basis
+        columns, TE, order, φ = found
+        U = zeros(T, n, p + m)
+        U[form.rows, :] .= columns
+        QE, rung = CS.rightSolve(U, TE), :basis
         for _ in 2:passes
             F = cholesky(Hermitian(QE' * QE); check = false)
             issuccess(F) && all(isfinite, F.U) || break
@@ -267,38 +408,62 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
         end
     end
     return ColumnSetup{T, real(T), TW}(
-        n, order, QE, TE, TW.(TE), vec(sum(abs2, QE; dims = 2)),
-        form.columns, given, rung)
+        n, p, order, U, Matrix(U'), QE, TE, TW.(TE), φ,
+        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung)
 end
 
-# The order and the factor that the package's basis has of a form's unit
-# columns, U′[:, order] = Q T_E with Q orthonormal to the rounding of the
-# Gram matrix's Cholesky factorization: T_E = Lᴴ times the columns' norms,
-# L the factor of the unit Gram matrix that the basis took its columns by
-# (`_ColumnBasis.L`, `order`). A group that the package folds nothing of
-# has no basis: its columns are all apart, and the same factorization of
-# their Gram matrix, the stiffest first, takes them all (`_takeApart`, as
-# `_allApart` runs it). Nothing where the factor does not cover the
-# columns.
+# What the package's basis has of a form's unit columns, the equalities'
+# first: the columns in the basis's order, the factor T_E with
+# [F′ U′] = Q T_E and Q orthonormal to the rounding of the Gram matrix's
+# Cholesky factorization (T_E = Lᴴ times the columns' norms, L the factor
+# of the unit Gram matrix that the basis took its columns by,
+# `_ColumnBasis.L` and `order`), the form's columns in that order, and the
+# equalities' offsets on their unit columns. A group that the package folds
+# nothing of has no basis: its columns are all apart, from the equalities'
+# too, and the same factorization of their Gram matrix, the equalities'
+# first and then the stiffest, takes them all (`_takeApart`, as `_allApart`
+# runs it). Nothing where the factor does not cover the columns, or an
+# equality's column has left the basis.
 function basisFactor(form::NamedTuple, ::Type{T}
                      )::Union{Nothing, Tuple} where {T}
-    m = size(form.U′, 2)
-    if form.basis !== nothing
-        (; order, L, gram) = form.basis
-        norms = Quad._gramNorms(gram) .* Quad._unitScales(form.basis)
+    TW = CS.wideType(T)
+    m, r = size(form.U′, 2), size(form.C, 1)
+    p = form.F === nothing ? 0 : size(form.F, 2)
+    if form.full !== nothing
+        full = form.full
+        order, L = full.order, full.L
+        hard = full.own .> r
+        (length(order) == p + m && count(hard) == p &&
+         all(hard[order[1:p]])) || return nothing
+        scales = Quad._unitScales(full)
+        norms = Quad._gramNorms(full.gram) .* scales
+        stacked = p == 0 ? form.U′ : form.fullColumns()
+        mine = findall(!, hard)
+        soft = [findfirst(==(a), mine) for a in order[p+1:end]]
+        φ = TW.(scales[order[1:p]]) .* TW.(full.β[order[1:p]])
     else
-        keep = [j for j in axes(form.gram, 1) if !iszero(form.gram[j, j])]
-        G = form.gram[keep, keep]
+        keep = [j for j in 1:r if !iszero(form.gram[j, j])]
+        index = [r+1:r+p; keep]
+        G = form.gram[index, index]
         lengths = Quad._gramNorms(G)
-        weights = Quad._columnWeights(G, form.C[keep, keep])
-        stiffest = sortperm(Quad._stiffnesses(weights, G); rev = true)
-        taken = Quad._takeApart(G, lengths, Int[], zeros(T, 0, 0), stiffest)
+        all(>(0), lengths) || return nothing
+        own = G[p+1:end, p+1:end]
+        weights = Quad._columnWeights(own, form.C[keep, keep])
+        stiffest = sortperm(Quad._stiffnesses(weights, own); rev = true)
+        taken = Quad._takeApart(G, lengths, Int[], zeros(T, 0, 0),
+                                [1:p; p .+ stiffest])
         order, L = taken.order, taken.L
-        norms = lengths .* inv.(2 .* Quad._columnScales(G))
+        (isempty(taken.folded) && length(order) == p + m &&
+         all(<=(p), order[1:p])) || return nothing
+        scales = inv.(2 .* Quad._columnScales(G))
+        norms = lengths .* scales
+        stacked = p == 0 ? form.U′ :
+                  hcat(form.F .* transpose(scales[1:p]), form.U′)
+        soft = order[p+1:end] .- p
+        φ = TW.(scales[order[1:p]]) .* TW.(form.φ[order[1:p]])
     end
-    (length(order) == m && size(L) == (m, m) && all(isfinite, L)) ||
-        return nothing
-    return order, Matrix(L') .* transpose(norms[order])
+    (size(L) == (p + m, p + m) && all(isfinite, L)) || return nothing
+    return stacked[:, order], Matrix(L') .* transpose(norms[order]), soft, φ
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type (`wideCore`), in the setup's
@@ -307,8 +472,8 @@ end
 function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T};
                 byEntries::Bool = false)::Tuple where {T}
     W, f = byEntries ? coreByEntries(form, T) : CS.wideCore(form, T)
-    p = setup.order
-    return W[p, p], f[p]
+    o = setup.order
+    return W[o, o], f[o]
 end
 
 # `wideCore`'s W and f summed over the entries of R̃ and C that are not
@@ -360,15 +525,18 @@ function coreByEntries(form::NamedTuple, ::Type{T})::Tuple where {T}
 end
 
 # The point of a setup at the diagonal d and the core and force W, f on the
-# setup's columns (`coreOf`), or why there is none (:unsupported: no
-# positive entry in the diagonal). `amplification`: the bound τ; `sweeps`:
-# the most times rows are raised; `from`: the point before it on the same
-# setup, whose raised rows start raised here where they still are far above
-# their entries.
+# setup's columns (`coreOf`); or :unsupported (no positive entry in the
+# diagonal), or :dense (more than `most` rows would be raised: half of
+# them unless the caller says otherwise).
+# `amplification`: the bound τ; `sweeps`: the most times rows are raised and
+# the factor made again; `from`: the point before it on the same setup,
+# whose raised rows start raised here where they still are far above their
+# entries.
 function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                      W::Matrix{TW}, f::Vector{TW};
-                     amplification::Real = 16, sweeps::Integer = 6,
-                     from = nothing, diagnose::Bool = false
+                     amplification::Real = 16, sweeps::Integer = 3,
+                     from = nothing, diagnose::Bool = false, form = nothing,
+                     most::Integer = length(d) ÷ 2
                      )::Union{Symbol, PointFactor} where {T, RealT, TW}
     any(>(0), d) || return :unsupported
     d̂ = copy(d)
@@ -386,13 +554,15 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
         TD, κN, rung = pointGram(setup, d̂; diagnose)
         grams += 1
         small = smallSystem(TD, setup, W)
-        ρ = amplified(setup, d̂, small)
-        over = findall(>(amplification), abs.(ρ))
-        (isempty(over) || swept == sweeps) && break
-        d̂[over] .*= clamp.(raise.(ρ[over]), RealT(2), RealT(2)^40)
+        H = heldAgainst(small)
+        ρ, read = amplified(setup, d̂, H)
+        (all(<=(amplification), abs.(ρ)) || swept == sweeps) && break
+        d̂ = sweptRaise(setup, d̂, H, ρ, read; amplification)
+        count(d̂ .!= d) > most && return :dense
         swept += 1
     end
     raised = findall(d̂ .!= d)
+    length(raised) > most && return :dense
     correction = isempty(raised) ? nothing :
                  raisedCorrection(setup, d, d̂, raised, small)
     done = (; grams, sweeps = swept, raised = length(raised),
@@ -401,40 +571,47 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                  RealT(cond(RealT.(real.(correction.K)))),
             factor = rung, setup = setup.rung)
     return PointFactor{T, RealT, TW}(setup, d, d̂, raised, small, f,
-                                     correction, done)
+                                     correction, form, done)
 end
 
-# x for q's own right-hand side, b with the force of the groups' offsets,
-# at the point; or A⁻¹w for a column w, or the columns of a matrix (no
-# force). With `rounds`, the rounds of experimental/columnFactor on the
-# errors of q as given in the wide type (`refinedRounds`).
+# x for q's own right-hand side, b with the force of the groups' offsets
+# and the equalities' own, at the point; or A⁻¹w on the equalities'
+# directions for a column w, or the columns of a matrix. With `rounds`, the
+# rounds of experimental/columnFactor (`refinedRounds`, column by column),
+# on the errors in factored form (`factoredErrors`) or, `residual = :given`
+# and no equalities, multiplied out by the package (`packageErrors`).
 # Returns x and (; rounds, estimate, cancellation, steps, widened): the
-# rounds kept, their estimate of x's error (Inf without rounds),
-# max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum that forms x cancels, and the small
-# system's steps and solves in the wide type so far.
+# rounds kept (the fewest of the columns), their estimate of x's error (Inf
+# without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum that forms x
+# cancels, and the small system's steps and solves in the wide type so far.
 function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
-                 rounds::Integer = 0)::Tuple where {T, RealT, TW}
-    b = w !== nothing ? Array{T}(w) :
+                 rounds::Integer = 0, residual::Symbol = :factored
+                 )::Tuple where {T, RealT, TW}
+    own = w === nothing
+    b = !own ? Array{T}(w) :
         q.b === nothing ? zeros(T, point.setup.n) : Vector{T}(q.b)
-    x = applyInverse(point, b, w === nothing ? point.f : nothing)
+    x = applyInverse(point, b, own ? point.f : nothing,
+                     own ? point.setup.φ : nothing)
     largest = maximum(abs, x)
     cancellation = iszero(largest) ? zero(RealT) :
                    maximum(abs, b ./ point.d̂) / largest
     kept, estimate = 0, Inf
-    if rounds > 0 && x isa Vector
-        correction(y::AbstractVector)::AbstractVector =
-            applyInverse(point, CS.packageErrors(q, y, w), nothing)
-        x, kept, estimate = CS.refinedRounds(correction, x, CS.unitOf(T),
-                                             rounds)
-    elseif rounds > 0
-        # (Column by column; the fewest rounds kept and the largest estimate.)
+    if rounds > 0
+        given = residual === :given && point.setup.p == 0
         kept, estimate = rounds, 0.0
         for j in axes(x, 2)
-            column(y::AbstractVector)::AbstractVector =
-                applyInverse(point, CS.packageErrors(q, y, b[:, j]), nothing)
-            y, k, e = CS.refinedRounds(column, x[:, j], CS.unitOf(T), rounds)
-            x[:, j] .= y
+            rhs = b isa Vector ? b : b[:, j]
+            correction(y::AbstractVector)::AbstractVector =
+                given ? applyInverse(point,
+                                     CS.packageErrors(q, y, own ? nothing :
+                                                               rhs),
+                                     nothing, nothing) :
+                        applyInverse(point,
+                                     factoredErrors(point, rhs, y, own)...)
+            y, k, e = CS.refinedRounds(correction, x isa Vector ? x : x[:, j],
+                                       CS.unitOf(T), rounds)
+            x isa Vector ? (x = y) : (x[:, j] .= y)
             kept, estimate = min(kept, k), max(estimate, e)
         end
     end
@@ -442,11 +619,11 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                steps = point.small.steps, widened = point.small.widened)
 end
 
-# The count of A's negative eigenvalues at the point: those of I + Ŝ and of
-# the raised rows' K, each by the package's inertia in the wide type
-# (`hermitianInertia`); none of I + Ŝ where its Cholesky factorization in
-# the working precision went through. Not certified: nothing bounds the
-# factor's rounding here.
+# The count of A's negative eigenvalues at the point (on the equalities'
+# subspace): those of I + Ŝ and of the raised rows' K, each by the
+# package's inertia in the wide type (`hermitianInertia`); none of I + Ŝ
+# where its Cholesky factorization in the working precision went through.
+# Not certified (`certifiedCount` is).
 function negativeCount(point::PointFactor)::Int
     small = point.small
     count = small.definite ? 0 : Quad.hermitianInertia(wideSystem(small))[2]
@@ -458,28 +635,37 @@ end
 # The setup's helpers
 # =============================================================================
 
-# q with all its groups as one, on every row of one block: the columns
-# stacked (zero outside each group's rows), the cores block by block, so
-# that the package's basis is one across the groups. q itself where it has
-# one group on all its rows.
+# q with all its factor groups as one, and all its equalities as one after
+# it, on every row of one block: the columns stacked (zero outside each
+# group's rows), the cores block by block, so that the package's basis is
+# one across the groups, beside all the equalities. q itself where it has
+# one group on all its rows and no equalities.
 function asOneGroup(q::Quadratic{T})::Quadratic{T} where {T}
     groups = q.lowRank
     length(groups) == 1 && length(q.layout.sizes) == 1 &&
         size(only(groups).U, 1) == q.n && return q
-    r = sum(g -> size(g.U, 2), groups)
-    U, C, β = zeros(T, q.n, r), zeros(T, r, r), zeros(T, r)
-    at = 0
-    for g in groups
-        rows = Quad._supportRows(collect(1:q.n), q.layout, g.support)
-        columns = at+1:at+size(g.U, 2)
-        U[rows, columns] .= Array(g.U)
-        C[columns, columns] .= Array(g.C)
-        β[columns] .= Array(g.β)
-        at = last(columns)
+    stacked(of)::Tuple = begin
+        r = sum(g -> size(g.U, 2), of; init = 0)
+        U, C, β = zeros(T, q.n, r), zeros(T, r, r), zeros(T, r)
+        at = 0
+        for g in of
+            rows = Quad._supportRows(collect(1:q.n), q.layout, g.support)
+            columns = at+1:at+size(g.U, 2)
+            U[rows, columns] .= Array(g.U)
+            C[columns, columns] .= Array(g.C)
+            β[columns] .= Array(g.β)
+            at = last(columns)
+        end
+        (U, β, C)
+    end
+    U, β, C = stacked([g for g in groups if !g.hard])
+    lowRank = LowRank{T}[LowRank{T}(U, β, C)]
+    if any(g -> g.hard, groups)
+        F, φ, _ = stacked([g for g in groups if g.hard])
+        push!(lowRank, Quad.Equalities(F, φ))
     end
     return Quadratic{T}(q.n; b = q.b === nothing ? nothing : Array(q.b),
-                        D = Array(q.D.diag),
-                        lowRank = [LowRank{T}(U, β, C)],
+                        D = Array(q.D.diag), lowRank,
                         completeSquares = false)
 end
 
@@ -508,19 +694,22 @@ function pointGram(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT};
     return TD, κN, rung
 end
 
-# The small system of a point: fl(I + Ŝ) factored in the working precision,
-# by Cholesky where it is positive definite and by LU otherwise (as
-# `smallSolve` of experimental/columnFactor, the factorization kept for
-# the point's solves).
+# The small system of a point: fl(I + Ŝ) of the columns' block, factored in
+# the working precision, by Cholesky where it is positive definite and by
+# LU otherwise (as `smallSolve` of experimental/columnFactor, the
+# factorization kept for the point's solves).
 function smallSystem(TD::Matrix{T}, setup::ColumnSetup{T, RealT, TW},
                      W::Matrix{TW})::SmallSystem{T, TW} where {T, RealT, TW}
-    k = size(TD, 1)
-    T̂ = UpperTriangular(TD) * UpperTriangular(setup.TE)
+    p, k = setup.p, size(TD, 1)
+    lo = p+1:k
+    TD22, TE22 = TD[lo, lo], setup.TE[lo, lo]
+    T̂ = UpperTriangular(TD22) * UpperTriangular(TE22)
     Ŝ = T̂ * T.(W) * T̂'
-    M = Matrix{T}(I, k, k) .+ (Ŝ .+ Ŝ') ./ 2
+    M = Matrix{T}(I, k - p, k - p) .+ (Ŝ .+ Ŝ') ./ 2
     F = cholesky(Hermitian(M); check = false)
     definite = issuccess(F)
-    return SmallSystem{T, TW}(TD, TW.(TD), setup.TEw, W,
+    return SmallSystem{T, TW}(p, TD, TW.(TD), setup.TEw, TW.(TD22),
+                              setup.TEw[lo, lo], W,
                               definite ? F : lu(M; check = false), definite,
                               nothing, 0, 0)
 end
@@ -534,18 +723,23 @@ end
       )::AbstractVecOrMat{TW}) where {T, TW} =
     UpperTriangular(small.TEw)' * (UpperTriangular(small.TDw)' * y)
 
-# (I + Ŝ)y for y in the wide type, by products: Ŝ is not formed.
+# T̂₂₂y for y on the columns' block, and (I + Ŝ)y there, by products in the
+# wide type: Ŝ is not formed.
+(onto22(small::SmallSystem{T, TW}, y::AbstractVector{TW}
+        )::Vector{TW}) where {T, TW} =
+    UpperTriangular(small.TD22w) * (UpperTriangular(small.TE22w) * y)
 (timesSmall(small::SmallSystem{T, TW}, y::AbstractVector{TW}
             )::Vector{TW}) where {T, TW} =
-    y .+ onto(small, small.W * back(small, y))
+    y .+ onto22(small, small.W * (UpperTriangular(small.TE22w)' *
+                                  (UpperTriangular(small.TD22w)' * y)))
 
 # I + Ŝ in the wide type, formed by the congruences of
 # experimental/columnFactor (the package's kernel for products in twice the
 # precision).
 function wideSystem(small::SmallSystem{T, TW})::Matrix{TW} where {T, TW}
-    k = size(small.TD, 1)
-    onE = CS.congruence(T.(small.TEw), small.W)
-    return Matrix{TW}(I, k, k) .+ CS.congruence(small.TD, onE)
+    k = size(small.TD22w, 1)
+    onE = CS.congruence(T.(small.TE22w), small.W)
+    return Matrix{TW}(I, k, k) .+ CS.congruence(T.(small.TD22w), onE)
 end
 
 # z with (I + Ŝ)z = v in the wide type, by the rungs of
@@ -557,8 +751,7 @@ end
 # as its preconditioner (`gmres`) where the refinement does not settle or
 # the system is indefinite; and I + Ŝ formed and factored in the wide type,
 # once a point, where neither settles, and for a `tight` solve that the
-# refinement does not reach. For a matrix of right-hand sides, column by
-# column.
+# refinement does not reach.
 function solveSmall!(small::SmallSystem{T, TW}, v::AbstractVector{TW};
                      tight::Bool = false)::Vector{TW} where {T, TW}
     times(y::Vector{TW})::Vector{TW} = timesSmall(small, y)
@@ -579,50 +772,129 @@ function solveSmall!(small::SmallSystem{T, TW}, v::AbstractVector{TW};
     small.widened += 1
     return small.wide \ v
 end
-function solveSmall!(small::SmallSystem{T, TW}, V::AbstractMatrix{TW};
-                     tight::Bool = false)::Matrix{TW} where {T, TW}
-    Z = Matrix{TW}(undef, size(V)...)
-    for j in axes(V, 2)
-        Z[:, j] .= solveSmall!(small, V[:, j]; tight)
+
+# The coordinates z of a solve, x = D̂⁻¹(rhs + Q_E T_D⁻¹z), from
+# γ = Q_EᴴD̂⁻¹rhs in the wide type: the equalities' are prescribed,
+# z₁ = −T̂₁₁⁻ᴴ(c + g_F) with g = T_Eᴴγ the columns' arguments at D̂⁻¹rhs and
+# c the equalities' offsets (nothing for none: a direction of their
+# subspace), and the columns' from the small system,
+# (I + Ŝ)z₂ = −T̂₂₂(W(g_U + T̂₁₂ᴴz₁) + force).
+function coordinates(small::SmallSystem{T, TW}, γ::AbstractVector{TW},
+                     force::Union{Nothing, AbstractVector{TW}},
+                     offsets::Union{Nothing, AbstractVector{TW}};
+                     tight::Bool = false)::Vector{TW} where {T, TW}
+    p, k = small.p, length(γ)
+    lo = p+1:k
+    g = UpperTriangular(small.TEw)' * γ
+    z = zeros(TW, k)
+    along = g[lo]
+    if p > 0
+        c = offsets === nothing ? g[1:p] : g[1:p] .+ offsets
+        z[1:p] .= .-(UpperTriangular(small.TDw[1:p, 1:p])' \
+                     (UpperTriangular(small.TEw[1:p, 1:p])' \ c))
+        along .+= back(small, z)[lo]
     end
-    return Z
+    forces = small.W * along
+    force === nothing || (forces .+= force)
+    z[lo] .= solveSmall!(small, .-onto22(small, forces); tight)
+    return z
+end
+
+# What the point's small system holds of the held factor's coordinates:
+# H = T_D⁻¹ diag(I, (I + Ŝ)⁻¹Ŝ) T_D⁻ᴴ in the working precision, with which
+# the inverse on the equalities' subspace is D̂⁻¹ − D̂⁻¹Q_E H Q_EᴴD̂⁻¹.
+function heldAgainst(small::SmallSystem{T})::Matrix{T} where {T}
+    p, k = small.p, size(small.TD, 1)
+    P = Matrix{T}(I, k, k)
+    P[p+1:k, p+1:k] .= I - inv(small.F)          # (I + Ŝ)⁻¹Ŝ
+    X = UpperTriangular(small.TD) \ P
+    H = Matrix(X / UpperTriangular(small.TD)')
+    return (H .+ H') ./ 2
 end
 
 # What dividing each row by its d̂ᵢ amplifies, with its sign:
-# ρᵢ = 1/(d̂ᵢ(Â⁻¹)ᵢᵢ) = 1/(1 − λᵢ), λᵢ = q_EᵢᴴHq_Eᵢ/d̂ᵢ with
-# H = T_D⁻¹(I + Ŝ)⁻¹ŜT_D⁻ᴴ, in the working precision: (Â⁻¹)ᵢᵢ = 1/(d̂ᵢ + sᵢ)
-# with sᵢ what the columns hold the row by beside its entry, so that
-# ρᵢ = 1 + sᵢ/d̂ᵢ, negative where cores of negative sign hold it by more
-# than the entry. A row with ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by two at the
-# most and has that bound for its reading: its leverage in the held factor
-# against the point's small matrix, one comparison a row (‖H‖ by its
-# largest column sum). The others are few.
+# ρᵢ = 1/(d̂ᵢ(Â⁻¹)ᵢᵢ) = 1/(1 − λᵢ), λᵢ = q_EᵢᴴHq_Eᵢ/d̂ᵢ (`heldAgainst`), in the
+# working precision: (Â⁻¹)ᵢᵢ = 1/(d̂ᵢ + sᵢ) with sᵢ what the columns hold the
+# row by beside its entry, so that ρᵢ = 1 + sᵢ/d̂ᵢ, negative where cores of
+# negative sign hold it by more than the entry. A row with
+# ‖q_Eᵢ‖²‖H‖/d̂ᵢ ≤ 1/2 is amplified by two at the most and has that bound
+# for its reading: its leverage in the held factor against the point's
+# small matrix, one comparison a row (‖H‖ by its largest column sum). The
+# others are few, and are read (`read`: which).
 function amplified(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT},
-                   small::SmallSystem{T})::Vector{RealT} where {T, RealT}
-    P = I - inv(small.F)                 # (I + Ŝ)⁻¹Ŝ
-    X = UpperTriangular(small.TD) \ Matrix{T}(P)
-    H = Matrix(X / UpperTriangular(small.TD)')
-    H = (H .+ H') ./ 2
-    bound = opnorm(H, 1)
-    share = setup.leverage .* bound ./ d̂
+                   H::Matrix{T})::Tuple where {T, RealT}
+    share = setup.leverage .* opnorm(H, 1) ./ d̂
     ρ = 1 ./ (1 .- min.(share, RealT(1) / 2))
-    for i in findall(>(RealT(1) / 2), share)
-        row = view(setup.QE, i, :)
-        ρ[i] = 1 / (1 - real(dot(row, H, row)) / d̂[i])
+    read = share .> RealT(1) / 2
+    for i in findall(read)
+        ρ[i] = 1 / (1 - held(setup, H, i) / d̂[i])
     end
-    return ρ
+    return ρ, read
 end
+held(setup::ColumnSetup, H::Matrix, i::Integer)::Real =
+    (row = view(setup.QE, i, :); real(dot(row, H, row)))
 
 # By how much the entry of a row amplified by ρ is raised: to what the
 # columns hold the row by, sᵢ = d̂ᵢ(ρ − 1), where that is positive, at which
 # the row is amplified by two; to half of it where it is negative, at which
 # the entry and the hold leave half the hold between them, amplified by one.
 # (Raised to all of a negative hold the entry would cancel it, and the
-# raised system be singular along the row.)
-raise(ρ::Real)::Real = ρ > 0 ? ρ - 1 : (1 - ρ) / 2
+# raised system be singular along the row.) At least twofold, and at most
+# 2^40 at a time.
+raise(ρ::RealT) where {RealT<:Real} =
+    clamp(ρ > 0 ? ρ - 1 : (1 - ρ) / 2, RealT(2), RealT(2)^40)
+
+# The diagonal raised until no row is amplified beyond the bound, settled
+# from the first factorization's small matrices and no Gram matrix: with
+# Ĥ₀ = D̂₀⁻¹ − D̂₀⁻¹Q_E H Q_EᴴD̂₀⁻¹ the inverse at d̂₀ and the rows S raised by
+# Γ since, the inverse's diagonal is
+#
+#     (Ĥ₀)ᵢᵢ − Bᵢ(Γ⁻¹ + (Ĥ₀)_SS)⁻¹Bᵢᴴ,   B = Ĥ₀[:, S],
+#
+# a product of the order of the rows by the raised rows by the columns at
+# each round, where a Gram matrix has the columns squared. The rows raised
+# and those whose term is a quarter of their entry's reciprocal are read;
+# the others stay within the bound. In the working precision: these
+# readings choose the rows and their entries, and the factorization made at
+# the diagonal they give is what the solve reads.
+function sweptRaise(setup::ColumnSetup{T, RealT}, d̂₀::Vector{RealT},
+                    H::Matrix{T}, ρ₀::Vector{RealT}, read₀::AbstractVector;
+                    amplification::Real = 16, rounds::Integer = 12
+                    )::Vector{RealT} where {T, RealT}
+    n, QE = setup.n, setup.QE
+    d̂, ρ = copy(d̂₀), copy(ρ₀)
+    known = collect(Bool, read₀)
+    entry = [known[i] ? inv(ρ₀[i] * d̂₀[i]) : zero(RealT) for i in 1:n]
+    S, B = Int[], zeros(T, n, 0)
+    for _ in 1:rounds
+        over = findall(>(amplification), abs.(ρ))
+        isempty(over) && break
+        d̂[over] .*= raise.(ρ[over])
+        new = setdiff(over, S)
+        if !isempty(new)
+            G = Matrix(QE[new, :]') ./ transpose(d̂₀[new])
+            columns = .-(QE * (H * G)) ./ d̂₀
+            for (j, i) in enumerate(new)
+                columns[i, j] += inv(d̂₀[i])
+            end
+            B, S = hcat(B, columns), [S; new]
+        end
+        inner = Hermitian(Matrix(Diagonal(inv.(d̂[S] .- d̂₀[S]))) .+ B[S, :])
+        drop = real.(vec(sum((B / inner) .* conj.(B); dims = 2)))
+        for i in 1:n
+            if i in S || known[i] || abs(drop[i]) * d̂₀[i] > RealT(1) / 4
+                known[i] || (entry[i] = (1 - held(setup, H, i) / d̂₀[i]) /
+                                        d̂₀[i]; known[i] = true)
+                ρ[i] = inv(d̂[i] * (entry[i] - drop[i]))
+            end
+        end
+    end
+    return d̂
+end
 
 # The small matrices of the rows raised: δ = d̂_S − d_S, the rows Q_E,S,
-# G_S = Q_E,SᴴD̂_S⁻¹, M_S = −T_D⁻¹(I + Ŝ)⁻¹T̂WT_EᴴG_S and
+# G_S = Q_E,SᴴD̂_S⁻¹, M_S with D̂⁻¹(E_S + Q_E M_S) the point's solve of unit
+# loads on the rows (`coordinates`, on the equalities' directions), and
 # K = diag(dᵢ/(d̂ᵢδᵢ)) − G_SᴴM_S with its LU factorization, in the wide
 # type: the small system's solutions for them to that type's rounding
 # (`tight`), since K may be far worse conditioned than the rows it corrects.
@@ -631,10 +903,10 @@ function raisedCorrection(setup::ColumnSetup{T, RealT, TW},
                           raised::Vector{Int}, small::SmallSystem{T, TW}
                           )::NamedTuple where {T, RealT, TW}
     δ = TW.(d̂[raised]) .- TW.(d[raised])
-    QS = TW.(setup.QE[raised, :])                        # s × m
-    G = Matrix(QS') ./ transpose(TW.(d̂[raised]))        # m × s
-    forces = small.W * (UpperTriangular(small.TEw)' * G)
-    Z = solveSmall!(small, -onto(small, forces); tight = true)
+    QS = TW.(setup.QE[raised, :])                        # s × k
+    G = Matrix(QS') ./ transpose(TW.(d̂[raised]))        # k × s
+    Z = reduce(hcat, [coordinates(small, G[:, j], nothing, nothing;
+                                  tight = true) for j in axes(G, 2)])
     M = UpperTriangular(small.TDw) \ Z
     K = Matrix(Diagonal(TW.(d[raised]) ./ (TW.(d̂[raised]) .* δ))) .-
         G' * M
@@ -642,31 +914,363 @@ function raisedCorrection(setup::ColumnSetup{T, RealT, TW},
     return (; δ, QS, M, K, F = lu(K; check = false))
 end
 
-# Â⁻¹(rhs − U′force) through the point, then the raised rows' correction:
-# A⁻¹(rhs − U′force), for a vector or the columns of a matrix (`force`: f,
-# or nothing for a plain right-hand side). With rows raised, their own part
-# of the solution is taken in the wide type throughout and rounded once.
-function applyInverse(point::PointFactor{T, RealT, TW}, rhs::VecOrMat{T},
-                      force::Union{Nothing, Vector{TW}}
-                      )::VecOrMat{T} where {T, RealT, TW}
+# A⁻¹(rhs − U′force) on the equalities' subspace (`offsets`: theirs, or
+# nothing for its directions), through the point and then the raised rows'
+# correction, for a vector or the columns of a matrix. With rows raised,
+# their own part of the solution is taken in the wide type throughout and
+# rounded once.
+function applyInverse(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
+                      force::Union{Nothing, AbstractVector{TW}},
+                      offsets::Union{Nothing, AbstractVector{TW}}
+                      )::Vector{T} where {T, RealT, TW}
     (; setup, d̂, raised, small, correction) = point
-    g = TW.(setup.QE' * (rhs ./ d̂))
-    forces = small.W * (UpperTriangular(small.TEw)' * g)
-    force === nothing || (forces .+= force)
-    z = solveSmall!(small, -onto(small, forces);
-                    tight = correction !== nothing)
+    γ = TW.(setup.QE' * (rhs ./ d̂))
+    z = coordinates(small, γ, force, offsets; tight = correction !== nothing)
     x = (rhs .+ setup.QE * (UpperTriangular(small.TD) \ T.(z))) ./ d̂
     correction === nothing && return x
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
     lift = UpperTriangular(small.TDw) \ z
-    x⁰ = (TW.(selectdim(rhs, 1, raised)) .+ correction.QS * lift) ./
-         TW.(d̂[raised])
+    x⁰ = (TW.(rhs[raised]) .+ correction.QS * lift) ./ TW.(d̂[raised])
     y = correction.F \ x⁰
     more = setup.QE * T.(correction.M * y)
-    selectdim(more, 1, raised) .+= T.(y)
+    more[raised] .+= T.(y)
     x .+= more ./ d̂
-    selectdim(x, 1, raised) .= T.(y ./ correction.δ)
+    x[raised] .= T.(y ./ correction.δ)
     return x
+end
+function applyInverse(point::PointFactor{T}, rhs::Matrix{T},
+                      force::Nothing, offsets::Nothing)::Matrix{T} where {T}
+    X = similar(rhs)
+    for j in axes(rhs, 2)
+        X[:, j] .= applyInverse(point, rhs[:, j], nothing, nothing)
+    end
+    return X
+end
+
+# MX in the wide type for M in the working precision, by the package's
+# products of the two (`_addTimes!`: for Float64 its kernel of three-word
+# sums).
+function wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
+                   )::Matrix{TW} where {T, TW}
+    Y = zeros(TW, size(M, 1), size(X, 2))
+    Quad._addTimes!(Y, M, Matrix(reshape(X, size(X, 1), :)))
+    return Y
+end
+
+# The errors of a solution x for the right-hand side rhs, in factored form:
+# with a = Uᴴx the columns' arguments in the wide type and any ψ̄ on the
+# columns,
+#
+#     rhs − Dx − U′(W a_U + f) = ρ₀ + F′ψ̄_F + U′σ,
+#     ρ₀ = rhs − Dx − Uψ̄,   σ = ψ̄_U − (W a_U + f),
+#
+# exactly. ψ̄ = T_E⁻¹Q_Eᴴ(rhs − Dx) leaves ρ₀ small, the part of rhs − Dx
+# off the columns and what x's own rounding left: it is formed in the wide
+# type and rounded once, at its own size. σ stays in the wide type, for the
+# small system: multiplied out over the rows, the stiff columns' part would
+# round the rest of the errors away. (F′ψ̄_F is the equalities' to take.)
+# Returns ρ₀, the force −σ and the equalities' errors F′ᴴx + φ′ (`own`: for
+# the quadratic's own right-hand side, with f and φ′; else without).
+function factoredErrors(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
+                        x::AbstractVector{T}, own::Bool
+                        )::Tuple where {T, RealT, TW}
+    (; setup, small, d) = point
+    p, k = setup.p, size(setup.QE, 2)
+    ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * (rhs .- d .* x))
+    ρ₀ = TW.(rhs) .- TW.(d) .* TW.(x) .- vec(wideTimes(setup.U, ψ̄))
+    a = vec(wideTimes(setup.Ut, TW.(x)))
+    forces = small.W * a[p+1:k]
+    own && (forces .+= point.f)
+    errors = own ? a[1:p] .+ setup.φ : a[1:p]
+    return T.(ρ₀), forces .- ψ̄[p+1:k], errors
+end
+
+# =============================================================================
+# The count's certificate
+# =============================================================================
+
+# The certified count of A's negative eigenvalues at the point (on the
+# equalities' subspace), or nothing where the certificate does not hold,
+# with its threshold τ. With D̂ ≻ 0 and the rows raised as columns of their
+# own,
+#
+#     A = D̂ + [U′ E_S] diag(W, −Δ) [U′ E_S]ᴴ,
+#
+# the count is the inertia of I + T₂₂ diag(W, −Δ) T₂₂ᴴ for D̂^(-1/2)[F′ U′ E_S]
+# = QT with Q orthonormal (Sylvester; the block of the columns that are not
+# the equalities'). The factor at hand is T = R diag(T_E, I), R the Cholesky
+# factor of the Gram matrix of D̂^(-1/2)[Q_E E_S] in the working precision,
+# for which Q = D̂^(-1/2)[F′ U′ E_S]T⁻¹ has QᴴQ = I + Ψ,
+# Ψ = R⁻ᴴ(G − RᴴR)R⁻¹ with G that Gram matrix of the exact
+# Q_⋆ = [F′ U′]T_E⁻¹: then the inertia wanted is that of the matrix above
+# plus one within ψ/(1 − ψ) of zero, ψ ≥ ‖Ψ‖ (Ostrowski and Weyl, as
+# experimental/columnFactor's `certifiedCount`). ‖G − RᴴR‖ is bounded by
+# its roundings, without a product over the rows in the wide type: the
+# triangular solve that made Q_E (row by row within γ_k|Q_E||T_E|: Higham,
+# Theorem 8.5), the Gram matrix's sums and scalings (γ_{n+4}), Cholesky's
+# backward error (γ_{k+s+1}|Rᴴ||R|: Theorem 10.3), each by Frobenius norms;
+# ‖R⁻¹‖ by an approximate inverse in the wide type (Neumann). The matrix is
+# formed in the wide type by the congruences, with the bounds of its
+# formation entry by entry, and the package certifies its inertia for
+# every matrix within them (`_countWithin`). For a factor read off the
+# basis in one pass alone; the norms are computed in floating point, with
+# a margin of 1e-6.
+function certifiedCount(point::PointFactor{T, RealT, TW}
+                        )::Tuple{Union{Nothing, Int}, Float64
+                                 } where {T, RealT, TW}
+    (; setup, d, d̂, raised, small, form) = point
+    (setup.rung === :basis && form !== nothing) || return nothing, Inf
+    u, uw = CS.unitOf(T), CS.wideUnitOf(TW)
+    n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
+    m = k - p
+    scaled = setup.QE ./ sqrt.(d̂)
+    N = scaled' * scaled
+    G = Matrix(setup.QE[raised, :]') ./ transpose(d̂[raised])
+    gram = [N G; G' Matrix(Diagonal(inv.(d̂[raised])))]
+    F = cholesky(Hermitian(gram); check = false)
+    issuccess(F) || return nothing, Inf
+    R = Matrix(F.U)
+    margin = 1 + 1e-6
+    trace = margin * Float64(real(tr(gram)))
+    lost = margin * CS.γ(k, u) * sqrt(trace) * Float64(norm(setup.TE)) *
+           Float64(norm(inv(UpperTriangular(setup.TE))))
+    off = 2 * sqrt(trace) * lost + lost^2 +
+          (CS.γ(n + 4, u) + CS.γ(k + s + 1, u)) * trace
+    Rw = TW.(R)
+    Z = inv(UpperTriangular(Rw))
+    left = CS.normAbove(Matrix{TW}(I, k + s, k + s) - Rw * Z, uw) +
+           CS.γ(k + s + 1, uw) * CS.normAbove(R, u) * CS.normAbove(Z, uw)
+    left < 1 || return nothing, Inf
+    ψ = off * (CS.normAbove(Z, uw) / (1 - left))^2
+    ψ < 1 / 2 || return nothing, Inf
+    τ = ψ / (1 - ψ)
+    # The matrix in the wide type, and the bounds of its formation.
+    lo = p+1:k+s
+    R22, TE22 = R[lo, lo], setup.TE[p+1:k, p+1:k]
+    core = zeros(TW, m + s, m + s)
+    core[1:m, 1:m] .= CS.congruence(TE22, small.W)
+    δ = TW.(d̂[raised]) .- TW.(d[raised])
+    for j in 1:s
+        core[m+j, m+j] = -δ[j]
+    end
+    Hm = Matrix{TW}(I, m + s, m + s) .+ CS.congruence(R22, core)
+    absR, absT = CS.magnitude(R22), CS.magnitude(TE22)
+    o = setup.order
+    absC = CS.magnitude(form.R̃)[o, :]
+    r = size(form.R̃, 2)
+    formed = zeros(m + s, m + s)
+    formed[1:m, 1:m] .= CS.γ(2m + 2, uw) .*
+                        (absT * CS.magnitude(small.W) * absT') .+
+                        absT * (CS.γ(2r + 2, uw) .*
+                                (absC * CS.magnitude(form.C) * absC')) * absT'
+    E = (CS.γ(2 * (m + s) + 2, uw) .* (absR * CS.magnitude(core) * absR') .+
+         absR * formed * absR') .* (1 + CS.γ(2 * (m + s) + 2, u))
+    within(z::AbstractVector)::AbstractVector = τ .* z .+ E * z
+    counted = Quad._countWithin(Hm, within)
+    Quad._isCertain(counted) || return nothing, τ
+    return counted.value, τ
+end
+
+# =============================================================================
+# The dense solve on the equalities' subspace, in the wide type
+# =============================================================================
+
+# q solved densely: with F its equalities' columns, N an orthonormal basis
+# of their complement and x₀ a point of the subspace (Householder's
+# reflections in the wide type: a basis right only to the working
+# precision tilts the subspace by that much, which a stiff column near an
+# equality's multiplies), x = x₀ + Ny with
+#
+#     (NᴴAN)y = Nᴴ(b − Σ U_gC_gβ_g − Ax₀),
+#
+# NᴴAN = NᴴDN + Σ (U_gᴴN)ᴴC_g(U_gᴴN) formed from the quadratic as stored, in
+# the wide type throughout (the products of the working precision's
+# matrices with the wide ones by the package's kernel), factored there by
+# LU, and x rounded once. Nothing where its condition number, by the one
+# norm, exceeds ε/(64 ε_w): beyond that the wide type's own rounding shows
+# in the working precision's digits (stiff families and a wall at once),
+# and the factored form, which rounds each at its own size, is the solve.
+# Nothing too where the equalities' columns are dependent.
+function reducedPoint(q::Quadratic{T})::Union{Nothing, ReducedPoint} where {T}
+    TW, RealT = CS.wideType(T), real(T)
+    n = q.n
+    rowsOf(g)::Vector{Int} =
+        Quad._supportRows(collect(1:n), q.layout, g.support)
+    hard = [g for g in q.lowRank if g.hard]
+    soft = [(rowsOf(g), Matrix{T}(Array(g.U)), TW.(Array(g.C)),
+             TW.(Array(g.β))) for g in q.lowRank if !g.hard]
+    p = sum(g -> size(g.U, 2), hard; init = 0)
+    p < n || return nothing
+    d = TW.(Array(q.D.diag))
+    N, origin = nothing, nothing
+    if p > 0
+        F, φ = zeros(T, n, p), zeros(T, p)
+        at = 0
+        for g in hard
+            columns = at+1:at+size(g.U, 2)
+            F[rowsOf(g), columns] .= Array(g.U)
+            φ[columns] .= Array(g.β)
+            at = last(columns)
+        end
+        factored = qr(TW.(F))
+        R = Matrix(factored.R)
+        sizeR = Float64.(abs.(diag(R)))
+        all(>(sqrt(eps(RealT)) * maximum(sizeR)), sizeR) || return nothing
+        Q = factored.Q * Matrix{TW}(I, n, n)
+        N = Q[:, p+1:n]
+        origin = .-(Q[:, 1:p] * (UpperTriangular(R)' \ TW.(φ)))
+    end
+    k = n - p
+    onN(X::AbstractVecOrMat)::Matrix =
+        N === nothing ? Matrix(reshape(X, size(X, 1), :)) :
+                        N' * reshape(X, size(X, 1), :)
+    A = N === nothing ? Matrix(Diagonal(d)) : onN(d .* N)
+    sizes = N === nothing ? Matrix(Diagonal(Float64.(abs.(d)))) :
+            abs.(Float64.(N))' * (Float64.(abs.(d)) .* abs.(Float64.(N)))
+    for (rows, U, C, _) in soft
+        Y = zeros(TW, size(U, 2), k)
+        if N === nothing
+            Y[:, rows] .= TW.(U')
+        else
+            Y .= wideTimes(Matrix(U'), N[rows, :])
+        end
+        A .+= Y' * (C * Y)
+        absY = abs.(Float64.(Y))
+        sizes .+= absY' * (abs.(Float64.(C)) * absY)
+    end
+    A = (A .+ A') ./ 2
+    F = lu(A; check = false)
+    issuccess(F) || return nothing
+    κ = Float64(opnorm(A, 1)) * Float64(opnorm(inv(F), 1))
+    κ <= eps(RealT) / (64 * eps(real(TW))) || return nothing
+    h = q.b === nothing ? zeros(TW, n) : TW.(Array(q.b))
+    for (rows, U, C, β) in soft
+        along = C * β
+        origin === nothing ||
+            (along .+= C * vec(wideTimes(Matrix(U'), origin[rows])))
+        h[rows] .-= vec(wideTimes(U, along))
+    end
+    origin === nothing || (h .-= d .* origin)
+    r = sum(part -> size(part[2], 2), soft)
+    bound = CS.γ(n + r + 4, CS.wideUnitOf(TW)) .* sizes
+    return ReducedPoint{T, TW}(
+        n, N, origin, A, F, vec(onN(h)), bound,
+        (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κN = NaN,
+         κK = κ, factor = :dense, setup = :dense))
+end
+
+function solveAt(point::ReducedPoint{T, TW}, q::Quadratic{T},
+                 w::Union{Nothing, AbstractVecOrMat} = nothing;
+                 rounds::Integer = 0, residual::Symbol = :factored
+                 )::Tuple where {T, TW}
+    (; N, origin, F) = point
+    lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =
+        N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
+                        N * reshape(Y, size(Y, 1), :)
+    taken = (; rounds = 0, estimate = Inf, cancellation = NaN, steps = 0,
+             widened = 1)
+    if w === nothing
+        x = vec(lifted(F \ point.force))
+        origin === nothing || (x .+= origin)
+        return T.(x), taken
+    end
+    W = TW.(reshape(w, size(w, 1), :))
+    X = T.(lifted(F \ (N === nothing ? W : N' * W)))
+    return w isa AbstractMatrix ? X : vec(X), taken
+end
+
+# The dense point's counts: the inertia of NᴴAN in the wide type; certified
+# for every matrix within the rounding of its formation, entry by entry
+# (`_countWithin`), which is A on the subspace of the computed N.
+negativeCount(point::ReducedPoint)::Int = Quad.hermitianInertia(point.A)[2]
+function certifiedCount(point::ReducedPoint)::Tuple
+    within(z::AbstractVector)::AbstractVector = point.bound * z
+    counted = Quad._countWithin(point.A, within)
+    return Quad._isCertain(counted) ? counted.value : nothing, 0.0
+end
+
+# =============================================================================
+# The wall's span eliminated
+# =============================================================================
+
+# The point of q with the span of `wall`'s columns eliminated, by the
+# package's parts (src/solve/wall.jl): the span (`_wallSpan`: its
+# orthonormal basis Z, on the equalities' directions where q has any, and
+# what the extended precision reads of it); q held to its complement
+# (`_heldToSpan`: Z's columns as equalities), whose point is the one above;
+# the span's fields on the complement, corrected by their residual in the
+# extended precision until the span is uncoupled from it (`_wallRefined`,
+# `_wallSchur`); and the Schur complement diagonalized there
+# (`_wallDiagonalized`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ. :singular where the held
+# quadratic's solves are not finite. (A quadratic that the dense solve
+# takes whole does not come here: `pointOf`.)
+function wallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
+                   amplification::Real = 16, passes::Integer = 1,
+                   byEntries::Bool = false, dense::Bool = true,
+                   diagnose::Bool = false
+                   )::Union{Symbol, WallPoint} where {T}
+    RealT = real(T)
+    columns = Matrix{T}(reshape(wall, size(wall, 1), :))
+    span = Quad._wallSpan(q, columns, nothing; normA = Quad.normBound(q))
+    held = Quad._heldToSpan(q, span.Z)
+    inner = pointOf(held; amplification, passes, byEntries, dense, diagnose)
+    inner isa Symbol && return inner
+    function solve(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, Matrix}
+        X = first(solveAt(inner, held, Matrix{T}(rhs)))
+        return all(isfinite, X) ? X : nothing
+    end
+    XW = solve(span.ΠW)
+    XW === nothing && return :singular
+    settled(schur::NamedTuple)::Bool =
+        schur.ρ² * sum(abs2, schur.V) <=
+        (eps(RealT) * minimum(abs, schur.λ))^2
+    schur = Quad._wallRefined(span, solve, XW,
+                              Quad._wallSchur(span, XW, zero(RealT)),
+                              zero(RealT), settled)
+    schur === nothing && return :singular
+    V, θ, stationary = Quad._wallDiagonalized(span, schur, T)
+    all(x -> isfinite(x) && !iszero(x), θ) || return :singular
+    done = merge(inner.done, (; span = size(span.Z, 2),
+                              coupling = sqrt(Float64(schur.ρ²))))
+    return WallPoint(inner, held, span, Matrix(V), Vector(θ),
+                     vec(Array(stationary)), done)
+end
+
+# x = X_R + VΘ⁻¹VᴴR: the complement's part from the held quadratic's point
+# (its rounds correct that part alone, as the package's do: developer notes
+# §6, "Refinement leaves the span alone"), taken off the span, and the
+# span's from its coefficients, for q's own right-hand side those that the
+# extended precision read (`stationary`).
+function solveAt(point::WallPoint, q::Quadratic{T},
+                 w::Union{Nothing, AbstractVecOrMat} = nothing;
+                 rounds::Integer = 0, residual::Symbol = :factored
+                 )::Tuple where {T}
+    (; inner, held, span, V, θ) = point
+    if w === nothing
+        x, taken = solveAt(inner, held; rounds, residual)
+        X = reshape(x, :, 1)
+        Quad._offSpan!(X, span.Z)
+        return vec(X) .+ V * (point.stationary ./ θ), taken
+    end
+    C = Matrix{T}(reshape(w, size(w, 1), :))
+    y = (V' * C) ./ θ
+    X, taken = solveAt(inner, held, Quad._offSpan!(copy(C), span.Z);
+                       rounds, residual)
+    Quad._offSpan!(X, span.Z)
+    X .+= V * y
+    return w isa AbstractMatrix ? X : vec(X), taken
+end
+
+# The count with the span: the complement's and the span's negative values
+# of Θ (Haynsworth). The complement's certificate is the point's; the
+# span's values are the extended precision's, and are not certified here
+# beyond their signs (the package's `_wallCount` is).
+negativeCount(point::WallPoint)::Int =
+    negativeCount(point.inner) + count(<(0), point.θ)
+function certifiedCount(point::WallPoint)::Tuple
+    counted, τ = certifiedCount(point.inner)
+    return counted === nothing ? nothing : counted + count(<(0), point.θ), τ
 end
 
 end # module
