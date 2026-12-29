@@ -281,16 +281,18 @@ end
 # of a sum's γ_k, (a·k + b)ε for k rounded terms and runs, and those of S's
 # diagonal (c_S) and of Λᵢ⁻¹ on the core's diagonal (c_Λ). IEEE arithmetic
 # and BigFloat's, rounded correctly, round an operation by u = ε/2, and a
-# complex product's fused multiply–adds round each part twice. Double64's
-# operations are not rounded correctly: double-word arithmetic's proven
-# bounds (Joldes, Muller and Popescu, 2017) are 3u², 5u² and 9.8u² (u =
-# 2⁻⁵³) for a sum, a product and a quotient, 0.75, 1.25 and 2.45 of
-# ε = 4u² (measured against BigFloat at 320 bits: at most 0.66ε), so that a
-# weighted Gram's term, two products and a reciprocal of a difference, is
-# within 6ε and each sum adds 0.75ε; its complex products, three times a
-# real one's per term, as IEEE's, with twice the fixed part.
+# complex product's fused multiply–adds round each part twice. The
+# operations of Float64's extended type are not rounded correctly: its
+# sums and products are within 2u²(1 + 2u) and 8u² (u = 2⁻⁵³; Zhang and
+# Aiken, 2025, the bounds of MultiFloats.jl's algorithms), and its
+# reciprocal within 9u² by the count of its operations (developer notes §8,
+# "The extended type's arithmetic"), which are 0.5, 2 and 2.25 of ε = 4u².
+# So a weighted Gram's term, the reciprocal of a difference and a product,
+# is within 5ε, and the sum that takes it rounds once a run, by 0.5ε; a
+# reciprocal and its subtraction are within 3ε. Its complex products, three
+# times a real one's per term, as IEEE's, with twice the fixed part.
 _formationUnits(::Type{T}) where {T} =
-    (real(T) <: Double64 ? (T <: Complex ? (3.0, 24.0, 1.0, 6.0) :
-                                           (1.0, 12.0, 1.0, 6.0)) :
+    (real(T) <: Twice64 ? (T <: Complex ? (3.0, 24.0, 1.0, 6.0) :
+                                          (1.0, 12.0, 1.0, 6.0)) :
      T <: Complex ? (1.5, 3.0, 1.0, 1.0) :
                     (0.5, 3.0, 1.0, 1.0))::NTuple{4, Float64}

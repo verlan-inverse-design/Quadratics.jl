@@ -1,5 +1,6 @@
 # The pure-Julia pipeline: plain loops for any element type, in particular
-# the high-precision tiers Double64 and BigFloat (developer notes §8). It
+# the high-precision tiers, `Twice64` (double-double) and BigFloat
+# (developer notes §8). It
 # deliberately uses neither faer nor LinearAlgebra's factorizations, so that
 # it is an independent reference for testing: each routine is the textbook
 # algorithm, written for clarity over speed.
@@ -22,9 +23,9 @@ end
 # Of a real factor in double precision and columns in twice it, as the
 # errors of a refinement and the projections beside a wall's span take them,
 # by the sums' own kernel.
-function multiply!(::JuliaBackend, C::AbstractMatrix{Double64},
-                   A::AbstractMatrix{Float64}, B::AbstractMatrix{Double64},
-                   α::Real, β::Real)::AbstractMatrix{Double64}
+function multiply!(::JuliaBackend, C::AbstractMatrix{Twice64},
+                   A::AbstractMatrix{Float64}, B::AbstractMatrix{Twice64},
+                   α::Real, β::Real)::AbstractMatrix{Twice64}
     _checkProduct(C, A, B)
     B = isone(α) ? Matrix(B) : α .* B
     iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
@@ -43,18 +44,19 @@ end
 # Julia's threads where there are several: a row's sum takes its terms in
 # the same order whichever piece and thread it is on, so that the bits are
 # those of one pass (§9, "The product in twice the precision in pieces").
-function _addTwiceTimes!(Y::AbstractMatrix{Double64}, M::Matrix{Float64},
-                         X::Matrix{Double64})::AbstractMatrix{Double64}
+function _addTwiceTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
+                         X::Matrix{Twice64})::AbstractMatrix{Twice64}
     size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
-    high, low = [y.hi for y in Y], [y.lo for y in Y]
+    high, low = [_words(y)[1] for y in Y], [_words(y)[2] for y in Y]
     rest = zeros(size(Y))
     n = size(M, 1)
     piece = length(M) * size(X, 2) < _TWICE_TERMS ? max(n, 1) : _TWICE_ROWS
     _forEachChunk(cld(n, piece)) do c
         _addTwiceRows!(high, low, rest, M, X, (c-1)*piece+1:min(c * piece, n))
     end
-    Y .= Double64.(high) .+ low .+ rest
+    # The first sum is exact, and the second rounds once.
+    Y .= Twice64.(high) .+ low .+ rest
     return Y
 end
 
@@ -69,9 +71,9 @@ const _TWICE_TERMS = 2^20
 # The sums of `_addTwiceTimes!` on the rows `rows`, in their three words.
 function _addTwiceRows!(high::Matrix{Float64}, low::Matrix{Float64},
                         rest::Matrix{Float64}, M::Matrix{Float64},
-                        X::Matrix{Double64}, rows::UnitRange{Int})::Nothing
+                        X::Matrix{Twice64}, rows::UnitRange{Int})::Nothing
     @inbounds for c in axes(X, 2), l in axes(X, 1)
-        t, tₗ = X[l, c].hi, X[l, c].lo
+        t, tₗ = _words(X[l, c])
         @simd ivdep for k in rows
             u = M[k, l]
             q, qₗ = u * t, u * tₗ

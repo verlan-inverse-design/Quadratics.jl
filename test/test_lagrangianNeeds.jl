@@ -490,7 +490,7 @@ end
 end
 
 @testset "core components are factored to the accuracy of their entries: \
-          $T" for T in (Float64, ComplexF64, Double64)
+          $T" for T in (Float64, ComplexF64, Twice64)
     RealT = real(T)
     tolerance = 100 * eps(RealT)
     phase = T <: Complex ? cis(RealT(0.7)) : one(T)
@@ -499,7 +499,7 @@ end
     # −2|b|²/(4 + √(16 + 4|b|²)), lies far below ε times the large one, which
     # a normwise eigensolver returns as rounding noise or zero (developer
     # notes §6); it is kept to a few ε of itself.
-    # (Double64 holds its low word in Float64's range, so its precision
+    # (Twice64 holds its low word in Float64's range, so its precision
     # fades below about 10⁻²⁷⁰: its smallest b is larger.)
     for b in RealT.((-4.7e-10, 1e-30, precision(RealT) > 53 ? 3e-130 : 3e-150))
         H = T[4 b * phase; b * conj(phase) 0]
@@ -517,7 +517,7 @@ end
     μ₁, μ₂ = Quadratics._accurateEigen2(a, c, ξ)
     # Each to a few ε of itself (the larger from the rotation, the other as
     # det/μ₁), against 1 ± √(1 + 2⁻⁸⁰): 2 and −2⁻⁸¹ to 2⁻⁸², which is below
-    # Float64's ε but not Double64's.
+    # Float64's ε but not Twice64's.
     exact₁ = 1 + sqrt(1 + big(2)^-80)
     @test within(μ₁, exact₁) rtol = 4 * eps(RealT)
     @test within(μ₂, -big(2)^-80 / exact₁) rtol = 4 * eps(RealT)
@@ -939,15 +939,15 @@ end
     @test definiteCheck(atWall; method = InertiaCount()).status === :singular
     @test definiteCheck(q; method = InertiaCount(; singularTolerance = 1e6)
                         ).status === :singular
-    # The tiers: the same verdicts in Double64 and BigFloat.
-    for T in (Double64, BigFloat)
+    # The tiers: the same verdicts in Twice64 and BigFloat.
+    for T in (Twice64, BigFloat)
         qT = definiteQuadratic(Xoshiro(213), T, 6)
         @test definiteCheck(qT; method = InertiaCount(T)).status === :definite
         @test definiteCheck(-qT; method = InertiaCount(T)).status ===
               :notConcave
     end
     @test_throws ArgumentError InertiaCount(; singularTolerance = -1)
-    @test InertiaCount(Double64).singularTolerance <
+    @test InertiaCount(Twice64).singularTolerance <
           InertiaCount().singularTolerance
     # A shift asked for (`above`): λ_min of q reaches it or not, and a slot
     # is labelled by that; under the window it asks nothing more, a negative

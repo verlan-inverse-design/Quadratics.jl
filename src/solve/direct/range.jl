@@ -76,9 +76,9 @@ function _coreExponent(C::AbstractMatrix, exponents::Vector)::Int
 end
 
 # The exponent beyond which the quantities the direct methods form leave a
-# type's range, less room for the dimensions' sums: 960 in Float64 and
-# Double64 (they failed from products of 2^±520), 120 in Float32; BigFloat's
-# range is beyond any data.
+# type's range, less room for the dimensions' sums: 960 in Float64 and its
+# extended type (they failed from products of 2^±520), 120 in Float32;
+# BigFloat's range is beyond any data.
 function _rangeLimit(::Type{RealT})::Int where {RealT<:Real}
     e = exponent(floatmax(RealT))
     return e > 2^20 ? typemax(Int) ÷ 4 : e - e ÷ 16

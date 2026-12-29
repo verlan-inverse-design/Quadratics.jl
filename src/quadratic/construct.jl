@@ -182,7 +182,7 @@ Adapt.adapt_structure(to, part::OffsetDiagonal)::OffsetDiagonal =
 The quadratic `q` with its numbers in the element type `T`: a copy, on q's
 device, of every part as q stores it, its rule terms' parameters among them
 (the rules are shared). A wider type holds them exactly, as
-`Quadratic{Double64}(q)` those of a quadratic in Float64, and a narrower one
+`Quadratic{Twice64}(q)` those of a quadratic in Float64, and a narrower one
 rounds each once; the diagonal of several parts with offsets, their sum, is
 added again in `T`. A real quadratic can become a complex one, and a complex
 one cannot become real; a mixed one keeps its blocks' fields.
