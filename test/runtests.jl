@@ -64,6 +64,15 @@ BLAS.set_num_threads(TEST_THREADS)
 @info "CPU: $(Sys.cpu_info()[1].model) ($(Sys.CPU_NAME)), " *
       "$(Sys.CPU_THREADS) logical processors; $(Threads.nthreads()) Julia " *
       "threads, $(BLAS.get_num_threads()) BLAS threads"
+# How this process compiles, for reading a run's time, which is mostly the
+# compiler's: the optimization level (CI's standard tier runs at 1,
+# developer notes §9, "The tests' optimization level"), whether bounds are
+# checked everywhere, as `Pkg.test` asks, and whether lines are counted for
+# coverage.
+@info "Julia $VERSION at -O$(Base.JLOptions().opt_level); bounds checked " *
+      ("as written", "everywhere", "nowhere")[
+          Base.JLOptions().check_bounds + 1] * "; coverage " *
+      (Base.JLOptions().code_coverage == 0 ? "not counted" : "counted")
 
 # The test files, in the order of a whole run. A run may name some of them,
 # `Pkg.test(test_args = ["test_solve.jl"])` or, from an environment with the

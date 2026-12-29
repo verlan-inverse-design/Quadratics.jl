@@ -17,6 +17,12 @@ env:
   # threads); several Julia threads also run the threaded paths (chunks of
   # the sparse engine).
   JULIA_NUM_THREADS: '4'
+  # The optimization level of the test process (developer notes §9, "The
+  # tests' optimization level"): 1 on a push or a pull request, where the
+  # tests' time is the compiler's and LLVM's optimization is a third of it;
+  # Julia's default, 2, nightly and on demand, so that the code as a user's
+  # session compiles it is tested every night.
+  QUADRATICS_TEST_OPTIMIZE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '2' || '1' }}
 
 jobs:
   test:
@@ -60,6 +66,7 @@ jobs:
         timeout-minutes: 330
         with:
           test_args: ${{ steps.shard.outputs.files }}
+          optimize: ${{ env.QUADRATICS_TEST_OPTIMIZE }}
 
   # The install without Rust and the LAPACK route (developer notes §8),
   # nightly and on demand: on a runner without Rust the build compiles
