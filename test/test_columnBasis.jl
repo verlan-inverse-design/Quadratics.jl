@@ -600,6 +600,64 @@ end
     end
 end
 
+@testset "a group's core and force on its unit columns, in the extended \
+          precision ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # W = R̃CR̃ᴴ, f = R̃Cβ̃ and κ = β̃ᴴCβ̃ summed over the entries that are not
+    # zero (`_wideCore`), against the products of the whole matrices in
+    # BigFloat: every entry within the extended precision's rounding of its
+    # terms, and W Hermitian to the bit. Cores that are dense, in two
+    # blocks and diagonal, on columns that the basis kept (one entry of R̃)
+    # and columns folded onto them.
+    rng = Xoshiro(98)
+    RealT = real(T)
+    X = Quadratics._extendedType(T)
+    Quadratics._extended(RealT) do
+        unit = eps(real(X))
+        exact(A) = setprecision(() -> big.(A), BigFloat,
+                                4 * precision(BigFloat))
+        for trial in 1:24
+            r = rand(rng, 2:8)
+            m = rand(rng, 1:r)
+            C = rnd(rng, T, r, r)
+            C = (C + C') / 2
+            h = r ÷ 2
+            trial % 3 == 0 && (C[1:h, h+1:r] .= 0; C[h+1:r, 1:h] .= 0)
+            trial % 4 == 0 && (C = Matrix{T}(Diagonal(real.(diag(C)))))
+            R̃ = zeros(X, m, r)
+            for j in 1:r
+                j <= m ? (R̃[j, j] = X(2)^rand(rng, -1:1)) :
+                         (R̃[:, j] .= X.(rnd(rng, T, m)) .*
+                                      (rand(rng, m) .< 0.6))
+            end
+            β̃ = X.(rnd(rng, T, r))
+            W, f, κ = Quadratics._wideCore(T, R̃, β̃, C, falses(r), 0)
+            Rb, Cb, βb = exact(R̃), exact(C), exact(β̃)
+            terms = abs.(Rb) * abs.(Cb) * abs.(Rb)'
+            along = abs.(Rb) * abs.(Cb) * abs.(βb)
+            @test W == W'
+            @test all(abs.(exact(W) .- Rb * Cb * Rb') .<= 300 * unit .* terms)
+            @test all(abs.(exact(f) .- Rb * Cb * βb) .<= 300 * unit .* along)
+            @test abs(big(κ) - real(dot(βb, Cb, βb))) <=
+                  300 * unit * dot(abs.(βb), abs.(Cb), abs.(βb))
+        end
+        # Two equal columns with opposite cores leave nothing, exactly.
+        # With the second core a rounding off, what is left is two
+        # roundings of the working precision: an entry as it is, and zero
+        # where the second column left the basis, its coefficients right
+        # to a rounding of that precision.
+        equal = ones(X, 1, 2)
+        W, f, κ = Quadratics._wideCore(T, equal, X[3, 3],
+                                       Matrix{T}(Diagonal(T[5, -5])),
+                                       falses(2), 0)
+        @test iszero(W) && iszero(f) && iszero(κ)
+        off = Matrix{T}(Diagonal(T[5, -5 * (1 + 2 * eps(RealT))]))
+        kept = Quadratics._wideCore(T, equal, zeros(X, 2), off, falses(2), 1)
+        left = Quadratics._wideCore(T, equal, zeros(X, 2), off,
+                                    [false, true], 1)
+        @test !iszero(first(kept)) && iszero(first(left))
+    end
+end
+
 @testset "cores that cancel on equal columns leave their linear part \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # −|sᴴx|² + |sᴴx + 1|² = 2Re(sᴴx) + 1: no column is left, the linear part
