@@ -1291,7 +1291,7 @@ Pc[:, 2, 2] ≈ Quad.errors!(zeros(2, 2), Lc, 1, 1)[:, 2]   # true: the errors
 ```
 
 A family's functions are read off it as they were given, `power.update!`, `power.combine!`, `power.errors!`, and `closed.pairings!` (`nothing` where there is none).
-A built-in family's first three read the same way, `binary.errors!(E, x, Y)` as in §6.1, and given back to `ConstraintFamily` together, with another representative of the structure, they make a family of that structure again.
+A built-in family's first three read the same way (`defined.errors!` and `copies.errors!` in §6.1's example), and given back to `ConstraintFamily` together, with another representative of the structure, they make a family of that structure again.
 
 - **!** `combine!` is called with `T === Q` at every fold: a rule that writes a part of `T` and then reads the same part of `Q` folds wrongly, without an error.
 - **!** A structure's own functions on a device: their arrays are not moved with the Lagrangian (`adapt`), and are not converted by `Lagrangian`'s element type.
