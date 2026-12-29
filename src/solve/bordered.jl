@@ -559,8 +559,10 @@ end
 # Where U₀ has full column rank, [0 U₀; U₀ᴴ −G] has p negative eigenvalues
 # whatever G is: it is congruent to [0 R; Rᴴ 0] and m₀ − p zeros, R the
 # invertible factor of U₀. The count is then #{dᵢ < σ} + p − i₊(Λ), with
-# nothing formed over the rows (`_fullColumnRank`). Otherwise, with fewer
-# than `_EMPTIED_FROM` exact zeros, it is the count of that matrix
+# nothing formed over the rows (`_fullColumnRank`; where a group is on its
+# stored columns its rows of U₀ are products with L, and the test takes
+# their rounding with it, `_factorRowsBound`). Otherwise, with fewer than
+# `_EMPTIED_FROM` exact zeros, it is the count of that matrix
 # (`_systemCount`), where it is certain.
 function _emptiedCount(compressed::_Compressed,
                        formation)::Union{Nothing, _Count}
@@ -580,7 +582,7 @@ function _emptiedCount(compressed::_Compressed{RealT}, σ::Real,
     any(iszero, compressed.Λhost) && return nothing
     part = _partition(compressed, σ, zero(RealT))
     m₀, p = length(part.S), length(compressed.Λhost)
-    _fullColumnRank(part.US) &&
+    _fullColumnRank(part.US, _factorRowsBound(compressed, part.S)) &&
         return _Count(count(<(σ), compressed.d) + p -
                       count(>(0), compressed.Λhost))
     m₀ < _EMPTIED_FROM || return nothing
@@ -598,12 +600,15 @@ end
 # certificate or the extended precision settles.
 const _EMPTIED_FROM = 64
 
-# Whether U (m × p, on the host) certainly has full column rank: UᴴU has no
-# eigenvalue at or below zero, certified by its factorization within the
-# rounding of its product, γ_{m+1}|U|ᴴ|U| entrywise in the arithmetic's
-# units (`_formationUnits`, as a product term's of the bordered matrix). A
-# U without columns has; one with fewer rows than columns has not.
-function _fullColumnRank(U::Matrix{T})::Bool where {T}
+# Whether U* (m × p) certainly has full column rank, U* a matrix within Δ
+# of U entrywise (U on the host; without Δ, U itself): U*ᴴU* has no
+# eigenvalue at or below zero, certified by the factorization of UᴴU within
+# the rounding of that product, γ_{m+1}|U|ᴴ|U| entrywise in the
+# arithmetic's units (`_formationUnits`, as a product term's of the
+# bordered matrix), and within what Δ moves it by, |U|ᴴΔ + Δᴴ|U| + ΔᴴΔ. A
+# matrix without columns has; one with fewer rows than columns has not.
+function _fullColumnRank(U::Matrix{T}, Δ::Union{Nothing, Matrix} = nothing
+                         )::Bool where {T}
     m, p = size(U)
     p == 0 && return true
     m >= p || return false
@@ -614,9 +619,27 @@ function _fullColumnRank(U::Matrix{T})::Bool where {T}
     all(isfinite, H) || return false
     absU = abs.(U)
     E = (c / (1 - c)) .* (absU' * absU)
+    Δ === nothing || (E .+= absU' * Δ .+ Δ' * absU .+ Δ' * Δ)
+    all(isfinite, E) || return false
     F = _factorLBLt(H)
     return F.inertia[2] == 0 && F.inertia[3] == 0 &&
            _certified(H, F, z -> E * z)
+end
+
+# How far the rows S of U₊ that `_factorRows` returns may lie from the
+# factors' own, entrywise: γ_r|U_S||L| where a group is on its stored
+# columns and its rows are products with L (the term that the bordered
+# matrix's bound takes for them, `_formationTimes`), zero for a group whose
+# rows are copied; nothing where every group's are.
+function _factorRowsBound(compressed::_Compressed,
+                          S)::Union{Nothing, Matrix}
+    _hasStored(compressed) || return nothing
+    T = eltype(compressed.prototype)
+    magnitudes = _factorRows(compressed, S; magnitudes = true)
+    a, b = _formationUnits(T)
+    c = (a * _congruenceTerms(compressed, a, b) + b) * eps(real(T))
+    return c < 1 ? (c / (1 - c)) .* magnitudes :
+                   fill(real(T)(Inf), size(magnitudes))
 end
 
 # The rest of Haynsworth's formula beside i₋(B), #{i ∈ S̄: dᵢ < σ} − i₊(Λ).

@@ -454,6 +454,117 @@ end
     end
 end
 
+# The eigenvalues below σ of a compressed structure, counted exactly, in
+# rational arithmetic: of its diagonal, its core and its factors, which are
+# a group's columns, or its columns as stored times its rotation,
+# multiplied out. The rows with dᵢ ≠ σ leave the arrow
+# [D − σ U₊; U₊ᴴ −Λ⁻¹] through the diagonal, the rest is eliminated
+# exactly, and Λ's positive eigenvalues come off (Haynsworth's formula).
+function exactCountBelow(compressed, σ)
+    Q = Rational{BigInt}
+    exact(x) = x isa Complex ? complex(Q(big(real(x))), Q(big(imag(x)))) :
+                               Q(big(x))
+    (; layout, d, groups, Λhost) = compressed
+    δ = exact.(Array(d)) .- exact(σ)
+    p = length(Λhost)
+    E = eltype(compressed.prototype) <: Complex ? Complex{Q} : Q
+    U = zeros(E, length(δ), p)
+    for g in groups
+        L = Quadratics._factorsOn(g)
+        stored = exact.(Array(Quadratics._storedColumns(g)))
+        U[Quadratics._globalRows(layout, g.support), g.columns] .=
+            L === nothing ? stored : stored * exact.(L)
+    end
+    core = Matrix{E}(Diagonal(-1 .// exact.(Λhost)))
+    kept = findall(iszero, δ)
+    for i in setdiff(eachindex(δ), kept)
+        core .-= (conj.(U[i, :]) * transpose(U[i, :])) ./ δ[i]
+    end
+    m₀ = length(kept)
+    arrow = zeros(E, m₀ + p, m₀ + p)
+    arrow[1:m₀, m₀+1:end] .= U[kept, :]
+    arrow[m₀+1:end, 1:m₀] .= U[kept, :]'
+    arrow[m₀+1:end, m₀+1:end] .= core
+    return count(<(0), δ) + exactInertia(arrow)[2] - count(>(0), Λhost)
+end
+
+@testset "the count where the diagonal is flat, on columns as stored: \
+          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+    B.name == "CPU" || continue
+    # D + UCUᴴ of 96 rows whose diagonal is flat, or a cluster, with three
+    # columns and a dense core, which the compression rotates: with the run
+    # length lowered the columns stay as stored, and the rows of U₊ that
+    # the count with the small set emptied reads (developer notes §6, "The
+    # count where the diagonal is flat") are products with L. On the flat
+    # value and beside it, on a cluster's entry, inside the cluster and
+    # outside, the count is certain and the exact count of the structure
+    # as compressed, taken alone and read off a system built for solving.
+    rng = Xoshiro(89)
+    n = 96
+    @test n >= Quadratics._EMPTIED_FROM
+    for width in (0.0, 1e-9, 1e-3)
+        d = 0.2 .* (1 .+ width .* rand(rng, n))
+        M = rnd(rng, T, 3, 3)
+        q = Quadratic{T}(n; D = Diagonal(real(T).(d)),
+                         lowRank = [LowRank(rnd(rng, T, n, 3), zeros(T, 3),
+                                            M + M')])
+        lo, hi = extrema(d)
+        shifts = width == 0 ?
+                 [lo + k * eps(lo) for k in (-4096, -1, 0, 1, 4096)] :
+                 [lo; [lo + place * (hi - lo) for place in (-0.5, 0.3, 1.5)]]
+        withRunRows(5) do
+            systems = Quadratics._ShiftedSystems(q, InertiaCount(real(T)),
+                                                 Quadratics.Workspace())
+            compressed = last(systems.fixed)
+            @test Quadratics._hasStored(compressed)
+            for σ in shifts
+                reference = exactCountBelow(compressed, σ)
+                alone = Quadratics._countBelowAt(systems, σ)
+                solving = Quadratics._inertiaCount(
+                    Quadratics._structureAt(systems, σ))
+                for found in (alone, solving)
+                    @test found.low <= reference <= found.high
+                    @test Quadratics._isCertain(found)
+                    Quadratics._isCertain(found) &&
+                        @test found.value == reference
+                end
+            end
+            width == 0 || return
+            # On the flat value the count is the rank's: every row is at
+            # the shift, the rows of U₊ are stored·L as computed, within
+            # the bound that the rank's certificate takes with them of the
+            # product in BigFloat, and of full column rank within it.
+            part = Quadratics._partition(compressed, lo, zero(real(T)))
+            Δ = Quadratics._factorRowsBound(compressed, part.S)
+            group = only(compressed.groups)
+            product = big.(Array(Quadratics._storedColumns(group))) *
+                      big.(Quadratics._factorsOn(group))
+            @test length(part.S) == n && size(Δ) == size(part.US)
+            @test all(abs.(big.(part.US) .- product[Array(part.S), :]) .<=
+                      big.(Δ))
+            @test Quadratics._fullColumnRank(part.US, Δ)
+            @test Quadratics._emptiedCount(compressed, lo,
+                                           Quadratics.Workspace()).value ==
+                  exactCountBelow(compressed, lo)
+        end
+    end
+    # The same count with the factors formed has no such bound to take.
+    formed = Quadratics._compress(Quadratics._solvedForm(
+        randomQuadratic(rng, T, 12)), 100 * ε(T))
+    @test Quadratics._factorRowsBound(formed, 1:12) === nothing
+    # The bound in the rank's certificate: a matrix whose least singular
+    # value the working precision resolves is of full column rank as it
+    # is, and within a bound far below that value; within one that reaches
+    # it, not certainly.
+    full = rnd(rng, T, 70, 2)
+    near = hcat(full, full[:, 1] .+ full[:, 2] .+
+                      T(1e-5) .* rnd(rng, T, 70))
+    @test Quadratics._fullColumnRank(near)
+    @test Quadratics._fullColumnRank(near, zeros(real(T), 70, 3))
+    @test Quadratics._fullColumnRank(near, fill(real(T)(1e-13), 70, 3))
+    @test !Quadratics._fullColumnRank(near, fill(real(T)(1e-4), 70, 3))
+end
+
 # The complex products of the rotation, on the host (the batteries above
 # run complex arithmetic on a device, where the columns are rotated).
 @testset "complex columns as stored, on the host" begin

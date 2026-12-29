@@ -543,36 +543,6 @@ DEBUGGING &&
     Q = Rational{BigInt}
     exact(x) = x isa Complex ? complex(Q(Float64(real(x))),
                                        Q(Float64(imag(x)))) : Q(Float64(x))
-    # The inertia of a Hermitian matrix of rationals, exactly: a nonzero
-    # diagonal entry as the pivot where there is one, else a 2 × 2 pivot on
-    # an entry off the diagonal, which has one eigenvalue of each sign.
-    function exactInertia(A::Matrix)
-        A, rows, plus, minus = copy(A), collect(axes(A, 1)), 0, 0
-        while !isempty(rows)
-            k = findfirst(i -> !iszero(A[i, i]), rows)
-            if k !== nothing
-                i = rows[k]
-                a = real(A[i, i])
-                a > 0 ? (plus += 1) : (minus += 1)
-                deleteat!(rows, k)
-                for r in rows, c in rows
-                    A[r, c] -= A[r, i] * A[i, c] / a
-                end
-                continue
-            end
-            pairs = [(rows[x], rows[y]) for x in eachindex(rows)
-                     for y in x+1:length(rows)
-                     if !iszero(A[rows[x], rows[y]])]
-            isempty(pairs) && break
-            i, j = first(pairs)
-            plus, minus, b = plus + 1, minus + 1, A[i, j]
-            rows = setdiff(rows, [i, j])
-            for r in rows, c in rows
-                A[r, c] -= A[r, i] * A[j, c] / conj(b) + A[r, j] * A[i, c] / b
-            end
-        end
-        return plus, minus, size(A, 1) - plus - minus
-    end
     function exactBelow(d, U, c, σ)
         δ, Ue = exact.(d) .- exact(σ), exact.(U)
         core = Matrix{eltype(Ue)}(Diagonal(-1 .// exact.(c)))
