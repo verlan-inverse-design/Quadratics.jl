@@ -338,7 +338,7 @@ end
     # reconstruction at their own precision, and root blocks diagonalized by the
     # Julia eigensolver (u = 1 forces them).
     rng = Xoshiro(35)
-    for T in (Double64, BigFloat, Complex{Double64})
+    for T in (Twice64, BigFloat, Complex{Twice64})
         q = pointwiseCase(rng, T, :random)
         for σ in testShifts(densePointwise(q))[EXTENDED ? (1:4) : (1:2)]
             checkFactorization(q, σ; tolerance = 100 * eps(real(T)))

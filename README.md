@@ -124,11 +124,11 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 runs the standard tier, the checks up the chain: the Lagrangian and its slots
 against dense references, the lifted and held programs, the barrier model's
 loop, the randomized campaigns and every example of the manual, on plain
-arrays in Float64 (and Double64 where a claim is about precision) and on
+arrays in Float64 (and Twice64 where a claim is about precision) and on
 JLArrays (a CPU-hosted GPU array, with scalar indexing disabled) in
 ComplexF64; and one compact check of each contract that nothing above reaches:
 the interface and its refusals, the linear algebra backends, a device, each
-operation once in Double64 and BigFloat. It takes about 40 minutes with four
+operation once in Twice64 and BigFloat. It takes about 40 minutes with four
 threads on a desktop processor and about 50 in CI, mostly compilation. A check
 up the chain flags what goes wrong lower down it; to pinpoint the error,
 `QUADRATICS_DEBUGGING=true` runs the debugging tier, which adds the
@@ -209,8 +209,9 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   reuse, and `linalg/` the linear algebra pipelines behind one interface: faer
   or LAPACK for CPU arrays of machine floats, the vendor libraries for GPU
   arrays, and plain Julia for everything else, in particular the high-precision
-  tiers Double64 and BigFloat (`arrays.jl` holds the array helpers they share,
-  `device.jl` the copies between host and device). `rules/` holds the rule
+  tiers Twice64 and BigFloat (`arrays.jl` holds the array helpers they share,
+  `device.jl` the copies between host and device, `twice.jl` the package's
+  double-double number, `Twice64`). `rules/` holds the rule
   parts: operators known only through their own code, such as Green functions,
   with their interface, solvers and conformance kit. `qcqp/` holds the
   Lagrangian: constraint families (`families/`, a file a kind), the type and

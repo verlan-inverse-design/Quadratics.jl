@@ -1086,7 +1086,7 @@ end
 # and Lanczos's sign counts with them. Where a count's certificate fails on
 # its rounding, which scales with ‖A‖ (the four cases at ±10⁻¹² d_max with
 # ‖A‖/d_max from 1.1·10⁵ to 3.1·10¹⁹), the bordered system, of order at most
-# 200 here, is formed again in Double64 (developer notes §6, "B formed
+# 200 here, is formed again in Twice64 (developer notes §6, "B formed
 # again"), which decides it.
 function wallProbe(seed, T; options...)
     findings = StressFinding[]

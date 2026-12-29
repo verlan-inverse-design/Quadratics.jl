@@ -1,7 +1,7 @@
 # Tests for the Lagrangian (src/qcqp/): constraint families, the Lagrangian
 # and its evaluation slots, and embedding it into a larger layout. References:
 # the underlying constraints built one by one, plain weighted sums without
-# combining or merging, and central differences in Double64 and BigFloat. The
+# combining or merging, and central differences in Twice64 and BigFloat. The
 # instances are the level-zero and level-one Lagrangians of subset sum
 # (subsetSum.tex), which have every kind of family; the subset-sum checks
 # themselves (closed forms, exact answers, weak duality) are the tests of
@@ -726,10 +726,10 @@ DEBUGGING &&
     @test Quadratics._coreComponents(C) == [[1], [2, 3], [4]]
     # The residual b − Ax̃ in the extended type: with the block apart its
     # error is the rounding of the rest's terms, where the whole residual's
-    # is 10⁸ times above it in Double64's own arithmetic, which a complex
+    # is 10⁸ times above it in Twice64's own arithmetic, which a complex
     # factor's products take. A real one's sums keep what cancels
     # (`_addTwiceTimes!`), and the whole residual is as right as the parts.
-    # (So do BigFloat's sums of Double64's products, which are exact.)
+    # (So do BigFloat's sums of Twice64's products, which are exact.)
     TE = Quadratics._extendedType(T)
     xE = reshape(TE.(x), :, 1)
     plain, apart, εE = Quadratics._extended(T) do
@@ -831,18 +831,19 @@ DEBUGGING &&
     # working type comes back as that value, below the bound (developer
     # notes §1, "Into the working type").
     up = Quadratics._upperBound
-    above, below = Double64(1) + Double64(2)^-70, Double64(1) - Double64(2)^-70
+    above, below = Twice64(1) + Twice64(2)^-70, Twice64(1) - Twice64(2)^-70
     @test Float64(above) == 1 && up(Float64, above) == nextfloat(1.0)
-    @test up(Float64, below) == 1 && up(Float64, Double64(0.1)) == 0.1
+    @test up(Float64, below) == 1 && up(Float64, Twice64(0.1)) == 0.1
     @test up(Float32, 1 + 2.0^-30) == nextfloat(1.0f0)
-    # A BigFloat that no Double64 holds: its nearest lies below it, and the
-    # next one up (in the low word's ulp) above it, compared in BigFloat.
+    # A BigFloat that no Twice64 holds: its nearest lies below it, and the
+    # next one up (in the second word's ulp) above it, compared in BigFloat.
     b = big(1) + big(2)^-60 + big(2)^-200
-    r = Double64(1) + Double64(2)^-60
-    @test Double64(b) == r && big(r) < b
-    @test up(Double64, b) == nextfloat(r) && big(up(Double64, b)) >= b
+    r = Twice64(1) + Twice64(2)^-60
+    @test Twice64(b) == r && big(r) < b
+    @test up(Twice64, b) == nextfloat(r) && big(up(Twice64, b)) >= b
+    @test big(up(Twice64, b)) - b <= big(2)^-112
     @test up(BigFloat, b) == b
-    @test up(Float64, Double64(Inf)) == Inf && isnan(up(Float64, Double64(NaN)))
+    @test up(Float64, Twice64(Inf)) == Inf && isnan(up(Float64, Twice64(NaN)))
 end
 
 # =============================================================================
@@ -850,8 +851,8 @@ end
 # =============================================================================
 
 @testset "derivatives: the gradient and the Hessian against \
-          central differences ($T)" for T in (EXTENDED ? (Double64, BigFloat) :
-                                                         (Double64,))
+          central differences ($T)" for T in (EXTENDED ? (Twice64, BigFloat) :
+                                                         (Twice64,))
     rng = Xoshiro(309)
     n = T === BigFloat ? 5 : 7
     s = Float64.(rand(rng, 1:40, n))
@@ -1806,7 +1807,7 @@ end
 
 DEBUGGING &&
 @testset "the direct solve under a stiff column: a small diagonal entry, \
-          and the column twice ($T)" for T in (Float64, Double64)
+          and the column twice ($T)" for T in (Float64, Twice64)
     # The slot's solve, and the Hessian that a program forms from its
     # columns' solves (`columnsHessian`, helpers.jl), where A_λ's factored
     # part is stiff: weights of 30 bits, sᵀD⁻¹s about 10¹⁹.
@@ -1868,7 +1869,7 @@ DEBUGGING &&
         # The Hessian is as accurate as these columns allow: a column along s
         # moves its diagonal entry by ε²λsᵀD⁻¹s under perturbations of size ε
         # (1450ε in Float64 here), and the interval's column, whose gradient
-        # vanishes to rounding, lies across s in Double64, where the entry
+        # vanishes to rounding, lies across s in Twice64, where the entry
         # mixing the two moves by ε(λsᵀD⁻¹s)^½; kept apart, the columns made
         # the system singular.
         @test scaledHessianError(columnsHessian(L, 1), exactHessian(L, 1),
@@ -3221,12 +3222,12 @@ end
 @testset "the program's own matrix, assembled in twice the precision ($T)" for
         T in (Float64, ComplexF64)
     # The manual's §6.4: the families of a program beside its objective in
-    # Double64, with the weights given again, assemble the combination of
+    # Twice64, with the weights given again, assemble the combination of
     # the program's own data, where the slot in Float64 has it to a few ε of
     # its terms; and a count there finds its least eigenvalue, two units of
     # that rounding from zero on either side, that the slot cannot tell.
     rng = Xoshiro(45)
-    n, W = 4, T <: Complex ? Complex{Double64} : Double64
+    n, W = 4, T <: Complex ? Complex{Twice64} : Twice64
     sizes = [n, n]
     data() = rnd(rng, T, n)
     whole = Any[
@@ -3273,14 +3274,14 @@ end
             stored(L) = -denseHomogeneous(quadratic(L, 1))[1][2:end, 2:end]
             A, terms = ownMatrix(objective, families, λ, r)
             wide = build(Quadratic{W}(objective))
-            @test all(abs.(stored(wide) .- A) .<= 100 * eps(Double64) .* terms)
+            @test all(abs.(stored(wide) .- A) .<= 100 * eps(Twice64) .* terms)
             working = stored(build(objective))
             @test all(abs.(working .- A) .<= 100 * eps() .* terms) &&
                   working != A
             θ > 0 ?
                 (@test countsAbove(method -> definiteCheck!(wide, 1; method),
-                                   θ, Double64)) :
-                (@test definiteCheck!(wide, 1; method = InertiaCount(Double64)
+                                   θ, Twice64)) :
+                (@test definiteCheck!(wide, 1; method = InertiaCount(Twice64)
                                       ).status === :notConcave)
         end
     end
@@ -3295,12 +3296,12 @@ end
     check = definiteCheck!(L, 1)
     @test definiteness(L, 1) === :verified && check.bracket[1] > 0
     @test big(λ) * big(weight) * big(d₀) < big(o)
-    own = Lagrangian(Quadratic{Double64}(objective), [family];
+    own = Lagrangian(Quadratic{Twice64}(objective), [family];
                      multipliers = [λ])
     updateRepresentative!(own, 1, [weight])
     assemble!(own, 1)
     count = definiteCheck!(own, 1; method = InertiaCount(
-        Double64; above = check.bracket[1] / 2))
+        Twice64; above = check.bracket[1] / 2))
     @test count.status === :notConcave &&
           definiteness(own, 1) === :violated
 end
@@ -3485,9 +3486,9 @@ end
 
 DEBUGGING &&
 @testset "instances: derivatives against central differences \
-          (Double64)" begin
+          (Twice64)" begin
     rng = Xoshiro(382)
-    T = Double64
+    T = Twice64
     m, n = 2, 6
     L, _, _ = instancePair(rng, T, identity, m; n, evalSlots = 3,
                            wallCapacity = 2)
@@ -3769,9 +3770,9 @@ end
 
 DEBUGGING &&
 @testset "stores: derivatives against central differences \
-          (Double64)" begin
+          (Twice64)" begin
     rng = Xoshiro(386)
-    T = Double64
+    T = Twice64
     m, s, n = 2, 2, 6
     L, _, _ = instancePair(rng, T, identity, m; n, stores = s, evalSlots = 3,
                            wallCapacity = 2)
@@ -3893,7 +3894,7 @@ end
 # =============================================================================
 
 @testset "every operation on the device and in every tier \
-          ($T)" for T in (Float64, ComplexF64, Double64, BigFloat)
+          ($T)" for T in (Float64, ComplexF64, Twice64, BigFloat)
     # A level-one Lagrangian with walls through its whole life, on the CPU and
     # (for machine floats) on JLArrays with scalar indexing disabled: the
     # results agree, §2's identity holds, and in ComplexF64 one family is

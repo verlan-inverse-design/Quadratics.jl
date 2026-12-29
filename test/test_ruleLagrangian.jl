@@ -6,7 +6,7 @@
 # beside a plain family on an auxiliary block coupled to the rule's.
 # References: the same program with the rule written as a dense factor group
 # (U = [I G₀ᴴ] with a core of per-pixel diagonal blocks), which the plain
-# direct methods solve; central differences in Double64 and BigFloat; dense
+# direct methods solve; central differences in Twice64 and BigFloat; dense
 # eigenvalues. The Hessian of either form is the one a program forms from
 # its columns' solves at the slot (`columnsHessian`). Helpers (rnd, solved!,
 # binaryFamily, randomPortBlocks, denseRuleA, localFamily, columnsHessian,
@@ -86,7 +86,7 @@ end
 
 @testset "rule Lagrangian: the same certificates, gradient and Hessian as \
           the factor group's form ($T, factorization = $factorization)" for
-        T in (EXTENDED ? (Float64, Double64, ComplexF64) : (Float64,)),
+        T in (EXTENDED ? (Float64, Twice64, ComplexF64) : (Float64,)),
         factorization in (true, false)
     ruled, grouped = localLagrangians(700, T; factorization)
     c, cᵍ = solved!(ruled, 1), solved!(grouped, 1)
@@ -214,8 +214,8 @@ end
 
 DEBUGGING &&
 @testset "rule Lagrangian: the gradient and the Hessian against central \
-          differences ($T)" for T in (EXTENDED ? (Double64, BigFloat) :
-                                                  (Double64,))
+          differences ($T)" for T in (EXTENDED ? (Twice64, BigFloat) :
+                                                  (Twice64,))
     L, = localLagrangians(710, T; forms = (true,))
     @test solved!(L, 1).status === :converged
     m = multipliers(L, 1)

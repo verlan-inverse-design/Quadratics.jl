@@ -474,7 +474,7 @@ function _negativeInertia(B::AbstractMatrix, formation = nothing,
 end
 
 # i₋ of a bordered matrix on the host (`_negativeInertia`), and again from
-# its pieces in the extended precision (`_extendedType`: Double64 for
+# its pieces in the extended precision (`_extendedType`: double-double for
 # Float64; `_formedAgain`) where the working precision leaves it open, by
 # that arithmetic's own formation bound; marked as formed again.
 function _certifiedNegativeInertia(host::Matrix{T}, formation,

@@ -30,11 +30,11 @@ module Quadratics
 
 using Adapt
 using Compat: @compat
-using DoubleFloats: Double64
 using GPUArraysCore: AbstractGPUArray, AbstractGPUArrayStyle, AnyGPUArray
 using Libdl
 using LinearAlgebra
-using Random: AbstractRNG, Xoshiro, randn, randn!
+using MultiFloats: Float64x2, Float64x4
+using Random: Random, AbstractRNG, Xoshiro, randn, randn!
 using SuiteSparse_jll: libamd
 
 # Every struct and abstract type, with its fields and the type aliases they
@@ -72,6 +72,7 @@ include("types/lagrangian.jl")       # the Lagrangian
 include("linalg/backends.jl")        # the interface and the backend's choice,
 include("linalg/faer.jl")            # faer,
 include("linalg/lapack.jl")          # LAPACK,
+include("linalg/twice.jl")           # twice Float64's precision as a number,
 include("linalg/julia.jl")           # plain Julia
 include("linalg/device.jl")          # and the devices,
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums,
@@ -308,8 +309,10 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 # src/rules/ and src/qcqp/families/).
 @compat public adapt
 
-# The double-double precision tier, DoubleFloats.jl's Double64.
-@compat public Double64
+# Twice a type's precision, the type of the computations that the working
+# precision's rounding would decide, and Float64's, the double-double tier,
+# a working type of its own.       src/linalg/extended.jl, src/linalg/twice.jl
+@compat public extendedType, Twice64
 
 # The linear algebra backend for CPU arrays: faer (the default) or LAPACK.
 #                                                         src/linalg/backends.jl
