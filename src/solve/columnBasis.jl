@@ -1492,7 +1492,8 @@ function _decomposedForm(U′::AbstractMatrix{T}, R̃::Matrix, β̃::Vector,
                          rounding::Real = 0)::NamedTuple where {T}
     X = _extendedType(T)
     form, constant = _extended(real(T)) do
-        W, f, κ = _wideCore(T, R̃, β̃, C, left, rounding)
+        W, f, κ = _wideCore(T, convert(Matrix{X}, R̃), convert(Vector{X}, β̃),
+                            C, left, rounding)
         form = _completedSquare(U′, zeros(X, size(R̃, 1)), W, f, κ,
                                 _WIDE_SUM * eps(real(X)))
         form, κ - real(dot(X.(form.β), X.(form.C), X.(form.β)))
@@ -1505,56 +1506,94 @@ function _decomposedForm(U′::AbstractMatrix{T}, R̃::Matrix, β̃::Vector,
 end
 
 # W = R̃CR̃ᴴ, f = R̃Cβ̃ and κ = β̃ᴴCβ̃ of `_decomposedForm`, in the extended
-# precision of the working type T, in which R̃ and β̃ come: the core and
-# the force of a group on its unit columns before they are decomposed, by
-# themselves for a caller that takes them so (called where `_extended`
-# has set that precision). The sums run over the entries of R̃ and C that
-# are not zero, so that their cost follows what the core couples and not
-# the square of the columns' number: a column that the basis kept has one
-# entry of R̃. The sizes of the terms are summed in the working precision,
-# those through a column that `left` the basis apart; an entry of W or f
-# is zero where `_decomposedForm` says so.
-function _wideCore(::Type{T}, R̃::Matrix{X}, β̃::Vector, C::AbstractMatrix,
+# type X of the working type T, in which R̃ and β̃ come: the core and the
+# force of a group on its unit columns before they are decomposed, by
+# themselves for a caller that takes them so (called where `_extended` has
+# set that precision). Two products, R̃C and then (R̃C)R̃ᴴ, each a sum over
+# the entries that are not zero: of C, and of a column of R̃ from its first
+# to its last (one entry for a column that the basis kept). The terms of
+# an entry are added in the order of the columns, whatever is zero beside
+# them, so that the sums are the same on every version of Julia. The sizes
+# of the terms go with them in the type of X's first word, those through a
+# column that `left` the basis apart, and an entry of W or f is zero where
+# `_decomposedForm` says so (developer notes §6, "The core where its terms
+# cancel", *The wide core by its entries*).
+function _wideCore(::Type{T}, R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix,
                    left::AbstractVector{Bool}, rounding::Real
                    )::Tuple{Matrix{X}, Vector{X}, Real} where {T, X}
-    RealT = real(T)
-    m = size(R̃, 1)
-    rows = [findall(!iszero, view(R̃, :, j)) for j in axes(R̃, 2)]
-    W, f, κ = zeros(X, m, m), zeros(X, m), zero(real(X))
-    terms, along = zeros(RealT, m, m), zeros(RealT, m)
-    stayed, stayedAlong = zeros(RealT, m, m), zeros(RealT, m)
-    for k in axes(C, 2), j in axes(C, 1)
-        iszero(C[j, k]) && continue
-        wide = X(C[j, k])
-        κ += real(conj(β̃[j]) * wide * β̃[k])
-        both = !left[j] && !left[k]
-        for a in rows[j]
-            onto = R̃[a, j] * wide
-            term = RealT(abs(R̃[a, j])) * RealT(abs(C[j, k]))
-            f[a] += onto * β̃[k]
-            along[a] += term * RealT(abs(β̃[k]))
-            both && (stayedAlong[a] += term * RealT(abs(β̃[k])))
-            for b in rows[k]
-                W[a, b] += onto * conj(R̃[b, k])
-                terms[a, b] += term * RealT(abs(R̃[b, k]))
-                both && (stayed[a, b] += term * RealT(abs(R̃[b, k])))
+    m, r = size(R̃)
+    Size = real(X) === Twice64 ? Float64 : real(X)
+    A, α = _sizeIn.(Size, R̃), _sizeIn.(Size, β̃)
+    spans = [_nonzeroSpan(view(R̃, :, j)) for j in 1:r]
+    # R̃C with the sizes of its terms, a column of C at a time, the rows
+    # that the column reaches, and κ.
+    onto, reach, κ = zeros(X, m, r), fill(1:0, r), zero(X)
+    sums, lostSums = zeros(Size, m, r), zeros(Size, m, r)
+    for k in 1:r
+        onβ = zero(X)
+        for j in 1:r
+            iszero(C[j, k]) && continue
+            wide, size = X(C[j, k]), _sizeIn(Size, C[j, k])
+            onβ += conj(wide) * β̃[j]
+            through = left[j] || left[k]
+            for a in spans[j]
+                onto[a, k] = R̃[a, j] * wide + onto[a, k]
+                sums[a, k] += A[a, j] * size
+                through && (lostSums[a, k] += A[a, j] * size)
+            end
+            reach[k] = _hull(reach[k], spans[j])
+        end
+        κ += conj(onβ) * β̃[k]
+    end
+    # (R̃C)R̃ᴴ and (R̃C)β̃, a column of R̃C at a time.
+    W, f = zeros(X, m, m), zeros(X, m)
+    terms, lost = zeros(Size, m, m), zeros(Size, m, m)
+    along, lostAlong = zeros(Size, m), zeros(Size, m)
+    for k in 1:r
+        for a in reach[k]
+            f[a] += onto[a, k] * β̃[k]
+            along[a] += sums[a, k] * α[k]
+            lostAlong[a] += lostSums[a, k] * α[k]
+        end
+        for b in spans[k]
+            iszero(R̃[b, k]) && continue
+            factor, size = conj(R̃[b, k]), A[b, k]
+            for a in reach[k]
+                W[a, b] = onto[a, k] * factor + W[a, b]
+                terms[a, b] += sums[a, k] * size
+                lost[a, b] += lostSums[a, k] * size
             end
         end
     end
     W = (W .+ W') ./ 2
-    ofSum = _WIDE_SUM * eps(real(X))
-    ofLeft = _LEFT_TO * eps(RealT) * rounding
+    ofSum = Size(_WIDE_SUM * eps(real(X)))
+    ofLeft = Size(_LEFT_TO * eps(real(T)) * rounding)
     for b in 1:m, a in 1:m
-        lost = max(terms[a, b] - stayed[a, b], 0)
-        abs(W[a, b]) <= ofLeft * lost + ofSum * terms[a, b] &&
+        _sizeIn(Size, W[a, b]) <= ofLeft * lost[a, b] + ofSum * terms[a, b] &&
             (W[a, b] = zero(X))
     end
     for a in 1:m
-        lost = max(along[a] - stayedAlong[a], 0)
-        abs(f[a]) <= ofLeft * lost + ofSum * along[a] && (f[a] = zero(X))
+        _sizeIn(Size, f[a]) <= ofLeft * lostAlong[a] + ofSum * along[a] &&
+            (f[a] = zero(X))
     end
-    return W, f, κ
+    return W, f, real(κ)
 end
+
+# |x| in the real type S of a size, for x of the extended type or of the
+# working one (a complex number's parts are taken into S first, so that
+# its size costs no root in the extended type).
+(_sizeIn(::Type{S}, x::Real)::S) where {S} = abs(S(x))
+(_sizeIn(::Type{S}, x::Complex)::S) where {S} = abs(Complex{S}(x))
+
+# The rows of a column from its first entry that is not zero to its last
+# (none: an empty range), and the rows that two such ranges cover.
+function _nonzeroSpan(column::AbstractVector)::UnitRange{Int}
+    first = findfirst(!iszero, column)
+    return first === nothing ? (1:0) : first:findlast(!iszero, column)
+end
+_hull(a::UnitRange{Int}, b::UnitRange{Int})::UnitRange{Int} =
+    isempty(a) ? b : isempty(b) ? a : min(first(a), first(b)):max(last(a),
+                                                                  last(b))
 
 # The group's core on its basis: with y = U′ᴴx + β′ the group is
 # (Rᴴy + δ)ᴴC(Rᴴy + δ) = yᴴC′y + 2 Re(yᴴc) + κ, C′ = RCRᴴ, c = RCδ and
