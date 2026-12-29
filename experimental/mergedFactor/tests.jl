@@ -455,6 +455,141 @@ end
         @test mergedSolve(q).negativeCount == 0
     end
 
+    @testset "offset parts, couplings and mixed fields" begin
+        Q = Quadratics
+        check(q; indefinite::Bool = false, o...) = begin
+            x, A = exactAny(q)
+            T = eltype(q)
+            setprecision(BigFloat, BITS) do
+                e(found) = errorIn(found.x, x, T)
+                found = mergedSolve(q; dense = false, o...)
+                @test e(found) <= (indefinite ? 1000 : 30)
+                @test e(mergedSolve(q; dense = false, rounds = 1, o...)) <= 2
+                @test e(mergedSolve(q; rounds = 1, o...)) <= 2
+                @test found.negativeCount == exactInertia(A)[1]
+                sure = mergedSolve(q; count = :certified, o...)
+                @test sure.negativeCount == exactInertia(A)[1]
+            end
+        end
+        for seed in 1:2
+            rng = Xoshiro(seed)
+            g = only(grown(8; n = 32)(Xoshiro(seed)).lowRank)
+            # The diagonal in parts about centres: one part, centres far
+            # from the solution, and two parts on blocks.
+            d = 1 .+ rand(rng, 32)
+            check(Quadratic{Float64}(32; b = randn(rng, 32), lowRank = [g],
+                                     D = Q.OffsetDiagonal(d, 10 .* randn(rng,
+                                                                         32))))
+            check(Quadratic{Float64}(32; b = randn(rng, 32), lowRank = [g],
+                                     D = Q.OffsetDiagonal(d, 1e8 .* randn(rng,
+                                                                          32))))
+            groups = [LowRank{Float64}(randn(rng, 16, 3), randn(rng, 3),
+                                       Matrix(Diagonal([1e8, 1e4, 1.0]));
+                                       support = [1]),
+                      LowRank{Float64}(randn(rng, 32, 4), randn(rng, 4),
+                                       Matrix(Diagonal([1e10, 1e6, 1e2, 1.0]));
+                                       support = [1, 2])]
+            parts = [Q.OffsetDiagonal([2 .+ rand(rng, 16); zeros(16)],
+                                      [randn(rng, 16); zeros(16)];
+                                      support = [1]),
+                     Q.OffsetDiagonal([zeros(16); 2 .+ rand(rng, 16)],
+                                      [zeros(16); 3 .+ randn(rng, 16)];
+                                      support = [2])]
+            check(Quadratic{Float64}(32; b = randn(rng, 32), D = parts,
+                                     blockSizes = [16, 16], lowRank = groups))
+            # Couplings: pairs (T unitary on them), with a pointwise part
+            # that is not definite, in chains of three (the package's sparse
+            # factorization), and beside offset parts and equalities.
+            pairs = Q.PointwiseCoupling(1, 2, 0.5 .* randn(rng, 16))
+            check(Quadratic{Float64}(32; b = randn(rng, 32),
+                                     D = 2 .+ rand(rng, 32),
+                                     blockSizes = [16, 16], couplings = pairs,
+                                     lowRank = groups))
+            check(Quadratic{Float64}(32; b = randn(rng, 32),
+                                     D = 0.2 .+ rand(rng, 32),
+                                     blockSizes = [16, 16],
+                                     couplings = Q.PointwiseCoupling(
+                                         1, 2, 2 .* randn(rng, 16)),
+                                     lowRank = groups); indefinite = true)
+            chains = [Q.PointwiseCoupling(1, 2, 0.5 .* randn(rng, 12)),
+                      Q.PointwiseCoupling(2, 3, 0.5 .* randn(rng, 12))]
+            check(Quadratic{Float64}(
+                36; b = randn(rng, 36), D = 3 .+ rand(rng, 36),
+                blockSizes = [12, 12, 12], couplings = chains,
+                lowRank = [LowRank{Float64}(
+                    randn(rng, 36, 5), randn(rng, 5),
+                    Matrix(Diagonal([1e10, 1e8, 1e4, 1e2, 1.0]));
+                    support = [1, 2, 3])]))
+            held = Q.Equalities(randn(rng, 32, 2), randn(rng, 2);
+                                support = [1, 2])
+            check(Quadratic{Float64}(32; b = randn(rng, 32), D = parts,
+                                     blockSizes = [16, 16], couplings = pairs,
+                                     lowRank = [groups; held]))
+            # A complex field with a coupling.
+            complexGroup = LowRank{ComplexF64}(
+                randn(rng, ComplexF64, 32, 4), randn(rng, ComplexF64, 4),
+                Matrix{ComplexF64}(Diagonal([1e10, 1e6, 1e2, 1.0]));
+                support = [1, 2])
+            check(Quadratic{ComplexF64}(
+                32; b = randn(rng, ComplexF64, 32), D = 2 .+ rand(rng, 32),
+                blockSizes = [16, 16], lowRank = [complexGroup],
+                couplings = Q.PointwiseCoupling(
+                    1, 2, 0.5 .* randn(rng, ComplexF64, 16))))
+            # Mixed fields: a real block and a complex one, each with a
+            # group of its field, without a coupling and with one; solved
+            # on the realification, in the quadratic's own rows.
+            real_ = LowRank(randn(rng, 12, 2), randn(rng, 2),
+                            Matrix(Diagonal([1e6, 1.0])); support = [1])
+            complex_ = LowRank(randn(rng, ComplexF64, 8, 3),
+                               randn(rng, ComplexF64, 3),
+                               Matrix{ComplexF64}(Diagonal([1e8, 1e4, 1.0]));
+                               support = [2])
+            mixed = Quadratic(28; blockSizes = [12, 8],
+                              fields = [:real, :complex], b = randn(rng, 28),
+                              D = 1 .+ rand(rng, 28),
+                              lowRank = [real_, complex_])
+            @test Q.isMixed(mixed)
+            check(mixed)
+            check(Quadratic(28; blockSizes = [12, 8],
+                            fields = [:real, :complex], b = randn(rng, 28),
+                            D = 2 .+ rand(rng, 20),
+                            lowRank = [real_, complex_],
+                            couplings = Q.PointwiseCoupling(
+                                1, 2, collect(1:8), collect(1:8),
+                                0.5 .* randn(rng, ComplexF64, 8))))
+        end
+        # With a coupling the columns' factor is held as without, and brought
+        # into the basis of each point's pointwise factorization; a wall's
+        # span is eliminated in the same way.
+        rng = Xoshiro(11)
+        group = LowRank{Float64}(randn(rng, 24, 4), randn(rng, 4),
+                                 Matrix(Diagonal([1e10, 1e6, 1e2, 1.0]));
+                                 support = [1, 2])
+        point(ξ) = Quadratic{Float64}(24; b = randn(rng, 24),
+                                      D = 2 .+ rand(rng, 24),
+                                      blockSizes = [12, 12], lowRank = [group],
+                                      couplings = Q.PointwiseCoupling(1, 2, ξ))
+        held = MF.Held()
+        for k in 1:3
+            q = point(0.3 .* k .* ones(12))
+            x, _ = exactAny(q)
+            setprecision(BigFloat, BITS) do
+                @test errorIn(mergedSolve(q; held, dense = false,
+                                          rounds = 1).x, x, Float64) <= 2
+            end
+        end
+        @test held.made == 1
+        @test held.served == 2
+        q = point(0.4 .* ones(12))
+        x, A = exactAny(q)
+        Z = eigen(Symmetric(Float64.(A))).vectors[:, 1:1]
+        setprecision(BigFloat, BITS) do
+            walled = mergedSolve(q; wall = Z, dense = false, rounds = 1)
+            @test walled.done.span == 1
+            @test errorIn(walled.x, x, Float64) <= 2
+        end
+    end
+
     @testset "what it declines" begin
         rng = Xoshiro(9)
         hard = Quadratic{Float64}(8; b = randn(rng, 8), D = Diagonal(ones(8)),
@@ -463,5 +598,14 @@ end
         @test mergedSolve(hard).status === :unsupported
         bare = Quadratic{Float64}(8; b = randn(rng, 8), D = Diagonal(ones(8)))
         @test mergedSolve(bare).done.declined === :unsupported
+        # Rule parts.
+        ruled = Quadratic{Float64}(
+            3; b = ones(3), D = ones(3),
+            lowRank = [LowRank{Float64}(randn(rng, 3, 1), zeros(1),
+                                        ones(1, 1))],
+            rules = Quadratics.RuleTerm(1, Quadratics.DenseRule(
+                [2.0 1.0 0.0; 1.0 2.0 1.0; 0.0 1.0 2.0]),
+                Quadratics.DiagonalParameter(0.5, ones(3))))
+        @test mergedSolve(ruled).done.declined === :rules
     end
 end

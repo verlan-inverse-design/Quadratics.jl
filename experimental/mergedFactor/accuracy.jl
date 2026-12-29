@@ -75,6 +75,53 @@ function exactHeld(q::Quadratic)::Tuple
     return ([A F; F' zeros(BigFloat, p, p)] \ [A * x; -φ])[1:n], A
 end
 
+# The exact solution of any quadratic without rule parts, on its
+# equalities' subspace, with A (BigFloat): A = D + Ξ + Σ U_gC_gU_gᴴ with the
+# couplings as stored, the right-hand side b + Σ_t D_t o_t − Σ U_gC_gβ_g, and
+# the saddle-point system with the equalities' columns. A mixed quadratic is
+# taken on its realification without phases, the plain real quadratic on
+# its rows.
+function exactAny(q::Quadratic)::Tuple
+    r = Quadratics.isMixed(q) ? Quadratics._realification(q; phases = false) :
+        q
+    T, n = eltype(r), r.n
+    setprecision(BigFloat, BITS) do
+        B = T <: Complex ? Complex{BigFloat} : BigFloat
+        A = Matrix{B}(Diagonal(big.(Array(r.D.diag))))
+        h = B.(r.b === nothing ? zeros(T, n) : Array(r.b))
+        if r.offsets !== nothing
+            for part in r.offsets
+                h .+= big.(Array(part.d)) .* B.(Array(part.o))
+            end
+        end
+        for (ξ, rows, cols) in Quadratics._couplingsOn(r)
+            for (v, i, j) in zip(Array(ξ), collect(rows), collect(cols))
+                A[i, j] += v
+                A[j, i] += conj(v)
+            end
+        end
+        F, φ = zeros(B, n, 0), B[]
+        for g in r.lowRank
+            rows = Quadratics._supportRows(collect(1:n), r.layout, g.support)
+            U = B.(Array(g.U))
+            if g.hard
+                column = zeros(B, n, size(U, 2))
+                column[rows, :] .= U
+                F = hcat(F, column)
+                append!(φ, B.(Array(g.β)))
+            else
+                UC = U * B.(Array(g.C))
+                A[rows, rows] .+= UC * U'
+                h[rows] .-= UC * B.(Array(g.β))
+            end
+        end
+        A = (A .+ A') ./ 2
+        p = size(F, 2)
+        p == 0 && return A \ h, A
+        return ([A F; F' zeros(B, p, p)] \ [h; -φ])[1:n], A
+    end
+end
+
 # A program with a wall: six columns of moderate cores on a diagonal in
 # [1, 2], and a seventh, the eigenvector of the least eigenvalue λ, with
 # the core θ − λ, which leaves θ of it. With the quadratic: that vector,

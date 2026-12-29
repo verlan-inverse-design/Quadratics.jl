@@ -117,7 +117,9 @@ const CS = ColumnSolve
 # the package's held basis serves; `given`: where the package folds nothing
 # and so holds nothing, the stored columns themselves, to compare. `rung`:
 # :basis (T_E read off the basis), :cholQR2 or :householder (the basis had
-# no factor: made of U).
+# no factor: made of U). `base`: nothing, or for a setup in the basis of a
+# point's pointwise factorization (`inFactorBasis`) the setup of the columns
+# that it was brought from.
 struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     n::Int
     p::Int
@@ -132,6 +134,7 @@ struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     columns::Any
     given::Union{Nothing, Matrix{T}}
     rung::Symbol
+    base::Any
 end
 
 # What a caller keeps from point to point: the package's held bases (of the
@@ -177,7 +180,10 @@ end
 # matrices of their correction (δ, Q_E's rows, M_S and K with its
 # factorization, in the wide type; nothing where no row is raised). `form`:
 # the form on the basis that the core was taken from (the count's
-# certificate reads its coefficients). `done`: what it took.
+# certificate reads its coefficients). `pointwise`: nothing, or for a
+# quadratic with couplings the factorization of its pointwise part, in
+# whose basis the setup, d and the solves are (`pointwiseAt`). `done`: what
+# it took.
 struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     setup::ColumnSetup{T, RealT, TW}
     d::Vector{RealT}
@@ -187,6 +193,7 @@ struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     f::Vector{TW}
     correction::Union{Nothing, NamedTuple}
     form::Any
+    pointwise::Any
     done::NamedTuple
 end
 
@@ -259,6 +266,7 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     point isa Symbol &&
         return (; x = nothing, status = :unsupported, negativeCount = nothing,
                 done = (; declined = point))
+    q = working(q)
     x, taken = solveAt(point, q; rounds, residual)
     counted, status = nothing, :solved
     if count === :certified
@@ -301,6 +309,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                           WallPoint} where {T}
     why = unsupported(q)
     why === nothing || return why
+    q = working(q)
     free = freedom(q)
     stored = sum(g -> g.hard ? 0 : size(g.U, 2), q.lowRank)
     if dense && free <= _SMALL && stored >= free
@@ -316,13 +325,19 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     setup isa Symbol && return setup
     W, f = coreOf(form, setup, T; byEntries)
     from = held === nothing ? nothing : held.point
-    d = Vector{real(T)}(q.D.diag)
-    point = pointFactor(setup, d, W, f; amplification, from, diagnose, form)
+    # With couplings the pointwise part is P = D + Ξ = T D_T Tᴴ, and the
+    # point is that of D_T with the columns in T's basis.
+    pointwise = pointwiseAt(q)
+    d = Vector{real(T)}(Array(pointwise === nothing ? q.D.diag :
+                              pointwise.factor.d))
+    pointwise === nothing || (setup = inFactorBasis(setup, pointwise))
+    point = pointFactor(setup, d, W, f; amplification, from, diagnose, form,
+                        pointwise)
     if point === :dense
         point = dense && free <= _DENSE ? reducedPoint(q) : nothing
         point === nothing &&
             (point = pointFactor(setup, d, W, f; amplification, from,
-                                 diagnose, form, most = q.n))
+                                 diagnose, form, pointwise, most = q.n))
     end
     point isa PointFactor && held !== nothing && (held.point = point)
     return point
@@ -332,15 +347,63 @@ end
 freedom(q::Quadratic)::Int =
     q.n - sum(g -> g.hard ? size(g.U, 2) : 0, q.lowRank)
 
-# Why q is outside what this covers, or nothing.
+# Why q is outside what this covers, or nothing: rule parts, and a quadratic
+# without a diagonal or without a factor group that is not an equality.
 function unsupported(q::Quadratic)::Union{Nothing, Symbol}
+    q.rules === nothing || return :rules
     (q.D === nothing || q.lowRank === nothing ||
      !any(g -> !g.hard && size(g.U, 2) > 0, q.lowRank)) && return :unsupported
-    q.couplings === nothing || return :couplings
-    q.offsets === nothing || return :offsets
-    q.rules === nothing || return :rules
-    Quad.isMixed(q) && return :mixed
     return nothing
+end
+
+# The quadratic that is solved: a mixed one's realification, the real
+# quadratic of the same form on its rows (`_realification`, as the
+# package's solvers take it), and any other itself.
+working(q::Quadratic)::Quadratic = Quad.isMixed(q) ? Quad._realification(q) : q
+
+# q's own right-hand side for its pointwise part: b with the centres of the
+# diagonal's parts, b + Σ_t D_t o_t, summed in the wide type and rounded
+# once. (The groups' offsets go by the force f, in the wide type.)
+function ownSide(q::Quadratic{T})::Vector{T} where {T}
+    TW = CS.wideType(T)
+    h = q.b === nothing ? zeros(TW, q.n) : TW.(Array(q.b))
+    if q.offsets !== nothing
+        for part in q.offsets
+            h .+= TW.(Array(part.d)) .* TW.(Array(part.o))
+        end
+    end
+    return T.(h)
+end
+
+# The pointwise part of a quadratic with couplings, P = D + Ξ = T D_T Tᴴ, by
+# the package's factorization (`_factorPointwise`: the pairs diagonalized in
+# closed form, T unitary on them; larger components by its sparse
+# factorization), or nothing without couplings. In T's basis the quadratic
+# is D_T with the columns T⁻¹U: `toFactor` is T⁻¹ on rows and `fromFactor`
+# T⁻ᴴ, the package's `_transform`.
+pointwiseAt(q::Quadratic)::Union{Nothing, NamedTuple} =
+    q.couplings === nothing ? nothing :
+    (; factor = Quad._factorPointwise(q, 0, Quad.PointwiseFactorization()),
+     structure = q.pointwise)
+toFactor(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
+    pointwise === nothing ? X :
+    Array(Quad._transform(pointwise.factor, pointwise.structure, X, :inverse))
+fromFactor(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
+    pointwise === nothing ? X :
+    Array(Quad._transform(pointwise.factor, pointwise.structure, X,
+                          :inverseAdjoint))
+
+# A setup in the basis of a point's pointwise factorization: Q̃_E = T⁻¹Q_E
+# and Ũ = T⁻¹[F′ U′] over the rows, with T_E as it is (Q̃_E T_E = Ũ still).
+# On pairs T is unitary and Q̃_E is as orthonormal as Q_E.
+function inFactorBasis(setup::ColumnSetup{T, RealT, TW}, pointwise::NamedTuple
+                       )::ColumnSetup{T, RealT, TW} where {T, RealT, TW}
+    QE = Matrix{T}(toFactor(pointwise, setup.QE))
+    U = Matrix{T}(toFactor(pointwise, setup.U))
+    return ColumnSetup{T, RealT, TW}(
+        setup.n, setup.p, setup.order, U, Matrix(U'), QE, setup.TE,
+        setup.TEw, setup.φ, vec(sum(abs2, QE; dims = 2)), setup.columns,
+        setup.given, setup.rung, setup)
 end
 
 # q's groups as one on the package's basis (`reducedForm`), beside its
@@ -427,7 +490,7 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
     end
     return ColumnSetup{T, real(T), TW}(
         n, p, order, U, Matrix(U'), QE, TE, TW.(TE), φ,
-        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung)
+        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung, nothing)
 end
 
 # What the package's basis has of a form's unit columns, the equalities'
@@ -554,7 +617,7 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                      W::Matrix{TW}, f::Vector{TW};
                      amplification::Real = 16, sweeps::Integer = 3,
                      from = nothing, diagnose::Bool = false, form = nothing,
-                     most::Integer = length(d) ÷ 2
+                     pointwise = nothing, most::Integer = length(d) ÷ 2
                      )::Union{Symbol, PointFactor} where {T, RealT, TW}
     any(>(0), d) || return :unsupported
     d̂ = copy(d)
@@ -563,7 +626,9 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
     # the sweeps raise it further where the columns hold its row by more.
     d̂[d .<= 0] .= maximum(d)
     d̂[drowning(setup, d)] .= maximum(d)
-    if from isa PointFactor && from.setup === setup
+    if from isa PointFactor && (from.setup === setup ||
+                                (setup.base !== nothing &&
+                                 from.setup.base === setup.base))
         for i in from.raised
             (d[i] <= 0 || from.d̂[i] > 4 * d[i]) && (d̂[i] = from.d̂[i])
         end
@@ -594,7 +659,7 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                  RealT(cond(RealT.(real.(correction.K)))),
             factor = rung, setup = setup.rung)
     return PointFactor{T, RealT, TW}(setup, d, d̂, raised, small, f,
-                                     correction, form, done)
+                                     correction, form, pointwise, done)
 end
 
 # x for q's own right-hand side, b with the force of the groups' offsets
@@ -610,13 +675,17 @@ end
 # of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum
 # that forms x cancels, and the small system's steps and solves in the wide
 # type so far.
-function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
+function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
                  )::Tuple where {T, RealT, TW}
+    q = working(q)
     own = w === nothing
-    b = !own ? Array{T}(w) :
-        q.b === nothing ? zeros(T, point.setup.n) : Vector{T}(q.b)
+    (; pointwise) = point
+    given = own ? ownSide(q) : Array{T}(w)
+    # (In the basis of the pointwise factorization where there is one: the
+    # right-hand sides brought in by T⁻¹, the solutions out by T⁻ᴴ.)
+    b = toFactor(pointwise, given)
     x = applyInverse(point, b, own ? point.f : nothing,
                      own ? point.setup.φ : nothing)
     largest = maximum(abs, x)
@@ -624,16 +693,18 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                    maximum(abs, b ./ point.d̂) / largest
     kept, stored, estimate = 0, 0, Inf
     if rounds > 0
-        given = residual === :given && point.setup.p == 0
+        multiplied = residual === :given && point.setup.p == 0 &&
+                     pointwise === nothing
         kept, stored, estimate = rounds, rounds, 0.0
         through(errors)::AbstractVector = applyInverse(point, errors...)
         for j in axes(x, 2)
             rhs = b isa Vector ? b : b[:, j]
+            side = given isa Vector ? given : given[:, j]
             y = x isa Vector ? x : x[:, j]
-            if given
+            if multiplied
                 y, k, e = CS.refinedRounds(
                     z -> applyInverse(point, CS.packageErrors(
-                             q, z, own ? nothing : rhs), nothing, nothing),
+                             q, z, own ? nothing : side), nothing, nothing),
                     y, CS.unitOf(T), rounds)
                 k₂ = 0
             else
@@ -641,7 +712,7 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
                     z -> through(factoredErrors(point, rhs, z, own)), y,
                     CS.unitOf(T), rounds)
                 y, k₂, e₂ = CS.refinedRounds(
-                    z -> through(storedErrors(point, q, rhs, z, own)), y,
+                    z -> through(storedErrors(point, q, side, z, own)), y,
                     CS.unitOf(T), rounds)
                 k₂ > 0 && (e = e₂)
             end
@@ -650,8 +721,9 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
             estimate = max(estimate, e)
         end
     end
-    return x, (; rounds = kept, stored, estimate, cancellation,
-               steps = point.small.steps, widened = point.small.widened)
+    return fromFactor(pointwise, x),
+           (; rounds = kept, stored, estimate, cancellation,
+            steps = point.small.steps, widened = point.small.widened)
 end
 
 # The count of A's negative eigenvalues at the point (on the equalities'
@@ -1126,14 +1198,18 @@ end
 # rounding of them covers the weak rows' errors, the round does not
 # contract and is not kept (`refinedRounds`), which is why these come
 # second, after the form's own.
-function storedErrors(point::PointFactor{T, RealT, TW}, q::Quadratic{T},
+function storedErrors(point::PointFactor{T, RealT, TW}, q::Quadratic,
                       rhs::Vector{T}, x::AbstractVector{T}, own::Bool
                       )::Tuple where {T, RealT, TW}
-    setup = point.setup
+    (; setup, pointwise) = point
     p, k = setup.p, size(setup.QE, 2)
     wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
-    r = vec(first(Quad._refinedErrors(q, nothing, wide(x),
-                                      own ? nothing : wide(rhs))))
+    # (x, and the errors' part off the columns, are in the basis of the
+    # pointwise factorization where there is one; the errors themselves are
+    # of q's own rows, and brought in by T⁻¹ in the wide type.)
+    r = first(Quad._refinedErrors(q, nothing, wide(fromFactor(pointwise, x)),
+                                  own ? nothing : wide(rhs)))
+    r = vec(Matrix{TW}(toFactor(pointwise, r)))
     σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
     ρ₀ = r .- vec(wideTimes(setup.U, σ))
     errors = vec(wideTimes(setup.Ut[1:p, :], TW.(x)))
@@ -1179,7 +1255,10 @@ function certifiedCount(point::PointFactor{T, RealT, TW}
                         )::Tuple{Union{Nothing, Int}, Float64
                                  } where {T, RealT, TW}
     (; setup, d, d̂, raised, small, form) = point
-    (setup.rung === :basis && form !== nothing) || return nothing, Inf
+    # (Not in the basis of a pointwise factorization: the rounding of the
+    # columns brought into it is not in the bound.)
+    (setup.rung === :basis && form !== nothing &&
+     point.pointwise === nothing) || return nothing, Inf
     u, uw = CS.unitOf(T), CS.wideUnitOf(TW)
     n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
     m = k - p
@@ -1247,6 +1326,7 @@ end
 # factored form's certificate takes the rows raised as columns of their
 # own, and has none once they and the columns outnumber the rows.
 function certifiedCount(point::PointFactor, q::Quadratic)::Tuple
+    q = working(q)
     counted, τ = certifiedCount(point)
     (counted === nothing && freedom(q) <= _DENSE) || return counted, τ
     dense = reducedPoint(q; conditioned = false)
@@ -1276,8 +1356,10 @@ end
 # false for the matrix whatever its condition number, which the count's
 # certificate reads where the factored form's does not hold: the signs of
 # the eigenvalues ask less of the matrix than the solution does.
-function reducedPoint(q::Quadratic{T}; conditioned::Bool = true
-                      )::Union{Nothing, ReducedPoint} where {T}
+function reducedPoint(q::Quadratic; conditioned::Bool = true
+                      )::Union{Nothing, ReducedPoint}
+    q = working(q)
+    T = eltype(q)
     TW, RealT = CS.wideType(T), real(T)
     n = q.n
     rowsOf(g)::Vector{Int} =
@@ -1310,9 +1392,18 @@ function reducedPoint(q::Quadratic{T}; conditioned::Bool = true
     onN(X::AbstractVecOrMat)::Matrix =
         N === nothing ? Matrix(reshape(X, size(X, 1), :)) :
                         N' * reshape(X, size(X, 1), :)
-    A = N === nothing ? Matrix(Diagonal(d)) : onN(d .* N)
-    sizes = N === nothing ? Matrix(Diagonal(Float64.(abs.(d)))) :
-            Float64.(abs.(N))' * (Float64.(abs.(d)) .* Float64.(abs.(N)))
+    # The pointwise part on a wide matrix or vector, P = D + Ξ (the
+    # couplings by the package's `_applyCouplings!`), and its magnitudes.
+    couplings = collect(Quad._couplingsOn(q))
+    pointwise(X::AbstractVecOrMat)::AbstractVecOrMat =
+        Quad._applyCouplings!(d .* X, couplings, X)
+    magnitudes(X::AbstractVecOrMat)::AbstractVecOrMat =
+        Quad._applyCouplings!(Float64.(abs.(d)) .* X,
+                              [(abs.(ξ), rows, cols)
+                               for (ξ, rows, cols) in couplings], X)
+    basis = N === nothing ? Matrix{TW}(I, n, n) : N
+    A = onN(pointwise(basis))
+    sizes = Float64.(abs.(basis))' * magnitudes(Float64.(abs.(basis)))
     for (rows, U, C, _) in soft
         Y = zeros(TW, size(U, 2), k)
         if N === nothing
@@ -1330,13 +1421,18 @@ function reducedPoint(q::Quadratic{T}; conditioned::Bool = true
     κ = Float64(opnorm(A, 1)) * Float64(opnorm(inv(F), 1))
     (!conditioned || κ <= eps(RealT) / (64 * eps(real(TW)))) || return nothing
     h = q.b === nothing ? zeros(TW, n) : TW.(Array(q.b))
+    if q.offsets !== nothing
+        for part in q.offsets
+            h .+= TW.(Array(part.d)) .* TW.(Array(part.o))
+        end
+    end
     for (rows, U, C, β) in soft
         along = C * β
         origin === nothing ||
             (along .+= C * vec(wideTimes(Matrix(U'), origin[rows])))
         h[rows] .-= vec(wideTimes(U, along))
     end
-    origin === nothing || (h .-= d .* origin)
+    origin === nothing || (h .-= pointwise(origin))
     r = sum(part -> size(part[2], 2), soft)
     bound = CS.γ(n + r + 4, CS.wideUnitOf(TW)) .* sizes
     return ReducedPoint{T, TW}(
@@ -1345,7 +1441,7 @@ function reducedPoint(q::Quadratic{T}; conditioned::Bool = true
          κK = κ, factor = :dense, setup = :dense))
 end
 
-function solveAt(point::ReducedPoint{T, TW}, q::Quadratic{T},
+function solveAt(point::ReducedPoint{T, TW}, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
                  )::Tuple where {T, TW}
@@ -1397,6 +1493,7 @@ function wallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                    byEntries::Bool = false, dense::Bool = true,
                    diagnose::Bool = false
                    )::Union{Symbol, WallPoint} where {T}
+    q = working(q)
     RealT = real(T)
     columns = Matrix{T}(reshape(wall, size(wall, 1), :))
     span = Quad._wallSpan(q, columns, nothing; normA = Quad.normBound(q))
@@ -1440,10 +1537,12 @@ end
 # measures along V taken there as well: in the working precision a column
 # nearly orthogonal to the wall's vectors has its measure to ε of its own
 # length, which Θ⁻¹ multiplies. The sum is rounded once.
-function solveAt(point::WallPoint, q::Quadratic{T},
+function solveAt(point::WallPoint, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
-                 )::Tuple where {T}
+                 )::Tuple
+    q = working(q)
+    T = eltype(q)
     (; inner, held, span, V, θ) = point
     TW = eltype(V)
     if w === nothing
