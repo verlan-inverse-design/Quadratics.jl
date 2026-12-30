@@ -263,6 +263,11 @@ before changing any solver, and keep both documents in step with the code.
   threads and about 50 in CI; the debugging tier about 90 here, the old
   default tier, which had grown to nearly three hours in CI. Both are
   mostly compilation (developer notes §9, "Compile time").
+  On a pull request, a head that differs by documents alone (the Markdown
+  and TeX files of `docs/` and of the root, and `experimental/`) from a
+  head whose tests passed runs `test_manual.jl` alone in CI
+  (`.github/documents.sh`; developer notes §9, "A push of documents
+  alone").
   `test/helpers.jl` holds the helpers the test files share (the tiers and
   backends, random instances, tolerances, the dense references), and
   `test/runtests.jl` includes it before them. `runtests.jl` takes the files
