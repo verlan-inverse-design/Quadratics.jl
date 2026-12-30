@@ -15,7 +15,8 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                     amplification::Real = 16, passes::Integer = 1,
                     dense::Bool = true,
                     diagnose::Bool = false,
-                    method::Union{Nothing, DirectSolve} = nothing
+                    method::Union{Nothing, DirectSolve, InertiaCount} =
+                        nothing
                     )::Union{Symbol, _SpanPoint} where {T}
     q = _workingQuadratic(q)
     RealT = real(T)

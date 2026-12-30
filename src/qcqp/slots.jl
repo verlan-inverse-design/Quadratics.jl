@@ -402,7 +402,6 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "definiteCheck!")
-    q = _structural(L, s, setup)
     span = _slotWall(L, evalSlot, method, wall, "definiteCheck!")
     # The caller's start is checked and read before the eigenvector is
     # written into the wall direction, which it may be.
@@ -410,11 +409,32 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
         L, s, method, ws, rng, startPerturbation,
         _startVector(s, lastWall, "lastWall"),
         _startVector(s, ruleVector, "ruleVector")))
+    systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
+    # By the merged counts, of the slot's quadratic as it is assembled and
+    # before any solved form: from the setup of the slot's merged solve
+    # where the caller holds it and it serves, or a point made here on the
+    # columns' factor that the caller keeps (`_mergedCheck`). What those
+    # counts do not decide goes on by the bordered systems.
+    if _takesMerged(method, s)
+        result = _mergedCheck(method, s.quadratic,
+                              systems isa _MergedSetup ? systems : nothing;
+                              wall = span,
+                              held = setup === nothing ? nothing :
+                                     setup.factor)
+        if result !== nothing
+            s.hasWall = false
+            s.check = result
+            s.definiteness = _definitenessLabel(result, method)
+            return result
+        end
+        method = _withoutMerged(method)
+        systems isa _MergedSetup && (systems = nothing)
+    end
+    q = _structural(L, s, setup)
     # Without a setup that serves, the direct methods take the slot's block
     # plan, as its solve does, so that a fresh start gives what the setup
     # gives, from the Gram matrix the caller's setup keeps (none with the
     # span, whose quadratic has other groups).
-    systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
     keptGram = systems === nothing && span === nothing &&
                method isa Union{DirectEigen, InertiaCount} ?
                _keptGram!(setup, s) : nothing

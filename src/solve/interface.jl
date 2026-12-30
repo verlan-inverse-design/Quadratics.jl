@@ -222,6 +222,12 @@ function definiteCheck(q::Quadratic;
                        plan::Union{Nothing, BlockPlan} = nothing,
                        wall::Union{Nothing, AbstractVecOrMat} = nothing
                        )::EigenResult
+    # (A check by the merged counts makes no solved form, as the merged
+    # solve makes none: `_mergedCheckFirst`.)
+    merged = _mergedCheckFirst(method, q, warmStart, plan, wall,
+                               "definiteCheck")
+    merged === nothing || return merged
+    method = _withoutMerged(method)
     solved = _solvedForm(q)
     return _checkedDefiniteCheck(solved, method, warmStart, rng, workspace,
                                  nothing; given = q,
@@ -446,8 +452,25 @@ _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
 # block's solves: src/rules/merged.jl.)
 _holdsEqualitiesBesideRules(method::DirectSolve)::Bool = method.merged
 
-# Whether a method is the direct solve by the merged solve.
-_isMerged(method)::Bool = method isa DirectSolve && method.merged
+# Whether a method is the direct solve by the merged solve, or the definite
+# check by its counts.
+_isMerged(method)::Bool =
+    method isa Union{DirectSolve, InertiaCount} && method.merged
+
+# A definite check of q by the merged solve's counts before any solved form
+# is made (`_mergedCheck`, src/solve/merged/check.jl), for a method that
+# asks for it and a call without a warm start, whose checks are then these
+# (the wall's span on q as given, as the merged solve's); nothing otherwise
+# and where those counts do not decide, for the call to go on as every
+# other.
+function _mergedCheckFirst(method::EigenMethod, q::Quadratic, warmStart,
+                           plan::Union{Nothing, BlockPlan}, wall,
+                           operation::String)::Union{Nothing, EigenResult}
+    (_isMerged(method) && warmStart === nothing) || return nothing
+    _checkEqualities(q, method, operation)
+    span = get(_wallKeyword(q, method, wall, operation), :wall, nothing)
+    return _mergedCheck(method, q; wall = span, plan)
+end
 
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.
@@ -603,6 +626,18 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
             "n = $(q.n)"))
     warmStart = _matchDevice(_deviceArray(q), warmStart, "definiteCheck",
                              "warmStart")
+    # By the merged solve's counts, of the quadratic as given: from the
+    # merged setup that a caller keeps of its solve, or a point made here
+    # (`_mergedCheck`); what they do not decide goes on below, by the
+    # bordered systems, which start from nothing of a merged setup.
+    if _isMerged(method)
+        merged = _mergedCheck(method, given,
+                              systems isa _MergedSetup ? systems : nothing;
+                              wall, plan)
+        merged === nothing || return merged
+        method = _withoutMerged(method)
+    end
+    systems isa _MergedSetup && (systems = nothing)
     # The check on the wall's complement, with the span or without it (the
     # inner check), on the restricted quadratic a caller keeps, if any.
     method isa WallComplement && return _wallComplementCheck(

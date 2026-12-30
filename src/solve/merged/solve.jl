@@ -176,7 +176,9 @@ const _DENSE_ROWS = 256
 # `method`: the caller's direct method, whose options the package's own
 # parts take here, the factorization of a pointwise part with couplings
 # (`pointwise`) and, with rule parts, the solve of the quadratic without
-# its factor groups (`_rulePoint`); the defaults without one.
+# its factor groups (`_rulePoint`); the defaults without one. (A definite
+# check by the merged counts gives its own, and makes no point beside rule
+# parts: `_mergedCheck`.)
 #
 # The constructors of the points call each other (a quadratic in parts has
 # a point for each, a wall's span the point of the quadratic held to its
@@ -191,7 +193,8 @@ function _mergedPoint(q::Quadratic{T};
                       amplification::Real = 16, passes::Integer = 1,
                       dense::Bool = true,
                       apart::Bool = true, diagnose::Bool = false,
-                      method::Union{Nothing, DirectSolve} = nothing
+                      method::Union{Nothing, DirectSolve, InertiaCount} =
+                          nothing
                       )::Union{Symbol, _FactoredPoint, _DensePoint, _SpanPoint,
                           _RulePoint, _SplitPoint, _HostPoint} where {T}
     # (On a device: a wall's span on the host, whole.)
@@ -509,8 +512,8 @@ _pointwiseAt(q::Quadratic, options::PointwiseFactorization
      options)
 _pointwiseOptions(::Nothing)::PointwiseFactorization =
     PointwiseFactorization()
-_pointwiseOptions(method::DirectSolve)::PointwiseFactorization =
-    method.pointwise
+_pointwiseOptions(method::Union{DirectSolve, InertiaCount}
+                  )::PointwiseFactorization = method.pointwise
 _toFactorBasis(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
     _inKind(X, _transform(pointwise.factor, pointwise.structure, X,

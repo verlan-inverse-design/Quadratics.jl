@@ -532,16 +532,24 @@ struct InertiaCount <: EigenMethod
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
     above::Float64                      # what λ_min is to reach
+    # By the merged solve's counts (src/solve/merged/check.jl), the bordered
+    # systems taking what they do not decide; and the bound of a point made
+    # for the check, as DirectSolve's.
+    merged::Bool
+    amplification::Float64
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                           smallPivot::Real = 0.0,
-                          above::Real = 0.0)::InertiaCount
+                          above::Real = 0.0, merged::Bool = false,
+                          amplification::Real = 16)::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
                           ruleSchurLimit, smallPivot, above)
+        amplification >= 2 || throw(ArgumentError(
+            "amplification must be at least 2, got $amplification"))
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot, above)
+                   ruleSchurLimit, smallPivot, above, merged, amplification)
     end
 end
 

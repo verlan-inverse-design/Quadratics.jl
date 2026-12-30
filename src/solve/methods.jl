@@ -463,7 +463,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
 
 """
     InertiaCount(T = Float64; above, singularTolerance, smallDiagonal,
-                 smallPivot, coreTolerance, pointwise, ruleSchurLimit)
+                 smallPivot, coreTolerance, pointwise, ruleSchurLimit,
+                 merged, amplification)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -497,6 +498,20 @@ Defaults, with ε = `eps(real(T))`: `singularTolerance = 100ε`,
 `smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε` and
 `ruleSchurLimit = 2048`, as in `DirectSolve` and [`DirectEigen`](@ref), and
 `pointwise = PointwiseFactorization()`.
+
+With `merged = true` the counts are the merged solve's
+([`DirectSolve`](@ref)'s `merged`; developer notes §6, "The merged solve",
+*The counts*): of the quadratic as given, from the factor of its columns
+and the small systems of a point, with the same two shifts, statuses and
+bracket. A Lagrangian's slot that a merged method solved is checked from
+the `setup` of that solve where it serves, with no pass over the rows
+within the window, so that the check costs nothing beside the solve
+([`definiteCheck!`](@ref)); without one the point is made for the check,
+with `amplification` (16) as `DirectSolve`'s. What these counts do not
+decide goes to the bordered systems, with their result: rule parts, a
+block plan's chunks, an element type beyond Float32, Float64 and their
+complex types, what the merged solve declines, and a verdict that a count
+which is not certified would leave open.
 """
 InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              singularTolerance = 100 * eps(real(T)),
@@ -504,9 +519,10 @@ InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              coreTolerance = 100 * eps(real(T)),
              pointwise = PointwiseFactorization(),
              ruleSchurLimit = _RULE_SCHUR_LIMIT,
-             smallPivot = 0.0)::InertiaCount =
+             smallPivot = 0.0, merged = false,
+             amplification = 16)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit, smallPivot, above)
+                 ruleSchurLimit, smallPivot, above, merged, amplification)
 
 """
     withFields(method; changes...)
@@ -610,3 +626,6 @@ _withoutStatusCounts(method::DirectSolve)::DirectSolve =
 # declined: with `merged = false` and every other option as it is.
 _withoutMerged(method::DirectSolve)::DirectSolve =
     method.merged ? _withFields(method; merged = false) : method
+_withoutMerged(method::InertiaCount)::InertiaCount =
+    method.merged ? _withFields(method; merged = false) : method
+_withoutMerged(method::EigenMethod)::EigenMethod = method

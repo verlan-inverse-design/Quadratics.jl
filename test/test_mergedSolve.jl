@@ -89,6 +89,13 @@ exactCount(ref)::Int = count(<(0), ref.values)
         @test Array(quiet.x) == Array(result.x)
         @test quiet.status === :converged
         @test quiet.negativeCount in (nothing, exactCount(ref))
+        # The definite check by the same counts, without an eigenpair.
+        check = definiteCheck(q; method = InertiaCount(T; merged = true))
+        @test haskey(check.details, :merged)
+        @test check.status ===
+              (exactCount(ref) == 0 ? :definite : :notConcave)
+        @test check.negativeCount == exactCount(ref)
+        @test check.λ === nothing && check.w === nothing
     end
 end
 
@@ -355,6 +362,43 @@ exactStatus(ref, window) =
     count(<(big(window)), ref.values) == 0 ? :converged :
     count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
 
+# The verdict of a definite check by inertia counts, from the reference:
+# none below the upper shift (the window's end, or `above` where that is
+# more), some below the lower one, or neither.
+exactVerdict(ref, window; above = window) =
+    count(<(big(max(window, above))), ref.values) == 0 ? :definite :
+    count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
+
+# What a definite check by the merged counts must say of q (`host` on a
+# device or not): the exact verdict where those counts decide, with a
+# bracket that holds the least eigenvalue, and otherwise what the bordered
+# systems say, which take the check. Returns whether the merged counts
+# decided.
+function mergedVerdictChecks(q, host, T; options...)
+    method = InertiaCount(T; merged = true, options...)
+    bordered = Quadratics._withoutMerged(method)
+    ref = heldReference(host)
+    window = real(T)(method.singularTolerance) * Quadratics._windowScale(q)
+    exact = exactVerdict(ref, window; above = real(T)(method.above))
+    check = definiteCheck(q; method)
+    @test check.λ === nothing && check.w === nothing
+    @test check.status in (exact, :singular)
+    @test big(check.bracket[1]) <= first(ref.values) <= big(check.bracket[2])
+    decided = haskey(check.details, :merged)
+    if decided
+        @test check.status === exact
+        check.status === :singular ||
+            @test check.negativeCount ==
+                  count(<(-big(window)), ref.values)
+    else
+        other = definiteCheck(q; method = bordered)
+        @test check.status === other.status
+        @test check.bracket == other.bracket
+        @test check.negativeCount == other.negativeCount
+    end
+    return decided
+end
+
 DEBUGGING &&
 @testset "the merged solve: certified counts and the status's window \
           ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
@@ -424,11 +468,89 @@ DEBUGGING &&
     @test result.status === :notConcave
 end
 
+DEBUGGING &&
+@testset "the merged solve: the definite check by its counts \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(83)
+    RealT = real(T)
+    n = 40
+    # The least eigenvalue far from the window on either side, a million
+    # windows from it, and within it: the exact verdict where the merged
+    # counts decide, which they do away from the window, and the bordered
+    # systems' where they do not.
+    for least in (1e-3, -1e-3, 1e-8, -1e-8, 1e-15, -1e-15, 0.0),
+        equalities in (0, 2)
+        host = mergedProgramAt(rng, T, n, least; equalities)
+        decided = mergedVerdictChecks(B.to(host), host, T)
+        abs(least) >= 1e-8 && @test decided
+    end
+    # Entries of the diagonal that are not positive, columns that the basis
+    # folds, and a positive diagonal beside cores without a negative
+    # eigenvalue, which is definite by its parts alone.
+    for options in ((; nonpositive = [3, 17], stiffness = 1e6),
+                    (; dependent = 1), (; dependent = 1, near = 4e-16),
+                    (; decades = 2, stiffness = 1e4))
+        host = mergedProgram(rng, T, n; options...)
+        mergedVerdictChecks(B.to(host), host, T)
+    end
+    # With `above`: an eigenvalue between the window and it is :singular,
+    # and the bracket's lower end is `above` where none lies below it.
+    host = mergedProgramAt(rng, T, n, 1e-3)
+    @test mergedVerdictChecks(B.to(host), host, T; above = 1e-4)
+    high = definiteCheck(B.to(host); method = InertiaCount(
+        T; merged = true, above = 1e-4))
+    @test high.status === :definite && high.bracket[1] == RealT(1e-4)
+    @test mergedVerdictChecks(B.to(host), host, T; above = 1e-2)
+    # With the wall's span named: the counts of the complement and of the
+    # span's small matrix.
+    for gap in (1e-6, 1e-10)
+        host = mergedProgramAt(rng, T, n, gap)
+        ref = heldReference(host)
+        wall = B.to(T.(ref.vectors[:, 1:1]))
+        method = InertiaCount(T; merged = true)
+        window = RealT(method.singularTolerance) *
+                 Quadratics._windowScale(B.to(host))
+        check = definiteCheck(B.to(host); method, wall)
+        @test check.status in (exactVerdict(ref, window), :singular)
+        @test big(check.bracket[1]) <= first(ref.values) <=
+              big(check.bracket[2])
+        haskey(check.details, :merged) &&
+            @test check.status === exactVerdict(ref, window)
+    end
+    # What the merged counts do not take is the bordered systems', with
+    # their result: rule parts, an element type beyond the machine's
+    # floats, and a block plan's chunks.
+    function same(q; o...)
+        check = definiteCheck(q; method = InertiaCount(eltype(q);
+                                                       merged = true), o...)
+        other = definiteCheck(q; method = InertiaCount(eltype(q)), o...)
+        return !haskey(check.details, :merged) &&
+               check.status === other.status &&
+               check.bracket == other.bracket &&
+               check.negativeCount == other.negativeCount
+    end
+    @test same(B.to(ruleQuadratic(rng, T; first(RULE_SHAPES)...,
+                                  shift = 6.0)))
+    B.name == "CPU" &&
+        @test same(Quadratic{Twice64}(mergedProgram(rng, Float64, 24;
+                                                    decades = 2)))
+    blocks = Quadratic{T}(n; D = Diagonal(1 .+ rand(rng, n)),
+                          lowRank = [LowRank(rnd(rng, T, 20, 2),
+                                             Matrix{T}(I, 2, 2);
+                                             support = [k]) for k in 1:2],
+                          blockSizes = [20, 20])
+    @test same(B.to(blocks); plan = blockPlan(B.to(blocks); path = :blocks))
+    @test_throws ArgumentError InertiaCount(T; amplification = 1)
+    @test Quadratics._withoutMerged(
+        InertiaCount(T; merged = true, above = 0.5)).above == 0.5
+end
+
 # A Lagrangian's slot by the merged solve: the slot's solve and its solve
 # of a caller's columns through the setup that the caller keeps, against
 # references from the slot's quadratic as stored, and the factor held from
 # one assembly to the next.
-function mergedSlotChecks(L, T, B; wall = nothing, points = 2)
+function mergedSlotChecks(L, T, B; wall = nothing, points = 2,
+                          decided = false)
     merged = DirectSolve(T; merged = true, statusCounts = false)
     slot, setup = L.evalSlots[1], SolveSetup()
     rng = Xoshiro(73)
@@ -451,6 +573,24 @@ function mergedSlotChecks(L, T, B; wall = nothing, points = 2)
         # merged setup kept.
         @test definiteCheck!(L, 1; setup) isa EigenResult
         @test certificates(L, 1; setup) isa DualCertificates
+        # The check by the merged counts reads the kept setup's point: the
+        # exact verdict where its counts decide, the bordered systems'
+        # otherwise, and the slot's label by it.
+        counting = InertiaCount(T; merged = true)
+        window = real(T)(counting.singularTolerance) *
+                 Quadratics._windowScale(slot.quadratic)
+        made = setup.factor.made
+        check = definiteCheck!(L, 1; setup, method = counting)
+        @test check.status in (exactVerdict(ref, window), :singular)
+        if haskey(check.details, :merged)
+            @test check.status === exactVerdict(ref, window)
+            @test setup.factor.made == made
+        end
+        decided && @test haskey(check.details, :merged)
+        @test slot.definiteness ===
+              (check.status === :definite ? :verified :
+               check.status === :notConcave ? :violated : :singular)
+        @test Quadratics._keptSetup(slot, setup) === setup.setup
         setMultipliers!(L, 1, slot.multipliers .*
                               (1 .+ rand(rng, length(slot.multipliers)) ./ 16))
     end
@@ -463,7 +603,7 @@ end
     # (Away from the wall, its least eigenvalue a thousandth of its
     # largest: at the wall the span is named, below.)
     L, _ = wallLagrangian(rng, T, B.to; target = 1e-3)
-    setup = mergedSlotChecks(L, T, B)
+    setup = mergedSlotChecks(L, T, B; decided = true)
     # (The columns stay from one assembly to the next: the factor serves.)
     @test setup.factor.made == 1 && setup.factor.served >= 1
 end

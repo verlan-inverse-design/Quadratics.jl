@@ -244,9 +244,7 @@ _factorColumns(point::_FactoredPoint)::Int =
 _factorColumns(point::_HostPoint)::Union{Int, Nothing} =
     _factorColumns(point.point)
 _factorColumns(point)::Nothing = nothing
-# (A direct check of the same quadratic shares nothing with the setup.)
-_setupCheckStart(::_MergedSetup, method, workspace::Workspace)::Nothing =
-    nothing
+# (`_setupCheckStart`: src/solve/merged/check.jl.)
 _setupSpan(setup::_MergedSetup)::Union{Nothing, AbstractMatrix} = setup.span
 _sameSpan(setup::_MergedSetup, wall)::Bool =
     setup.span === nothing ? wall === nothing :

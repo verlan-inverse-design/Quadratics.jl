@@ -127,8 +127,9 @@ include("solve/merged/factor.jl")    # the columns' factor,
 include("solve/merged/point.jl")     # the point at a diagonal, its guard,
 include("solve/merged/apply.jl")     # the solve at a point, its rounds,
 include("solve/merged/count.jl")     # the count's certificate,
-include("solve/merged/dense.jl")     # the dense solve
-include("solve/merged/setup.jl")     # and the solve's setup
+include("solve/merged/dense.jl")     # the dense solve,
+include("solve/merged/setup.jl")     # the solve's setup
+include("solve/merged/check.jl")     # and the check by its counts
 
 # Their compositions.
 include("chunks.jl")                 # the chunks of a block plan at a call,
