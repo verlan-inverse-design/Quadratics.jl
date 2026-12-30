@@ -10,7 +10,7 @@ A prototype. Nothing in the package loads this folder, and CI does not run its t
 2. *The loss has a law, and the guard is the comparison.* With a working-precision factor the form $\mathbf{x} = \mathbf{D}^{-1}\mathbf{b} + \text{correction}$ loses $\varepsilon$ times what that sum cancels, whichever of its pieces is made exact. What a row can cancel is $1/|d_i(\mathbf{A}^{-1})_{ii}|$: the row of the held factor, brought into the point's factor, against the point's small system. Rows above a bound (16) have their $d_i$ raised and are put right by a small system of their own. Nothing is declined for its diagonal. Checked against exact amplifications, no row of 298 programs is left beyond the bound.
 3. *It is a whole solve.* Equalities; the wall's span, eliminated by the package's own parts, beside blocks that nothing joins each part's own piece of it, and with rule parts around the rule's point; rounds of refinement that hold under a spread, near a wall and beside equalities; a dense solve in the wide type for the quadratics that the factored form does not suit; the count of negative eigenvalues, with a certificate; the diagonal in parts with centres, pointwise couplings, mixed real and complex fields, quadratics without a factor group, and rule parts, as a border of the package's own solve of the rule block: on one field or mixed, and beside equalities, which the package's direct solve refuses. It declines what that solve refuses of rule parts (a rule over variable fields, couplings that do not compose), and a quadratic without a positive entry in its diagonal beyond 256 free rows.
 4. *What it shows.* With one round every one of 298 programs is within $0.46\varepsilon$ of its exact solution and every one of 1085 points of dual solves within $0.57\varepsilon$; the count is right in all of them.
-5. *What it costs.* Made at the call, the time of `solve(q)` (0.86 to 1.08 times at the notes' three sizes, where `columnSolve` takes 1.11 to 1.27); at a point whose basis is held, 0.5 to 1.4 times the package's own held point (0.5 to 1.06 with the wide core summed over its entries); inside dual solves, a fifth to a third of the seconds of the package's slot solves. A round of refinement costs 1.5 to 4 times a held point, and the certificate up to the time of the solve. Offset parts, couplings, mixed fields and rule parts each cost about what `solve(q)` costs (0.9 to 1.6 times); groups on separate blocks have a basis each, without which two blocks cost 3.2 to 4.9 times `solve(q)`.
+5. *What it costs.* Made at the call, the time of `solve(q)` (0.96 to 0.99 times at the notes' three sizes, where `columnSolve` takes 1.15 to 1.21); at a point whose basis is held, 0.5 to 1.2 times the package's own held point; inside dual solves, a fifth to a third of the seconds of the package's slot solves. A round of refinement costs 2.2 to 3.1 times a held point (1.16 to 1.23 times `solve(q)` made at the call), and the certificate up to the time of the solve. Offset parts, couplings, a complex field, mixed fields, groups on separate blocks and rule parts each cost about what `solve(q)` costs (0.85 to 1.4 times). With a wall's span named it costs 0.5 to 1.25 times the package's solve with that span.
 
 | file | what it holds |
 |---|---|
@@ -203,44 +203,44 @@ Errors of $\mathbf{x}$ in $\varepsilon$ against BigFloat solutions (320 bits) of
 
 ## What it costs
 
-`cost.jl`, the least of five calls; the package's backend is faer, sequential. The machine was shared with another session (a load of 1 to 2 beside these runs), so the figures move by about a tenth. Times in ms.
+`cost.jl`, the least of five calls; the package's backend is faer, sequential. The machine was shared with another session (a load of 1 to 4 beside these runs), so the figures move by about a tenth. Times in ms. The sizes' and the parts' tables are of 2026-12-30 (`b88346d`, the wide core summed over its entries); the points' table and the dual solves' are of the day before, when the core was formed by whole products unless a row says by its entries.
 
 One Julia thread and one BLAS thread, on a performance core:
 
 | | 1000 rows, m = 28 | 20 000 rows, m = 92 | 4000 rows, m = 303 |
 |---|---|---|---|
-| `solve(q)` | 1.47 | 156 | 238 |
-| of which the basis (`_solvedForm`) | 0.72 | 0.75 | 0.78 |
-| `columnSolve`, its rounds | 1.27 | 1.11 | 1.22 |
-| merged, all made at the call | 1.08 | 0.86 | 1.03 |
-| merged with one round | 1.39 | 1.20 | 1.18 |
-| merged with the count certified | 1.44 | 1.13 | 2.02 |
-| the package at a point, its bases held (ms) | 0.30 | 25.9 | 43.8 |
-| merged at a point, basis and factor held (ms) | 0.41 | 14.0 | 48.1 |
-| the same, the wide core by its entries (ms) | 0.32 | 12.9 | 36.9 |
-| merged point over the package's point | 1.37 (1.06) | 0.54 (0.50) | 1.10 (0.84) |
-| with one round | 3.97 (2.50) | 1.52 (1.47) | 1.97 (1.48) |
+| `solve(q)` | 1.63 | 153 | 253 |
+| of which the basis (`_solvedForm`) | 0.65 | 0.77 | 0.72 |
+| `columnSolve`, its rounds | 1.20 | 1.21 | 1.15 |
+| merged, all made at the call | 0.98 | 0.99 | 0.96 |
+| merged with one round | 1.23 | 1.16 | 1.17 |
+| merged with the count certified | 1.38 | 1.22 | 1.95 |
+| the package at a point, its bases held (ms) | 0.30 | 28.4 | 46.4 |
+| merged at a point, basis and factor held (ms) | 0.37 | 13.4 | 38.8 |
+| the same, the wide core by whole products (ms) | 0.46 | 14.6 | 50.7 |
+| merged point over the package's point | 1.24 (1.57) | 0.47 (0.51) | 0.84 (1.09) |
+| with one round | 3.13 (3.51) | 1.45 (1.82) | 1.85 (1.69) |
 
-Rows two to six are fractions of `solve(q)`; in brackets, with the wide core by its entries.
+Rows two to six are fractions of `solve(q)`; in brackets, with the wide core by whole products in the wide type, which was the default until 2026-12-30 (the parts, below).
 
 Four Julia and four BLAS threads, on four performance cores (the package's backend stays sequential; the merged solve's Gram matrix is OpenBLAS's):
 
 | | 1000 rows | 20 000 rows | 4000 rows |
 |---|---|---|---|
-| `solve(q)` | 1.49 | 196 | 236 |
-| merged, all made at the call | 1.15 | 0.69 | 0.99 |
-| merged with one round | 1.37 | 0.92 | 1.15 |
-| merged with the count certified | 1.43 | 0.77 | 1.93 |
-| the package at a point, its bases held (ms) | 0.29 | 19.1 | 43.2 |
-| merged at a point, basis and factor held (ms) | 0.42 | 11.5 | 41.4 |
-| the same, the wide core by its entries (ms) | 0.33 | 10.3 | 30.0 |
-| merged point over the package's point | 1.46 (1.16) | 0.60 (0.54) | 0.96 (0.70) |
-| with one round | 2.95 (3.70) | 2.41 (1.82) | 1.60 (1.39) |
+| `solve(q)` | 1.68 | 186 | 252 |
+| merged, all made at the call | 0.94 | 0.79 | 0.93 |
+| merged with one round | 1.21 | 1.00 | 1.07 |
+| merged with the count certified | 1.31 | 0.94 | 1.81 |
+| the package at a point, its bases held (ms) | 0.32 | 20.0 | 47.1 |
+| merged at a point, basis and factor held (ms) | 0.39 | 14.3 | 32.1 |
+| the same, the wide core by whole products (ms) | 0.48 | 12.4 | 43.5 |
+| merged point over the package's point | 1.24 (1.51) | 0.71 (0.62) | 0.68 (0.92) |
+| with one round | 3.76 (4.21) | 2.29 (2.53) | 1.68 (1.96) |
 
-(`solve(q)` at 20 000 rows took longer at four threads than at one, 196 ms against 156, while the other session's load rose: against 156 ms the merged solve's 136 ms is 0.87.)
+(`solve(q)` at 20 000 rows took longer at four threads than at one, 186 ms against 153, as in the earlier runs, with the other session's load beside it: against 153 ms the merged solve's 146 ms is 0.96.)
 
 - The basis is 72 to 78 % of a solve made at the call, for every method. What the merged solve adds to it is one triangular solve (5 to 8 % of `solve(q)`), a Gram matrix and the small system, where the column factor added two Gram matrices and two recombinations.
-- At a held point of the largest program: the basis checked 9.4 ms, $\mathbf{W}$ and $\mathbf{f}$ in the wide type 19.1 ms (8.3 by the entries that are not zero, `coreByEntries`), the Gram matrix, small system and guard 14.3 ms, the solve 2.9 ms.
+- At a held point of the largest program: the basis checked 9.3 ms, $\mathbf{W}$ and $\mathbf{f}$ in the wide type by their entries 8.6 ms (19.7 by whole products), the Gram matrix, small system and guard 14.6 ms, the solve 3.5 ms.
 - A round is four residuals with four solves at the point (two of the form's errors and two of the stored quadratic's: of each kind the second tells whether the first correction contracted): 25 ms at 20 000 rows, where the point is 14. The package's refinement takes one residual.
 - The certificate costs a third of `solve(q)` at the two smaller sizes and as much as the solve at 303 columns: its congruences in the wide type are of the order of the columns cubed.
 
@@ -273,28 +273,43 @@ On few columns the dense solve is never the faster. With as many independent col
 
 | | merged | with one round |
 |---|---|---|
-| a diagonal and one group (the cost table's program) | 1.00, 1.00 | 1.13, 1.22 |
-| an offset part | 1.01, 0.96 | 1.15, 1.21 |
-| couplings in pairs | 1.03, 0.93 | 1.17, 1.22 |
-| couplings in chains of three | 0.93, 0.92 | 1.10, 1.25 |
-| pairs without a factor group (0.1 and 0.4 ms) | 1.62, 1.58 | 4.7, 5.1 |
-| two real blocks, one group across both | 1.04, 1.11 | 1.11, 1.21 |
-| two real blocks, a group on each | 1.19, 1.04 | 1.41, 1.46 |
-| mixed fields, one complex group across both blocks | 0.99, 1.26 | 1.12, 1.39 |
-| mixed fields, a group on each block | 1.47, 1.61 | 1.77, 1.95 |
-| a complex field on one block (303 columns on 2000 coordinates; 92 on 10 000) | 3.32, 1.18 | 3.64, 1.55 |
-| an operator rule, factored | 1.17, 1.02 | 1.17, 1.05 |
-| a port rule, factored | 1.07, 0.97 | 1.17, 1.00 |
-| the photonic shape on mixed fields, factored | 0.86, 1.02 | 0.98, 1.08 |
-| an operator rule, by products (MINRES) | 1.38, 1.56 | 1.59, 1.57 |
-| a port rule, by products | 1.20, 1.13 | 1.48, 1.21 |
-| the photonic shape, by products | 1.33, 1.05 | 1.61, 1.21 |
+| a diagonal and one group (the cost table's program) | 0.91, 0.99 | 1.09, 1.25 |
+| an offset part | 0.98, 1.01 | 1.17, 1.35 |
+| couplings in pairs | 0.90, 1.05 | 1.09, 1.30 |
+| couplings in chains of three | 0.90, 1.04 | 1.08, 1.29 |
+| pairs without a factor group (0.1 and 0.4 ms) | 1.59, 1.65 | 5.6, 5.8 |
+| two real blocks, one group across both | 1.01, 1.01 | 1.04, 1.22 |
+| two real blocks, a group on each | 0.88, 0.85 | 1.08, 1.04 |
+| mixed fields, one complex group across both blocks | 1.01, 1.26 | 1.11, 1.43 |
+| mixed fields, a group on each block | 1.13, 1.40 | 1.24, 1.61 |
+| a complex field on one block (303 columns on 2000 coordinates; 92 on 10 000) | 1.02, 0.96 | 1.28, 1.39 |
+| an operator rule, factored | 1.08, 1.03 | 1.22, 1.08 |
+| a port rule, factored | 1.04, 0.93 | 1.22, 1.02 |
+| the photonic shape on mixed fields, factored | 1.05, 1.01 | 1.25, 1.03 |
+| an operator rule, by products (MINRES) | 1.37, 1.41 | 1.78, 1.68 |
+| a port rule, by products | 1.24, 1.05 | 1.65, 1.17 |
+| the photonic shape, by products | 1.34, 1.06 | 1.83, 1.30 |
 
-Each part costs about what `solve(q)` costs. Three lines stand apart.
+Each part costs about what `solve(q)` costs. Three lines had stood apart, and two of them no longer do.
 
-- *Groups on separate blocks* were 3.2 and 3.3 times `solve(q)` on two real blocks, and 3.8 and 4.9 on a real and a complex one, while all the groups were one basis on every row: two groups of $r$ columns on half the rows each cost a basis of $2r$ columns on all of them, four times the two bases that the package makes, and more with more blocks. Every table above is of one group on one block and the dual solves' slots are a dozen rows, so nothing before these timings showed it. With a basis for each set of groups that share no row (*Groups that share no row*) they are 1.19 and 1.04.
-- *A complex block's own group in a mixed quadratic* (1.47 and 1.61) is realified before its basis is made, which doubles that basis's work; the package makes it in its field (*What is open*).
-- *A complex field with hundreds of columns* (3.32 at 303 columns): the small system's products in the wide type have the package's kernel for Float64 and go by generic products for complex numbers (*What is open*).
+- *A complex field with hundreds of columns* was 3.32 times `solve(q)` at 303 columns on 2000 coordinates (2329 ms against 687). The stages by hand: the basis 587 ms, the factor 23, the point 30, the solve 27, and the wide core 1665. The core was formed by whole products in the wide type (`wideCore`, the first half of the package's `_decomposedForm` as it stood), which for complex numbers are LinearAlgebra's generic products of complex double words; the real ones take 20 ms on the same columns. Summed over the entries of $\tilde{\mathbf{R}}$ and $\mathbf{C}$ that are not zero (`coreByEntries`, as the package's `_wideCore` of its pull request 56 sums it) the complex core takes 34 ms and the real one 9, and the two forms agree to the wide type's rounding with the same entries zero. The entries are the default now: 1.02 and 0.96.
+- *Groups on separate blocks* were 3.2 and 3.3 times `solve(q)` on two real blocks, and 3.8 and 4.9 on a real and a complex one, while all the groups were one basis on every row (two groups of $r$ columns on half the rows each cost a basis of $2r$ columns on all of them, four times the two bases that the package makes, and more with more blocks). Blocks that nothing joins are solved by themselves now, and the sets of groups inside a quadratic have a basis each (*Groups that share no row*): 0.88 and 0.85 on two real blocks.
+- *A complex block's own group in a mixed quadratic* (1.13 and 1.40 with a group on each block; 1.26 at the larger size with one complex group across both) is realified before its basis is made, which doubles that basis's rows and columns; the package makes it in its field (*What is open*).
+
+**With a wall's span named** (the same record; $K$ random orthonormal columns as the span, which the cost does not ask to be a wall's; ms, and the merged solve over the package's `solve(q; wall)`):
+
+| | 4000 rows, 303 columns | | | 20 000 rows, 92 columns | | |
+|---|---|---|---|---|---|---|
+| | the package | merged | ratio | the package | merged | ratio |
+| one block, one group, $K = 1$ | 620 | 626 | 1.01 | 726 | 445 | 0.61 |
+| two blocks, a group on each, $K = 1$ | 738 | 708 | 0.96 | 879 | 430 | 0.49 |
+| four blocks, a group on each, $K = 1$ | 867 | 928 | 1.07 | 910 | 442 | 0.49 |
+| one block, one group, $K = 4$ | 1013 | 1269 | 1.25 | 1715 | 1063 | 0.62 |
+| two blocks, a group on each, $K = 4$ | 1208 | 1403 | 1.16 | 2021 | 1070 | 0.53 |
+
+- A span costs either solver 2.2 to 13 times its solve without one (the span's fields on the complement and its Schur complement in the extended precision, $K$ solves and more), and a round adds 1 to 7 % to the merged one.
+- *Before blocks that nothing joins were solved by themselves*, the span's columns made one set of all the groups, on every row: two blocks cost 2.36 and 2.68 times the package's walled solve at 4000 rows ($K = 1$ and 4) and four blocks 7.63 times; at 20 000 rows 1.22, 1.25 and 3.08 (a scratch run of the session at `02adbf3`, the same programs).
+- *Beside rule parts* the package's direct method refuses a span, so there is no ratio: the merged solve with a span of one column costs 2.06 and 2.15 times `solve(q)` on an operator rule and a port rule of 128 pixels, 1.44 and 1.34 at 512 pixels.
 
 ## Inside dual solves
 
@@ -314,15 +329,14 @@ Each part costs about what `solve(q)` costs. Three lines stand apart.
 ## What is open
 
 - **A wall's span beside sets that a coupling or a rule joins.** Blocks that nothing joins take the span's pieces part by part (*The wall's span*). Where couplings or a rule join blocks whose groups still share no row, a span's columns make one set of the groups again, one basis on every row. The sets' bases could stay and the span's few columns enter as a border of low rank; that changes what $\mathbf{N}$'s condition number rests on (a span's column nearly along a stiff column is orthogonalized against it today), so it wants measuring, not only building. The small system, the guard's readings and the certificate still take the sets' columns as one dense block, at the cube of all the columns.
-- **A complex block's own group in a mixed quadratic** has its basis made after the realification, on twice the columns and twice the rows: 1.5 to 1.6 times `solve(q)` on a real and a complex block with a group each. A set that lies in complex blocks could be made in its field and realified after, exactly (the factor's diagonal is real), as the package's solved form has it.
-- **A complex field with hundreds of columns.** The small system's products in the wide type have the package's kernel for Float64 and go by generic products for complex numbers: 3.3 times `solve(q)` at 303 columns on 2000 coordinates, 1.2 at 92 columns on 10 000.
+- **A complex block's own group in a mixed quadratic** has its basis made after the realification, on twice the columns and twice the rows: 1.13 and 1.40 times `solve(q)` on a real and a complex block with a group each, 1.26 at the larger size with one complex group across both. A complex block that nothing joins is solved by itself, but as a mixed quadratic of one block, realified still (its diagonal may differ between a coordinate's two rows, which no complex quadratic has). A set that lies in complex blocks could be made in its field and realified after, exactly (the factor's diagonal is real), as the package's solved form has it.
 - **A wall's span with rule parts, what is left.** A rule known by its products in the working precision places a wall no better than $\varepsilon\|\mathbf{R}\|/\lambda_{\min}$, with the span or without (*What it shows*); only products in a wider type would change that. The span's point is made for each span: the held quadratic's rule point, with the span's columns in its border, and the span's fields by three to five of its solves. The count beside a span is not certified, as the rule point's is not.
 - **Rule parts, the rest.** The rule block's setup is kept for a point's right-hand sides and made again at every point: from point to point only the columns' factor is held (a `SolveSetup` is the package's way to keep more). The count is not certified. A rule known by its products in the working precision is left at what its term rounds. Declined, as by the package's direct method: a rule over variable fields, couplings that do not compose.
-- **Devices** come after the host code. In the dual solves' hook a slot with a projector of its own (`_slotProjector`) is declined, though equalities are solved here; none occurred in the 72 dual solves.
+- **Devices** are the next work (the factored form's passes over the rows where the quadratic's arrays are, the small systems on the host). In the dual solves' hook a slot with a projector of its own (`_slotProjector`) is declined, though equalities are solved here; none occurred in the 72 dual solves.
 - **No positive entry in the diagonal beyond 256 free rows** is declined (the dense solve takes it below that).
 - **With a wall the bases are not held.** The span's columns stand beside the basis as equalities and change with every solve, so the basis and the factor are made again. The basis of the families' columns alone could be held, and the span's columns joined behind it, as the package's basis joins a written column behind the held ones.
 - **The certificate** has none for five programs spread over sixteen decades, none beyond 256 free rows where the rows raised and the columns outnumber the rows, and the span's values are not certified beyond their signs (the package's `_wallCount` is).
-- **The wide core.** `wideCore` copies the first half of `_decomposedForm` and sums its term sizes in the wide type. By the entries that are not zero (`coreByEntries`) it is 2 to 2.5 times faster; in a dual solve the core is linear in the multipliers, so the families' wide cores on the basis could be formed with the basis and only added at a point.
+- **The wide core** is summed over the entries that are not zero (`coreByEntries`), 2 to 2.5 times faster than the whole products on real columns and fifty times on complex ones; the package's `_wideCore` (its pull request 56) is that sum and takes both copies' place once it is merged. In a dual solve the core is linear in the multipliers, so the families' wide cores on the basis could be formed with the basis and only added at a point.
 - **As many independent columns as rows, on 17 to 256 free rows.** The default makes the basis and a point, finds more than half the rows raised, and only then goes to the dense solve: 1.8 to 6.3 times `solve(q)` at 20 to 64 rows, where the dense solve alone is 0.8 to 4.3. The columns' rank could be told from their Gram matrix before the basis is made. (The stored columns' number does not tell it: at the dual solves' points of 20 variables there are 38 and no row is raised.)
 - **A written column** makes the package's basis join it behind the held columns, whose part of `L` stays. The factor is made again whole here; only the new columns need the triangular solve.
 - **The rounds' cost.** A round is two residuals of each kind, each a few products over the rows in the wide type. One residual would do where the first correction is known to contract.
