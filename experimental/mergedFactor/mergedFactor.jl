@@ -313,7 +313,11 @@ end
 #     equalities).
 #   passes: 2 for a second Gram matrix over the rows when the factor is
 #     made, after which Q_E is orthonormal to its rounding.
-#   byEntries: W and f by the entries that are not zero (`coreByEntries`).
+#   byEntries: W and f summed over the entries that are not zero
+#     (`coreByEntries`); false for the whole products in the wide type
+#     (`wideCore`), which on a complex field are generic products of
+#     double words (1665 ms of a solve of 2329 at 303 columns, where the
+#     entries take 34).
 #   dense: whether the dense solve in the wide type takes the quadratics
 #     that it suits (`pointOf`); false for the factored form always.
 #   apart: whether groups in sets that share no row have a basis each
@@ -325,7 +329,7 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                      amplification::Real = 16, rounds::Integer = 0,
                      residual::Symbol = :factored, passes::Integer = 1,
                      count::Union{Bool, Symbol} = true,
-                     byEntries::Bool = false, dense::Bool = true,
+                     byEntries::Bool = true, dense::Bool = true,
                      apart::Bool = true,
                      diagnose::Bool = false)::NamedTuple where {T}
     point = pointOf(q; held, wall, amplification, passes, byEntries, dense,
@@ -373,7 +377,7 @@ const _DENSE = 256
 function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  wall::Union{Nothing, AbstractVecOrMat} = nothing,
                  amplification::Real = 16, passes::Integer = 1,
-                 byEntries::Bool = false, dense::Bool = true,
+                 byEntries::Bool = true, dense::Bool = true,
                  apart::Bool = true, diagnose::Bool = false
                  )::Union{Symbol, PointFactor, ReducedPoint, WallPoint,
                           RulePoint, SplitPoint} where {T}
@@ -1013,11 +1017,11 @@ function basisFactor(form::NamedTuple, ::Type{T}
     return stacked[:, order], Matrix(L') .* transpose(norms[order]), soft, φ
 end
 
-# W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type (`wideCore`), in the setup's
-# order; `byEntries`: by the entries of R̃ and C that are not zero
-# (`coreByEntries`).
+# W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, in the setup's order: summed
+# over the entries of R̃ and C that are not zero (`coreByEntries`), or with
+# `byEntries` false by whole products there (`wideCore`).
 function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T};
-                byEntries::Bool = false)::Tuple where {T}
+                byEntries::Bool = true)::Tuple where {T}
     TW = CS.wideType(T)
     isempty(setup.order) && return zeros(TW, 0, 0), zeros(TW, 0)
     if hasproperty(form, :sets)
@@ -2051,7 +2055,7 @@ certifiedCount(point::ReducedPoint, q::Quadratic)::Tuple =
 # solve it for the columns; :singular where the small system is.
 function rulePoint(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                    amplification::Real = 16, passes::Integer = 1,
-                   byEntries::Bool = false, apart::Bool = true
+                   byEntries::Bool = true, apart::Bool = true
                    )::Union{Symbol, RulePoint} where {T}
     TW, RealT = CS.wideType(T), real(T)
     n = q.n
@@ -2315,7 +2319,7 @@ certifiedCount(point::RulePoint, q::Quadratic)::Tuple = (nothing, Inf)
 # takes whole does not come here: `pointOf`.)
 function wallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                    amplification::Real = 16, passes::Integer = 1,
-                   byEntries::Bool = false, dense::Bool = true,
+                   byEntries::Bool = true, dense::Bool = true,
                    diagnose::Bool = false
                    )::Union{Symbol, WallPoint} where {T}
     q = working(q)
@@ -2428,7 +2432,7 @@ end
 # term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
 function ruleWallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                        amplification::Real = 16, passes::Integer = 1,
-                       byEntries::Bool = false, apart::Bool = true
+                       byEntries::Bool = true, apart::Bool = true
                        )::Union{Symbol, WallPoint} where {T}
     TW, RealT = CS.wideType(T), real(T)
     n = q.n

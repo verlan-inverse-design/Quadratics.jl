@@ -234,7 +234,43 @@ end
                 dense = MF.reducedPoint(q)
                 @test errorIn(first(MF.solveAt(dense, q)), x, ComplexF64) <= 2
                 @test MF.negativeCount(dense) == exactInertia(A)[1]
+                # The core summed over its entries (the default) and by
+                # whole products in the wide type are the same core to
+                # that type's rounding.
+                whole = mergedSolve(q; dense = false, byEntries = false)
+                @test e(whole) <= 30
+                @test whole.negativeCount == exactInertia(A)[1]
+                @test norm(whole.x .- found.x) <= 64 * eps() * norm(found.x)
             end
+        end
+        # The two forms of the core where columns depend on each other (a
+        # complex field's `acrossProgram`: nine columns of rank six, whose
+        # basis has three remainders and a core with entries that are zero
+        # by its rule): entry for entry, the same entries zero.
+        for seed in 1:2
+            rng = Xoshiro(seed)
+            V = (randn(rng, ComplexF64, 12, 3), randn(rng, ComplexF64, 12, 3))
+            core(w) = Matrix{ComplexF64}(Diagonal(w .* (1 .+ rand(rng, 3))))
+            both = [V[1] zeros(ComplexF64, 12, 3);
+                    zeros(ComplexF64, 12, 3) V[2]] *
+                   randn(rng, ComplexF64, 6, 3)
+            q = Quadratic{ComplexF64}(
+                24; b = randn(rng, ComplexF64, 24), D = 1 .+ rand(rng, 24),
+                blockSizes = [12, 12],
+                lowRank = [LowRank{ComplexF64}(V[1], randn(rng, ComplexF64, 3),
+                                               core(1e8); support = [1]),
+                           LowRank{ComplexF64}(V[2], randn(rng, ComplexF64, 3),
+                                               core(1e4); support = [2]),
+                           LowRank{ComplexF64}(both, randn(rng, ComplexF64, 3),
+                                               core(1e12); support = [1, 2])])
+            form, one = MF.formOf(q)
+            setup = MF.setupOf(nothing, form, one)
+            W, f = MF.coreOf(form, setup, ComplexF64)
+            W₂, f₂ = MF.coreOf(form, setup, ComplexF64; byEntries = false)
+            @test iszero.(W) == iszero.(W₂)
+            @test iszero.(f) == iszero.(f₂)
+            @test Float64(norm(W .- W₂)) <= 1e-28 * Float64(norm(W₂))
+            @test Float64(norm(f .- f₂)) <= 1e-28 * Float64(norm(f₂))
         end
     end
 

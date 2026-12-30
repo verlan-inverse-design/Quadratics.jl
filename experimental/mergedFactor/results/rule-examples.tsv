@@ -191,7 +191,7 @@ photonic	m 24 shift -0.5 products stiff	-2.703e+00	58.3	0.264	0.264	3.18	converg
 photonic	m 48 shift -0.5 products	-2.226e+00	77.3	0.208	0.208	78.6	converged	none	72	none	1.06	0	2
 photonic	m 48 shift -0.5 products stiff	-2.111e+00	389	0.217	0.217	7.68	converged	none	70	none	2.58	0	2
 products	seed 1	2.127e-01	2.05	2.05	2.05	11	converged	none	0	none	18.3	1	1
-products	seed 2	1.037e-01	37.7	7.68	1.9	0.751	converged	none	0	none	6.49	0	2
+products	seed 2	1.037e-01	37.7	1.9	1.9	0.751	converged	none	0	none	6.49	0	2
 products	seed 3	-1.194e-01	38	9.14	9.14	26.6	converged	none	1	none	1.23	0	1
 products	seed 4	4.959e-01	1.19	0.703	0.703	1.18	converged	none	0	none	1.93	0	1
 products	seed 5	3.538e-01	13.5	1.35	1.35	21.9	converged	none	0	none	6.63	0	1

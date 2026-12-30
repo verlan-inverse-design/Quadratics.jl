@@ -57,15 +57,16 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
          merged = best(() -> mergedSolve(q; count = false)),
          certified = best(() -> mergedSolve(q; count = :certified)),
          mergedPoint = best(() -> mergedSolve(q; held, count = false)),
-         mergedEntries = best(() -> mergedSolve(q; held, count = false,
-                                                byEntries = true)),
+         mergedProducts = best(() -> mergedSolve(q; held, count = false,
+                                                 byEntries = false)),
          mergedRound = best(() -> mergedSolve(q; count = false, rounds = 1)),
          pointRound = best(() -> mergedSolve(q; held, count = false,
                                              rounds = 1)),
-         entriesRound = best(() -> mergedSolve(q; held, count = false,
-                                               rounds = 1, byEntries = true)),
-         coreEntries = best(() -> MF.coreOf(form, setup, Float64;
-                                            byEntries = true)),
+         productsRound = best(() -> mergedSolve(q; held, count = false,
+                                                rounds = 1,
+                                                byEntries = false)),
+         coreProducts = best(() -> MF.coreOf(form, setup, Float64;
+                                             byEntries = false)),
          basis = best(() -> MF.formOf(q)),
          basisHeld = best(() -> MF.formOf(q, held)),
          factor = best(() -> MF.columnSetup(form, one.n, Float64)),
@@ -88,20 +89,20 @@ function sizeLine(n::Int, F::Int; seed::Int = 1)::Nothing
     line("  the basis, made (reducedForm)", t.basis)
     line("  the basis, held and checked", t.basisHeld)
     line("  the factor off the basis (one triangular solve)", t.factor)
-    line("  W and f in the wide type (wideCore)", t.core)
+    line("  W and f in the wide type, by their entries", t.core)
     line("  the point: Gram matrix, small system, guard", t.point)
     line("  the solve at the point", t.apply)
-    line("merged at a point, W by its entries", t.mergedEntries)
-    line("  W and f by the entries that are not zero", t.coreEntries)
+    line("merged at a point, W by whole products", t.mergedProducts)
+    line("  W and f by whole products (wideCore)", t.coreProducts)
     line("merged with one round, all made at the call", t.mergedRound)
     line("merged with one round at a point, held", t.pointRound)
-    line("merged with one round at a point, W by its entries", t.entriesRound)
-    @printf("  merged point / package point: %.2f (W by its entries: %.2f); %s",
+    line("merged with one round at a point, W by products", t.productsRound)
+    @printf("  merged point / package point: %.2f (W by whole products: %.2f); %s",
             t.mergedPoint / t.packagePoint,
-            t.mergedEntries / t.packagePoint,
+            t.mergedProducts / t.packagePoint,
             @sprintf("merged / solve(q): %.2f\n", t.merged / t.solve))
-    @printf("  with one round: %.2f (W by its entries: %.2f); %.2f\n",
-            t.pointRound / t.packagePoint, t.entriesRound / t.packagePoint,
+    @printf("  with one round: %.2f (W by whole products: %.2f); %.2f\n",
+            t.pointRound / t.packagePoint, t.productsRound / t.packagePoint,
             t.mergedRound / t.solve)
     flush(stdout)
     return nothing
@@ -158,15 +159,14 @@ function pointsFile(file::String)::Nothing
         total[9] += sequence((i, held) -> mergedSolve(qs[i]; held,
                                                       count = false,
                                                       dense = false,
-                                                      byEntries = true),
+                                                      byEntries = false),
                              MF.Held, k)
         total[10] += each(q -> mergedSolve(q; count = false, rounds = 1,
                                            dense = false))
         total[11] += sequence((i, held) -> mergedSolve(qs[i]; held,
                                                        count = false,
                                                        rounds = 1,
-                                                       dense = false,
-                                                       byEntries = true),
+                                                       dense = false),
                               MF.Held, k)
         total[12] += each(q -> mergedSolve(q; count = false))
         total[13] += each(q -> mergedSolve(q))
@@ -178,8 +178,7 @@ function pointsFile(file::String)::Nothing
         for q in qs
             x, _ = exactDense(q; bits = 320)
             fresh = mergedSolve(q)
-            kept = mergedSolve(q; held, rounds = 1, byEntries = true,
-                               dense = false)
+            kept = mergedSolve(q; held, rounds = 1, dense = false)
             worst[1] = max(worst[1], errorIn(fresh.x, x, Float64))
             worst[2] = max(worst[2], errorIn(kept.x, x, Float64))
             worst[3] = max(worst[3], errorIn(solve(q).x, x, Float64))
@@ -201,9 +200,9 @@ function pointsFile(file::String)::Nothing
     line("columnSolve, no rounds", total[4])
     line("factored form, all made at the call", total[5])
     line("factored form at a point, basis and factor held", total[6])
-    line("factored form at a point, W by its entries", total[9])
+    line("factored form at a point, W by whole products", total[9])
     line("factored form with one round, made at the call", total[10])
-    line("factored form, one round, held, W by entries", total[11])
+    line("factored form, one round, held", total[11])
     line("merged as it chooses, no count", total[12])
     line("merged as it chooses, with its count", total[13])
     @printf("  merged point / package point: %.2f; the factor made %d times, %s",
