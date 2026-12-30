@@ -26,7 +26,7 @@ little. Then A ⪰ [E Bᴴ; B γI], and
 
     λ_min(A) ≥ ℓ, the largest ℓ < γ with E − ℓI − BᴴB/(γ − ℓ) ⪰ 0,
 
-found by bisection on k × k matrices: about θ₁ − ‖b₁‖²/(γ − θ₁), with b₁ the
+found by a search on k × k matrices: about θ₁ − ‖b₁‖²/(γ − θ₁), with b₁ the
 residual of the bottom Ritz pair (Kato and Temple's bound, with the gap
 certified), tight relative to θ₁ where the cluster holds the bottom of the
 spectrum and b₁² ≪ θ₁γ: Lanczos's residual, at its tolerance, is far below
@@ -679,51 +679,105 @@ function _outsideColumns(S::AbstractMatrix, W::AbstractMatrix
     return _orthonormalColumns(N .- multiply(S, multiply(S', N)))
 end
 
-# The largest ℓ < γ with E − ℓG − BB/(γ − ℓ) ⪰ 0 for E = diag(θ) (developer
-# notes §7): the bottom of M = [E Bᴴ; B γI], with ‖x‖² = aᴴGa + ‖c‖² for
-# x = Qa + c, c ⟂ Q, a lower bound on λ_min(A) when A ⪰ M. The function
-# λ_min(E − ℓG − BB/(γ − ℓ)) decreases in ℓ below γ, from nonnegative at the
-# 2 × 2 bound of norms, ((θ₁ + γ) − √((γ − θ₁)² + 4‖BB‖))/2, which is lowered
-# until it is (G is the identity only to rounding), to negative at min(θ₁, γ)
-# when BB ≠ 0; bisection between them (`_bisectedBound`). −Inf for a γ that
-# is not finite.
+# The largest ℓ < γ found with E − ℓG − BB/(γ − ℓ) ⪰ 0 for E = diag(θ)
+# (developer notes §7): the bottom of M = [E Bᴴ; B γI], with
+# ‖x‖² = aᴴGa + ‖c‖² for x = Qa + c, c ⟂ Q, a lower bound on λ_min(A) when
+# A ⪰ M. The margin λ_min(E − ℓG − BB/(γ − ℓ)) decreases in ℓ below γ,
+# where it has a pole when BB ≠ 0, and the search is `_schurBound`'s. −Inf
+# for a γ that is not finite.
 function _splitBound(θ::AbstractVector{RealT}, G::AbstractMatrix,
                      BB::AbstractMatrix, γ::Real)::RealT where {RealT}
     isfinite(γ) || return RealT(-Inf)
     γ = RealT(γ)
     E = Matrix(Diagonal(θ))
-    bottom(ℓ) = ℓ >= γ ? RealT(-Inf) :
+    margin(ℓ) = ℓ >= γ ? RealT(-Inf) :
                 _smallestEigenvalue((E - ℓ * G) - BB / (γ - ℓ))
-    θ₁ = minimum(θ)
     b² = max(_largestEigenvalue(BB), zero(RealT))
-    lo = ((θ₁ + γ) - sqrt((γ - θ₁)^2 + 4 * b²)) / 2
-    step = max(abs(lo), eps(RealT) * (abs(θ₁) + abs(γ)), floatmin(RealT))
-    return _bisectedBound(ℓ -> bottom(ℓ) >= 0, lo, min(θ₁, γ), step)
+    return _schurBound(margin, minimum(θ), γ, b², maximum(abs, θ))
 end
 
-# The largest point found where `met` holds, a condition that holds far
-# enough down (`_splitBound`; `_obliqueBound`, src/wallComplement.jl): the
-# guess lo lowered until it is met, by `step` and then by steps that double
-# (200 at most; −Inf where it never is); then hi where it is met there (lo
-# where hi is not above it), and otherwise the bisection of (lo, hi), whose
+# The largest ℓ found below γ with margin(ℓ) ≥ 0, for the margin of a Schur
+# complement: the bottom of S − ℓG − HᴴH/(γ − ℓ), less its allowances, with
+# θ₁ the bottom of S on G and b² a bound of ‖HᴴH‖ on it (`_splitBound`;
+# `_obliqueBound`, src/wallComplement.jl). The margin is negative above
+# min(θ₁, γ), and not negative at the root of the 2 × 2 bound of norms,
+# (θ₁ − ℓ)(γ − ℓ) = b², where G is the identity, which it is to rounding:
+# the search starts from that root, lowered until the margin is met, and
+# ends at the resolution of the margin's own rounding, 2ε of `scale`, the
+# size of S's entries, or of the bracket's ends where they are larger
+# (`_bracketedBound`). −Inf where γ or θ₁ is not finite.
+function _schurBound(margin, θ₁::RealT, γ::RealT, b²::RealT,
+                     scale::Real)::RealT where {RealT <: Real}
+    hi = min(θ₁, γ)
+    (isfinite(hi) && isfinite(γ)) || return RealT(-Inf)
+    lo = min(((θ₁ + γ) - sqrt((γ - θ₁)^2 + 4 * b²)) / 2, hi)
+    resolution = 2 * eps(RealT) * max(RealT(scale), abs(lo), abs(hi))
+    return _bracketedBound(margin, lo, hi, resolution, γ)
+end
+
+# The largest point found where `margin` is not negative, a margin that is
+# not negative far enough down and has a pole at `pole`, at hi or above it
+# (`_schurBound`): the guess lo lowered until it is met (200 times at most;
+# −Inf where it never is); then hi where it is met there (lo where hi is
+# not above it); and otherwise a search between a point that is met and one
+# that is not, until they are within `resolution` of each other, whose
 # lower end is returned. Every point returned is met, whether or not the
-# condition is monotone. The bisection takes 200 steps at most, 2⁻²⁰⁰ of
-# its interval: every bit of Float64 and of its extended type, and all but the
-# last 56 of BigFloat's 256, where the point returned is that far below
-# the largest (measured 2026-12-22: 4·10⁻⁶⁰ on an interval of 7).
-function _bisectedBound(met, lo::Real, hi::Real, step::Real)::Real
+# margin is monotone.
+#
+# The guess is lowered by twice the margin's shortfall where that is finite
+# (a Schur complement's margin falls at the rate of G's bottom or faster,
+# about one), by half a resolution at the least, and by twice the step
+# before, so that a guess that rounding left just above the bound, or on
+# the pole, stays beside it.
+#
+# The search's next point is the secant's, with the Illinois rule (the
+# value at an end that two steps in a row keep is halved, so that both ends
+# move), taken on the margin times its distance to the pole, which has no
+# pole: for a Schur complement, the bottom of (γ − ℓ)(S − ℓG) − HᴴH. A
+# point within half a resolution of an end, or outside the bracket, is
+# taken half a resolution inside that end, and the point half a resolution
+# below hi where the value at hi is not finite (the pole itself). After
+# `secantSteps` such points the search takes midpoints, so that it ends
+# within `secantSteps` evaluations of a bisection's count whatever the
+# margin (developer notes §7, "The bound's search", has the counts).
+function _bracketedBound(margin, lo::Real, hi::Real, resolution::Real,
+                         pole::Real; secantSteps::Integer = 20)::Real
+    below = margin(lo)
+    step = max(resolution / 4, floatmin(typeof(resolution)) / 2)
     for attempt in 1:200
-        met(lo) && break
+        below >= 0 && break
+        step = max(2 * step, isfinite(below) ? -2 * below : zero(step))
         lo -= step
-        step *= 2
+        below = margin(lo)
     end
-    met(lo) || return oftype(lo, -Inf)
+    below >= 0 || return oftype(lo, -Inf)
     hi > lo || return lo
-    met(hi) && return hi
-    for iteration in 1:200
+    above = margin(hi)
+    above >= 0 && return hi
+    below, above = (pole - lo) * below, (pole - hi) * above
+    kept = 0                # the end that the last step kept: hi 1, lo −1
+    iteration = 0
+    # Every step takes a point inside the bracket, and from `secantSteps`
+    # on its midpoint: the loop ends.
+    while hi - lo > resolution
         mid = (lo + hi) / 2
         (mid <= lo || mid >= hi) && break
-        met(mid) ? (lo = mid) : (hi = mid)
+        x = mid
+        if (iteration += 1) <= secantSteps
+            x = isfinite(above) ?
+                lo + (hi - lo) * (below / (below - above)) : hi
+            x = isfinite(x) ? clamp(x, lo + resolution / 2,
+                                    hi - resolution / 2) : mid
+            lo < x < hi || (x = mid)
+        end
+        value = margin(x)
+        if value >= 0
+            kept == 1 && (above /= 2)
+            lo, below, kept = x, (pole - x) * value, 1
+        else
+            kept == -1 && (below /= 2)
+            hi, above, kept = x, (pole - x) * value, -1
+        end
     end
     return lo
 end
@@ -776,7 +830,7 @@ function _unitFirstColumn(Q::AbstractMatrix)::AbstractVector
 end
 
 # The extreme eigenvalues of a small Hermitian matrix on the host, from its
-# eigenvalues alone: a bound's bisection asks for one at every step.
+# eigenvalues alone: a bound's search asks for one at every step.
 _smallestEigenvalue(M::AbstractMatrix)::Real =
     first(hermitianEigenvalues(hermitianPart(M)))
 _largestEigenvalue(M::AbstractMatrix)::Real =

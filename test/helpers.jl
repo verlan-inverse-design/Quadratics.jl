@@ -479,6 +479,22 @@ function auxiliaryBlock(T, μ, ξ)
                         blockSizes = [n, n])
 end
 
+# Near the wall: a diagonal on [1, 2] and a factored part of rank r with a
+# negative core, the diagonal shifted (in BigFloat) so that λ_min(A) = θ.
+# Returns q and the exact eigendecomposition of A, ascending.
+function wallQuadratic(rng, T, n, r, θ)
+    RealT = real(T)
+    d = RealT.(range(1, 2; length = n))
+    U = rnd(rng, T, n, r)
+    C = -Matrix{RealT}(I, r, r)
+    b = rnd(rng, T, n)
+    q₀ = Quadratic{T}(n; b, D = Diagonal(d), lowRank = LowRank(U, C))
+    λ₀ = first(exactEigen(q₀)[1])
+    q = Quadratic{T}(n; b, D = Diagonal(RealT.(big.(d) .+ (big(θ) - λ₀))),
+                     lowRank = LowRank(U, C))
+    return q, exactEigen(q)
+end
+
 # A coupled, blocked quadratic: groups on parts of the layout and couplings that
 # form components of sizes 2 to 5 (pairs, a chain across three blocks, a
 # component closed by two couplings on one pair), and a group with a negative
