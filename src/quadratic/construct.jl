@@ -742,11 +742,7 @@ function _resolveGroups(::Type{T}, layout::BlockLayout, lowRank,
     end
     filter!(group -> _rank(group) > 0, groups)
     isempty(groups) && return nothing
-    kinds = unique((group.support, group.hard) for group in groups)
-    length(kinds) == length(groups) && return groups
-    return [_concatenateGroups(filter(group -> (group.support, group.hard) ==
-                                               kind, groups))
-            for kind in kinds]
+    return _mergeGroups(group -> (group.support, group.hard), groups)
 end
 
 # A coupling with its values on the device of `like`: itself when they are
@@ -755,6 +751,18 @@ _couplingOnDeviceOf(like, x::PointwiseCoupling)::PointwiseCoupling =
     (like === nothing || _sameDevice(like, x.ξ)) ? x :
     _coupling(x.k, x.l, x.rows, x.cols, _movedTo(like, x.ξ), nothing, nothing,
               x.ports)
+
+# Factor groups with those of one kind merged (`_concatenateGroups`), in
+# order of first appearance; `groups` itself where every kind is distinct.
+# `kind(group)` tells the kinds apart: the support, whether it is an equality
+# group and, for a mixed quadratic, its field.
+function _mergeGroups(kind, groups::Vector)::Vector
+    kinds = map(kind, groups)
+    distinct = unique(kinds)
+    length(distinct) == length(groups) && return groups
+    return [_concatenateGroups(groups[findall(==(key), kinds)])
+            for key in distinct]
+end
 
 # One group from several on the same support and of one kind (equality
 # groups or not): columns concatenated, offsets stacked, cores joined

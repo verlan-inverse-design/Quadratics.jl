@@ -258,13 +258,8 @@ function _mixedGroups(::Type{T}, layout::BlockLayout, lowRank, like
     end
     filter!(group -> _rank(group) > 0, groups)
     isempty(groups) && return nothing
-    keys = unique((group.support, eltype(group), group.hard)
-                  for group in groups)
-    length(keys) == length(groups) && return _groupVector(groups)
-    return _groupVector([_concatenateGroups(
-                             filter(g -> (g.support, eltype(g), g.hard) == key,
-                                    groups))
-                         for key in keys])
+    return _groupVector(_mergeGroups(
+        group -> (group.support, eltype(group), group.hard), groups))
 end
 
 # The element type of a mixed quadratic's factor group: Complex{T} on the
@@ -629,11 +624,8 @@ function _realifiedGroups(q::Quadratic{T}
                           )::Union{Nothing, Vector{<:LowRank{T}}} where {T}
     q.lowRank === nothing && return nothing
     groups = [_realifiedGroup(q.layout, group) for group in q.lowRank]
-    kinds = _realifiedKinds(groups)
-    length(kinds) == length(groups) && return _groupVector(groups)
-    return _groupVector([_concatenateGroups(
-                             filter(g -> (g.support, g.hard) == kind, groups))
-                         for kind in kinds])
+    return _groupVector(_mergeGroups(group -> (group.support, group.hard),
+                                     groups))
 end
 
 # A factor group of a mixed quadratic on the realified rows of its support:

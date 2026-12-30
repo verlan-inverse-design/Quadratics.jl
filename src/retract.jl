@@ -179,14 +179,9 @@ function _keptGroups(q::Quadratic, layout::BlockLayout, map::Vector{Int}, v,
         kept === nothing || push!(groups, kept)
     end
     isempty(groups) && return nothing
-    keys = [(group.support, _onCoordinates(layout, group), group.hard)
-            for group in groups]
-    distinct = unique(keys)
-    length(distinct) == length(groups) &&
-        return _vectorLike(q.lowRank, groups)
-    return _vectorLike(q.lowRank,
-                       [_concatenateGroups(groups[findall(==(key), keys)])
-                        for key in distinct])
+    kind(group)::Tuple =
+        (group.support, _onCoordinates(layout, group), group.hard)
+    return _vectorLike(q.lowRank, _mergeGroups(kind, groups))
 end
 
 # One factor group on the kept blocks: its rows there, re-sorted as placement
