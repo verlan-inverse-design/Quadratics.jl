@@ -15,6 +15,9 @@
 # A new file goes in a shard of each kind that runs it, or every job fails
 # here. Nothing for "all", which runs the tier whole.
 set -euo pipefail
+# The lists below are compared in sorted order, and the order of `sort` and
+# of `comm` is the locale's: the C locale's on every machine.
+export LC_ALL=C
 
 A="test_lagrangian.jl test_blockedSolve.jl test_ruleFields.jl test_linalg.jl"
 B="test_stress.jl test_mixedRules.jl test_ruleFamily.jl test_underlying.jl"

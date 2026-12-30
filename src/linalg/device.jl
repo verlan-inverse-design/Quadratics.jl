@@ -42,6 +42,18 @@ choleskySolve(::DeviceBackend, A::AbstractMatrix,
 isPositiveDefinite(::DeviceBackend, A::AbstractMatrix)::Bool =
     isPositiveDefinite(Array(A))
 
+function factorCholesky(::DeviceBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{AbstractMatrix, Bool}
+    factor, definite = factorCholesky(Array(A); upper)
+    return _onDeviceOf(A, factor), definite
+end
+
+function columnQR(::DeviceBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{AbstractMatrix, AbstractMatrix}
+    Q, R = columnQR(Array(A); full)
+    return _onDeviceOf(A, Q), _onDeviceOf(A, R)
+end
+
 hermitianInertia(::DeviceBackend, A::AbstractMatrix)::NTuple{3, Int} =
     hermitianInertia(Array(A))
 
