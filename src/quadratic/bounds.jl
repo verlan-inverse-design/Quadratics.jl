@@ -136,14 +136,16 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
     Λ, W = hermitianEigen(M)
     Λ = max.(Λ, zero(RealT))
     X = W .* transpose(sqrt.(Λ))
-    K = zeros(eltype(X), size(X, 2), size(X, 2))
+    # K = Xᴴ(JX) in one product, J the groups' signs block by block: a
+    # product for each group forms a matrix of the whole's order each time.
+    JX = zero(X)
     for (group, J, columns) in zip(q.lowRank, signs,
                                    _groupColumns(q.lowRank))
         group.hard && continue            # an equality group: J = sign(0) = 0
         isempty(columns) && continue
-        K .+= X[columns, :]' * J * X[columns, :]
+        JX[columns, :] = multiply(J, X[columns, :])
     end
-    δ = hermitianEigenvalues(hermitianPart(K))
+    δ = hermitianEigenvalues(hermitianPart(multiply(X', JX)))
     r = length(Λ)
     rounding = 8 * max(r, min(r^2, 16)) * eps(RealT) * RealT(last(Λ))
     return min(RealT(first(δ)), zero(RealT)) - rounding,
