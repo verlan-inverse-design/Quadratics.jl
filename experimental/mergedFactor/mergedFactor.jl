@@ -113,6 +113,56 @@ const Quad = Quadratics
 const CS = ColumnSolve
 
 # =============================================================================
+# Over the rows
+# =============================================================================
+
+# The arrays over the rows are the quadratic's own kind, a host Array or a
+# device's: the columns and their factor Q_E, the right-hand sides and the
+# solutions. Everything of the columns' order is on the host, in the wide
+# type where the solve needs it, and so is what the guard reads row by row
+# (the diagonal and the leverages: a vector's length of host work beside
+# the products' rows times columns). The package's helpers carry between
+# the two: `_movedTo` (an array where another is, itself where it is there
+# already), `_onHost`, `_indexSet` (host indices for a gather or a scatter
+# there), `_deviceRow`.
+
+# An array that says where q's arrays are (an empty host one for a
+# quadratic that holds none).
+arraysOf(q::Quadratic{T}) where {T} = something(Quad._deviceArray(q), T[])
+onDevice(X::AbstractArray)::Bool = Quad._isOnDevice(X)
+onDevice(q::Quadratic)::Bool = onDevice(arraysOf(q))
+
+# X where `like` is: itself if it is there.
+onRows(like::AbstractArray, X::AbstractArray)::AbstractArray =
+    Quad._movedTo(like, X)
+
+# AB for arrays over the rows. On the host it is LinearAlgebra's product,
+# by which every record of this folder was made; on a device the package's
+# (`multiply`: the device's product, and column by column where cuBLAS
+# takes a thin right factor slowly, with the two factors of a Gram matrix
+# kept apart from cuBLAS's slow symmetric update).
+times(A::AbstractVecOrMat, B::AbstractVecOrMat)::AbstractVecOrMat =
+    onDevice(A) || onDevice(B) ? Quad.multiply(A, B) : A * B
+
+# The rows `rows` of a matrix over the rows, on the host.
+gathered(X::AbstractMatrix, rows::AbstractVector{Int})::Matrix =
+    Quad._onHost(X[Quad._indexSet(X, rows), :])
+
+# M with its columns scaled by the host vector v.
+byColumns(M::AbstractMatrix, v::AbstractVector)::AbstractMatrix =
+    M isa Array ? M .* transpose(v) : M .* Quad._deviceRow(M, v)
+
+# Columns on the rows `rows` of n as columns on every row, zeros elsewhere;
+# the columns themselves where their rows are all of them.
+function onAllRows(columns::AbstractMatrix{T}, rows::Vector{Int}, n::Int
+                   )::AbstractMatrix{T} where {T}
+    rows == 1:n && return columns
+    U = fill!(similar(columns, T, n, size(columns, 2)), 0)
+    U[Quad._indexSet(U, rows), :] = columns
+    return U
+end
+
+# =============================================================================
 # Types
 # =============================================================================
 
@@ -132,27 +182,65 @@ const CS = ColumnSolve
 # sets that share no row (`columnSets`) each set's own setup with its rows
 # and its columns here; `parts`: the rows and columns of the sets of
 # columns that share no row as the columns stand (none: all as one), by
-# which the point's Gram matrix is formed.
+# which the point's Gram matrix is formed. U and Q_E are over the rows,
+# where the quadratic's arrays are; the leverages are on the host. `wide`:
+# the columns on the host with their adjoint laid out, for the products in
+# the wide type, made when a round first asks (`hostColumns`); `twin`: for a
+# setup on a device, the same on the host, made when a round or a
+# certificate first asks (`hostTwin`).
 struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     n::Int
     p::Int
     order::Vector{Int}
-    U::Matrix{T}
-    Ut::Matrix{T}
-    QE::Matrix{T}
+    U::AbstractMatrix{T}
+    QE::AbstractMatrix{T}
     TE::Matrix{T}
     TEw::Matrix{TW}
     φ::Vector{TW}
     leverage::Vector{RealT}
     columns::Any
-    given::Union{Nothing, Matrix{T}}
+    given::Any
     rung::Symbol
     base::Any
     sets::Any
     parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
+    wide::Base.RefValue{Any}
+    twin::Base.RefValue{Any}
 end
+(ColumnSetup{T, RealT, TW}(n, p, order, U, QE, TE, TEw, φ, leverage, columns,
+                           given, rung, base, sets, parts
+                           )::ColumnSetup{T, RealT, TW}) where {T, RealT, TW} =
+    ColumnSetup{T, RealT, TW}(n, p, order, U, QE, TE, TEw, φ, leverage,
+                              columns, given, rung, base, sets, parts,
+                              Ref{Any}(nothing), Ref{Any}(nothing))
 
 const _NO_PARTS = Tuple{Vector{Int}, Vector{Int}}[]
+
+# A host setup's columns [F′ U′] with their adjoint laid out, for the
+# products in the wide type (the package's kernel of which is the host's).
+function hostColumns(setup::ColumnSetup{T})::NamedTuple where {T}
+    if setup.wide[] === nothing
+        U = setup.U isa Matrix{T} ? setup.U :
+            Matrix{T}(Quad._onHost(setup.U))
+        setup.wide[] = (; U, Ut = Matrix(U'))
+    end
+    return setup.wide[]::@NamedTuple{U::Matrix{T}, Ut::Matrix{T}}
+end
+
+# A setup on the host: itself there, and for one on a device its columns
+# and its factor brought over, once.
+function hostTwin(setup::ColumnSetup{T, RealT, TW}
+                  )::ColumnSetup{T, RealT, TW} where {T, RealT, TW}
+    onDevice(setup.QE) || return setup
+    if setup.twin[] === nothing
+        setup.twin[] = ColumnSetup{T, RealT, TW}(
+            setup.n, setup.p, setup.order, Matrix{T}(Quad._onHost(setup.U)),
+            Matrix{T}(Quad._onHost(setup.QE)), setup.TE, setup.TEw, setup.φ,
+            setup.leverage, setup.columns, nothing, setup.rung, setup.base,
+            setup.sets, setup.parts)
+    end
+    return setup.twin[]::ColumnSetup{T, RealT, TW}
+end
 
 # What a caller keeps from point to point: the package's held bases (of the
 # groups as one, by the group's number, as a `SolveSetup` keeps them), the
@@ -204,7 +292,8 @@ end
 # certificate reads its coefficients). `pointwise`: nothing, or for a
 # quadratic with couplings the factorization of its pointwise part, in
 # whose basis the setup, d and the solves are (`pointwiseAt`). `done`: what
-# it took.
+# it took. `over`: d̂ where the setup's arrays over the rows are (d and d̂
+# themselves are on the host, for the guard).
 struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     setup::ColumnSetup{T, RealT, TW}
     d::Vector{RealT}
@@ -216,6 +305,7 @@ struct PointFactor{T<:Number, RealT<:Real, TW<:Number}
     form::Any
     pointwise::Any
     done::NamedTuple
+    over::AbstractVector{RealT}
 end
 
 # A point solved densely on the equalities' subspace, in the wide type: an
@@ -284,6 +374,19 @@ end
 struct SplitPoint
     n::Int
     parts::Vector{NamedTuple}
+    done::NamedTuple
+end
+
+# A point made on the host for a quadratic whose arrays are on a device:
+# the point, the quadratic brought to the host (the package's `_movedTo`),
+# and an array of the device, where the solutions go back. The factored
+# form's point is made on the device; the others' work in the wide type is
+# the host's (a wall's span, rule parts, the dense solve), and they are
+# made there whole.
+struct OnHost
+    point::Any
+    quadratic::Quadratic
+    like::AbstractArray
     done::NamedTuple
 end
 
@@ -380,7 +483,11 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  byEntries::Bool = true, dense::Bool = true,
                  apart::Bool = true, diagnose::Bool = false
                  )::Union{Symbol, PointFactor, ReducedPoint, WallPoint,
-                          RulePoint, SplitPoint} where {T}
+                          RulePoint, SplitPoint, OnHost} where {T}
+    # (On a device: a wall's span on the host, whole.)
+    onDevice(q) && wall !== nothing &&
+        return onHost(q, pointOf; held, wall, amplification, passes,
+                      byEntries, dense, apart, diagnose)
     if apart
         # (Blocks that nothing joins are quadratics of their own, a span
         # beside them each one's own part of it.)
@@ -390,6 +497,10 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                               byEntries, dense, diagnose)
     end
     q = working(q)
+    # (On a device: rule parts on the host, whole.)
+    onDevice(q) && q.rules !== nothing &&
+        return onHost(q, pointOf; held, amplification, passes, byEntries,
+                      dense, apart, diagnose)
     if q.rules !== nothing
         # (With a wall's span, the rule's own span point: `ruleWallPoint`.)
         wall === nothing ||
@@ -400,7 +511,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     free = freedom(q)
     stored = storedColumns(q)
     if dense && free <= _SMALL && 0 < free <= stored
-        point = reducedPoint(q)
+        point = onDevice(q) ? onHost(q, reducedPoint) : reducedPoint(q)
         point === nothing || return point
     end
     wall === nothing ||
@@ -419,18 +530,40 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     pointwise === nothing || (setup = inFactorBasis(setup, pointwise))
     point = pointFactor(setup, d, W, f; amplification, from, diagnose, form,
                         pointwise)
+    densely() = onDevice(q) ? onHost(q, reducedPoint) : reducedPoint(q)
     if point === :dense
-        point = dense && free <= _DENSE ? reducedPoint(q) : nothing
+        point = dense && free <= _DENSE ? densely() : nothing
         point === nothing &&
             (point = pointFactor(setup, d, W, f; amplification, from,
                                  diagnose, form, pointwise, most = q.n))
     elseif point === :unsupported && dense && 0 < free <= _DENSE
         # (No entry of the diagonal is positive: nothing to factor about.)
-        point = something(reducedPoint(q), :unsupported)
+        point = something(densely(), :unsupported)
     end
     point isa PointFactor && held !== nothing && (held.point = point)
     return point
 end
+
+# The point of a quadratic on a device made on the host by `make` (and
+# what it declines, as it is; nothing where it makes none): the quadratic
+# and a wall's span brought over, the caller's held bases with it.
+function onHost(q::Quadratic{T}, make; wall = nothing, o...
+                )::Union{Nothing, Symbol, OnHost} where {T}
+    quadratic = Quad._movedTo(T[], q)
+    point = wall === nothing ? make(quadratic; o...) :
+            make(quadratic; wall = Quad._onHost(wall), o...)
+    point isa Union{Nothing, Symbol} && return point
+    return OnHost(point, quadratic, arraysOf(q), point.done)
+end
+function solveAt(point::OnHost, q::Quadratic,
+                 w::Union{Nothing, AbstractVecOrMat} = nothing; o...)::Tuple
+    x, taken = solveAt(point.point, point.quadratic,
+                       w === nothing ? nothing : Quad._onHost(w); o...)
+    return onRows(point.like, x), taken
+end
+negativeCount(point::OnHost)::Union{Nothing, Int} = negativeCount(point.point)
+certifiedCount(point::OnHost, q::Quadratic)::Tuple =
+    certifiedCount(point.point, point.quadratic)
 
 # The sets of q's blocks that nothing joins: a factor group or an equality
 # joins the blocks of its support, a coupling its two blocks, a rule term
@@ -542,16 +675,19 @@ function solveAt(point::SplitPoint, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored)::Tuple
     solved = map(point.parts) do part
+        there = w === nothing ? nothing : Quad._indexSet(w, part.rows)
         solveAt(part.point, part.quadratic,
                 w === nothing ? nothing :
-                w isa AbstractVector ? w[part.rows] : w[part.rows, :];
+                w isa AbstractVector ? w[there] : w[there, :];
                 rounds, residual)
     end
-    x = w isa AbstractMatrix ?
-        zeros(eltype(first(first(solved))), point.n, size(w, 2)) :
-        zeros(eltype(first(first(solved))), point.n)
+    one = first(first(solved))
+    x = fill!(w isa AbstractMatrix ?
+              similar(one, eltype(one), point.n, size(w, 2)) :
+              similar(one, eltype(one), point.n), 0)
     for (part, (y, _)) in zip(point.parts, solved)
-        x isa AbstractMatrix ? (x[part.rows, :] .= y) : (x[part.rows] .= y)
+        there = Quad._indexSet(x, part.rows)
+        x isa AbstractMatrix ? (x[there, :] = y) : (x[there] = y)
     end
     takens = last.(solved)
     return x, (; rounds = minimum(t -> t.rounds, takens),
@@ -583,9 +719,13 @@ freedom(q::Quadratic)::Int =
 storedColumns(q::Quadratic)::Int =
     sum(g -> g.hard ? 0 : size(g.U, 2), something(q.lowRank, ()); init = 0)
 
-# q's diagonal on the host (zeros where it has none).
+# q's diagonal on the host (zeros where it has none), and where q's arrays
+# are.
 diagonalOf(q::Quadratic{T}) where {T} =
     q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
+diagonalOver(q::Quadratic{T}) where {T} =
+    !onDevice(q) ? diagonalOf(q) :
+    q.D === nothing ? fill!(similar(arraysOf(q), real(T), q.n), 0) : q.D.diag
 
 # The quadratic that is solved: a mixed one's realification, the real
 # quadratic of the same form on its rows (`_realification`, as the
@@ -595,15 +735,20 @@ working(q::Quadratic)::Quadratic = Quad.isMixed(q) ? Quad._realification(q) : q
 # q's own right-hand side for its pointwise part: b with the centres of the
 # diagonal's parts, b + Σ_t D_t o_t, summed in the wide type and rounded
 # once. (The groups' offsets go by the force f, in the wide type.)
-function ownSide(q::Quadratic{T})::Vector{T} where {T}
+function ownSide(q::Quadratic{T})::AbstractVector{T} where {T}
     TW = CS.wideType(T)
+    # (On a device without centres: b as it is, where it is.)
+    if onDevice(q) && q.offsets === nothing
+        return q.b === nothing ? fill!(similar(arraysOf(q), T, q.n), 0) :
+               eltype(q.b) === T ? q.b : T.(q.b)
+    end
     h = q.b === nothing ? zeros(TW, q.n) : TW.(Array(q.b))
     if q.offsets !== nothing
         for part in q.offsets
             h .+= TW.(Array(part.d)) .* TW.(Array(part.o))
         end
     end
-    return T.(h)
+    return onRows(arraysOf(q), T.(h))
 end
 
 # The pointwise part of a quadratic with couplings, P = D + Ξ = T D_T Tᴴ, by
@@ -618,22 +763,27 @@ pointwiseAt(q::Quadratic)::Union{Nothing, NamedTuple} =
      structure = q.pointwise)
 toFactor(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
-    Array(Quad._transform(pointwise.factor, pointwise.structure, X, :inverse))
+    inKind(X, Quad._transform(pointwise.factor, pointwise.structure, X,
+                              :inverse))
 fromFactor(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
-    Array(Quad._transform(pointwise.factor, pointwise.structure, X,
-                          :inverseAdjoint))
+    inKind(X, Quad._transform(pointwise.factor, pointwise.structure, X,
+                              :inverseAdjoint))
+# (A host array as an Array, as the records were made; a device's as it is.)
+inKind(X::AbstractArray, Y::AbstractArray)::AbstractArray =
+    onDevice(X) ? Y : Array(Y)
 
 # A setup in the basis of a point's pointwise factorization: Q̃_E = T⁻¹Q_E
 # and Ũ = T⁻¹[F′ U′] over the rows, with T_E as it is (Q̃_E T_E = Ũ still).
 # On pairs T is unitary and Q̃_E is as orthonormal as Q_E.
 function inFactorBasis(setup::ColumnSetup{T, RealT, TW}, pointwise::NamedTuple
                        )::ColumnSetup{T, RealT, TW} where {T, RealT, TW}
-    QE = Matrix{T}(toFactor(pointwise, setup.QE))
-    U = Matrix{T}(toFactor(pointwise, setup.U))
+    inT(X) = onDevice(X) ? X : Matrix{T}(X)
+    QE = inT(toFactor(pointwise, setup.QE))
+    U = inT(toFactor(pointwise, setup.U))
     return ColumnSetup{T, RealT, TW}(
-        setup.n, setup.p, setup.order, U, Matrix(U'), QE, setup.TE,
-        setup.TEw, setup.φ, vec(sum(abs2, QE; dims = 2)), setup.columns,
+        setup.n, setup.p, setup.order, U, QE, setup.TE, setup.TEw, setup.φ,
+        Quad._onHost(vec(sum(abs2, QE; dims = 2))), setup.columns,
         setup.given, setup.rung, setup, setup.sets,
         partsWithin(QE, setup.parts))
 end
@@ -641,7 +791,8 @@ end
 # The parts of columns that still share no row in Q (a pointwise
 # factorization joins the rows of the blocks that it couples): those whose
 # rows meet are one part, and none is left where all are one.
-function partsWithin(Q::Matrix, parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
+function partsWithin(Q::AbstractMatrix,
+                     parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
                      )::Vector{Tuple{Vector{Int}, Vector{Int}}}
     isempty(parts) && return parts
     link = collect(eachindex(parts))
@@ -649,10 +800,8 @@ function partsWithin(Q::Matrix, parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
     owner = zeros(Int, size(Q, 1))
     rows = Vector{Int}[]
     for (c, (_, columns)) in enumerate(parts)
-        touched = falses(size(Q, 1))
-        for j in columns
-            touched .|= .!iszero.(view(Q, :, j))
-        end
+        touched = Quad._onHost(vec(any(
+            !iszero, Q[:, Quad._indexSet(Q, columns)]; dims = 2)))
         push!(rows, findall(touched))
         for i in rows[c]
             if owner[i] == 0
@@ -718,7 +867,8 @@ function oneForm(one::Quadratic, held::Union{Nothing, Held})::NamedTuple
         end
     end
     storedColumns(one) == 0 && return bareForm(one)
-    return CS.reducedForm(one, 1, held === nothing ? nothing : held.bases)
+    return CS.reducedForm(one, 1, held === nothing ? nothing : held.bases;
+                          host = !onDevice(one))
 end
 
 # What a caller holds, dropped for other sets of groups (`keys`).
@@ -739,6 +889,26 @@ function blocks(::Type{S}, parts::Vector)::Matrix{S} where {S}
         i, j = i + size(A, 1), j + size(A, 2)
     end
     return M
+end
+
+# The groups `of` as one: their columns side by side on `total` rows, each
+# group's on the rows `at(g)` and zero elsewhere, where q's arrays are, with
+# the offsets and the cores block by block (U, β, C).
+function stackedGroups(q::Quadratic{T}, of::Vector, total::Int, at::Function
+                       )::Tuple where {T}
+    like = arraysOf(q)
+    r = sum(g -> size(g.U, 2), of; init = 0)
+    U = fill!(similar(like, T, total, r), 0)
+    C, β = zeros(T, r, r), zeros(T, r)
+    last = 0
+    for g in of
+        columns = last+1:last+size(g.U, 2)
+        U[Quad._indexSet(U, at(g)), columns] = g.U
+        C[columns, columns] .= Quad._onHost(g.C)
+        β[columns] .= Quad._onHost(g.β)
+        last += size(g.U, 2)
+    end
+    return U, onRows(like, β), onRows(like, C)
 end
 
 # The sets of q's groups (their numbers) that share no row: groups that a
@@ -772,19 +942,8 @@ function setQuadratic(q::Quadratic{T}, set::Vector{Int}
     rows = sort!(unique!(reduce(vcat, rowsOf.(groups))))
     at = zeros(Int, q.n)
     at[rows] .= eachindex(rows)
-    stacked(of)::Tuple = begin
-        r = sum(g -> size(g.U, 2), of; init = 0)
-        U, C, β = zeros(T, length(rows), r), zeros(T, r, r), zeros(T, r)
-        last = 0
-        for g in of
-            columns = last+1:last+size(g.U, 2)
-            U[at[rowsOf(g)], columns] .= Array(g.U)
-            C[columns, columns] .= Array(g.C)
-            β[columns] .= Array(g.β)
-            last += size(g.U, 2)
-        end
-        (U, β, C)
-    end
+    stacked(of)::Tuple =
+        stackedGroups(q, of, length(rows), g -> at[rowsOf(g)])
     lowRank = LowRank{T}[]
     any(g -> !g.hard, groups) &&
         push!(lowRank, LowRank{T}(stacked([g for g in groups if !g.hard])...))
@@ -792,9 +951,10 @@ function setQuadratic(q::Quadratic{T}, set::Vector{Int}
         F, φ, _ = stacked([g for g in groups if g.hard])
         push!(lowRank, Quad.Equalities(F, φ))
     end
+    within(v::AbstractVector) = v[Quad._indexSet(v, rows)]
     return Quadratic{T}(length(rows);
-                        b = q.b === nothing ? nothing : Array(q.b)[rows],
-                        D = diagonalOf(q)[rows], lowRank,
+                        b = q.b === nothing ? nothing : within(q.b),
+                        D = within(diagonalOver(q)), lowRank,
                         completeSquares = false), rows
 end
 
@@ -806,20 +966,14 @@ function bareForm(q::Quadratic{T})::NamedTuple where {T}
     n = q.n
     hard = [g for g in something(q.lowRank, ()) if g.hard]
     p = sum(g -> size(g.U, 2), hard; init = 0)
-    F, φ = zeros(T, n, p), zeros(T, p)
-    at = 0
-    for g in hard
-        columns = at+1:at+size(g.U, 2)
-        F[Quad._supportRows(collect(1:n), q.layout, g.support), columns] .=
-            Array(g.U)
-        φ[columns] .= Array(g.β)
-        at = last(columns)
-    end
-    return (; U′ = zeros(T, n, 0), R̃ = zeros(TW, 0, 0), β̃ = zeros(TW, 0),
-            C = zeros(T, 0, 0), rows = collect(1:n), left = falses(0),
-            rounding = 0, basis = nothing, columns = nothing,
-            gram = Matrix(F' * F), full = nothing,
-            fullColumns = () -> nothing, F = p == 0 ? nothing : F, φ)
+    F, φ, _ = stackedGroups(
+        q, hard, n, g -> Quad._supportRows(collect(1:n), q.layout, g.support))
+    return (; U′ = similar(F, T, n, 0), R̃ = zeros(TW, 0, 0),
+            β̃ = zeros(TW, 0), C = zeros(T, 0, 0), rows = collect(1:n),
+            left = falses(0), rounding = 0, basis = nothing,
+            columns = nothing, gram = Matrix(Quad._onHost(times(F', F))),
+            full = nothing, fullColumns = () -> nothing,
+            F = p == 0 ? nothing : F, φ = Vector{T}(Quad._onHost(φ)))
 end
 
 # The factor for a form: the caller's held one where it is of the same
@@ -834,8 +988,8 @@ function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
     hasproperty(form, :sets) && return setsSetup(held, form, one.n, T; passes)
     size(form.U′, 2) == 0 && return columnSetup(form, one.n, T; passes)
     U = first(one.lowRank).U
-    plain = form.columns === nothing && U isa Matrix{T} &&
-            Quad._evenColumns(one) === one
+    plain = form.columns === nothing && eltype(U) === T &&
+            (U isa Matrix || onDevice(U)) && Quad._evenColumns(one) === one
     if held !== nothing && held.setup !== nothing
         setup = held.setup
         same = form.columns !== nothing ? form.columns === setup.columns :
@@ -888,7 +1042,9 @@ function setsSetup(held::Union{Nothing, Held}, form::NamedTuple, n::Int,
     end
     p = sum(set -> set.setup.p, made)
     k = sum(set -> size(set.setup.QE, 2), made)
-    QE, U, TE = zeros(T, n, k), zeros(T, n, k), zeros(T, k, k)
+    like = first(made).setup.QE
+    QE = fill!(similar(like, T, n, k), 0)
+    U, TE = fill!(similar(like, T, n, k), 0), zeros(T, k, k)
     TEw, φ, leverage = zeros(TW, k, k), zeros(TW, p), zeros(RealT, n)
     order, placed = Int[], NamedTuple[]
     hard, soft = 0, p
@@ -896,8 +1052,9 @@ function setsSetup(held::Union{Nothing, Held}, form::NamedTuple, n::Int,
         own = setup.p
         more = size(setup.QE, 2) - own
         columns = [hard .+ (1:own); soft .+ (1:more)]
-        QE[rows, columns] .= setup.QE
-        U[rows, columns] .= setup.U
+        there = (Quad._indexSet(QE, rows), Quad._indexSet(QE, columns))
+        QE[there...] = setup.QE
+        U[there...] = setup.U
         TE[columns, columns] .= setup.TE
         TEw[columns, columns] .= setup.TEw
         φ[hard .+ (1:own)] .= setup.φ
@@ -908,8 +1065,8 @@ function setsSetup(held::Union{Nothing, Held}, form::NamedTuple, n::Int,
     end
     rungs = unique(set.setup.rung for set in made)
     setup = ColumnSetup{T, RealT, TW}(
-        n, p, order, U, Matrix(U'), QE, TE, TEw, φ, leverage, nothing,
-        nothing, length(rungs) == 1 ? only(rungs) : :mixed, nothing, placed,
+        n, p, order, U, QE, TE, TEw, φ, leverage, nothing, nothing,
+        length(rungs) == 1 ? only(rungs) : :mixed, nothing, placed,
         [(set.rows, set.columns) for set in placed])
     held === nothing || (held.setup = setup; held.made += 1)
     return setup
@@ -922,23 +1079,21 @@ end
 # no factor: without equalities, Cholesky QR twice of the columns as they
 # stand, or Householder's reflections; with them, none (:equalities).
 function columnSetup(form::NamedTuple, n::Int, ::Type{T};
-                     passes::Integer = 1,
-                     given::Union{Nothing, Matrix} = nothing
+                     passes::Integer = 1, given = nothing
                      )::Union{Symbol, ColumnSetup} where {T}
     TW = CS.wideType(T)
     m = size(form.U′, 2)
     p = form.F === nothing ? 0 : size(form.F, 2)
     # (No column at all: a pointwise part alone.)
     p + m == 0 && return ColumnSetup{T, real(T), TW}(
-        n, 0, Int[], zeros(T, n, 0), zeros(T, 0, n), zeros(T, n, 0),
+        n, 0, Int[], similar(form.U′, T, n, 0), similar(form.U′, T, n, 0),
         zeros(T, 0, 0), zeros(TW, 0, 0), zeros(TW, 0), zeros(real(T), n),
         nothing, given, :basis, nothing, nothing, _NO_PARTS)
     found = basisFactor(form, T)
     if found === nothing
         p == 0 || return :equalities
         order, φ = collect(1:m), zeros(TW, 0)
-        U = zeros(T, n, m)
-        U[form.rows, :] .= form.U′
+        U = onAllRows(form.U′, form.rows, n)
         made = CS.cholQR(U, 2)
         QE, TE = made === nothing ? CS.householderQR(U) : made
         rung = made === nothing ? :householder : :cholQR2
@@ -946,19 +1101,19 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
             error("the basis has more columns than rows")
     else
         columns, TE, order, φ = found
-        U = zeros(T, n, p + m)
-        U[form.rows, :] .= columns
+        U = onAllRows(columns, form.rows, n)
         QE, rung = CS.rightSolve(U, TE), :basis
         for _ in 2:passes
-            F = cholesky(Hermitian(QE' * QE); check = false)
+            F = cholesky(Hermitian(Quad._onHost(times(QE', QE)));
+                         check = false)
             issuccess(F) && all(isfinite, F.U) || break
             QE, TE = CS.rightSolve(QE, Matrix(F.U)), F.U * TE
         end
     end
     return ColumnSetup{T, real(T), TW}(
-        n, p, order, U, Matrix(U'), QE, TE, TW.(TE), φ,
-        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung, nothing,
-        nothing, _NO_PARTS)
+        n, p, order, U, QE, TE, TW.(TE), φ,
+        Quad._onHost(vec(sum(abs2, QE; dims = 2))), form.columns, given,
+        rung, nothing, nothing, _NO_PARTS)
 end
 
 # What the package's basis has of a form's unit columns, the equalities'
@@ -1009,12 +1164,14 @@ function basisFactor(form::NamedTuple, ::Type{T}
         scales = inv.(2 .* Quad._columnScales(G))
         norms = lengths .* scales
         stacked = p == 0 ? form.U′ :
-                  hcat(form.F .* transpose(scales[1:p]), form.U′)
+                  hcat(byColumns(form.F, scales[1:p]), form.U′)
         soft = order[p+1:end] .- p
         φ = TW.(scales[order[1:p]]) .* TW.(form.φ[order[1:p]])
     end
     (size(L) == (p + m, p + m) && all(isfinite, L)) || return nothing
-    return stacked[:, order], Matrix(L') .* transpose(norms[order]), soft, φ
+    inOrder = stacked isa Array ? stacked[:, order] :
+              stacked[:, Quad._indexSet(stacked, order)]
+    return inOrder, Matrix(L') .* transpose(norms[order]), soft, φ
 end
 
 # W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, in the setup's order: summed
@@ -1137,7 +1294,8 @@ function pointFactor(setup::ColumnSetup{T, RealT, TW}, d::Vector{RealT},
                  RealT(cond(RealT.(real.(correction.K)))),
             factor = rung, setup = setup.rung)
     return PointFactor{T, RealT, TW}(setup, d, d̂, raised, small, f,
-                                     correction, form, pointwise, done)
+                                     correction, form, pointwise, done,
+                                     onRows(setup.QE, d̂))
 end
 
 # x for q's own right-hand side, b with the force of the groups' offsets
@@ -1159,8 +1317,10 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
                  )::Tuple where {T, RealT, TW}
     q = working(q)
     own = w === nothing
-    (; pointwise) = point
-    given = own ? ownSide(q) : Array{T}(w)
+    (; pointwise, setup) = point
+    given = own ? ownSide(q) :
+            onDevice(setup.QE) ? onRows(setup.QE, eltype(w) === T ? w : T.(w)) :
+            Array{T}(w)
     # (In the basis of the pointwise factorization where there is one: the
     # right-hand sides brought in by T⁻¹, the solutions out by T⁻ᴴ.)
     b = toFactor(pointwise, given)
@@ -1168,47 +1328,86 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
                      own ? point.setup.φ : nothing)
     largest = maximum(abs, x)
     cancellation = iszero(largest) ? zero(RealT) :
-                   maximum(abs, b ./ point.d̂) / largest
+                   maximum(abs, b ./ point.over) / largest
     kept, stored, estimate = 0, 0, Inf
-    if rounds > 0
-        multiplied = residual === :given && point.setup.p == 0 &&
-                     pointwise === nothing
-        kept, stored, estimate = rounds, rounds, 0.0
-        through(errors)::AbstractVector = applyInverse(point, errors...)
-        held = equalitiesOf(point.setup)
-        # (The stored quadratic's errors at the solution on the equalities'
-        # set in the wide type: `ontoSet`.)
-        function onStored(z::AbstractVector, side::Vector{T})::AbstractVector
-            back = ontoSet(held, TW.(z), own)
-            return T.((back .- TW.(z)) .+
-                      through(storedErrors(point, q, side, back, own)))
-        end
-        for j in axes(x, 2)
-            rhs = b isa Vector ? b : b[:, j]
-            side = given isa Vector ? given : given[:, j]
-            y = x isa Vector ? x : x[:, j]
-            if multiplied
-                y, k, e = CS.refinedRounds(
-                    z -> applyInverse(point, CS.packageErrors(
-                             q, z, own ? nothing : side), nothing, nothing),
-                    y, CS.unitOf(T), rounds)
-                k₂ = 0
-            else
-                y, k, e = CS.refinedRounds(
-                    z -> through(factoredErrors(point, rhs, z, own)), y,
-                    CS.unitOf(T), rounds)
-                y, k₂, e₂ = CS.refinedRounds(z -> onStored(z, side), y,
-                                             CS.unitOf(T), rounds)
-                k₂ > 0 && (e = e₂)
-            end
-            x isa Vector ? (x = y) : (x[:, j] .= y)
-            kept, stored = min(kept, k), min(stored, k₂)
-            estimate = max(estimate, e)
-        end
+    if rounds > 0 && !onDevice(setup.QE)
+        x, kept, stored, estimate = roundsAt(point, q, given, b, x, own;
+                                             rounds, residual)
+    elseif rounds > 0
+        # The rounds' products in the wide type are the host's (the
+        # package's own refinement brings a device's quadratic there too):
+        # the point's twin on the host, the solution refined there and
+        # brought back.
+        there = hostPoint(point, q)
+        refined, kept, stored, estimate = roundsAt(
+            there.point, there.quadratic, Quad._onHost(given),
+            Quad._onHost(b), Quad._onHost(x), own; rounds, residual)
+        x = onRows(setup.QE, refined)
     end
     return fromFactor(pointwise, x),
            (; rounds = kept, stored, estimate, cancellation,
             steps = point.small.steps, widened = point.small.widened)
+end
+
+# The rounds of a solve at a point on the host: x, in the basis of the
+# pointwise factorization where there is one, for the right-hand sides
+# `given` (b in that basis); with the rounds kept of each kind (the fewest
+# of the columns) and their estimate.
+function roundsAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
+                  given::Array{T}, b::Array{T}, x::Array{T}, own::Bool;
+                  rounds::Integer, residual::Symbol = :factored
+                  )::Tuple where {T, RealT, TW}
+    (; pointwise) = point
+    multiplied = residual === :given && point.setup.p == 0 &&
+                 pointwise === nothing
+    kept, stored, estimate = rounds, rounds, 0.0
+    through(errors)::AbstractVector = applyInverse(point, errors...)
+    held = equalitiesOf(point.setup)
+    # (The stored quadratic's errors at the solution on the equalities' set
+    # in the wide type: `ontoSet`.)
+    function onStored(z::AbstractVector, side::Vector{T})::AbstractVector
+        back = ontoSet(held, TW.(z), own)
+        return T.((back .- TW.(z)) .+
+                  through(storedErrors(point, q, side, back, own)))
+    end
+    for j in axes(x, 2)
+        rhs = b isa Vector ? b : b[:, j]
+        side = given isa Vector ? given : given[:, j]
+        y = x isa Vector ? x : x[:, j]
+        if multiplied
+            y, k, e = CS.refinedRounds(
+                z -> applyInverse(point, CS.packageErrors(
+                         q, z, own ? nothing : side), nothing, nothing),
+                y, CS.unitOf(T), rounds)
+            k₂ = 0
+        else
+            y, k, e = CS.refinedRounds(
+                z -> through(factoredErrors(point, rhs, z, own)), y,
+                CS.unitOf(T), rounds)
+            y, k₂, e₂ = CS.refinedRounds(z -> onStored(z, side), y,
+                                         CS.unitOf(T), rounds)
+            k₂ > 0 && (e = e₂)
+        end
+        x isa Vector ? (x = y) : (x[:, j] .= y)
+        kept, stored = min(kept, k), min(stored, k₂)
+        estimate = max(estimate, e)
+    end
+    return x, kept, stored, estimate
+end
+
+# A point on a device as the same point on the host, with the quadratic
+# there (the package's `_movedTo`): the setup's twin, the same small
+# system, and the pointwise factorization made again on the host where
+# there is one.
+function hostPoint(point::PointFactor{T, RealT, TW}, q::Quadratic
+                   )::NamedTuple where {T, RealT, TW}
+    quadratic = Quad._movedTo(T[], q)
+    twin = PointFactor{T, RealT, TW}(
+        hostTwin(point.setup), point.d, point.d̂, point.raised, point.small,
+        point.f, point.correction, point.form,
+        point.pointwise === nothing ? nothing : pointwiseAt(quadratic),
+        point.done, point.d̂)
+    return (; point = twin, quadratic)
 end
 
 # The count of A's negative eigenvalues at the point (on the equalities'
@@ -1236,28 +1435,18 @@ function asOneGroup(q::Quadratic{T})::Quadratic{T} where {T}
     groups = q.lowRank
     length(groups) == 1 && length(q.layout.sizes) == 1 &&
         size(only(groups).U, 1) == q.n && q.rules === nothing && return q
-    stacked(of)::Tuple = begin
-        r = sum(g -> size(g.U, 2), of; init = 0)
-        U, C, β = zeros(T, q.n, r), zeros(T, r, r), zeros(T, r)
-        at = 0
-        for g in of
-            rows = Quad._supportRows(collect(1:q.n), q.layout, g.support)
-            columns = at+1:at+size(g.U, 2)
-            U[rows, columns] .= Array(g.U)
-            C[columns, columns] .= Array(g.C)
-            β[columns] .= Array(g.β)
-            at = last(columns)
-        end
-        (U, β, C)
-    end
+    stacked(of)::Tuple = stackedGroups(
+        q, of, q.n,
+        g -> Quad._supportRows(collect(1:q.n), q.layout, g.support))
     lowRank = LowRank{T}[LowRank{T}(stacked([g for g in groups
                                              if !g.hard])...)]
     if any(g -> g.hard, groups)
         F, φ, _ = stacked([g for g in groups if g.hard])
         push!(lowRank, Quad.Equalities(F, φ))
     end
-    return Quadratic{T}(q.n; b = q.b === nothing ? nothing : Array(q.b),
-                        D = diagonalOf(q), lowRank,
+    return Quadratic{T}(q.n; b = q.b === nothing ? nothing :
+                                 onDevice(q) ? q.b : Array(q.b),
+                        D = diagonalOver(q), lowRank,
                         completeSquares = false)
 end
 
@@ -1271,16 +1460,19 @@ end
 # point, of D̂^(-1/2)Q_E, by the column factor's rungs (`factorOf`).
 function pointGram(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT};
                    diagnose::Bool = false)::Tuple where {T, RealT}
+    QE = setup.QE
+    roots = onRows(QE, sqrt.(d̂))
     if isempty(setup.parts)
-        scaled = setup.QE ./ sqrt.(d̂)
-        N = Hermitian(scaled' * scaled)
+        scaled = QE ./ roots
+        N = Hermitian(Quad._onHost(times(scaled', scaled)))
     else
         # (Columns in parts that share no row: the Gram matrix part by
         # part, each over its own rows.)
-        G = zeros(T, size(setup.QE, 2), size(setup.QE, 2))
+        G = zeros(T, size(QE, 2), size(QE, 2))
         for (rows, columns) in setup.parts
-            part = setup.QE[rows, columns] ./ sqrt.(d̂[rows])
-            G[columns, columns] .= part' * part
+            there = Quad._indexSet(QE, rows)
+            part = QE[there, Quad._indexSet(QE, columns)] ./ roots[there]
+            G[columns, columns] .= Quad._onHost(times(part', part))
         end
         N = Hermitian(G)
     end
@@ -1291,7 +1483,7 @@ function pointGram(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT};
     end
     F = cholesky(N; check = false)
     issuccess(F) && all(isfinite, F.U) && return Matrix(F.U), κN, :held
-    _, TD, rung = CS.factorOf(setup.QE ./ sqrt.(d̂))
+    _, TD, rung = CS.factorOf(QE ./ roots)
     size(TD, 1) == size(TD, 2) ||
         error("the factor at the point has fewer rows than columns")
     return TD, κN, rung
@@ -1460,7 +1652,7 @@ end
 function leftOf(setup::ColumnSetup{T, RealT}, small::SmallSystem{T},
                 soft::Matrix{T}, d̂::Vector{RealT}, rows::Vector{Int}
                 )::Tuple where {T, RealT}
-    X = Matrix(view(setup.QE, rows, :)') ./ transpose(sqrt.(d̂[rows]))
+    X = Matrix(gathered(setup.QE, rows)') ./ transpose(sqrt.(d̂[rows]))
     V = UpperTriangular(small.TD)' \ X
     lo = small.p+1:size(V, 1)
     Vlo = V[lo, :]
@@ -1568,7 +1760,8 @@ function sweptRaise(setup::ColumnSetup{T, RealT}, small::SmallSystem{T},
             Vn = first(leftOf(setup, small, soft, d̂₀, new))
             PV = copy(Vn)
             PV[p+1:k, :] .-= soft * Vn[p+1:k, :]
-            columns = .-(QE * (UpperTriangular(small.TD) \ PV)) ./ sqrt.(d̂₀)
+            columns = .-Quad._onHost(times(QE, onRows(
+                QE, UpperTriangular(small.TD) \ PV))) ./ sqrt.(d̂₀)
             B, S, V = hcat(B, columns), [S; new], hcat(V, Vn)
             Vlo = V[p+1:k, :]
             B[S, :] .= (I - V' * V) .+ Vlo' * (soft * Vlo)
@@ -1601,7 +1794,7 @@ function raisedCorrection(setup::ColumnSetup{T, RealT, TW},
                           raised::Vector{Int}, small::SmallSystem{T, TW}
                           )::NamedTuple where {T, RealT, TW}
     δ = TW.(d̂[raised]) .- TW.(d[raised])
-    QS = TW.(setup.QE[raised, :])                        # s × k
+    QS = TW.(gathered(setup.QE, raised))                   # s × k
     G = Matrix(QS') ./ transpose(TW.(d̂[raised]))        # k × s
     Z = reduce(hcat, [coordinates(small, G[:, j], nothing, nothing;
                                   tight = true) for j in axes(G, 2)])
@@ -1617,30 +1810,37 @@ end
 # correction, for a vector or the columns of a matrix. With rows raised,
 # their own part of the solution is taken in the wide type throughout and
 # rounded once.
-function applyInverse(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
+# rhs, x and Q_E are over the rows, where the setup's arrays are; γ, z and
+# the raised rows' small vectors are on the host.
+function applyInverse(point::PointFactor{T, RealT, TW},
+                      rhs::AbstractVector{T},
                       force::Union{Nothing, AbstractVector{TW}},
                       offsets::Union{Nothing, AbstractVector{TW}}
-                      )::Vector{T} where {T, RealT, TW}
-    (; setup, d̂, raised, small, correction) = point
-    γ = TW.(setup.QE' * (rhs ./ d̂))
+                      )::AbstractVector{T} where {T, RealT, TW}
+    (; setup, raised, small, correction) = point
+    QE, d̂ = setup.QE, point.over
+    γ = TW.(Quad._onHost(times(QE', rhs ./ d̂)))
     z = coordinates(small, γ, force, offsets; tight = correction !== nothing)
-    x = (rhs .+ setup.QE * (UpperTriangular(small.TD) \ T.(z))) ./ d̂
+    x = (rhs .+ times(QE, onRows(QE, UpperTriangular(small.TD) \ T.(z)))) ./ d̂
     correction === nothing && return x
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
+    there = Quad._indexSet(x, raised)
     lift = UpperTriangular(small.TDw) \ z
-    x⁰ = (TW.(rhs[raised]) .+ correction.QS * lift) ./ TW.(d̂[raised])
+    x⁰ = (TW.(Quad._onHost(rhs[there])) .+ correction.QS * lift) ./
+         TW.(point.d̂[raised])
     y = correction.F \ x⁰
-    more = setup.QE * T.(correction.M * y)
-    more[raised] .+= T.(y)
+    more = times(QE, onRows(QE, T.(correction.M * y)))
+    more[there] = more[there] .+ onRows(QE, T.(y))
     x .+= more ./ d̂
-    x[raised] .= T.(y ./ correction.δ)
+    x[there] = onRows(QE, T.(y ./ correction.δ))
     return x
 end
-function applyInverse(point::PointFactor{T}, rhs::Matrix{T},
-                      force::Nothing, offsets::Nothing)::Matrix{T} where {T}
+function applyInverse(point::PointFactor{T}, rhs::AbstractMatrix{T},
+                      force::Nothing, offsets::Nothing
+                      )::AbstractMatrix{T} where {T}
     X = similar(rhs)
     for j in axes(rhs, 2)
-        X[:, j] .= applyInverse(point, rhs[:, j], nothing, nothing)
+        X[:, j] = applyInverse(point, rhs[:, j], nothing, nothing)
     end
     return X
 end
@@ -1686,9 +1886,10 @@ function splitErrors(setup::ColumnSetup{T, RealT, TW}, W::Matrix{TW},
                      x::AbstractVector{T}, own::Bool
                      )::Tuple where {T, RealT, TW}
     p, k = setup.p, size(setup.QE, 2)
+    (; U, Ut) = hostColumns(setup)
     ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * coarse)
-    ρ₀ = r .- vec(wideTimes(setup.U, ψ̄))
-    a = vec(wideTimes(setup.Ut, TW.(x)))
+    ρ₀ = r .- vec(wideTimes(U, ψ̄))
+    a = vec(wideTimes(Ut, TW.(x)))
     forces = W * a[p+1:k]
     own && (forces .+= f)
     errors = own ? a[1:p] .+ setup.φ : a[1:p]
@@ -1702,7 +1903,8 @@ function equalitiesOf(setup::ColumnSetup{T, RealT, TW}
                       )::Union{Nothing, NamedTuple} where {T, RealT, TW}
     p = setup.p
     p == 0 && return nothing
-    F, Ft = setup.U[:, 1:p], setup.Ut[1:p, :]
+    (; U, Ut) = hostColumns(setup)
+    F, Ft = U[:, 1:p], Ut[1:p, :]
     G = wideTimes(Ft, TW.(F))
     return (; F, Ft, gram = lu((G .+ G') ./ 2; check = false), φ = setup.φ)
 end
@@ -1749,9 +1951,10 @@ function storedErrors(point::PointFactor{T, RealT, TW}, q::Quadratic,
     r = first(Quad._refinedErrors(q, nothing, wide(fromFactor(pointwise, x)),
                                   own ? nothing : wide(rhs)))
     r = vec(Matrix{TW}(toFactor(pointwise, r)))
+    (; U, Ut) = hostColumns(setup)
     σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
-    ρ₀ = r .- vec(wideTimes(setup.U, σ))
-    errors = vec(wideTimes(setup.Ut[1:p, :], TW.(x)))
+    ρ₀ = r .- vec(wideTimes(U, σ))
+    errors = vec(wideTimes(Ut[1:p, :], TW.(x)))
     own && (errors .+= setup.φ)
     return T.(ρ₀), .-σ[p+1:k], errors
 end
@@ -1801,9 +2004,9 @@ function certifiedCount(point::PointFactor{T, RealT, TW}
     u, uw = CS.unitOf(T), CS.wideUnitOf(TW)
     n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
     m = k - p
-    scaled = setup.QE ./ sqrt.(d̂)
-    N = scaled' * scaled
-    G = Matrix(setup.QE[raised, :]') ./ transpose(d̂[raised])
+    scaled = setup.QE ./ onRows(setup.QE, sqrt.(d̂))
+    N = Quad._onHost(times(scaled', scaled))
+    G = Matrix(gathered(setup.QE, raised)') ./ transpose(d̂[raised])
     gram = [N G; G' Matrix(Diagonal(inv.(d̂[raised])))]
     F = cholesky(Hermitian(gram); check = false)
     issuccess(F) || return nothing, Inf
@@ -1814,7 +2017,8 @@ function certifiedCount(point::PointFactor{T, RealT, TW}
     # columns of Q_E (a row of Q_E is within γ_k|q||T_E||T_E⁻¹| of Q_⋆'s),
     # γ_k(MᴴP + PM) + γ_k²MᴴPM + γ_{n+4}P + γ_{k+s+1}|Rᴴ||R|.
     absX = abs.(scaled)
-    P = [absX' * absX abs.(G); abs.(G)' Matrix(Diagonal(inv.(d̂[raised])))]
+    P = [Quad._onHost(times(absX', absX)) abs.(G);
+         abs.(G)' Matrix(Diagonal(inv.(d̂[raised])))]
     P = margin * (1 + CS.γ(n + 2, u)) .* Float64.(P)
     M = zeros(k + s, k + s)
     M[1:k, 1:k] .= margin .* Float64.(abs.(setup.TE)) *
@@ -1868,6 +2072,7 @@ function certifiedCount(point::PointFactor, q::Quadratic)::Tuple
     q = working(q)
     counted, τ = certifiedCount(point)
     (counted === nothing && freedom(q) <= _DENSE) || return counted, τ
+    onDevice(q) && (q = Quad._movedTo(eltype(q)[], q))
     dense = reducedPoint(q; conditioned = false)
     return dense === nothing ? (nothing, τ) : certifiedCount(dense)
 end
@@ -2197,10 +2402,11 @@ function ruleStoredSplit(point::RulePoint{T, RealT, TW}, q::Quadratic,
                          )::Tuple where {T, RealT, TW}
     (; setup) = point
     p, k = setup.p, size(setup.QE, 2)
+    (; U, Ut) = hostColumns(setup)
     r = Vector{TW}(ruleStoredErrors(q, x, rhs; bare = point.bare))
     σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
-    ρ₀ = r .- vec(wideTimes(setup.U, σ))
-    errors = vec(wideTimes(setup.Ut[1:p, :], TW.(x)))
+    ρ₀ = r .- vec(wideTimes(U, σ))
+    errors = vec(wideTimes(Ut[1:p, :], TW.(x)))
     rhs === nothing && (errors .+= setup.φ)
     return T.(ρ₀), .-σ[p+1:k], errors
 end

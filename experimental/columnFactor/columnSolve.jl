@@ -207,9 +207,12 @@ end
 # and for a group with equalities beside it, their columns F and offsets φ
 # and the basis that has them, `full`, of whose columns the group's are
 # those that are not the equalities' (`fullColumns()`: its unit columns).
+# `host` = false leaves the arrays over the rows (U′, F, the full columns)
+# where the quadratic's are, for a caller that works there
+# (experimental/mergedFactor on a device).
 function reducedForm(q::Quadratic{T}, g::Integer,
-                     holds::Union{Nothing, Dict} = nothing
-                     )::NamedTuple where {T}
+                     holds::Union{Nothing, Dict} = nothing;
+                     host::Bool = true)::NamedTuple where {T}
     TW = wideType(T)
     qe = Quad._evenColumns(q)
     group = qe.lowRank[g]
@@ -231,13 +234,16 @@ function reducedForm(q::Quadratic{T}, g::Integer,
     # The equalities beside the group, for a solve on S: their columns on
     # the group's rows and their offsets (nothing for none), and the basis
     # that has them (`full`, with its unit columns where asked for).
+    rowsArray(X) = host ? onHost(X) : X
     F = isempty(beside) ? nothing :
-        onHost(Quad._equalityColumns(qe, group, beside))
+        rowsArray(Quad._equalityColumns(qe, group, beside))
     φ = Vector(part[end][size(C, 1)+1:end])
     if found === nothing
         keep = [j for j in axes(group.U, 2) if !iszero(gram[j, j])]
         units = inv.(2 .* Quad._columnScales(gram))[keep]
-        U′ = Matrix(group.U[:, keep]) .* transpose(units)
+        U′ = host ? Matrix(group.U[:, keep]) .* transpose(units) :
+             group.U[:, Quad._indexSet(group.U, keep)] .*
+             Quad._deviceRow(group.U, units)
         R̃ = zeros(TW, length(keep), size(group.U, 2))
         for (a, j) in enumerate(keep)
             R̃[a, j] = inv(TW(units[a]))
@@ -254,9 +260,9 @@ function reducedForm(q::Quadratic{T}, g::Integer,
     rounding = Quad._leftRounding(T, length(basis.own))
     # (On the host the columns are the package's own array, which nothing
     # writes: no copy.)
-    fullColumns() = onHost(Quad._unitColumns(group.U, basis))
-    return (; U′ = U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows, left,
-            rounding, basis = alone, columns = U′, gram, full = basis,
+    fullColumns() = rowsArray(Quad._unitColumns(group.U, basis))
+    return (; U′ = !host || U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows,
+            left, rounding, basis = alone, columns = U′, gram, full = basis,
             fullColumns, F, φ)
 end
 
