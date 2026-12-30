@@ -471,9 +471,9 @@ DEBUGGING &&
     @test blocksOf(LiftedFamily(equality, nothing, w)) == [n, n] &&
           blocksOf(LiftedFamily(equality, w, copy(w))) == [n, n] &&
           blocksOf(LiftedFamily(equality, w, w′)) == [n, n, n]
-    @test LiftedFamily(equality, w, w′).errors!.data.kind === :cross &&
-          LiftedFamily(equality, w, copy(w)).errors!.data.kind === :square &&
-          LiftedFamily(equality, nothing, w).errors!.data.kind === :point
+    @test LiftedFamily(equality, w, w′).data.data.kind === :cross &&
+          LiftedFamily(equality, w, copy(w)).data.data.kind === :square &&
+          LiftedFamily(equality, nothing, w).data.data.kind === :point
     wide = LiftedFamily(equality, nothing, [w; w′]; blockSizes = [n, n],
                         at = [2])
     @test blocksOf(wide) == [n, n, n] && wide.count == n
@@ -920,7 +920,7 @@ DEBUGGING &&
         R = family.representative
         @test family isa LiftedFamily{Float64} && Quadratics.isMixed(R) &&
               R.layout.fields == fill(:complex, blocks) &&
-              R.n == 2n * blocks && family.errors!.data.kind === kind &&
+              R.n == 2n * blocks && family.data.data.kind === kind &&
               family.count == count && family.label === :equality
     end
     # The directions are fixed columns: the core's (none for the point's

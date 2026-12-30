@@ -500,9 +500,13 @@ end
             result = solve(q; method = DirectSolve(Float64; path...))
             @test (result.status, result.negativeCount) ==
                   (λmin > 0 ? (:converged, 0) : (:notConcave, 1))
-            # The counts about zero formed again on the dense path only.
-            @test (count.reformations > 0) == (result.reformations > 0) ==
-                  dense
+            # The counts about zero need nothing formed again: on the
+            # dense path, where the working precision's certificate fails
+            # on the system's own matrix, the count with the small set
+            # emptied goes first, the small set holding at least as many
+            # coordinates as there are columns, and is certain ("The count
+            # where the diagonal is flat").
+            @test count.reformations == 0 && result.reformations == 0
         end
     end
     # Up the chain: a Lagrangian whose slot is the first, its diagonal a
@@ -525,13 +529,15 @@ end
 DEBUGGING &&
 @testset "direct methods: the count where the diagonal is flat: \
           $(B.name), $T" for B in BACKENDS, T in B.eltypes
-    # D + UCUᴴ of 96 rows with a diagonal that is flat, or a cluster of a
-    # relative width down to 10⁻¹⁵, two columns and C = Diag(±2ᵏ): within
-    # √ε·d_max of the diagonal every row is in the bordered system's small
-    # set, a matrix of the order of the rows whose n − 2 eigenvalues at
-    # d − σ lie under a dense factorization's backward error. The count is
-    # taken with the small set emptied there (developer notes §6, "The
-    # count where the diagonal is flat"): at shifts on the flat value, one
+    # D + UCUᴴ of 24 and of 96 rows with a diagonal that is flat, or a
+    # cluster of a relative width down to 10⁻¹⁵, two columns and
+    # C = Diag(±2ᵏ): within √ε·d_max of the diagonal every row is in the
+    # bordered system's small set, a matrix of the order of the rows whose
+    # n − 2 eigenvalues at d − σ lie under a dense factorization's backward
+    # error. The count is taken with the small set emptied first there,
+    # whatever the rows, since the small set holds more coordinates than
+    # there are columns (developer notes §6, "The count where the diagonal
+    # is flat"): at shifts on the flat value, one
     # and two roundings beside it, and below, inside and above a cluster,
     # it is certain, and the exact count of the quadratic as stored (in
     # rational arithmetic: the rows with dᵢ ≠ σ leave the arrow
@@ -588,10 +594,10 @@ DEBUGGING &&
         return count(<(0), δ) + exactInertia(arrow)[2] - count(>(0), c)
     end
     rng = Xoshiro(47)
-    n = 96
-    @test n >= Quadratics._EMPTIED_FROM
     machine = T <: Complex ? ComplexF64 : Float64
-    for width in (0.0, 1e-15, 1e-9, 1e-3), signs in ((1, 1), (1, -1), (-1, -1))
+    for n in (96, 24), width in (0.0, 1e-15, 1e-9, 1e-3),
+        signs in ((1, 1), (1, -1), (-1, -1))
+
         d = 0.2 .* (1 .+ width .* rand(rng, n))
         U = [ones(machine, n) randn(rng, machine, n)]
         c = [signs[k] * 2.0^rand(rng, -1:1) for k in 1:2]
@@ -630,6 +636,57 @@ DEBUGGING &&
                   :definite
         end
     end
+    # A cluster smaller than the columns: three rows 10⁻¹³ of their value
+    # apart beside five columns, the other rows far off. The system's own
+    # matrix goes first there, with the three small pivots as they are, and
+    # the counts are certain and exact inside the cluster and beside it.
+    n, p = 96, 5
+    d = 0.3 .+ rand(rng, n)
+    cluster = [7, 40, 81]
+    d[cluster] .= 0.2 .* (1 .+ 1e-13 .* rand(rng, 3))
+    U = [ones(machine, n) randn(rng, machine, n, p - 1)]
+    c = [(-1.0)^k * 2.0^rand(rng, -1:1) for k in 1:p]
+    q = B.to(Quadratic{T}(n; D = Diagonal(real(T).(d)),
+                          lowRank = [LowRank{T}(T.(U), zeros(T, p),
+                                                Matrix{T}(Diagonal(c)))]))
+    lo, hi = extrema(d[cluster])
+    for σ in (lo - 0.5 * (hi - lo), lo + 0.3 * (hi - lo),
+              lo + 0.7 * (hi - lo), hi + 0.5 * (hi - lo), lo * (1 - 1e-9),
+              lo * (1 + 1e-9))
+        reference = exactBelow(d, U, c, σ)
+        systems = Quadratics._ShiftedSystems(q, InertiaCount(real(T)),
+                                             Workspace())
+        for found in (Quadratics._countBelowAt(systems, σ),
+                      Quadratics._inertiaCount(
+                          Quadratics._structureAt(systems, σ)))
+            @test Quadratics._isCertain(found) && found.value == reference
+        end
+    end
+    # The order of the two matrices (`_countInOrder`), on that structure of
+    # five columns: one matrix where the small set is empty; the emptied
+    # one first from five coordinates up, and the system's own where it is
+    # open; the system's own first below five, and the emptied one where it
+    # is open, or the first's bounds where both are.
+    compressed = Quadratics._structureAt(
+        Quadratics._ShiftedSystems(q, InertiaCount(real(T)), Workspace()),
+        lo).compressed
+    @test length(compressed.Λhost) == p
+    certain, unsure = Quadratics._Count(3), Quadratics._Count(3, 2, 4, 0)
+    other = Quadratics._Count(4)
+    function inOrder(m, own, emptied)
+        calls = Symbol[]
+        found = Quadratics._countInOrder(
+            compressed, m, () -> (push!(calls, :own); own),
+            () -> (push!(calls, :emptied); emptied))
+        return found, calls
+    end
+    @test inOrder(0, certain, other) == (certain, [:own])
+    @test inOrder(0, unsure, other) == (unsure, [:own])
+    @test inOrder(p, certain, other) == (other, [:emptied])
+    @test inOrder(p + 60, unsure, nothing) == (unsure, [:emptied, :own])
+    @test inOrder(p - 1, certain, other) == (certain, [:own])
+    @test inOrder(1, unsure, other) == (other, [:own, :emptied])
+    @test inOrder(p - 1, unsure, nothing) == (unsure, [:own, :emptied])
     # The rank that the count on the flat value rests on (`_fullColumnRank`):
     # certain for columns that are independent, and refused for a column of
     # zeros, for columns dependent to rounding and for fewer rows than
@@ -641,6 +698,29 @@ DEBUGGING &&
     @test !Quadratics._fullColumnRank(hcat(full, zeros(host, 70)))
     @test !Quadratics._fullColumnRank(hcat(full, full[:, 1] .+ full[:, 2]))
     @test !Quadratics._fullColumnRank(full[1:1, :])
+    # Without a diagonal every row lies on the flat value, zero: a solve
+    # of UCUᴴ, which is singular with fewer columns than rows, reports the
+    # count of C's negative eigenvalues where the columns are independent
+    # (by their rank, with the small set emptied; the bordered matrix's
+    # own count is open there, its zeros under its factorization's
+    # rounding), and a count that is that one or none where a column
+    # repeats another.
+    for (signs, columns) in (((1, -1), 2), ((-1, -1), 2), ((1, -1, -1), 3))
+        U = host.(randn(rng, machine, 12, columns))
+        core = Matrix{T}(Diagonal(collect(T, signs)))
+        q = B.to(Quadratic{T}(12; lowRank = [LowRank{T}(T.(U),
+                                                       zeros(T, columns),
+                                                       core)]))
+        result = solve(q)
+        @test result.status === :singular
+        @test result.negativeCount == count(<(0), signs)
+        twice = B.to(Quadratic{T}(
+            12; lowRank = [LowRank{T}(T.(hcat(U, U[:, 1])),
+                                      zeros(T, columns + 1),
+                                      Matrix{T}(Diagonal(collect(
+                                          T, (signs..., signs[1])))))]))
+        @test solve(twice).negativeCount in (nothing, count(<(0), signs))
+    end
 end
 
 DEBUGGING &&
@@ -724,12 +804,15 @@ DEBUGGING &&
 @testset "direct methods with the wall's span: the counts' reformations \
           reported" begin
     # Two chains of squared differences at weight 10¹⁰, each with a soft
-    # mode near 10⁻⁷ (the instances above, side by side), and the span the
-    # lower one's vector: the complement keeps the other, whose bordered
-    # systems on the dense path are formed again in the extended precision
-    # (developer notes §6, "B formed again"). The check, the count and the
-    # solve with the span report those, as the plain ones do (until
-    # 2026-12-21 a check with the span reported none).
+    # mode near 10⁻⁷ (the instances above, side by side), moved down by the
+    # upper mode's value, so that it lies on zero to a rounding, and the
+    # span the lower one's vector: the complement keeps the mode on zero,
+    # whose counts at zero neither matrix certifies in the working
+    # precision, the system's own or the one with the small set emptied,
+    # so that they are formed again in the extended one (developer notes
+    # §6, "B formed again"), on the dense path and on the default one. The
+    # check, the count and the solve with the span report those, as the
+    # plain ones do (until 2026-12-21 a check with the span reported none).
     ds = ([1.75, -0.826, -0.9240006000000001],
           [0.731, -1.991, 1.666, -0.4060001999999997])
     n = sum(length, ds)
@@ -742,20 +825,26 @@ DEBUGGING &&
         end
         offset += length(d)
     end
-    q = Quadratic(n; D = Diagonal(vcat(ds...)), lowRank = groups)
-    A = setprecision(BigFloat, 256) do
-        applyA(q, Matrix{BigFloat}(I, n, n))
+    exactEigen(q) = setprecision(BigFloat, 256) do
+        A = applyA(q, Matrix{BigFloat}(I, n, n))
+        hermitianEigen(JuliaBackend(), (A + A') / 2)
     end
-    values, vectors = hermitianEigen(JuliaBackend(), (A + A') / 2)
+    values, vectors = exactEigen(Quadratic(n; D = Diagonal(vcat(ds...)),
+                                           lowRank = groups))
+    q = Quadratic(n; D = Diagonal(vcat(ds...) .- Float64(values[2])),
+                  lowRank = groups)
+    λmin = exactEigen(q)[1][1]
     wall = reshape(Float64.(vectors[:, 1]), :, 1)
-    path = (; smallDiagonal = Inf)
-    check = definiteCheck(q; method = DirectEigen(Float64; path...), wall)
-    @test check.bracket[1] <= values[1] <= check.bracket[2] &&
-          check.reformations > 0
-    count = definiteCheck(q; method = InertiaCount(Float64; path...), wall)
-    result = solve(q; method = DirectSolve(Float64; path...), wall)
-    @test count.status === result.status === :notConcave &&
-          count.reformations > 0 && result.reformations > 0
+    for path in ((; smallDiagonal = Inf), (;))
+        check = definiteCheck(q; method = DirectEigen(Float64; path...), wall)
+        @test check.bracket[1] <= λmin <= check.bracket[2] &&
+              check.reformations > 0
+        count = definiteCheck(q; wall, method = InertiaCount(
+            Float64; singularTolerance = 0, path...))
+        result = solve(q; method = DirectSolve(Float64; path...), wall)
+        @test result.status === :notConcave && count.reformations > 0 &&
+              result.reformations > 0
+    end
 end
 
 @testset "the wall's structure at a shift where the border is singular: \

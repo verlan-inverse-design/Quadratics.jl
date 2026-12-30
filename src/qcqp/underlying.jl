@@ -16,7 +16,7 @@
 #   rows, column by column.
 #
 # The last two come from the family's own function where it has one, from
-# the built-in structures' closed forms by their errors function's type, and
+# the built-in structures' closed forms by their data (`_kernelData`), and
 # otherwise from the family's point errors: the derivative by their
 # polarization, the norms estimated from derivatives along random motions.
 
@@ -62,8 +62,8 @@ function underlyingQuadratic!(L::Lagrangian{T, RealT}, v::AbstractVector;
             α[1 + f] = only(_onHost(v[f]))
         else
             r = _movedTo(like, v[f])
-            family.update!(scratch.copies[f],
-                           eltype(r) === RealT ? r : RealT.(r))
+            _update!(family.data, scratch.copies[f],
+                     eltype(r) === RealT ? r : RealT.(r))
             α[1 + f] = 1
         end
     end
@@ -124,20 +124,12 @@ function errorsAlong!(dE::AbstractMatrix{<:Real}, L::Lagrangian,
         "Z has size $(size(Z)); a motion of the factor is " *
         "$(L.objective.n) × $(1 + columns)"))
     _needStage(L, evalSlot, :solved, "errorsAlong!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "errorsAlong!")
-    Z = _matchDevice(s.x, Z, "errorsAlong!", "Z")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    Zf = _familyRows(L, f, Z, ws, :familyZ)
-    _sameDevice(dE, s.x) &&
-        return _familyErrorsAlong!(dE, family, x, Y, Zf, ws)
-    _warnDeviceCopy(
-        "errorsAlong!",
-        "dE is on $(_deviceName(dE)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the derivative is formed there and copied")
-    inner = _familyErrorsAlong!(similar(s.x, eltype(dE), size(dE)), family, x,
-                                Y, Zf, ws)
-    copyto!(dE, _onDeviceOf(dE, inner))
-    return dE
+    return _familyOperation!(dE, L, s, f, ws, fields, point, "errorsAlong!",
+                             "dE", "derivative") do out, x, Y
+        Zf = _familyRows(L, f, _matchDevice(s.x, Z, "errorsAlong!", "Z"), ws,
+                         :familyZ)
+        _familyErrorsAlong!(out, family, x, Y, Zf, ws)
+    end
 end
 
 """
@@ -180,22 +172,39 @@ function gradientNorms!(N::AbstractMatrix{<:Real}, L::Lagrangian,
         "N has size $(size(N)); family $f's point errors are " *
         "$(family.count) × $(1 + columns)"))
     _needStage(L, evalSlot, :solved, "gradientNorms!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "gradientNorms!")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    _sameDevice(N, s.x) && return _familyGradientNorms!(N, family, x, Y, ws)
-    _warnDeviceCopy(
-        "gradientNorms!",
-        "N is on $(_deviceName(N)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the norms are formed there and copied")
-    inner = _familyGradientNorms!(similar(s.x, eltype(N), size(N)), family, x,
-                                  Y, ws)
-    copyto!(N, _onDeviceOf(N, inner))
-    return N
+    return _familyOperation!(N, L, s, f, ws, fields, point, "gradientNorms!",
+                             "N", "norms") do out, x, Y
+        _familyGradientNorms!(out, family, x, Y, ws)
+    end
 end
 
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# What four of a family's operations at a slot share once their arguments
+# are checked (errors!, pairings!, errorsAlong! and gradientNorms!): the
+# factor that the operation reads (`_givenFactor`) on the rows of the
+# family's blocks, the kernel `kernel!(out, x, Y)`, which returns its
+# output, and, where the caller's array `out` (which the messages call
+# `name`) is on another device than the Lagrangian, the result formed on
+# the Lagrangian's and copied, with a warning.
+function _familyOperation!(kernel!, out::AbstractArray, L::Lagrangian,
+                           s::_EvalSlot, f::Integer, workspace::Workspace,
+                           fields, point, operation::String, name::String,
+                           what::String)::AbstractArray
+    x, Y = _givenFactor(L, s, workspace, fields, point, operation)
+    x, Y = _familyRows(L, f, x, Y, workspace)
+    _sameDevice(out, s.x) && return kernel!(out, x, Y)
+    plural = what == "derivative" ? "is" : "are"
+    _warnDeviceCopy(
+        operation,
+        "$name is on $(_deviceName(out)) but the Lagrangian is on " *
+        "$(_deviceName(s.x)), so the $what $plural formed there and copied")
+    inner = kernel!(similar(s.x, eltype(out), size(out)), x, Y)
+    copyto!(out, _onDeviceOf(out, inner))
+    return out
+end
 
 # The factor an operation reads at a slot: the slot's x⊛ and scaled fields,
 # or the caller's `point` and `fields` in their place, checked and on the
@@ -230,33 +239,34 @@ end
 
 # Family f's derivative of the point errors along Z, at the rows x, Y and Z
 # of its blocks: its own function, and otherwise the closed form or the
-# polarization (`_errorsAlong!`, by its errors function's type).
+# polarization (`_errorsAlong!`, by the structure's data, `_kernelData`).
 function _familyErrorsAlong!(dE::AbstractMatrix, family::ConstraintFamily,
                              x::AbstractVector, Y::AbstractMatrix,
                              Z::AbstractMatrix,
                              workspace::Workspace)::AbstractMatrix
-    family.errorsAlong! === nothing ||
-        return (family.errorsAlong!(dE, x, Y, Z); dE)
-    return _errorsAlong!(dE, family.errors!, family, x, Y, Z, workspace)
+    own = family.errorsAlong!
+    own === nothing || return (own(dE, x, Y, Z); dE)
+    return _errorsAlong!(dE, _kernelData(family), family, x, Y, Z,
+                         workspace)
 end
 
 # Family f's gradient norms at the rows x and Y of its blocks: its own
 # function, and otherwise the closed form or the estimate
-# (`_gradientNorms!`, by its errors function's type).
+# (`_gradientNorms!`, by the structure's data).
 function _familyGradientNorms!(N::AbstractMatrix, family::ConstraintFamily,
                                x::AbstractVector, Y::AbstractMatrix,
                                workspace::Workspace)::AbstractMatrix
-    family.gradientNorms! === nothing ||
-        return (family.gradientNorms!(N, x, Y); N)
-    return _gradientNorms!(N, family.errors!, family, x, Y, workspace)
+    own = family.gradientNorms!
+    own === nothing || return (own(N, x, Y); N)
+    return _gradientNorms!(N, _kernelData(family), family, x, Y, workspace)
 end
 
 # DiagonalFamily: ĝᵢ,₀ = (b₀ᵢ − d₀ᵢxᵢ)eᵢ and ĝᵢ,ₖ = −d₀ᵢyₖᵢeᵢ.
-function _errorsAlong!(dE::AbstractMatrix, errors::_DiagonalErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_DiagonalData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    (; b₀, d₀) = errors
+    (; b₀, d₀) = data
     K = size(Y, 2)
     view(dE, :, 1) .= 2 .* real.(conj.(b₀ .- d₀ .* x) .* view(Z, :, 1))
     K > 0 && (view(dE, :, 2:1+K) .=
@@ -264,10 +274,10 @@ function _errorsAlong!(dE::AbstractMatrix, errors::_DiagonalErrors, family,
     return dE
 end
 
-function _gradientNorms!(N::AbstractMatrix, errors::_DiagonalErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_DiagonalData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    (; b₀, d₀) = errors
+    (; b₀, d₀) = data
     K = size(Y, 2)
     view(N, :, 1) .= abs2.(b₀ .- d₀ .* x)
     K > 0 && (view(N, :, 2:1+K) .= abs2.(d₀ .* Y))
@@ -280,11 +290,11 @@ end
 # ĝᵢ,ₖ = ½[uᵢ(ẑₖ)·a + conj(sᵢ)v(ẑₖ)·e_{pᵢ}] with pᵢ the written row of
 # constraint i: from the inner products aᴴx + α, aᴴyₖ and aᴴzₖ and entrywise
 # products.
-function _errorsAlong!(dE::AbstractMatrix, errors::_ProductErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_ProductData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    (; s, t, a, α, rows) = errors
+    (; s, t, a, α, rows) = data
     K = size(Y, 2)
     v₀ = _sumOf(_innerTerm, a, x) + α                    # aᴴx + α
     w = _columnSums(_innerTerm, a, Z)                    # aᴴzₖ, 1 × (1 + K)
@@ -301,10 +311,10 @@ end
 # ‖ĝ‖² = ¼[|u|²(‖a‖² − |a_p|²) + |u·a_p + conj(s)v|²]: the written row's
 # entry of ĝ, where its two terms meet, and the rest of a apart, so that
 # nothing cancels in the sum.
-function _gradientNorms!(N::AbstractMatrix, errors::_ProductErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_ProductData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    (; s, t, a, α, rows) = errors
+    (; s, t, a, α, rows) = data
     K = size(Y, 2)
     a² = real(_sumOf(abs2, a))
     aₚ = view(a, rows)
@@ -326,15 +336,15 @@ end
 # point's column, with vᴴAᵢz as in walls.jl (`_upperPairings!`); from the
 # blocks' coordinates of [x Y] and of Z (gathered from the rows for a mixed
 # family).
-function _errorsAlong!(dE::AbstractMatrix, errors::_PointwiseErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_PointwiseData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    (; B, D, pairs, Ξ) = errors
-    V = _pointwiseCoordinates(errors, _factorColumns(x, Y, workspace))
-    W = _pointwiseCoordinates(errors, Z)
+    (; B, D, pairs, Ξ) = data
+    V = _pointwiseCoordinates(data, _factorColumns(x, Y, workspace))
+    W = _pointwiseCoordinates(data, Z)
     block(A::AbstractMatrix, j::Integer)::AbstractMatrix =
-        _pointwiseBlock(A, errors, j)
+        _pointwiseBlock(A, data, j)
     sums = fill!(workspaceArray(workspace, (:underlying, :pointwiseSums), Y,
                                 promote_type(eltype(V), eltype(W), eltype(B),
                                              eltype(Ξ)), size(dE)...), 0)
@@ -358,12 +368,12 @@ end
 # (b, c) + Σ conj(ξ_{ab,i})v_a over the pairs (a, b); its squared magnitude,
 # of its real part alone on a real block of a mixed family, summed over the
 # blocks.
-function _gradientNorms!(N::AbstractMatrix, errors::_PointwiseErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_PointwiseData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    (; B, D, pairs, Ξ, layout) = errors
-    V = _pointwiseCoordinates(errors, _factorColumns(x, Y, workspace))
-    block(j::Integer)::AbstractMatrix = _pointwiseBlock(V, errors, j)
+    (; B, D, pairs, Ξ, layout) = data
+    V = _pointwiseCoordinates(data, _factorColumns(x, Y, workspace))
+    block(j::Integer)::AbstractMatrix = _pointwiseBlock(V, data, j)
     g = workspaceArray(workspace, (:underlying, :pointwiseGradient), Y,
                        promote_type(eltype(V), eltype(B), eltype(Ξ)),
                        size(N)...)
@@ -386,19 +396,19 @@ end
 
 # ScalarConstraint: Ĝ = Q̂[1 0; x Y] by one product (hMul!), whose body's
 # columns are the ĝₖ: their inner products with Z's columns and their norms.
-function _errorsAlong!(dE::AbstractMatrix, errors::_ScalarErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_ScalarData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    Ĝ = _scalarColumns(errors.q, x, Y, workspace)
+    Ĝ = _scalarColumns(data.q, x, Y, workspace)
     dE .= 2 .* real.(_columnSums(_innerTerm, Ĝ, Z))
     return dE
 end
 
-function _gradientNorms!(N::AbstractMatrix, errors::_ScalarErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_ScalarData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    Ĝ = _scalarColumns(errors.q, x, Y, workspace)
+    Ĝ = _scalarColumns(data.q, x, Y, workspace)
     N .= _columnSums(abs2, Ĝ)
     return N
 end
@@ -408,11 +418,11 @@ end
 # is twice the pairing of the column with z (`_addLiftedPairings!`,
 # src/qcqp/families/lifted.jl): for the complex lift, the real and imaginary
 # parts of a complex copy's, each real-bilinear in the realified rows.
-function _errorsAlong!(dE::AbstractMatrix, errors::_LiftedErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, copies::_LiftedCopies, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    data = errors.data
+    data = copies.data
     K = size(Y, 2)
     _addLiftedPairings!(fill!(view(dE, :, 1), 0), data,
                         _liftedColumns(data, x, 1),
@@ -440,10 +450,10 @@ end
 # ½(β_b + conj(τ_a)w on x; β_a on y) and the same times −i, i
 # (`_complexLiftedNorms!`); a field's column with itself, |τ|²‖w‖² + Σ|β|²,
 # as for real data.
-function _gradientNorms!(N::AbstractMatrix, errors::_LiftedErrors, family,
+function _gradientNorms!(N::AbstractMatrix, copies::_LiftedCopies, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    data = errors.data
+    data = copies.data
     K = size(Y, 2)
     S = promote_type(eltype(Y), eltype(data.c))
     data.complex && (S = complex(S))         # the coordinates of the rows
@@ -464,11 +474,10 @@ end
 # one product with each port on both; and for a rule family's lifted
 # copies, twice the pairing of the factor's column with z under a copy
 # (`_addRuleLiftedPairings!`), as for a pointwise structure's.
-function _errorsAlong!(dE::AbstractMatrix, errors::_RuleErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_RuleData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    data = errors.data
     V, Vz = _portValues(data, (_withPoint(x, Y), Z))
     _addRulePairing!(fill!(dE, 0), data, 2, (t = _topRow(Y), V = V),
                      (t = zero(real(eltype(Z))), V = Vz))
@@ -476,11 +485,11 @@ function _errorsAlong!(dE::AbstractMatrix, errors::_RuleErrors, family,
 end
 
 function _errorsAlong!(dE::AbstractMatrix,
-                       errors::_LiftedErrors{<:_RuleLiftedData}, family,
+                       copies::_LiftedCopies{<:_RuleLiftedData}, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    data = errors.data
+    data = copies.data
     a, b = _ruleLiftedSides(data, _withPoint(x, Y), _topRow(Y))
     za, zb = _ruleLiftedSides(data, Z, zero(real(eltype(Z))))
     _addRuleLiftedPairings!(fill!(dE, 0), data.rule, (a, b), (za, zb))
@@ -499,19 +508,18 @@ end
 # field's body, ¼(|τ_a|²‖w_E‖² + ‖τ_a w_F + β_b‖² + ‖β_a‖²), w_E the rows of
 # w before the block and ‖τ_a w_F + β_b‖² from the Gram and the ports'
 # values of w_F (`_ruleLiftedNorms!`).
-function _gradientNorms!(N::AbstractMatrix, errors::_RuleErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_RuleData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    data = errors.data
     _ruleBodyNorms!(N, data, _ruleSide(data, _withPoint(x, Y), _topRow(Y)))
     return N
 end
 
 function _gradientNorms!(N::AbstractMatrix,
-                         errors::_LiftedErrors{<:_RuleLiftedData}, family,
+                         copies::_LiftedCopies{<:_RuleLiftedData}, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    data = errors.data
+    data = copies.data
     _ruleLiftedNorms!(N, data,
                       _ruleLiftedSides(data, _withPoint(x, Y), _topRow(Y))...)
     return N
@@ -522,14 +530,14 @@ end
 # − conj(ζᵢ)(wᵀξ)], and ĝᵢ = ½[z₀eᵢ on y; −(ξᵢw + (wᵀξ)eᵢ) on x]. For the
 # complex lift, q̂ᵢ(ẑ) = z₀ηᵢ − ξᵢ(ξᴴw), its derivative z₀θᵢ − ξᵢ(ζᴴw)
 # − ζᵢ(ξᴴw), real parts in the rows 1:n and imaginary parts in n+1:2n.
-function _errorsAlong!(dE::AbstractMatrix, errors::_DefinitionErrors, family,
+function _errorsAlong!(dE::AbstractMatrix, data::_DefinitionData, family,
                        x::AbstractVector, Y::AbstractMatrix,
                        Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
-    w = errors.w
+    w = data.w
     nx, K = length(w), size(Y, 2)
     ζ = view(Z, 1:nx, :)
-    if errors.complex
+    if data.complex
         re, im = 1:nx, nx+1:2nx
         s = _columnSums(_innerTerm, ζ, w)               # ζₖᴴw, 1 × (1 + K)
         ξ₀, θ = view(x, 1:nx), view(Z, nx+1:2nx, 1)
@@ -565,18 +573,18 @@ end
 # lift the real part's gradient is ½[z₀eᵢ on y; −(ξᵢw + (wᴴξ)eᵢ) on x] and
 # the imaginary part's ½[iz₀eᵢ; i(ξᵢw − (wᴴξ)eᵢ)], so the real parts' rows
 # have the same form, with |wᵢ|², and the imaginary parts' |ξᵢwᵢ − wᴴξ|².
-function _gradientNorms!(N::AbstractMatrix, errors::_DefinitionErrors, family,
+function _gradientNorms!(N::AbstractMatrix, data::_DefinitionData, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
-    w = errors.w
+    w = data.w
     nx, K = length(w), size(Y, 2)
     w² = real(_sumOf(abs2, w))
     ξ₀ = view(x, 1:nx)
     t₀ = _sumOf(_innerTerm, w, ξ₀)
-    re = errors.complex ? (1:nx) : (:)
+    re = data.complex ? (1:nx) : (:)
     view(N, re, 1) .= (1 .+ abs2.(ξ₀) .* max.(w² .- abs2.(w), 0) .+
                        abs2.(ξ₀ .* w .+ t₀)) ./ 4
-    errors.complex &&
+    data.complex &&
         (view(N, nx+1:2nx, 1) .= (1 .+ abs2.(ξ₀) .* max.(w² .- abs2.(w), 0) .+
                                   abs2.(ξ₀ .* w .- t₀)) ./ 4)
     K == 0 && return N
@@ -584,7 +592,7 @@ function _gradientNorms!(N::AbstractMatrix, errors::_DefinitionErrors, family,
     t = _columnSums(_innerTerm, w, ξ)
     view(N, re, 2:1+K) .= (abs2.(ξ) .* max.(w² .- abs2.(w), 0) .+
                            abs2.(ξ .* w .+ t)) ./ 4
-    errors.complex &&
+    data.complex &&
         (view(N, nx+1:2nx, 2:1+K) .= (abs2.(ξ) .* max.(w² .- abs2.(w), 0) .+
                                       abs2.(ξ .* w .- t)) ./ 4)
     return N
@@ -596,7 +604,7 @@ end
 # column norm to the motion's (1 where either is zero), at which the terms
 # of both evaluations are those of the factor, so each entry rounds at ε
 # times the constraints' terms there (developer notes §10).
-function _errorsAlong!(dE::AbstractMatrix, errors, family, x::AbstractVector,
+function _errorsAlong!(dE::AbstractMatrix, data, family, x::AbstractVector,
                        Y::AbstractMatrix, Z::AbstractMatrix,
                        workspace::Workspace)::AbstractMatrix
     K = size(Y, 2)
@@ -618,10 +626,10 @@ function _errorsAlong!(dE::AbstractMatrix, errors, family, x::AbstractVector,
     steps = _deviceRow(Y, t[2:end])
     point .= x .+ t[1] .* view(Z, :, 1)
     fields .= Y .+ view(Z, :, 2:1+K) .* steps
-    errors(above, point, fields)
+    _errors!(data, above, point, fields)
     point .= x .- t[1] .* view(Z, :, 1)
     fields .= Y .- view(Z, :, 2:1+K) .* steps
-    errors(below, point, fields)
+    _errors!(data, below, point, fields)
     dE .= (above .- below) ./ _deviceRow(Y, 2 .* t)
     return dE
 end
@@ -633,7 +641,7 @@ end
 # relative deviation of √(2/probes) at most. Gaussian and not random signs,
 # which give the same mean but exactly zero wherever the signs agree on the
 # coordinates a constraint differences, one time in 2^probes.
-function _gradientNorms!(N::AbstractMatrix, errors, family,
+function _gradientNorms!(N::AbstractMatrix, data, family,
                          x::AbstractVector, Y::AbstractMatrix,
                          workspace::Workspace)::AbstractMatrix
     S = promote_type(eltype(x), eltype(Y))

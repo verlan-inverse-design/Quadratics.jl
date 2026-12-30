@@ -629,16 +629,10 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
         "$(family.count) × $(1 + columns)"))
     _checkGivenPoint(L, point)
     _needStage(L, evalSlot, :solved, "errors!")
-    x, Y = _givenFactor(L, s, ws, fields, point, "errors!")
-    x, Y = _familyRows(L, f, x, Y, ws)
-    _sameDevice(E, s.x) && return family.errors!(E, x, Y)
-    _warnDeviceCopy(
-        "errors!",
-        "E is on $(_deviceName(E)) but the Lagrangian is on " *
-        "$(_deviceName(s.x)), so the errors are formed there and copied")
-    inner = family.errors!(similar(s.x, eltype(E), size(E)), x, Y)
-    copyto!(E, _onDeviceOf(E, inner))
-    return E
+    return _familyOperation!(E, L, s, f, ws, fields, point, "errors!", "E",
+                             "errors") do out, x, Y
+        _errors!(family.data, out, x, Y)
+    end
 end
 
 """
@@ -1029,7 +1023,7 @@ function _pointErrorNorm(L::Lagrangian{T, RealT}, s::_EvalSlot, f::Integer,
     E = workspaceArray(workspace, (:lagrangian, :errors, f), s.x, RealT,
                        family.count, columns)
     x, Yf = _familyRows(L, f, s.x, Y, workspace)
-    family.errors!(E, x, Yf)
+    _errors!(family.data, E, x, Yf)
     ones = fill!(workspaceArray(workspace, (:lagrangian, :ones), s.x, RealT,
                                 columns), 1)
     e = multiply!(workspaceArray(workspace, (:lagrangian, :pointErrors, f),
