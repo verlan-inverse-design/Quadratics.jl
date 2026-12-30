@@ -1,7 +1,8 @@
 # The ways a device has to the merged solve's passes over the rows, timed
 # beside each other on a card: Q = U R⁻¹ (the factor off the basis), the
-# point's Gram matrix QᴴD⁻¹Q, a solve's two products, and the guard's
-# passes over a vector on the host, which the device's replace. What
+# point's Gram matrix QᴴD⁻¹Q, a solve's two products, the guard's passes
+# over a vector on the host, which the device's replace, and a round's two
+# products in the wide type. What
 # `rightSolve` (experimental/columnFactor/columnSolve.jl) and `weightedGram`
 # (mergedFactor.jl) do on a device was chosen by these. From the
 # repository's root, from an environment with CUDA.jl:
@@ -197,8 +198,10 @@ function solveLines(n::Int, k::Int, ::Type{T}) where {T}
         @printf("  %-34s %9.3f ms\n", name, least(f))
         flush(stdout)
     end
-    # The guard's passes over the rows on the host (one thread).
-    dh, lh = Array(d), rand(rng, real(T), n)
+    # The guard's passes over the rows on the host (one thread), with
+    # leverages of an orthonormal factor's size, k/n a row: no row is read,
+    # as at most points.
+    dh, lh = Array(d), real(T)(2k / n) .* rand(rng, real(T), n)
     host(f) = (f(); 1e3 * minimum(_ -> (@elapsed f()), 1:5))
     @printf("  %-34s %9.3f ms\n", "host: share, ρ, read (amplified)",
             host(() -> (share = lh .* real(T)(3) ./ dh;
@@ -232,6 +235,37 @@ function solveLines(n::Int, k::Int, ::Type{T}) where {T}
     return nothing
 end
 
+# A round's two products in the wide type, as `timesWide` and `adjointWide`
+# take them, with the columns' sums by the device's own reduction of the
+# terms' broadcast (which `adjointWide` takes for a wide type that the
+# device has), and the plain products for the scale.
+function wideLines(n::Int, k::Int, ::Type{T}) where {T}
+    TW = CS.wideType(T)
+    rng = Xoshiro(2)
+    U = CuArray(randn(rng, T, n, k))
+    x, d = CuArray(randn(rng, T, n)), CuArray(1 .+ rand(rng, real(T), n))
+    c = TW.(randn(rng, T, k)) .+ TW.(eps(real(T)) / 4 .* randn(rng, T, k))
+    plain = CuArray(T.(c))
+    @printf("%s, %d × %d: a round's products in the wide type, %s\n", T, n,
+            k, TW)
+    ways = Pair{String, Any}[
+        "the plain products U c and Uᴴx" => () -> (U * plain; Array(U' * x)),
+        "U c over the rows (timesWide)" => () -> MF.timesWide(U, c),
+        "Uᴴx to the host (adjointWide)" =>
+            () -> MF.adjointWide(U, nothing, x, TW),
+        "Uᴴx by the device's reduction" =>
+            () -> Array(Quad._columnSums(MF.WideTerm{TW}(), U, x)),
+        "b − D x in the wide type, rounded" =>
+            () -> T.(TW.(x) .- TW.(d) .* TW.(x))]
+    for (name, f) in ways
+        @printf("  %-34s %9.3f ms\n", name, least(f))
+        flush(stdout)
+    end
+    CUDA.unsafe_free!(U)
+    GC.gc(); CUDA.reclaim()
+    return nothing
+end
+
 println("# ", CUDA.name(CUDA.device()), ", CUDA.jl ", pkgversion(CUDA), "; ",
         Sys.cpu_info()[1].model, ", ", BLAS.get_num_threads(),
         " BLAS threads; Julia ", VERSION)
@@ -240,4 +274,5 @@ for s in (isempty(ARGS) ? ["100000:100:Float64"] : ARGS)
     n, k = parse.(Int, parts[1:2])
     T = length(parts) > 2 && parts[3] == "Float32" ? Float32 : Float64
     solveLines(n, k, T)
+    wideLines(n, k, T)
 end

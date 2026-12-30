@@ -1938,12 +1938,18 @@ end
 # The two products of a round over the rows in the wide type, for a matrix
 # M over the rows in the working precision. On the host the package's
 # kernel (`wideTimes`), with M's adjoint laid out for the second (`Mt`). On
-# a device each is one pass in that type's own arithmetic, which runs in a
+# a device each is a pass in that type's own arithmetic, which runs in a
 # device's kernels as it does on the host (the package's double words for
-# Float64, Float64 for Float32, their complex numbers): a row's sum of
-# products in one kernel, a row a thread, and the columns' sums as one
-# reduction of their terms' broadcast (the package's `_columnSums`, which
-# forms no array of the terms).
+# Float64, Float64 for Float32, their complex numbers). A row's sum of
+# products is one kernel, a row a thread. The columns' sums are, for a
+# wide type that the device has (Float64), one reduction of their terms'
+# broadcast (the package's `_columnSums`, which forms no array of the
+# terms); for double words, sums over runs of `_RUN` rows, a thread a run
+# and a column, and the runs' sums the same way, level after level, since
+# a device's own reduction takes each of those sums far slower than a
+# kernel's thread does (129 ms for 15 at 4 × 10⁶ rows of 34 columns on an
+# RTX 3090 Ti, where the rows' kernel takes 15; results/device-kernels.txt).
+const _RUN = 16
 
 # Mc over the rows, for c on the host.
 function timesWide(M::AbstractMatrix{T}, c::AbstractVector{TW}
@@ -1967,11 +1973,41 @@ end
 function adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
                      x::AbstractVector, ::Type{TW})::Vector{TW} where {T, TW}
     onDevice(M) || return vec(wideTimes(Mt, TW.(x)))
-    size(M, 2) == 0 && return zeros(TW, 0)
-    return vec(Quad._onHost(Quad._columnSums(WideTerm{TW}(), M, x)))
+    isempty(M) && return zeros(TW, size(M, 2))
+    term = WideTerm{TW}()
+    real(TW) <: Base.IEEEFloat &&
+        return vec(Quad._onHost(Quad._columnSums(term, M, x)))
+    sums = similar(M, TW, cld(size(M, 1), _RUN), size(M, 2))
+    sums .= runSum.(Ref(term), Ref(M), Ref(x), axes(sums, 1),
+                    transpose(axes(sums, 2)))
+    while size(sums, 1) > 1
+        next = similar(M, TW, cld(size(sums, 1), _RUN), size(M, 2))
+        next .= runSum.(Ref(sums), axes(next, 1), transpose(axes(next, 2)))
+        sums = next
+    end
+    return vec(Quad._onHost(sums))
 end
 struct WideTerm{TW} end
 @inline (::WideTerm{TW})(u, x) where {TW} = TW(conj(u)) * x
+
+# The sum of term(M[i, j], x[i]) over the rows i of a run, and of M[i, j]
+# itself.
+@inline function runSum(term, M, x, run::Integer, j::Integer)
+    first = (run - 1) * _RUN + 1
+    @inbounds total = term(M[first, j], x[first])
+    @inbounds for i in first+1:min(run * _RUN, size(M, 1))
+        total += term(M[i, j], x[i])
+    end
+    return total
+end
+@inline function runSum(M, run::Integer, j::Integer)
+    first = (run - 1) * _RUN + 1
+    @inbounds total = M[first, j]
+    @inbounds for i in first+1:min(run * _RUN, size(M, 1))
+        total += M[i, j]
+    end
+    return total
+end
 
 # A setup's columns for those products: on the host with their adjoint laid
 # out (`hostColumns`), on a device as they are.
