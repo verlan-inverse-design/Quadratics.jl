@@ -106,20 +106,35 @@ onDeviceOf(like::AbstractArray, M::AbstractArray)::AbstractArray =
 onHost(X::AbstractArray)::Array = X isa Array ? X : Array(X)
 
 # X R⁻¹ for R upper triangular m × m (host): LAPACK's triangular solve on
-# the host; elsewhere by columns, each a thin product with the columns before
-# it (the column-oriented substitution, backward stable row by row as the
-# blocked one is: Higham §8.1).
+# the host; elsewhere the same substitution by blocks of columns: a block
+# less the multiples of the columns before it, one product of the device's,
+# then column by column within it, each a thin product with the block's
+# columns before it. Each entry of the result is still its column's entry
+# less a sum of products, divided by the diagonal's, so that a row is
+# backward stable as by any order of the substitution (Higham, Lemma 8.4
+# and Theorem 8.5: the bound that `certifiedCount` of
+# experimental/mergedFactor reads); a block's own part by its inverse, or
+# the whole by R's, would be faster still and has no such bound. On an RTX
+# 3090 Ti, against a column at a time over all the columns before it: 32 ms
+# for 47 at 10⁶ rows of 100 columns in Float64, and 8.8 ms for 24 in
+# Float32, where the device's products are fast and the thin ones are not
+# (experimental/mergedFactor/results/device-kernels.txt). The blocks are of
+# 32 columns in double precision and 16 in single, by those timings.
 function rightSolve(X::AbstractMatrix, R::AbstractMatrix)::AbstractMatrix
     X isa Array && return X / UpperTriangular(R)
-    Q = similar(X)
+    Q = copy(X)
     Rd = onDeviceOf(X, R)
-    for j in axes(X, 2)
-        column = view(Q, :, j)
-        if j == 1
-            column .= view(X, :, 1) ./ R[1, 1]
-        else
-            column .= (view(X, :, j) .- view(Q, :, 1:j-1) *
-                       view(Rd, 1:j-1, j)) ./ R[j, j]
+    m = size(X, 2)
+    block = sizeof(real(eltype(X))) >= 8 ? 32 : 16
+    for start in 1:block:m
+        J = start:min(start + block - 1, m)
+        start > 1 && Quad.multiply!(view(Q, :, J), view(Q, :, 1:start-1),
+                                    view(Rd, 1:start-1, J), -1, true)
+        for j in J
+            column = view(Q, :, j)
+            j > start && Quad.multiply!(column, view(Q, :, start:j-1),
+                                        view(Rd, start:j-1, j), -1, true)
+            column ./= R[j, j]
         end
     end
     return Q

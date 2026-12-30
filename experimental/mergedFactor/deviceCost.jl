@@ -3,18 +3,19 @@
 # from an environment with CUDA.jl, JLArrays and Adapt beside Quadratics:
 #
 #     QUADRATICS_CUDA=true julia --project=ENV \
-#         experimental/mergedFactor/deviceCost.jl sizes [n:F[:T] ...]
+#         experimental/mergedFactor/deviceCost.jl sizes [n:F[:T[:once]] ...]
 #     julia --project=ENV experimental/mergedFactor/deviceCost.jl counts
 #
 # `sizes`: `grown(F; n)` programs (T = Float32: `grownSingle`, the same
 # rounded to it), made on the host and moved to the device: each solve
 # fresh and at a point whose basis is held, with one round and without,
-# and the merged point's parts. Times are the least of a few calls in ms,
-# each ended by the device's synchronization; the host's are at the BLAS
-# threads the process has (the first line says which). `counts`: the
-# kernel launches and transfers of a solve on JLArrays, which do not depend
-# on the machine (instrumented as experimental/fanOut/measureFanOut.jl
-# does).
+# the merged point's parts, and the device's memory that a solve takes.
+# Times are the least of five calls after a first in ms, each ended by the
+# device's synchronization; the host's are the least of two, at the BLAS
+# threads the process has (the first line says which; `once`: one call of
+# the host's two solves, for a size whose host times would take the hour). `counts`: the kernel launches
+# and transfers of a solve on JLArrays, which do not depend on the machine
+# (instrumented as experimental/fanOut/measureFanOut.jl does).
 #
 # The errors printed are against the host's merged solve with two rounds
 # (to its own rounding, README: "rounds"), in units of ε‖x‖: a check that
@@ -28,15 +29,34 @@ const Quad = Quadratics
 const ON_CUDA = get(ENV, "QUADRATICS_CUDA", "false") == "true"
 ON_CUDA && @eval using CUDA
 
-# Where the device's arrays live, how to wait for it, and how to give back
-# what a line no longer holds.
+# Where the device's arrays live, how to wait for it, how to give back
+# what a line no longer holds, and the bytes that live arrays take there
+# (`used`) and that its pool keeps (`pooled`).
 const PLACE = ON_CUDA ?
     (; name = "CuArray", to = q -> adapt(CuArray, q),
      settle = () -> CUDA.synchronize(),
      release = () -> (GC.gc(); CUDA.reclaim(); nothing),
-     held = () -> CUDA.pool_status === nothing ? 0 : CUDA.used_memory()) :
+     used = () -> Int(CUDA.used_memory()),
+     pooled = () -> Int(CUDA.used_memory() + CUDA.cached_memory())) :
     (; name = "JLArray", to = q -> adapt(JLArray, q), settle = () -> nothing,
-     release = () -> (GC.gc(); nothing), held = () -> 0)
+     release = () -> (GC.gc(); nothing), used = () -> 0, pooled = () -> 0)
+
+# The device's memory that a call takes beyond what is held before it: the
+# pool's growth over the call, from an empty pool (what the device had to
+# give, an upper bound on the arrays alive at once), in bytes.
+function taken(f::Function)::Int
+    f()
+    PLACE.release()
+    before = PLACE.used()
+    f()
+    PLACE.settle()
+    return PLACE.pooled() - before
+end
+
+# The bytes of a quadratic's arrays.
+footprint(q::Quadratic)::Int =
+    sum(sizeof, (q.b, q.D.diag)) +
+    sum(g -> sizeof(g.U) + sizeof(g.β) + sizeof(g.C), q.lowRank)
 
 # The least time of a few calls of f, in ms, each with the device settled.
 function least(f::Function; reps::Integer = 3)::Float64
@@ -64,23 +84,28 @@ function off(found::AbstractVector, x::Vector)::Float64
 end
 
 function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
-                  reps::Integer = 3)::Nothing where {T}
+                  reps::Integer = 5, hostToo::Bool = true)::Nothing where {T}
     q = (T === Float32 ? grownSingle(F; n) : grown(F; n))(Xoshiro(seed))
     x = mergedSolve(q; rounds = 2).x
     plain = DirectSolve(T; statusCounts = false)
-    # The host, for the scale.
+    # The host, for the scale (`hostToo` false: one call of each solve).
     bases, held = heldBases(), MF.Held()
     packagePoint(q, bases)
     mergedSolve(q; held)
-    host = (; solve = least(() -> solve(q); reps),
-            packagePoint = least(() -> packagePoint(q, bases); reps),
-            merged = least(() -> mergedSolve(q; count = false); reps),
-            mergedPoint = least(() -> mergedSolve(q; held, count = false);
-                                reps),
-            round = least(() -> mergedSolve(q; count = false, rounds = 1);
-                          reps),
-            pointRound = least(() -> mergedSolve(q; held, count = false,
-                                                 rounds = 1); reps))
+    once(f) = 1e3 * @elapsed f()
+    host = hostToo ?
+        (; solve = least(() -> solve(q); reps = 2),
+         packagePoint = least(() -> packagePoint(q, bases); reps = 2),
+         merged = least(() -> mergedSolve(q; count = false); reps = 2),
+         mergedPoint = least(() -> mergedSolve(q; held, count = false);
+                             reps = 2),
+         round = least(() -> mergedSolve(q; count = false, rounds = 1);
+                       reps = 2),
+         pointRound = least(() -> mergedSolve(q; held, count = false,
+                                              rounds = 1); reps = 2)) :
+        (; solve = once(() -> solve(q)), packagePoint = NaN,
+         merged = once(() -> mergedSolve(q; count = false)),
+         mergedPoint = NaN, round = NaN, pointRound = NaN)
     errors = (; solve = off(solve(q).x, x), merged = off(mergedSolve(q).x, x))
     # The device.
     qd = PLACE.to(q)
@@ -90,7 +115,7 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
     form, one = MF.formOf(qd, held)
     setup = held.setup
     W, f = MF.coreOf(form, setup, T)
-    d = MF.diagonalOf(qd)
+    d = MF.diagonalOver(qd)
     point = MF.pointFactor(setup, d, W, f)
     t = (; solve = least(() -> solve(qd); reps),
          noCount = least(() -> solve(qd; method = plain); reps),
@@ -108,11 +133,15 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
          basisHeld = least(() -> MF.formOf(qd, held); reps),
          factor = least(() -> MF.columnSetup(form, one.n, T); reps),
          core = least(() -> MF.coreOf(form, setup, T); reps),
-         diagonal = least(() -> MF.diagonalOf(qd); reps),
          point = least(() -> MF.pointFactor(setup, d, W, f); reps),
          apply = least(() -> MF.solveAt(point, qd); reps))
     there = (; solve = off(solve(qd).x, x), merged = off(found.x, x),
              round = off(mergedSolve(qd; rounds = 1).x, x))
+    bytes = footprint(q)
+    memory = (; solve = taken(() -> solve(qd)) / bytes,
+              merged = taken(() -> mergedSolve(qd; count = false)) / bytes,
+              round = taken(() -> mergedSolve(qd; count = false,
+                                              rounds = 1)) / bytes)
     @printf("\n%s, n %d, F %d: %d stored columns, m = %d; the merged solve %s\n",
             T, n, F, size(form.R̃, 2), size(form.U′, 2), found.done)
     @printf("  errors (ε‖x‖): host solve(q) %.3g, merged %.3g; %s solve(q) %.3g, merged %.3g, with one round %.3g\n",
@@ -140,7 +169,6 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
     line("  the basis, held and checked", t.basisHeld)
     line("  the factor off the basis (Q_E over the rows)", t.factor)
     line("  W and f in the wide type, by their entries", t.core)
-    line("  the diagonal brought to the host", t.diagonal)
     line("  the point: Gram matrix, small system, guard", t.point)
     line("  the solve at the point", t.apply)
     line("merged with one round, all made at the call", t.round)
@@ -148,6 +176,8 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
     @printf("  merged / solve(q) there: %.2f; merged point / package point: %.2f; with one round: %.2f, %.2f\n",
             t.merged / t.solve, t.mergedPoint / t.packagePoint,
             t.round / t.solve, t.pointRound / t.packagePoint)
+    @printf("  the device's memory taken by a call, in the quadratic's own (%.2f GiB): solve(q) %.1f, merged %.1f, with one round %.1f\n",
+            bytes / 2^30, memory.solve, memory.merged, memory.round)
     flush(stdout)
     return nothing
 end
@@ -266,7 +296,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
             parts = split(s, ':')
             n, F = parse.(Int, parts[1:2])
             T = length(parts) > 2 && parts[3] == "Float32" ? Float32 : Float64
-            sizeLine(n, F, T)
+            sizeLine(n, F, T; hostToo = !(length(parts) > 3 &&
+                                          parts[4] == "once"))
         end
     end
 end

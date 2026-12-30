@@ -164,6 +164,22 @@ end
                 end
                 @test held.made == 1
                 @test held.served == 2
+                # (Rows raised at a point start raised at the next.)
+                few = signsProgram(:diagonal, 64, 8, 4, 1)
+                held = MF.Held()
+                for k in 1:3
+                    at = Quadratic{Float64}(64; b = few.b,
+                                            D = Diagonal(k .* few.D.diag),
+                                            lowRank = few.lowRank)
+                    x, _ = exactOf(at)
+                    found = mergedSolve(B.to(at); held, dense = false,
+                                        rounds = 1)
+                    setprecision(BigFloat, BITS) do
+                        @test errorIn(Array(found.x), x, Float64) <= 2
+                    end
+                    @test found.done.raised > 0
+                end
+                @test held.made == 1
                 q = Quadratic{Float64}(n; b, D = d, lowRank = [g])
                 _, A = exactAny(q)
                 moved = B.to(q)
