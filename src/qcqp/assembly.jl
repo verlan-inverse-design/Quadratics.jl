@@ -34,14 +34,15 @@ function _familyTerm!(T::Quadratic, L::Lagrangian, f::Integer,
     p = length(L.representatives) + L.storeOffsets[f]
     k = L.storeOffsets[f] + 1
     ν = L.folded[k] ? w[p+1] : zero(eltype(w))
-    family.combine!(T, w[o+1], L.representatives[o+1], ν, L.compressed[k])
+    data = family.data
+    _combine!(data, T, w[o+1], L.representatives[o+1], ν, L.compressed[k])
     for i in 2:L.instances[f]
         (L.written[o+i] && !iszero(w[o+i])) || continue
-        family.combine!(T, w[o+i], L.representatives[o+i], one(ν), T)
+        _combine!(data, T, w[o+i], L.representatives[o+i], one(ν), T)
     end
     for j in 2:L.stores[f]
         (L.folded[k+j-1] && !iszero(w[p+j])) || continue
-        family.combine!(T, w[p+j], L.compressed[k+j-1], one(ν), T)
+        _combine!(data, T, w[p+j], L.compressed[k+j-1], one(ν), T)
     end
     return T
 end

@@ -65,8 +65,7 @@ function (::Type{ProductFamily{T}})(s::AbstractVector, t::AbstractVector,
     view(u, rows) .= r .* conj.(s)
     representative = Quadratic{T}(length(a); blockSizes, lowRank = LowRank{T}(
         [((u, sum(r .* t)), (a, α))]; weights = [-1]))
-    return _newFamily(representative, _ProductUpdate(s, t, rows),
-                      _ProductCombine(), _ProductErrors(s, t, a, α, rows), n,
+    return _newFamily(representative, _ProductData(s, t, a, α, rows), n,
                       label, into, [2])
 end
 
@@ -146,9 +145,8 @@ function (::Type{DefinitionFamily{T}})(w::AbstractVector;
     representative = Quadratic{T}(2nx; b, lowRank = group,
                                   blockSizes = [sizes; sizes],
                                   completeSquares = false)
-    return _newFamily(representative, _DefinitionUpdate(nx, complex),
-                      _DefinitionCombine(), _DefinitionErrors(w, complex),
-                      count, label, into, [2])
+    return _newFamily(representative, _DefinitionData(w, complex), count,
+                      label, into, [2])
 end
 
 function (::Type{DefinitionFamily})(w::AbstractVector; weights = nothing,
@@ -160,33 +158,18 @@ end
 
 # ProductFamily: column 1 of the representative's group and its offset are
 # written; column 2, the fixed side (a, α), and the core never are.
-function (update::_ProductUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
+function _update!(data::_ProductData, R::Quadratic,
+                  r::AbstractVector)::Quadratic
     group = only(R.lowRank)
     # The other rows of the column stay zero.
-    view(group.U, update.rows, 1) .= r .* conj.(update.s)
-    fill!(view(group.β, 1:1), sum(r .* update.t))
+    view(group.U, data.rows, 1) .= r .* conj.(data.s)
+    fill!(view(group.β, 1:1), sum(r .* data.t))
     return R
 end
 
-function (::_ProductCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                             Q::Quadratic)::Quadratic
-    target, representative, compressed =
-        only(T.lowRank), only(R.lowRank), only(Q.lowRank)
-    view(target.U, :, 1) .= λ .* view(representative.U, :, 1) .+
-                            ν .* view(compressed.U, :, 1)
-    view(target.β, 1:1) .= λ .* view(representative.β, 1:1) .+
-                           ν .* view(compressed.β, 1:1)
-    # The fixed side and the core, copied, never rounded.
-    view(target.U, :, 2) .= view(representative.U, :, 2)
-    view(target.β, 2:2) .= view(representative.β, 2:2)
-    target.C .= representative.C
-    T.c = λ * R.c + ν * Q.c
-    return T
-end
-
-function (errors::_ProductErrors)(E::AbstractMatrix, x::AbstractVector,
-                                  Y::AbstractMatrix)::AbstractMatrix
-    (; s, t, a, α, rows) = errors
+function _errors!(data::_ProductData, E::AbstractMatrix, x::AbstractVector,
+                  Y::AbstractMatrix)::AbstractMatrix
+    (; s, t, a, α, rows) = data
     # The fixed side's values as sums of broadcasts (developer notes §9):
     # nothing of size n (or n × K) is formed for them on a device.
     fixedSide = _sumOf(_innerTerm, a, x) + α             # aᴴx + α
@@ -203,10 +186,10 @@ end
 # linear part r/2 on y and the written column r of the group on x; for the
 # complex lift Re Σᵢ conj(ρᵢ)(yᵢ − xᵢ(xᴴw)), the same with
 # ρ = r[1:n] + i·r[n+1:2n] in r's place.
-function (update::_DefinitionUpdate)(R::Quadratic,
-                                     r::AbstractVector)::Quadratic
-    nx = update.nx
-    if update.complex
+function _update!(data::_DefinitionData, R::Quadratic,
+                  r::AbstractVector)::Quadratic
+    nx = length(data.w)
+    if data.complex
         ρ = complex.(view(r, 1:nx), view(r, nx+1:2nx))
         view(R.b, nx+1:2nx) .= ρ ./ 2
         view(only(R.lowRank).U, :, 1) .= ρ
@@ -217,28 +200,13 @@ function (update::_DefinitionUpdate)(R::Quadratic,
     return R
 end
 
-function (::_DefinitionCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                                Q::Quadratic)::Quadratic
-    target, representative, compressed =
-        only(T.lowRank), only(R.lowRank), only(Q.lowRank)
-    T.c = λ * R.c + ν * Q.c
-    T.b .= λ .* R.b .+ ν .* Q.b
-    view(target.U, :, 1) .= λ .* view(representative.U, :, 1) .+
-                            ν .* view(compressed.U, :, 1)
-    # The direction and the core, copied, never rounded.
-    view(target.U, :, 2) .= view(representative.U, :, 2)
-    target.β .= representative.β
-    target.C .= representative.C
-    return T
-end
-
 # The complex lift's: the real parts of yᵢ − xᵢ(xᴴw) and of −ξᵢ(ξᴴw) in the
 # rows 1:n, the imaginary parts in the rows n+1:2n.
-function (errors::_DefinitionErrors)(E::AbstractMatrix, x::AbstractVector,
-                                     Y::AbstractMatrix)::AbstractMatrix
-    w = errors.w
+function _errors!(data::_DefinitionData, E::AbstractMatrix,
+                  x::AbstractVector, Y::AbstractMatrix)::AbstractMatrix
+    w = data.w
     nx = length(w)
-    if errors.complex
+    if data.complex
         re, im = 1:nx, nx+1:2nx
         ξ, η = view(x, 1:nx), view(x, nx+1:2nx)
         t = _sumOf(_innerTerm, ξ, w)                     # xᴴw

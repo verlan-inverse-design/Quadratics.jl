@@ -105,7 +105,7 @@ DEBUGGING &&
     for shape in RULE_FAMILY_SHAPES
         (; cases, data) = ruleFamilies(rng, T, shape)
         # The Gram of the ports' rows at each pixel, against the matrices'.
-        G = first(cases)[2].errors!.data.G
+        G = first(cases)[2].data.G
         L = vcat([Matrix{T}(I, shape.n, shape.n)], data.ports)
         @test all(abs(G[i, j, l] - dot(L[l][i, :], L[j][i, :])) <=
                   tol * dot(abs.(L[j][i, :]), abs.(L[l][i, :]))
@@ -166,7 +166,7 @@ DEBUGGING &&
             Θ = randomPortBlocks(rng, T, n, r), ports)
     base = RuleFamily(B.to(DensePortRule(ports...)), B.to(data.Θ);
                       c = B.to(data.c), b = B.to(data.b), label = :equality)
-    G = base.errors!.data.G
+    G = base.data.G
     L = vcat([Matrix{T}(I, n, n)], ports)
     @test G isa B.array &&
           all(abs(Array(G)[i, j, l] - dot(L[l][i, :], L[j][i, :])) <=

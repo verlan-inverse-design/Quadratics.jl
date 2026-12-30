@@ -451,8 +451,8 @@ function updateRepresentative!(L::Lagrangian, f::Integer, r::AbstractVector;
                                instance::Integer = 1)::Lagrangian
     family = _family(L, f)
     j = _instanceIndex(L, f, instance)
-    family.update!(L.representatives[j],
-                   _movedTo(_deviceArray(L.objective), r))
+    _update!(family.data, L.representatives[j],
+             _movedTo(_deviceArray(L.objective), r))
     L.written[j] = true
     _resetEvalSlots!(L)
     return L
@@ -500,8 +500,8 @@ function compress!(L::Lagrangian; families = nothing,
         for i in chosen
             λ = m[o+i]
             (scaled && iszero(λ)) && continue
-            family.combine!(Q, λ, L.representatives[o+i],
-                            scaled ? one(ν) : ν, Q)
+            _combine!(family.data, Q, λ, L.representatives[o+i],
+                      scaled ? one(ν) : ν, Q)
             scaled = true
             m[o+i] = 0
         end
@@ -1214,18 +1214,16 @@ function _structureCopies(families, representatives
 end
 
 # A family in the element type T: its representative converted (a copy, which
-# the Lagrangian owns) and the data of the built-in structures' functions in
-# T's precision, so that no update or point error mixes precisions (a Float64
+# the Lagrangian owns) and the data of a built-in structure in T's
+# precision, so that no update or point error mixes precisions (a Float64
 # vector in a Float32 Lagrangian would run its broadcasts in Float64, slowly
 # on a GPU). A caller's own functions are kept. A scalar constraint pairs its
 # converted representative.
 function _familyInEltype(::Type{T},
                          family::ConstraintFamily)::ConstraintFamily where {T}
     R = Quadratic{T}(family.representative)
-    errors! = _isScalar(family) ? _ScalarErrors(R) :
-                                  _inPrecision(T, family.errors!)
-    return _familyWith(family; representative = R,
-                       update! = _inPrecision(T, family.update!), errors!)
+    data = _isScalar(family) ? _ScalarData(R) : _inPrecision(T, family.data)
+    return _familyWith(family; representative = R, data)
 end
 
 # The element type of family f's quadratics in a Lagrangian of element type

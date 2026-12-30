@@ -1,47 +1,58 @@
 # The types of the constraint families (src/qcqp/families/).
 
 # A collection of underlying constraints that share one structure: the
-# representative R (a quadratic on the family's own blocks), the functions
-# that write a vector into it (update!), combine λR + νQ within the structure
-# (combine!) and give the point errors of the underlying constraints
-# (errors!), their number n_f (which sizes the point errors E_f,
-# n_f × (1 + K)), the placement of the family's blocks, its label, the
-# columns that no function writes, and optionally the cross pairings of the
-# fields with the underlying constraints (crossPairings!), the pairings of
-# the moment's columns with each of them (pairings!), the derivative of the
-# point errors along a motion of the moment's factor (errorsAlong!) and the
-# squared norms of the errors' gradients there (gradientNorms!), nothing for
-# the built-in closed forms or what errors! gives without them (its
-# polarization; for the norms, an estimate by probes). A family without a
-# combine function (FC = Nothing) is a scalar constraint: one constraint,
-# entering as λR, with no compressed constraint. Constructors and
-# documentation: src/qcqp/families/family.jl.
-struct ConstraintFamily{Q<:Quadratic, FU, FC, FE, FX, FP, FQ, FA, FN}
+# representative R (a quadratic on the family's own blocks), the structure's
+# data, their number n_f (which sizes the point errors E_f, n_f × (1 + K)),
+# the placement of the family's blocks, its label and the columns that
+# nothing writes. The data say what the structure is, and the family's
+# functions are methods on them (src/qcqp/families/): writing a vector into
+# the representative (update!), combining λR + νQ within the structure
+# (combine!), the point errors of the underlying constraints (errors!), and
+# the cross pairings of the fields with them, the pairings of the moment's
+# columns with each, the derivative of the point errors along a motion of
+# the moment's factor and the squared norms of the errors' gradients there
+# (crossPairings!, pairings!, errorsAlong!, gradientNorms!). A built-in
+# structure has a struct of its data, below, and closed forms for all of
+# them; a caller's own structure is its functions (`_OwnFunctions`). A
+# family's functions are read off it as they were given:
+# `family.update!(R, r)`, `family.errors!(E, x, Y)` and so on
+# (src/qcqp/families/family.jl, which has the constructors and the
+# documentation).
+struct ConstraintFamily{Q<:Quadratic, D}
     representative::Q
-    update!::FU
-    combine!::FC
-    errors!::FE
+    data::D
     count::Int                           # n_f
     into::Union{Nothing, Vector{Int}}    # nothing: the Lagrangian's first
     label::Symbol                        # :equality or :inequality
-    fixedColumns::FX                     # an entry of sumPlan's fixedColumns
-    crossPairings!::FP                   # nothing: closed form or polarization
-    pairings!::FQ                        # nothing: closed form or polarization
-    errorsAlong!::FA                     # nothing: closed form or polarization
-    gradientNorms!::FN                   # nothing: closed form or probes
+    fixedColumns::Any                    # an entry of sumPlan's fixedColumns
 end
 
-# The functions of the built-in structures, as callable structs that hold the
-# family's data, so that `adapt` moves them with the Lagrangian.
+# A caller's own structure: the functions as they were given, the last four
+# nothing where there is none (the pairings and the derivative then come
+# from the polarization of errors!, and the norms from probes). A structure
+# without a combine function is a scalar constraint.
+struct _OwnFunctions{FU, FC, FE, FP, FQ, FA, FN}
+    update!::FU
+    combine!::FC
+    errors!::FE
+    crossPairings!::FP
+    pairings!::FQ
+    errorsAlong!::FA
+    gradientNorms!::FN
+end
+
+# One of a family's functions as a value, for a built-in structure: the
+# function `name` on the structure's data (`family.update!` and the like;
+# `_familyFunction`).
+struct _FamilyFunction{name, D}
+    data::D
+end
+
+# The data of the built-in structures. `adapt` moves them with the
+# Lagrangian.
 
 # DiagonalFamily: qᵢ(x) = c₀ᵢ + 2 Re(conj(b₀ᵢ)xᵢ) − d₀ᵢ|xᵢ|².
-struct _DiagonalUpdate{C, B, D}
-    c₀::C
-    b₀::B
-    d₀::D
-end
-struct _DiagonalCombine end
-struct _DiagonalErrors{C, B, D}
+struct _DiagonalData{C, B, D}
     c₀::C
     b₀::B
     d₀::D
@@ -50,13 +61,7 @@ end
 # ProductFamily: qᵢ(x) = Re[conj(sᵢxᵢ + tᵢ)(aᴴx + α)], i over the rows of
 # the written blocks, which are consecutive (`rows`, of the family's
 # variable; all of it by default).
-struct _ProductUpdate{S, T}
-    s::S
-    t::T
-    rows::UnitRange{Int}
-end
-struct _ProductCombine end
-struct _ProductErrors{S, T, A, N<:Number}
+struct _ProductData{S, T, A, N<:Number}
     s::S
     t::T
     a::A
@@ -72,21 +77,12 @@ end
 # each block's linear part and diagonal (through the representative's rows,
 # `layout`) and the couplings' values; the errors read each block's
 # coordinates, gathered from the rows where the representative is mixed.
-struct _PointwiseUpdate{C, TB, TD, TΞ}
+struct _PointwiseData{C, TB, TD, TΞ}
     c::C
     B::TB                         # n × m, complex where any block is
     D::TD                         # n × m, real
     pairs::Vector{Tuple{Int, Int}}
     Ξ::TΞ                         # n × (number of pairs)
-    layout::BlockLayout
-end
-struct _PointwiseCombine end
-struct _PointwiseErrors{C, TB, TD, TΞ}
-    c::C
-    B::TB
-    D::TD
-    pairs::Vector{Tuple{Int, Int}}
-    Ξ::TΞ
     layout::BlockLayout
 end
 
@@ -105,25 +101,17 @@ struct _RuleData{C, TB, TΘ, TG, R<:RulePart}
     G::TG                         # n × r × r
     rule::R
 end
-struct _RuleUpdate{TData<:_RuleData}
-    data::TData
-end
-struct _RuleCombine end
-struct _RuleErrors{TData<:_RuleData}
-    data::TData
-end
 
 # ScalarConstraint: one constraint q, whose point errors pair q with each
-# column.
-struct _ScalarUpdate end
-struct _ScalarErrors{Q<:Quadratic}
+# column; it enters as λR, with no compressed constraint.
+struct _ScalarData{Q<:Quadratic}
     q::Q
 end
 
 # LiftedFamily: the pairing of two columns of a lift's moment under each
 # constraint of a pointwise structure (a PointwiseFamily's data, or a
 # DiagonalFamily's as one block: c, and B, D and Ξ as columns, as
-# `_PointwiseUpdate` holds them). A column is the point's, (1, x), or a
+# `_PointwiseData` holds them). A column is the point's, (1, x), or a
 # variable field's, (wᵀx, y), with the direction w on x; `kind` names the
 # pairing: `:point` (the point's column with a field's), `:square` (a
 # field's with itself) or `:cross` (two fields'). The family's variable is
@@ -158,7 +146,8 @@ end
 const _RuleLiftedData = _LiftedData{<:Any, <:Any, <:Any, <:Any, <:Any,
                                     <:_RuleData}
 
-# Where the update writes the representative's parts: the factor groups
+# A family of lifted copies: its data, and where the update writes the
+# representative's parts: the factor groups
 # whose core carries Σᵢ rᵢcᵢ (`coreGroup`, 0 for none, with the core's
 # pattern, so that C = (Σᵢ rᵢcᵢ)·pattern) and those whose first column
 # carries r ∘ Bₖ on the rows `written[j][k]` of group `columnGroups[j]`'s
@@ -177,7 +166,10 @@ const _RuleLiftedData = _LiftedData{<:Any, <:Any, <:Any, <:Any, <:Any,
 # For a rule family's copies the update also writes the rule term's
 # parameter: r ∘ Θ for `:square`, and otherwise r ∘ Θ/2 between the two
 # columns' ports (`_writeRuleLifted!`).
-struct _LiftedUpdate{TData<:_LiftedData, TP}
+# The combine rule follows the same places: the core of group `coreGroup`,
+# and the first columns of every other group (one, or two for the complex
+# lift); and a rule family's copies' rule term, by combineParameters!.
+struct _LiftedCopies{TData<:_LiftedData, TP}
     data::TData
     coreGroup::Int
     pattern::TP
@@ -189,52 +181,32 @@ struct _LiftedUpdate{TData<:_LiftedData, TP}
     couplingSources::Vector{Tuple{Symbol, Int}}
     halved::Bool
 end
-# The combine rule: the core of group `coreGroup`, and the first `written`
-# columns of every other group (one, or two for the complex lift); and a
-# rule family's copies' rule term, by combineParameters!.
-struct _LiftedCombine
-    coreGroup::Int
-    written::Int
-end
-struct _LiftedErrors{TData<:_LiftedData}
-    data::TData
-end
 
 # DefinitionFamily: qᵢ(x, y) = yᵢ − xᵢ(wᵀx), the definition of the variable
 # field y = x(wᵀx) of a lift along the direction w, on x's blocks and their
 # copies (rows 1:nₓ and nₓ+1:2nₓ). With `complex`, the complex lift's,
 # qᵢ = yᵢ − xᵢ(xᴴw) on complex blocks, whose real and imaginary parts are
 # two constraints (rows 1:nₓ and nₓ+1:2nₓ of the point errors).
-struct _DefinitionUpdate
-    nx::Int
-    complex::Bool
-end
-struct _DefinitionCombine end
-struct _DefinitionErrors{TW}
-    w::TW
+struct _DefinitionData{TW}
+    w::TW                         # nₓ
     complex::Bool
 end
 
-# The built-in structures, as aliases of ConstraintFamily with their
-# functions' types and the representative's element type T:
+# The data of the built-in structures that have a compressed constraint,
+# which one combine rule serves (`_combine!`).
+const _BuiltInData = Union{_DiagonalData, _ProductData, _PointwiseData,
+                           _RuleData, _LiftedCopies, _DefinitionData}
+
+# The built-in structures, as aliases of ConstraintFamily with their data's
+# type and the representative's element type T:
 # `family isa DiagonalFamily` tests a family's structure,
 # `family isa DiagonalFamily{Float32}` its element type too, and
 # `DiagonalFamily{T}(…)` builds one in T.
-const DiagonalFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_DiagonalUpdate,
-                                           _DiagonalCombine, <:_DiagonalErrors}
-const ProductFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_ProductUpdate,
-                                          _ProductCombine, <:_ProductErrors}
-const ScalarConstraint{T} = ConstraintFamily{<:Quadratic{T}, _ScalarUpdate,
-                                             Nothing, <:_ScalarErrors}
-const PointwiseFamily{T} = ConstraintFamily{<:Quadratic{T},
-                                            <:_PointwiseUpdate,
-                                            _PointwiseCombine,
-                                            <:_PointwiseErrors}
-const RuleFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_RuleUpdate,
-                                       _RuleCombine, <:_RuleErrors}
-const LiftedFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_LiftedUpdate,
-                                         _LiftedCombine, <:_LiftedErrors}
+const DiagonalFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_DiagonalData}
+const ProductFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_ProductData}
+const ScalarConstraint{T} = ConstraintFamily{<:Quadratic{T}, <:_ScalarData}
+const PointwiseFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_PointwiseData}
+const RuleFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_RuleData}
+const LiftedFamily{T} = ConstraintFamily{<:Quadratic{T}, <:_LiftedCopies}
 const DefinitionFamily{T} = ConstraintFamily{<:Quadratic{T},
-                                             _DefinitionUpdate,
-                                             _DefinitionCombine,
-                                             <:_DefinitionErrors}
+                                             <:_DefinitionData}
