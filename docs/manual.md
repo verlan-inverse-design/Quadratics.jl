@@ -479,6 +479,14 @@ counts.status, counts.λ                       # (:notConcave, nothing)
 
 The direct methods are the ground truth and work in $O(n)$ per count on diagonal-plus-factored quadratics; the iterative ones are for problems with no structure to factor (developer notes §6, §7).
 
+A method is a value, and `withFields(method; changes...)` is the method with the named options replaced and every other one as it is, for a program that was given a method and changes one option of it:
+
+```julia
+method = Quad.ConjugateGradient(; maxIterations = 500)
+loose = Quad.withFields(method; tolerance = 1e-6)
+(loose.tolerance, loose.maxIterations)           # (1.0e-6, 500)
+```
+
 ### 3.5 The linear algebra underneath
 
 The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
@@ -1659,7 +1667,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `weightedSum`, `weightedSum!`, `scale`, `scale!` | §2.6 |
 | `adapt` | §2.7 |
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
-| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
+| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient`, `withFields` | §3.1, §3.2, §3.4 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
 | `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Twice64`, `extendedType` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
