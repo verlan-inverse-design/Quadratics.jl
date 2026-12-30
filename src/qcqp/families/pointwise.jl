@@ -45,9 +45,8 @@ function (::Type{DiagonalFamily{T}})(c₀::AbstractVector, b₀::AbstractVector,
     r = _familyWeights(weights, n, b₀, real(T))
     representative = Quadratic{T}(n; c = sum(r .* c₀), b = r .* b₀,
                                   D = r .* d₀)
-    return _newFamily(representative, _DiagonalUpdate(c₀, b₀, d₀),
-                      _DiagonalCombine(), _DiagonalErrors(c₀, b₀, d₀), n,
-                      label, into, nothing)
+    return _newFamily(representative, _DiagonalData(c₀, b₀, d₀), n, label,
+                      into, nothing)
 end
 
 function (::Type{DiagonalFamily})(c₀::AbstractVector, b₀::AbstractVector,
@@ -144,9 +143,7 @@ function (::Type{PointwiseFamily{T}})(n::Integer; fields, c = 0, b = 0, d = 0,
         fields = mixed ? fields : nothing)
     layout = representative.layout
     return _newFamily(representative,
-                      _PointwiseUpdate(c, B, D, pairs, Ξ, layout),
-                      _PointwiseCombine(),
-                      _PointwiseErrors(c, B, D, pairs, Ξ, layout), n, label,
+                      _PointwiseData(c, B, D, pairs, Ξ, layout), n, label,
                       into, nothing)
 end
 
@@ -163,24 +160,17 @@ function (::Type{PointwiseFamily})(n::Integer; fields, c = 0, b = 0, d = 0,
 end
 
 # DiagonalFamily: the representative for r is Σᵢ rᵢqᵢ.
-function (update::_DiagonalUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
-    R.c = sum(r .* update.c₀)
-    R.b .= r .* update.b₀
-    R.D.diag .= r .* update.d₀
+function _update!(data::_DiagonalData, R::Quadratic,
+                  r::AbstractVector)::Quadratic
+    R.c = sum(r .* data.c₀)
+    R.b .= r .* data.b₀
+    R.D.diag .= r .* data.d₀
     return R
 end
 
-function (::_DiagonalCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                              Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b .= λ .* R.b .+ ν .* Q.b
-    T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag
-    return T
-end
-
-function (errors::_DiagonalErrors)(E::AbstractMatrix, x::AbstractVector,
-                                   Y::AbstractMatrix)::AbstractMatrix
-    (; c₀, b₀, d₀) = errors
+function _errors!(data::_DiagonalData, E::AbstractMatrix, x::AbstractVector,
+                  Y::AbstractMatrix)::AbstractMatrix
+    (; c₀, b₀, d₀) = data
     view(E, :, 1) .= c₀ .+ 2 .* real.(conj.(b₀) .* x) .- d₀ .* abs2.(x)
     size(Y, 2) > 0 && (view(E, :, 2:size(E, 2)) .= .-d₀ .* abs2.(Y))
     return E
@@ -189,8 +179,9 @@ end
 # PointwiseFamily: the representative for r is Σᵢ rᵢqᵢ, each block's
 # entries written through the representative's rows (`_writeBlock!`), each
 # coupling's values in its field.
-function (update::_PointwiseUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
-    (; c, B, D, Ξ, layout) = update
+function _update!(data::_PointwiseData, R::Quadratic,
+                  r::AbstractVector)::Quadratic
+    (; c, B, D, Ξ, layout) = data
     R.c = sum(r .* c)
     for k in axes(B, 2)
         _writeBlock!(R.b, layout, k, r, view(B, :, k))
@@ -203,43 +194,30 @@ function (update::_PointwiseUpdate)(R::Quadratic, r::AbstractVector)::Quadratic
     return R
 end
 
-function (::_PointwiseCombine)(T::Quadratic, λ::Real, R::Quadratic, ν::Real,
-                               Q::Quadratic)::Quadratic
-    T.c = λ * R.c + ν * Q.c      # reads Q.c before writing T.c, which may be it
-    T.b .= λ .* R.b .+ ν .* Q.b
-    T.D.diag .= λ .* R.D.diag .+ ν .* Q.D.diag
-    for (target, x, y) in zip(something(T.couplings, ()),
-                              something(R.couplings, ()),
-                              something(Q.couplings, ()))
-        target.ξ .= λ .* x.ξ .+ ν .* y.ξ
-    end
-    return T
-end
-
-function (errors::_PointwiseErrors)(E::AbstractMatrix, x::AbstractVector,
-                                    Y::AbstractMatrix)::AbstractMatrix
-    (; c, B, D, pairs, Ξ) = errors
-    z = _pointwiseCoordinates(errors, x)
+function _errors!(data::_PointwiseData, E::AbstractMatrix,
+                  x::AbstractVector, Y::AbstractMatrix)::AbstractMatrix
+    (; c, B, D, pairs, Ξ) = data
+    z = _pointwiseCoordinates(data, x)
     e = view(E, :, 1)
     e .= c
     for k in axes(B, 2)
-        zₖ = _pointwiseBlock(z, errors, k)
+        zₖ = _pointwiseBlock(z, data, k)
         e .+= 2 .* real.(conj.(view(B, :, k)) .* zₖ) .-
               view(D, :, k) .* abs2.(zₖ)
     end
     for (p, (k, l)) in enumerate(pairs)
-        e .-= 2 .* real.(conj.(_pointwiseBlock(z, errors, k)) .*
-                         view(Ξ, :, p) .* _pointwiseBlock(z, errors, l))
+        e .-= 2 .* real.(conj.(_pointwiseBlock(z, data, k)) .*
+                         view(Ξ, :, p) .* _pointwiseBlock(z, data, l))
     end
     size(Y, 2) == 0 && return E
-    Z = _pointwiseCoordinates(errors, Y)
+    Z = _pointwiseCoordinates(data, Y)
     F = fill!(view(E, :, 2:size(E, 2)), 0)
     for k in axes(D, 2)
-        F .-= view(D, :, k) .* abs2.(_pointwiseBlock(Z, errors, k))
+        F .-= view(D, :, k) .* abs2.(_pointwiseBlock(Z, data, k))
     end
     for (p, (k, l)) in enumerate(pairs)
-        F .-= 2 .* real.(conj.(_pointwiseBlock(Z, errors, k)) .*
-                         view(Ξ, :, p) .* _pointwiseBlock(Z, errors, l))
+        F .-= 2 .* real.(conj.(_pointwiseBlock(Z, data, k)) .*
+                         view(Ξ, :, p) .* _pointwiseBlock(Z, data, l))
     end
     return E
 end
@@ -360,14 +338,14 @@ end
 
 # The coordinates of a pointwise family's blocks in its vectors (or the
 # columns of a matrix): gathered from the rows for a mixed family.
-_pointwiseCoordinates(errors::_PointwiseErrors,
+_pointwiseCoordinates(data::_PointwiseData,
                       X::AbstractVecOrMat)::AbstractVecOrMat =
-    isMixed(errors.layout) ? _gatherCoordinates(X, errors.layout, nothing) : X
+    isMixed(data.layout) ? _gatherCoordinates(X, data.layout, nothing) : X
 
 # Block k of the coordinates Z of a pointwise family's vectors.
-_pointwiseBlock(Z::AbstractVecOrMat, errors::_PointwiseErrors,
+_pointwiseBlock(Z::AbstractVecOrMat, data::_PointwiseData,
                 k::Integer)::AbstractVecOrMat =
-    _rowView(Z, (k - 1) * length(errors.c) + 1 : k * length(errors.c))
+    _rowView(Z, (k - 1) * length(data.c) + 1 : k * length(data.c))
 
 # The data of a pointwise structure that lifted copies are built from: a
 # DiagonalFamily's as one block, a PointwiseFamily's as they are; on blocks
@@ -378,19 +356,19 @@ _pointwiseBlock(Z::AbstractVecOrMat, errors::_PointwiseErrors,
 function _pointwiseData(base::ConstraintFamily)::NamedTuple
     rule = nothing
     if base isa DiagonalFamily
-        (; c₀, b₀, d₀) = base.errors!
+        (; c₀, b₀, d₀) = base.data
         n = length(c₀)
         data = (c = c₀, B = reshape(b₀, n, 1), D = reshape(d₀, n, 1),
                 pairs = Tuple{Int, Int}[], Ξ = similar(c₀, n, 0))
     elseif base isa PointwiseFamily
-        (; c, B, D, pairs, Ξ, layout) = base.errors!
+        (; c, B, D, pairs, Ξ, layout) = base.data
         isMixed(layout) && throw(ArgumentError(
             "lifted copies are built for a family on blocks of one field, " *
             "real or complex; got a mixed one (developer notes §10, " *
             "\"Lifted copies\")"))
         data = (; c, B, D, pairs, Ξ)
     elseif base isa RuleFamily
-        rule = base.errors!.data
+        rule = base.data
         eltype(base.representative) <: Real || throw(ArgumentError(
             "lifted copies of a RuleFamily are built for real data: the " *
             "complex lift's products of two linear forms need a mixed " *
