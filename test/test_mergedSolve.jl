@@ -368,13 +368,35 @@ DEBUGGING &&
 @testset "the merged solve: rule parts, held to equalities too \
           ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(53)
+    # (Draws of its own for what follows the solves: the instances stay
+    # those of before.)
+    own = Xoshiro(54)
     merged = DirectSolve(T; merged = true)
+    # The count and the status by it, against the exact count.
+    function counted(result, ref)
+        @test result.negativeCount == exactCount(ref)
+        @test result.status === exactStatus(ref, 0)
+    end
+    # With a wall's span named (any span serves: the least eigenvector's):
+    # the solve and the fields of wall sources.
+    function spanned(host, ref)
+        wall = B.to(T.(ref.vectors[:, 1:1]))
+        result = solve(B.to(host); method = merged, wall)
+        @test haskey(result.details, :merged)
+        @test result.details.merged.span == 1
+        @test mergedError(result.x, onS(ref), T) <= 64
+        W = rnd(own, T, host.n, 2)
+        fields = solve(B.to(host), B.to(W); method = merged, wall)
+        @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
+    end
     for shape in RULE_SHAPES
         host = ruleQuadratic(rng, T; shape..., shift = 6.0)
         ref = heldReference(host)
         result = solve(B.to(host); method = merged)
         @test haskey(result.details, :merged)
         @test mergedError(result.x, onS(ref), T) <= 64
+        counted(result, ref)
+        spanned(host, ref)
         # Held to equalities, which the bordered systems of rule parts
         # refuse.
         held = ruleQuadratic(rng, T; shape..., shift = 6.0, extra = sizes ->
@@ -386,7 +408,29 @@ DEBUGGING &&
         result = solve(B.to(held); method = merged)
         @test haskey(result.details, :merged)
         @test mergedError(result.x, onS(ref), T) <= 64
+        counted(result, ref)
+        spanned(held, ref)
     end
+    # Unshifted, the core indefinite: counts that are not zero, held to
+    # equalities or not; without the status counts, none reported.
+    for shape in RULE_SHAPES, equalities in (0, 2)
+        host = ruleQuadratic(own, T; shape..., extra = sizes ->
+            equalities == 0 ? [] :
+            [Quadratics.Equalities(rnd(own, T, sum(sizes), equalities),
+                                   rnd(own, T, equalities))])
+        ref = heldReference(host)
+        result = solve(B.to(host); method = merged)
+        @test haskey(result.details, :merged)
+        @test mergedError(result.x, onS(ref), T) <= 64
+        counted(result, ref)
+    end
+    host = ruleQuadratic(own, T; first(RULE_SHAPES)...)
+    ref = heldReference(host)
+    quiet = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                   statusCounts = false))
+    @test haskey(quiet.details, :merged)
+    @test quiet.status === :converged && quiet.negativeCount === nothing
+    @test mergedError(quiet.x, onS(ref), T) <= 64
 end
 
 DEBUGGING &&
@@ -430,6 +474,17 @@ DEBUGGING &&
         @test result.status === :converged
         @test mergedError(result.x, onS(ref), T) <= 64
     end
+    # With a wall's span named (any span serves: the least eigenvector's):
+    # the rule's span point, its held quadratic's block by iterations.
+    host = ruleQuadratic(rng, T; kind = :operator, factorization = false,
+                         preconditioner = :identity, shift = 6.0)
+    ref = heldReference(host)
+    wall = B.to(T.(ref.vectors[:, 1:1]))
+    result = solve(B.to(host); method = DirectSolve(T; merged = true), wall)
+    @test haskey(result.details, :merged)
+    @test result.details.merged.span == 1
+    @test result.status === :converged
+    @test mergedError(result.x, onS(ref), T) <= 64
 end
 
 DEBUGGING &&
