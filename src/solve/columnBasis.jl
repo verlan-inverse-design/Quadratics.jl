@@ -1509,20 +1509,34 @@ end
 # type X of the working type T, in which R̃ and β̃ come: the core and the
 # force of a group on its unit columns before they are decomposed, by
 # themselves for a caller that takes them so (called where `_extended` has
-# set that precision). Two products, R̃C and then (R̃C)R̃ᴴ, each a sum over
-# the entries that are not zero: of C, and of a column of R̃ from its first
-# to its last (one entry for a column that the basis kept). The terms of
-# an entry are added in the order of the columns, whatever is zero beside
-# them, so that the sums are the same on every version of Julia. The sizes
-# of the terms go with them in the type of X's first word, those through a
-# column that `left` the basis apart, and an entry of W or f is zero where
-# `_decomposedForm` says so (developer notes §6, "The core where its terms
-# cancel", *The wide core by its entries*).
+# set that precision). An entry of W or f is zero where `_decomposedForm`
+# says so. It is the sum of one term with the weight one (`_coreTerm`,
+# `_summedCore`): a caller whose core is a sum over terms with weights that
+# change from point to point makes the terms once and sums them at each
+# point.
 function _wideCore(::Type{T}, R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix,
                    left::AbstractVector{Bool}, rounding::Real
                    )::Tuple{Matrix{X}, Vector{X}, Real} where {T, X}
+    return _summedCore(T, (_coreTerm(R̃, β̃, C, left),), (true,), rounding)
+end
+
+# One term of a group's core on the group's unit columns: W = R̃CR̃ᴴ,
+# f = R̃Cβ̃ and κ = β̃ᴴCβ̃ in the extended type X, in which R̃ and β̃ come
+# (the term's own columns of the coefficients and its offsets), with the
+# sizes of the terms of every entry and no entry taken for zero yet.
+# Two products, R̃C and then (R̃C)R̃ᴴ, each a sum over the entries that are
+# not zero: of C, and of a column of R̃ from its first to its last (one
+# entry for a column that the basis kept). The terms of an entry are added
+# in the order of the columns, whatever is zero beside them, so that the
+# sums are the same on every version of Julia. The sizes of the terms go
+# with them in the type of X's first word, those through a column that
+# `left` the basis apart (developer notes §6, "The core where its terms
+# cancel", *The wide core by its entries* and *A core that is a sum over
+# terms*). Called where `_extended` has set X's precision.
+function _coreTerm(R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix,
+                   left::AbstractVector{Bool})::_CoreTerm where {X}
     m, r = size(R̃)
-    Size = real(X) === Twice64 ? Float64 : real(X)
+    Size = _sizeType(X)
     A, α = _sizeIn.(Size, R̃), _sizeIn.(Size, β̃)
     spans = [_nonzeroSpan(view(R̃, :, j)) for j in 1:r]
     # R̃C with the sizes of its terms, a column of C at a time, the rows
@@ -1565,19 +1579,86 @@ function _wideCore(::Type{T}, R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix
             end
         end
     end
-    W = (W .+ W') ./ 2
+    return _CoreTerm((W .+ W') ./ 2, f, real(κ), terms, lost, along,
+                     lostAlong)
+end
+
+# A group's core and force at a point from its terms and their weights
+# there, W = Σₜ αₜWₜ, f = Σₜ αₜfₜ and κ = Σₜ αₜκₜ (`parts` and `weights`,
+# one real weight a term, at least one term), in new arrays: the terms are
+# not written, so that they serve the next point. The sizes of an entry's
+# terms are the terms' own by |αₜ|, and the entry is zero where it is so
+# to the rounding of its sum, or to that of the coefficients of the
+# columns that left the basis, which are right to `rounding` of the working
+# type T's precision (`_decomposedForm`). A W of Hermitian terms with real
+# weights is Hermitian to the bit.
+function _summedCore(::Type{T}, parts, weights, rounding::Real
+                     )::Tuple{Matrix, Vector, Real} where {T}
+    weighted = zip(parts, weights)
+    W = sum(α .* part.W for (part, α) in weighted)
+    f = sum(α .* part.f for (part, α) in weighted)
+    κ = sum(α * part.κ for (part, α) in weighted)
+    terms = sum(abs(α) .* part.terms for (part, α) in weighted)
+    lost = sum(abs(α) .* part.lost for (part, α) in weighted)
+    along = sum(abs(α) .* part.along for (part, α) in weighted)
+    lostAlong = sum(abs(α) .* part.lostAlong for (part, α) in weighted)
+    X, Size = eltype(W), eltype(terms)
     ofSum = Size(_WIDE_SUM * eps(real(X)))
     ofLeft = Size(_LEFT_TO * eps(real(T)) * rounding)
-    for b in 1:m, a in 1:m
+    for b in axes(W, 2), a in axes(W, 1)
         _sizeIn(Size, W[a, b]) <= ofLeft * lost[a, b] + ofSum * terms[a, b] &&
             (W[a, b] = zero(X))
     end
-    for a in 1:m
+    for a in eachindex(f)
         _sizeIn(Size, f[a]) <= ofLeft * lostAlong[a] + ofSum * along[a] &&
             (f[a] = zero(X))
     end
-    return W, f, real(κ)
+    return W, f, κ
 end
+
+# What the stored core C of a group is besides its terms' sum at their
+# weights, C − Σₜ αₜCₜ with Cₜ on the term's `columns` of the group, as a
+# term: the rounding of the sum that made the quadratic, of the size of the
+# working precision's ε times the terms, where the terms' own sum has
+# none. With it at the weight one, `_summedCore` gives the core and force
+# of the group as it is stored, to the extended type's rounding, as
+# `_wideCore` does from C whole; without it, those of the terms' sum, which
+# is another quadratic by that rounding. Its products are whole matrices'
+# in the working type T (the extended one for BigFloat, which has no other
+# precision here), whose rounding of them is the extended type's of the
+# core's own, and the sizes of its terms, ε of the others', are left at
+# zero. An ArgumentError where C is further from the sum than a sum's
+# rounding: the terms or their weights are then not those that C was
+# summed from.
+function _roundingTerm(::Type{T}, R̃::Matrix{X}, β̃::Vector{X},
+                       C::AbstractMatrix, cores, columns, weights
+                       )::_CoreTerm where {T, X}
+    rest, sizes = convert(Matrix{X}, C), zeros(real(T), size(C))
+    for (own, core, α) in zip(columns, cores, weights)
+        view(rest, own, own) .-= α .* X.(core)
+        view(sizes, own, own) .+= abs(α) .* abs.(core)
+    end
+    bound = (length(cores) + 1) * eps(real(T))
+    all(_sizeIn.(real(T), rest) .<= bound .* sizes) ||
+        throw(ArgumentError(
+            "the group's core is not the sum of its terms by their weights " *
+            "to the rounding of that sum"))
+    W = real(T) <: BigFloat ? X : T
+    R, β, Δ = convert(Matrix{W}, R̃), convert(Vector{W}, β̃),
+              convert(Matrix{W}, rest)
+    onto = multiply(R, Δ)
+    core = hermitianPart(multiply(R, Matrix(onto')))
+    κ = real(innerProduct(β, multiply(Δ, β)))
+    m, Size = size(R̃, 1), _sizeType(X)
+    return _CoreTerm(convert(Matrix{X}, core),
+                     convert(Vector{X}, multiply(onto, β)), real(X)(κ),
+                     zeros(Size, m, m), zeros(Size, m, m), zeros(Size, m),
+                     zeros(Size, m))
+end
+
+# The type of the sizes of the terms of a sum in the extended type X: that
+# of X's first word.
+_sizeType(::Type{X}) where {X} = real(X) === Twice64 ? Float64 : real(X)
 
 # |x| in the real type S of a size, for x of the extended type or of the
 # working one (a complex number's parts are taken into S first, so that
