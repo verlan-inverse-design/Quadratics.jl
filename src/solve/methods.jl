@@ -576,3 +576,8 @@ end
 # (field by field, so that an option added to DirectSolve is kept too).
 _withoutStatusCounts(method::DirectSolve)::DirectSolve =
     _withFields(method; statusCounts = false)
+
+# The method by the bordered systems alone, for what the merged solve has
+# declined: with `merged = false` and every other option as it is.
+_withoutMerged(method::DirectSolve)::DirectSolve =
+    method.merged ? _withFields(method; merged = false) : method

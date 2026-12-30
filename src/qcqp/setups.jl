@@ -13,13 +13,32 @@
 # span (`_sameSpan`), and otherwise a new one in the workspace, without the
 # counts of the status (with the span, on S by the slot's projector where
 # the slot is held to equalities).
+#
+# The merged solve's setup (`DirectSolve`'s `merged`) is of the slot's
+# quadratic as it is assembled, with no solved form (`_mergedSlotSetup`);
+# what it declines has the bordered systems' (`_borderedSlotSetup`).
 function _slotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
                     workspace::Workspace,
                     wall::Union{Nothing, AbstractMatrix} = nothing,
                     setup::Union{Nothing, SolveSetup} = nothing
-                    )::Union{_DirectSetup, _ChunkedSetup, _WallSetup}
+                    )::Union{_DirectSetup, _ChunkedSetup, _WallSetup,
+                             _MergedSetup}
+    merged = _mergedSlotSetup(s, method, wall, setup)
+    merged === nothing || return merged
+    return _borderedSlotSetup(L, s, method, workspace, wall, setup)
+end
+
+# The bordered systems' setup of a direct solve of the slot, on its solved
+# form: the caller's where it serves, or a new one (`_slotSetup`).
+function _borderedSlotSetup(L::Lagrangian, s::_EvalSlot, method::DirectSolve,
+                            workspace::Workspace,
+                            wall::Union{Nothing, AbstractMatrix} = nothing,
+                            setup::Union{Nothing, SolveSetup} = nothing
+                            )::Union{_DirectSetup, _ChunkedSetup, _WallSetup}
+    method = _withoutMerged(method)
     kept = _keptSetup(s, setup)
-    kept !== nothing && _sameSetup(_setupMethod(kept), method) &&
+    kept isa Union{_DirectSetup, _ChunkedSetup, _WallSetup} &&
+        _sameSetup(_setupMethod(kept), method) &&
         _sameSpan(kept, wall) && return kept
     q = _structural(L, s, setup)
     wall === nothing ||
@@ -68,13 +87,42 @@ function _refinementSetup(s::_EvalSlot, method, wall,
            _sameSpan(kept, wall) ? kept : nothing
 end
 
+# The merged solve's setup of the slot's quadratic as it is assembled, with
+# the wall's span `wall` eliminated where one is named: the one that the
+# caller holds of the slot's solve where it serves (the same options, the
+# status counts aside, and the same span), and otherwise a new one, without
+# the counts of the status, from what the caller's `SolveSetup` keeps of the
+# columns' factor from point to point. Nothing for another method, on a
+# block plan's chunks, where the caller holds a setup of the bordered
+# systems for the slot as it is (the merged solve declined it then), and
+# where the merged solve declines.
+function _mergedSlotSetup(s::_EvalSlot, method,
+                          wall::Union{Nothing, AbstractMatrix} = nothing,
+                          setup::Union{Nothing, SolveSetup} = nothing
+                          )::Union{Nothing, _MergedSetup}
+    _takesMerged(method, s) || return nothing
+    kept = _keptSetup(s, setup)
+    if kept !== nothing
+        return kept isa _MergedSetup &&
+               _sameSetup(_setupMethod(kept), method) &&
+               _sameSpan(kept, wall) ? kept : nothing
+    end
+    return _mergedSetup(_withoutStatusCounts(method), s.quadratic; wall,
+                        held = setup === nothing ? nothing : setup.factor)
+end
+
+# Whether a slot's solve by `method` is the merged solve's to try: its
+# option, off a block plan's chunks.
+_takesMerged(method, s::_EvalSlot)::Bool =
+    _isMerged(method) && !_isChunked(s.blockPlan)
+
 # The setup that a caller's `SolveSetup` holds of the slot as it is
 # assembled now: one made by a solve of this slot (of its solved form,
-# `_structural`) that no assembly has followed. Nothing otherwise, and
-# without a `SolveSetup`.
+# `_structural`, or by the merged solve of its quadratic) that no assembly
+# has followed. Nothing otherwise, and without a `SolveSetup`.
 function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
                     )::Union{Nothing, _DirectSetup, _ChunkedSetup,
-                             _WallSetup, _CGKept}
+                             _WallSetup, _CGKept, _MergedSetup}
     setup === nothing && return nothing
     return _isSetupOf(setup, s) ? setup.setup : nothing
 end
@@ -103,7 +151,7 @@ end
 # it is assembled now.
 function _keepSetup!(setup::SolveSetup, s::_EvalSlot, made)::SolveSetup
     setup.setup = made
-    setup.quadratic = _structural(s)
+    setup.quadratic = made isa _MergedSetup ? s.quadratic : _structural(s)
     setup.assembly = s.assembly
     return setup
 end
@@ -122,10 +170,12 @@ end
 
 # Whether a caller's `SolveSetup` was filled by a solve of the slot as it is
 # assembled now: the setup's quadratic is the slot's solved form, which that
-# solve formed, and no assembly has followed.
+# solve formed (for a merged setup the slot's quadratic, of which it was
+# made), and no assembly has followed.
 _isSetupOf(setup::SolveSetup, s::_EvalSlot)::Bool =
     setup.assembly == s.assembly && setup.quadratic !== nothing &&
-    setup.quadratic === s.solved
+    setup.quadratic === (setup.setup isa _MergedSetup ? s.quadratic :
+                                                        s.solved)
 
 # The wall's span that a `SolveSetup`'s solve took, as its columns were
 # named, or nothing: the default span of the operations given the setup
