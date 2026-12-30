@@ -28,7 +28,7 @@ are at least −‖Ha‖²/(ℓ_B − μ). The solve's accuracy moves the bound'
 tightness, never its validity: H is the solve's residual less μΠṼ = −μX, so
 that with an exact solve the bound gives up μ²‖Xa‖²/(ℓ_B − μ), of the
 second order in the span's coupling to its complement. The largest such μ
-is found by bisection on r × r matrices, below the bottom Ritz value of A
+is found by a search on r × r matrices, below the bottom Ritz value of A
 on Ṽ's span and below ℓ_B, the matrices carrying the products' rounding,
 `roundingUnits`·ε·‖A‖ per unit column, as the split certificate's do
 ([`SplitLanczos`](@ref)).
@@ -287,26 +287,23 @@ end
 # H̃ with ‖H − H̃‖ ≤ η, δS on S and |μ|δS/‖A‖ on G. Below min(θ_V, ℓ_B),
 # where it is not met (S − μG has a negative eigenvalue above θ_V), from
 # the bound of the 2 × 2 norms, the root of (θ_V − μ)(ℓ_B − μ) = ‖H‖²/λ_min(G)
-# at the top, lowered until it is met, then by bisection, as `_splitBound`
-# (`_bisectedBound`, src/splitCertificate.jl). Every μ it returns is met,
+# at the top, lowered until it is met, then by the search of `_splitBound`
+# (`_schurBound`, src/splitCertificate.jl). Every μ it returns is met,
 # whether or not the condition is monotone in μ; −Inf where none is found.
 function _obliqueBound(blocks::NamedTuple, ℓB::RealT)::RealT where {RealT}
     (; S, G, EE, EP, PP, θV, δS, δG, η) = blocks
     crossing = EP + EP'
-    function met(μ)::Bool
-        μ < ℓB || return false
+    function margin(μ)::RealT
+        μ < ℓB || return RealT(-Inf)
         HH = (EE - μ * crossing) + μ^2 * PP
         h = sqrt(max(_largestEigenvalue(HH), zero(RealT)))
         allowance = δS + abs(μ) * δG + (2h * η + η^2) / (ℓB - μ)
-        return _smallestEigenvalue((S - μ * G) - HH / (ℓB - μ)) >= allowance
+        return _smallestEigenvalue((S - μ * G) - HH / (ℓB - μ)) - allowance
     end
     hi = min(θV, ℓB)
     isfinite(hi) || return RealT(-Inf)
     HH = (EE - hi * crossing) + hi^2 * PP
     b² = max(_largestEigenvalue(HH), zero(RealT)) /
          max(_smallestEigenvalue(G), floatmin(RealT))
-    lo = ((θV + ℓB) - sqrt((ℓB - θV)^2 + 4b²)) / 2
-    lo = min(lo, hi)
-    step = max(abs(lo), eps(RealT) * (abs(θV) + abs(ℓB)), floatmin(RealT))
-    return _bisectedBound(met, lo, hi, step)
+    return _schurBound(margin, θV, ℓB, b², maximum(abs, S))
 end

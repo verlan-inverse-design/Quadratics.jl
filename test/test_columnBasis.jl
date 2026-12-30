@@ -600,6 +600,143 @@ end
     end
 end
 
+@testset "a group's core and force on its unit columns, in the extended \
+          precision ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    # W = R̃CR̃ᴴ, f = R̃Cβ̃ and κ = β̃ᴴCβ̃ summed over the entries that are not
+    # zero (`_wideCore`), against the products of the whole matrices in
+    # BigFloat: every entry within the extended precision's rounding of its
+    # terms, and W Hermitian to the bit. Cores that are dense, in two
+    # blocks and diagonal, on columns that the basis kept (one entry of R̃)
+    # and columns folded onto them.
+    rng = Xoshiro(98)
+    RealT = real(T)
+    X = Quadratics._extendedType(T)
+    Quadratics._extended(RealT) do
+        unit = eps(real(X))
+        exact(A) = setprecision(() -> big.(A), BigFloat,
+                                4 * precision(BigFloat))
+        for trial in 1:24
+            r = rand(rng, 2:8)
+            m = rand(rng, 1:r)
+            C = rnd(rng, T, r, r)
+            C = (C + C') / 2
+            h = r ÷ 2
+            trial % 3 == 0 && (C[1:h, h+1:r] .= 0; C[h+1:r, 1:h] .= 0)
+            trial % 4 == 0 && (C = Matrix{T}(Diagonal(real.(diag(C)))))
+            R̃ = zeros(X, m, r)
+            for j in 1:r
+                j <= m ? (R̃[j, j] = X(2)^rand(rng, -1:1)) :
+                         (R̃[:, j] .= X.(rnd(rng, T, m)) .*
+                                      (rand(rng, m) .< 0.6))
+            end
+            β̃ = X.(rnd(rng, T, r))
+            W, f, κ = Quadratics._wideCore(T, R̃, β̃, C, falses(r), 0)
+            Rb, Cb, βb = exact(R̃), exact(C), exact(β̃)
+            terms = abs.(Rb) * abs.(Cb) * abs.(Rb)'
+            along = abs.(Rb) * abs.(Cb) * abs.(βb)
+            @test W == W'
+            @test all(abs.(exact(W) .- Rb * Cb * Rb') .<= 300 * unit .* terms)
+            @test all(abs.(exact(f) .- Rb * Cb * βb) .<= 300 * unit .* along)
+            @test abs(big(κ) - real(dot(βb, Cb, βb))) <=
+                  300 * unit * dot(abs.(βb), abs.(Cb), abs.(βb))
+        end
+        # A core that is a sum over terms with weights that change from
+        # point to point (`_coreTerm`, `_summedCore`): terms on columns of
+        # their own and terms that share columns, summed by weights of
+        # both signs, against the products of the whole matrices with the
+        # summed core in BigFloat, to the same rounding of the terms; W
+        # Hermitian to the bit, and the terms as they were made, for the
+        # next point. A term against itself with the opposite weight
+        # leaves nothing, exactly.
+        for trial in 1:(DEBUGGING ? 12 : 2)
+            r = rand(rng, 3:9)
+            m = rand(rng, 1:r)
+            R̃ = zeros(X, m, r)
+            for j in 1:r
+                j <= m ? (R̃[j, j] = X(2)^rand(rng, -1:1)) :
+                         (R̃[:, j] .= X.(rnd(rng, T, m)) .*
+                                      (rand(rng, m) .< 0.6))
+            end
+            β̃ = X.(rnd(rng, T, r))
+            cut = rand(rng, 1:r-1)
+            columns = isodd(trial) ? [1:cut, cut+1:r] : [1:r, 1:cut, cut+1:r]
+            cores = map(columns) do own
+                C = rnd(rng, T, length(own), length(own))
+                (C + C') / 2
+            end
+            weights = [rand(rng, (-1, 1)) * RealT(2)^rand(rng, -3:3)
+                       for _ in columns]
+            parts = [Quadratics._coreTerm(R̃[:, own], β̃[own], C,
+                                          falses(length(own)))
+                     for (own, C) in zip(columns, cores)]
+            made = deepcopy(parts)
+            W, f, κ = Quadratics._summedCore(T, parts, weights, 0)
+            Rb, βb = exact(R̃), exact(β̃)
+            Cb, sizes = zero(exact(zeros(T, r, r))), zeros(BigFloat, r, r)
+            for (own, C, α) in zip(columns, cores, weights)
+                Cb[own, own] .+= big(α) .* exact(C)
+                sizes[own, own] .+= abs(big(α)) .* abs.(exact(C))
+            end
+            terms = abs.(Rb) * sizes * abs.(Rb)'
+            along = abs.(Rb) * sizes * abs.(βb)
+            @test W == W'
+            @test all(abs.(exact(W) .- Rb * Cb * Rb') .<= 300 * unit .* terms)
+            @test all(abs.(exact(f) .- Rb * Cb * βb) .<= 300 * unit .* along)
+            @test abs(big(κ) - real(dot(βb, Cb, βb))) <=
+                  300 * unit * dot(abs.(βb), sizes, abs.(βb))
+            @test all(isequal(getfield(part, name), getfield(before, name))
+                      for (part, before) in zip(parts, made)
+                      for name in fieldnames(typeof(part)))
+            # The core as a sum writes it, in the working precision, is
+            # another matrix than the terms' sum by that sum's rounding,
+            # which is beyond the extended precision's on a stiff term.
+            # With the rounding as a term (`_roundingTerm`) the sum is the
+            # stored core's, as `_wideCore` forms it whole; terms that are
+            # not those of the stored core are refused.
+            stored = zeros(T, r, r)
+            for (own, C, α) in zip(columns, cores, weights)
+                stored[own, own] .+= α .* C
+            end
+            stored = (stored + stored') / 2
+            rounding = Quadratics._roundingTerm(T, R̃, β̃, stored, cores,
+                                                columns, weights)
+            W, f, κ = Quadratics._summedCore(T, [parts; rounding],
+                                             [weights; 1], 0)
+            whole = Quadratics._wideCore(T, R̃, β̃, stored, falses(r), 0)
+            Sb = exact(stored)
+            @test W == W'
+            @test all(abs.(exact(W) .- Rb * Sb * Rb') .<= 300 * unit .* terms)
+            @test all(abs.(exact(f) .- Rb * Sb * βb) .<= 300 * unit .* along)
+            @test all(abs.(exact(W) .- exact(whole[1])) .<=
+                      300 * unit .* terms)
+            @test abs(big(κ) - big(whole[3])) <=
+                  300 * unit * dot(abs.(βb), sizes, abs.(βb))
+            stale = [2 * weights[1]; weights[2:end]]
+            @test_throws ArgumentError Quadratics._roundingTerm(
+                T, R̃, β̃, stored, cores, columns, stale)
+        end
+        part = Quadratics._coreTerm(ones(X, 1, 2), X[3, 3],
+                                    Matrix{T}(Diagonal(T[5, 7])), falses(2))
+        W, f, κ = Quadratics._summedCore(T, (part, part), (1, -1), 0)
+        @test iszero(W) && iszero(f) && iszero(κ)
+        # Two equal columns with opposite cores leave nothing, exactly.
+        # With the second core a rounding off, what is left is two
+        # roundings of the working precision: an entry as it is, and zero
+        # where the second column left the basis, its coefficients right
+        # to a rounding of that precision.
+        equal = ones(X, 1, 2)
+        W, f, κ = Quadratics._wideCore(T, equal, X[3, 3],
+                                       Matrix{T}(Diagonal(T[5, -5])),
+                                       falses(2), 0)
+        @test iszero(W) && iszero(f) && iszero(κ)
+        off = Matrix{T}(Diagonal(T[5, -5 * (1 + 2 * eps(RealT))]))
+        kept = Quadratics._wideCore(T, equal, zeros(X, 2), off, falses(2), 1)
+        left = Quadratics._wideCore(T, equal, zeros(X, 2), off,
+                                    [false, true], 1)
+        @test !iszero(first(kept)) && iszero(first(left))
+    end
+end
+
 @testset "cores that cancel on equal columns leave their linear part \
           ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
     # −|sᴴx|² + |sᴴx + 1|² = 2Re(sᴴx) + 1: no column is left, the linear part
