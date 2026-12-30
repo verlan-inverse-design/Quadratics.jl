@@ -311,6 +311,32 @@ const FACTORIZATION = 64
     end
 end
 
+# A caller keeps a setup in a `SolveSetup`, marked as an evaluation slot's
+# as it is assembled then (src/qcqp/setups.jl): the mark, not the setup,
+# says whether it still serves, so that every setup of the table is held
+# and served alike, and none after the slot's next assembly, when the
+# quadratic may have changed.
+@testset "a caller's SolveSetup holds every setup of the table, and \
+          serves it until its slot is assembled again" begin
+    T = Float64
+    rng = Xoshiro(3)
+    L, _ = wallLagrangian(rng, T, identity)
+    slot = L.evalSlots[1]
+    for entry in SETUPS
+        case = first(entry.cases(rng, T))
+        made = entry.make((; case..., q = case.host), entry.method(T),
+                          Workspace())
+        kept = SolveSetup()
+        @test Quadratics._keepSetup!(kept, slot, made) === kept
+        @test Quadratics._isSetupOf(kept, slot)
+        @test Quadratics._keptSetup(slot, kept) === made
+        @test Quadratics._setupSpan(kept) === Quadratics._setupSpan(made)
+        assemble!(L, 1)
+        @test kept.setup === made && !Quadratics._isSetupOf(kept, slot)
+        @test Quadratics._keptSetup(slot, kept) === nothing
+    end
+end
+
 @testset "the seam, verb by verb, against the stored parts in BigFloat: \
           $(entry.name) ($(B.name), $T)" for entry in SETUPS, B in BACKENDS,
                                               T in machineTypes(B)
