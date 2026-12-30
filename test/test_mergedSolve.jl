@@ -491,14 +491,19 @@ DEBUGGING &&
 @testset "the merged solve: single precision ($(B.name))" for
         B in SINGLE_BACKENDS
     rng = Xoshiro(59)
-    for T in (Float32, ComplexF32)
+    # Definite and with a negative eigenvalue: the count, the status by it,
+    # and the definite check by the same counts.
+    for T in (Float32, ComplexF32), negative in (0, 1)
         host = mergedProgram(rng, T, 40; decades = 3, stiffness = 1e4,
-                             equalities = 1)
+                             equalities = 1, negative)
         ref = heldReference(host)
         result = solve(B.to(host); method = DirectSolve(T; merged = true))
         @test eltype(result.x) === T
         @test mergedError(result.x, onS(ref), T) <= 16
         @test result.negativeCount == exactCount(ref)
+        @test result.status === exactStatus(ref, 0)
+        @test (exactCount(ref) > 0) == (negative > 0)
+        mergedVerdictChecks(B.to(host), host, T)
     end
 end
 
