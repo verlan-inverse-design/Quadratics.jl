@@ -265,14 +265,25 @@ end
 # A point with the wall's span eliminated: the point of the quadratic held
 # to the span's complement (`held`, the span's columns its equalities), the
 # package's span, and the span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ with the span's
-# coefficients at the quadratic's own right-hand side (`stationary`).
+# coefficients at the quadratic's own right-hand side (`stationary`; with
+# rule parts they are read at each solve, `ruleWallSolve`).
 struct WallPoint
-    inner::Union{PointFactor, ReducedPoint}
+    inner::Union{PointFactor, ReducedPoint, RulePoint}
     held::Quadratic
     span::Any
     V::Matrix
     θ::Vector
     stationary::Vector
+    done::NamedTuple
+end
+
+# A quadratic whose blocks fall into sets that nothing joins
+# (`components`), as the points of its parts: each part's blocks and rows,
+# its quadratic (`retract`, the one that is solved) and that quadratic's
+# point.
+struct SplitPoint
+    n::Int
+    parts::Vector{NamedTuple}
     done::NamedTuple
 end
 
@@ -364,18 +375,22 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  amplification::Real = 16, passes::Integer = 1,
                  byEntries::Bool = false, dense::Bool = true,
                  apart::Bool = true, diagnose::Bool = false
-                 )::Union{Symbol, PointFactor, ReducedPoint,
-                          WallPoint, RulePoint} where {T}
+                 )::Union{Symbol, PointFactor, ReducedPoint, WallPoint,
+                          RulePoint, SplitPoint} where {T}
+    if apart
+        # (Blocks that nothing joins are quadratics of their own, a span
+        # beside them each one's own part of it.)
+        parts = components(q)
+        length(parts) > 1 &&
+            return splitPoint(q, parts; held, wall, amplification, passes,
+                              byEntries, dense, diagnose)
+    end
     q = working(q)
     if q.rules !== nothing
-        # (A wall's span with rule parts is declined, as the package's
-        # direct solve refuses it. The span's parts, `_wallSpan` and
-        # `_wallSchur`, take A's products in the working precision beside
-        # rule parts, where a stiff core's terms round at ε times its own
-        # size: around a rule point they left the span coupled to its
-        # complement at that size, and x wrong to 1e-7 of its length on
-        # the package's rule shapes with a core of 1e10.)
-        wall === nothing || return :rules
+        # (With a wall's span, the rule's own span point: `ruleWallPoint`.)
+        wall === nothing ||
+            return ruleWallPoint(q, wall; amplification, passes, byEntries,
+                                 apart)
         return rulePoint(q; held, amplification, passes, byEntries, apart)
     end
     free = freedom(q)
@@ -411,6 +426,149 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     end
     point isa PointFactor && held !== nothing && (held.point = point)
     return point
+end
+
+# The sets of q's blocks that nothing joins: a factor group or an equality
+# joins the blocks of its support, a coupling its two blocks, a rule term
+# its fields. Blocks that nothing touches (a diagonal alone) are one set,
+# the last. A is these sets' own matrices side by side, so a solve, a count
+# and a span's elimination are each set's own.
+function components(q::Quadratic)::Vector{Vector{Int}}
+    B = length(q.layout.sizes)
+    link, touched = collect(1:B), falses(B)
+    root(b::Int)::Int = (while link[b] != b; b = link[b]; end; b)
+    function join!(blocks)::Nothing
+        for b in blocks
+            touched[b] = true
+            a, c = root(first(blocks)), root(b)
+            a == c || (link[max(a, c)] = min(a, c))
+        end
+        return nothing
+    end
+    foreach(g -> join!(collect(something(g.support, 1:B))),
+            something(q.lowRank, ()))
+    foreach(x -> join!([x.k, x.l]), something(q.couplings, ()))
+    foreach(term -> join!(collect(term.blocks)), something(q.rules, ()))
+    sets = [[b for b in 1:B if touched[b] && root(b) == r]
+            for r in unique(root.(findall(touched)))]
+    all(touched) || push!(sets, findall(.!touched))
+    return sets
+end
+
+# The point of a quadratic whose blocks fall into the sets `parts`: each
+# set's own quadratic (the package's `retract`, the other blocks at zero,
+# which they are for it) with its own point, held part by part. A wall's
+# span beside them is each part's own (`spanWithin`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ
+# holds for any span, and that of the columns' rows in each part has the
+# columns' own span in it, so what the caller named is eliminated, at each
+# part's cost and with nothing over all the rows. Or why a part has no
+# point.
+function splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
+                    held::Union{Nothing, Held} = nothing,
+                    wall::Union{Nothing, AbstractVecOrMat} = nothing, o...
+                    )::Union{Symbol, SplitPoint}
+    keys = (:components, parts)
+    if held !== nothing && held.keys != keys
+        forget!(held, keys)
+        held.parts = [Held() for _ in parts]
+    end
+    before = held === nothing ? 0 : sum(part -> part.made, held.parts)
+    columns = wall === nothing ? nothing :
+              Matrix(reshape(wall, size(wall, 1), :))
+    made = NamedTuple[]
+    for (c, blocks) in enumerate(parts)
+        rows = reduce(vcat, [q.layout.offsets[b] .+ (1:q.layout.sizes[b])
+                             for b in blocks])
+        quadratic = Quad.retract(q, blocks)
+        point = pointOf(quadratic; o...,
+                        held = held === nothing ? nothing : held.parts[c],
+                        wall = columns === nothing ? nothing :
+                               spanWithin(columns, rows, quadratic))
+        point isa Symbol && return point
+        push!(made, (; blocks, rows, quadratic = working(quadratic), point))
+    end
+    if held !== nothing
+        sum(part -> part.made, held.parts) > before ? (held.made += 1) :
+                                                      (held.served += 1)
+    end
+    dones = [part.point.done for part in made]
+    most(key, none) = maximum(get(done, key, none) for done in dones)
+    total(key) = sum(get(done, key, 0) for done in dones)
+    return SplitPoint(q.n, made,
+                      (; grams = most(:grams, 0), sweeps = most(:sweeps, 0),
+                       raised = total(:raised), left = most(:left, 1.0),
+                       κN = most(:κN, NaN), κK = most(:κK, NaN),
+                       factor = :apart, setup = :apart, span = total(:span),
+                       coupling = most(:coupling, 0.0), parts = dones))
+end
+
+# A span's part in the rows of one part of a quadratic: the columns' rows
+# there, those left out that hold less than √ε of their column (a piece
+# that small names no direction that the column's own rounding does not),
+# moved onto the directions of the part's equalities (those left out that
+# the equalities' columns span, to the same measure), and of what is left
+# an orthonormal basis of the independent ones (the package's
+# `_orthonormalColumns`, as its own span's basis is made), at most one
+# fewer than the part has directions; nothing where none is left.
+function spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
+                    )::Union{Nothing, Matrix}
+    q = working(quadratic)
+    T = eltype(q)
+    least = sqrt(eps(real(T)))
+    lengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
+    keep = findall(norm.(eachcol(view(columns, rows, :))) .>
+                   least .* lengths(columns))
+    isempty(keep) && return nothing
+    Z = Matrix{T}(columns[rows, keep])
+    projector = Quad._equalityProjector(q)
+    if projector !== nothing
+        given = lengths(Z)
+        Quad._ontoEqualities!(Z, projector, false)
+        Z = Z[:, findall(lengths(Z) .> least .* given)]
+    end
+    basis = Quad._orthonormalColumns(Z)
+    basis === nothing && return nothing
+    most = min(size(basis, 2), freedom(q) - 1)
+    return most > 0 ? Matrix(basis[:, 1:most]) : nothing
+end
+
+# x of a quadratic in parts: each part's own, on its rows; what the solves
+# took, the least of the rounds kept and the most of the rest.
+function solveAt(point::SplitPoint, q::Quadratic,
+                 w::Union{Nothing, AbstractVecOrMat} = nothing;
+                 rounds::Integer = 0, residual::Symbol = :factored)::Tuple
+    solved = map(point.parts) do part
+        solveAt(part.point, part.quadratic,
+                w === nothing ? nothing :
+                w isa AbstractVector ? w[part.rows] : w[part.rows, :];
+                rounds, residual)
+    end
+    x = w isa AbstractMatrix ?
+        zeros(eltype(first(first(solved))), point.n, size(w, 2)) :
+        zeros(eltype(first(first(solved))), point.n)
+    for (part, (y, _)) in zip(point.parts, solved)
+        x isa AbstractMatrix ? (x[part.rows, :] .= y) : (x[part.rows] .= y)
+    end
+    takens = last.(solved)
+    return x, (; rounds = minimum(t -> t.rounds, takens),
+               stored = minimum(t -> t.stored, takens),
+               estimate = maximum(t -> t.estimate, takens),
+               cancellation = maximum(t -> t.cancellation, takens),
+               steps = sum(t -> t.steps, takens),
+               widened = sum(t -> t.widened, takens))
+end
+
+# The counts of a quadratic in parts: the parts' own, summed (nothing where
+# a part has none); certified where every part's is.
+function negativeCount(point::SplitPoint)::Union{Nothing, Int}
+    counts = [negativeCount(part.point) for part in point.parts]
+    return any(isnothing, counts) ? nothing : sum(counts)
+end
+function certifiedCount(point::SplitPoint, q::Quadratic)::Tuple
+    found = [certifiedCount(part.point, part.quadratic)
+             for part in point.parts]
+    τ = maximum(last, found)
+    return any(isnothing, first.(found)) ? nothing : sum(first.(found)), τ
 end
 
 # The dimension of q's equalities' subspace, and the number of its stored
@@ -1013,6 +1171,14 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
                      pointwise === nothing
         kept, stored, estimate = rounds, rounds, 0.0
         through(errors)::AbstractVector = applyInverse(point, errors...)
+        held = equalitiesOf(point.setup)
+        # (The stored quadratic's errors at the solution on the equalities'
+        # set in the wide type: `ontoSet`.)
+        function onStored(z::AbstractVector, side::Vector{T})::AbstractVector
+            back = ontoSet(held, TW.(z), own)
+            return T.((back .- TW.(z)) .+
+                      through(storedErrors(point, q, side, back, own)))
+        end
         for j in axes(x, 2)
             rhs = b isa Vector ? b : b[:, j]
             side = given isa Vector ? given : given[:, j]
@@ -1027,9 +1193,8 @@ function solveAt(point::PointFactor{T, RealT, TW}, q::Quadratic,
                 y, k, e = CS.refinedRounds(
                     z -> through(factoredErrors(point, rhs, z, own)), y,
                     CS.unitOf(T), rounds)
-                y, k₂, e₂ = CS.refinedRounds(
-                    z -> through(storedErrors(point, q, side, z, own)), y,
-                    CS.unitOf(T), rounds)
+                y, k₂, e₂ = CS.refinedRounds(z -> onStored(z, side), y,
+                                             CS.unitOf(T), rounds)
                 k₂ > 0 && (e = e₂)
             end
             x isa Vector ? (x = y) : (x[:, j] .= y)
@@ -1081,8 +1246,8 @@ function asOneGroup(q::Quadratic{T})::Quadratic{T} where {T}
         end
         (U, β, C)
     end
-    U, β, C = stacked([g for g in groups if !g.hard])
-    lowRank = LowRank{T}[LowRank{T}(U, β, C)]
+    lowRank = LowRank{T}[LowRank{T}(stacked([g for g in groups
+                                             if !g.hard])...)]
     if any(g -> g.hard, groups)
         F, φ, _ = stacked([g for g in groups if g.hard])
         push!(lowRank, Quad.Equalities(F, φ))
@@ -1526,6 +1691,36 @@ function splitErrors(setup::ColumnSetup{T, RealT, TW}, W::Matrix{TW},
     return T.(ρ₀), forces .- ψ̄[p+1:k], errors
 end
 
+# The equalities of a setup in the wide type: their unit columns F′ with
+# the factorization of their Gram matrix there, and their offsets φ′;
+# nothing without equalities.
+function equalitiesOf(setup::ColumnSetup{T, RealT, TW}
+                      )::Union{Nothing, NamedTuple} where {T, RealT, TW}
+    p = setup.p
+    p == 0 && return nothing
+    F, Ft = setup.U[:, 1:p], setup.Ut[1:p, :]
+    G = wideTimes(Ft, TW.(F))
+    return (; F, Ft, gram = lu((G .+ G') ./ 2; check = false), φ = setup.φ)
+end
+
+# x, in the wide type, moved onto the set that the equalities `held` hold,
+# x − F′G⁻¹(F′ᴴx + φ′), or without `offsets` onto their directions; x
+# itself without equalities. A solution rounded to the working precision
+# leaves that set by ε of its length. Its errors for the quadratic as
+# stored then hold what the equalities' multipliers and the stiff cores
+# make of that, and near a wall, where the solution is long, the
+# corrections stop at it (stiff columns and two equalities with the least
+# eigenvalues at 1e-8 and 1e-7: 8.5e4 to 3.3e6 ε left by rounds on the
+# stored errors that kept none). So those errors are taken at the solution
+# moved onto the set, and the correction is the move with the solve.
+function ontoSet(held, x::AbstractVector{TW}, offsets::Bool
+                 )::AbstractVector{TW} where {TW}
+    held === nothing && return x
+    measured = vec(wideTimes(held.Ft, x))
+    offsets && (measured .+= held.φ)
+    return x .- vec(wideTimes(held.F, held.gram \ measured))
+end
+
 # The errors of x for q as stored, split the same way. The form on the
 # basis is the stored quadratic to the rounding of its columns'
 # representation, which a quadratic near a wall multiplies: there the two
@@ -1539,7 +1734,7 @@ end
 # contract and is not kept (`refinedRounds`), which is why these come
 # second, after the form's own.
 function storedErrors(point::PointFactor{T, RealT, TW}, q::Quadratic,
-                      rhs::Vector{T}, x::AbstractVector{T}, own::Bool
+                      rhs::Vector{T}, x::AbstractVector, own::Bool
                       )::Tuple where {T, RealT, TW}
     (; setup, pointwise) = point
     p, k = setup.p, size(setup.QE, 2)
@@ -1947,12 +2142,13 @@ wideProducts(rule)::Bool =
     (rule isa Quad._RealifiedRule && wideProducts(rule.rule))
 
 # rhs − 𝒫x for the bare quadratic (nothing: its own right-hand side, with
-# the centres of the diagonal's parts), in the wide type: by the package's
+# the centres of the diagonal's parts) at x in the working precision or in
+# the wide type, in the wide type: by the package's
 # errors there where every rule's products can be had in it
 # (`_refinedErrors`); else the pointwise part in the wide type
 # (`_pointwiseErrors!`, `_applyCouplings!`) and the rule terms, with the
 # couplings on their ports, in the working precision (`_applyRules!`).
-function explicitErrors(bare::Quadratic{T}, x::AbstractVector{T},
+function explicitErrors(bare::Quadratic{T}, x::AbstractVector,
                         rhs::Union{Nothing, Vector{T}}
                         )::Vector where {T}
     TW = CS.wideType(T)
@@ -1987,44 +2183,90 @@ function ruleErrors(point::RulePoint{T, RealT, TW},
                        rhs === nothing)
 end
 
+# The errors of x (in the working precision or the wide type) at a rule
+# point for q as stored, split as `storedErrors` splits the other points':
+# r = rhs − Ax of the quadratic as stored (`ruleStoredErrors`),
+# σ = T_E⁻¹Q_Eᴴr and ρ₀ = r − [F′ U′]σ, rounded once, with the force −σ and
+# the equalities' errors.
+function ruleStoredSplit(point::RulePoint{T, RealT, TW}, q::Quadratic,
+                         rhs::Union{Nothing, Vector{T}}, x::AbstractVector
+                         )::Tuple where {T, RealT, TW}
+    (; setup) = point
+    p, k = setup.p, size(setup.QE, 2)
+    r = Vector{TW}(ruleStoredErrors(q, x, rhs; bare = point.bare))
+    σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
+    ρ₀ = r .- vec(wideTimes(setup.U, σ))
+    errors = vec(wideTimes(setup.Ut[1:p, :], TW.(x)))
+    rhs === nothing && (errors .+= setup.φ)
+    return T.(ρ₀), .-σ[p+1:k], errors
+end
+
+# One right-hand side at a rule point (nothing: q's own, with the force and
+# the equalities' offsets): x; the rounds kept on its errors in factored
+# form, of the rounds asked for and one where the step cancels more than
+# the point's bound; those kept after them, of the rounds asked for, on the
+# errors of the quadratic as stored (`ruleStoredSplit`), which near a wall
+# is not the form on the basis to a rounding of the solution, as at the
+# other points; the last estimate; and what the step cancelled.
+#
+# The stored quadratic's errors are taken at x moved onto the equalities'
+# set in the wide type (`ontoSet`; `held`: the setup's equalities there),
+# and the correction is the move with the solve (a complex port rule held
+# to two equalities at a wall of 1e-8: 3.1e5 ε left by rounds that kept
+# none, 0.19 ε after two with the move).
+function ruleSolve(point::RulePoint{T, RealT, TW}, q::Quadratic,
+                   rhs::Union{Nothing, Vector{T}}, rounds::Integer, held
+                   )::Tuple where {T, RealT, TW}
+    own = rhs === nothing
+    start, cancelled = throughRules(
+        point, own ? point.x₀ : throughPackage(point, rhs),
+        own ? point.f : nothing, own ? point.setup.φ : nothing)
+    take = cancelled > point.bound ? max(rounds, 1) : rounds
+    (take > 0 && all(isfinite, start)) ||
+        return start, 0, 0, Inf, cancelled
+    through(ρ₀, force, errors)::AbstractVector =
+        first(throughRules(point, throughPackage(point, ρ₀), force, errors))
+    x, kept, estimate = CS.refinedRounds(
+        z -> through(ruleErrors(point, rhs, z)...), start, CS.unitOf(T),
+        take)
+    rounds > 0 || return x, kept, 0, estimate, cancelled
+    function onStored(z::AbstractVector)::AbstractVector
+        back = ontoSet(held, TW.(z), own)
+        return T.((back .- TW.(z)) .+
+                  through(ruleStoredSplit(point, q, rhs, back)...))
+    end
+    y, stored, later = CS.refinedRounds(onStored, x, CS.unitOf(T), rounds)
+    return y, kept, stored, stored > 0 ? later : estimate, cancelled
+end
+
 # x at a rule point (or A⁻¹w on the equalities' directions for a column, or
-# a matrix's columns), with the rounds on its errors in factored form: the
-# rounds asked for, and one where the step cancels more than the point's
-# bound. `cancellation`: the most that a column's step cancelled.
+# a matrix's columns), with the rounds (`ruleSolve`). `rounds`, `stored`:
+# the rounds kept of each kind (the fewest of the columns);
+# `cancellation`: the most that a column's step cancelled.
 function solveAt(point::RulePoint{T, RealT, TW}, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
                  )::Tuple where {T, RealT, TW}
-    own = w === nothing
-    function one(rhs::Union{Nothing, Vector{T}})::Tuple
-        x, cancelled = throughRules(
-            point, own ? point.x₀ : throughPackage(point, rhs),
-            own ? point.f : nothing, own ? point.setup.φ : nothing)
-        take = cancelled > point.bound ? max(rounds, 1) : rounds
-        (take > 0 && all(isfinite, x)) || return x, 0, Inf, cancelled
-        correction(z::AbstractVector)::Union{Nothing, AbstractVector} = begin
-            ρ₀, force, errors = ruleErrors(point, rhs, z)
-            first(throughRules(point, throughPackage(point, ρ₀), force,
-                               errors))
-        end
-        y, kept, estimate = CS.refinedRounds(correction, x, CS.unitOf(T),
-                                             take)
-        return y, kept, estimate, cancelled
-    end
-    if own
-        x, kept, estimate, cancellation = one(nothing)
+    stored = working(q)
+    held = rounds > 0 ? equalitiesOf(point.setup) : nothing
+    if w === nothing
+        x, kept, later, estimate, cancellation =
+            ruleSolve(point, stored, nothing, rounds, held)
     else
         columns = Matrix{T}(reshape(w, size(w, 1), :))
         X = similar(columns)
-        kept, estimate, cancellation = typemax(Int), 0.0, 0.0
+        kept, later = typemax(Int), typemax(Int)
+        estimate, cancellation = 0.0, 0.0
         for j in axes(columns, 2)
-            X[:, j], k, e, c = one(columns[:, j])
-            kept, estimate = min(kept, k), max(estimate, e)
-            cancellation = max(cancellation, c)
+            y, k, k₂, e, c = ruleSolve(point, stored, columns[:, j], rounds,
+                                       held)
+            X[:, j] .= y
+            kept, later = min(kept, k), min(later, k₂)
+            estimate, cancellation = max(estimate, e), max(cancellation, c)
         end
         x = w isa AbstractMatrix ? X : vec(X)
     end
-    return x, (; rounds = kept, stored = 0, estimate, cancellation,
+    return x, (; rounds = kept, stored = later, estimate, cancellation,
                steps = 0, widened = 1)
 end
 
@@ -2112,6 +2354,209 @@ function wallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                      vec(Array(stationary)), done)
 end
 
+# The errors of x for a quadratic with rule parts as stored, rhs − Ax
+# (nothing: its own right-hand side, the groups' offsets with it), in the
+# wide type: the pointwise part and the rule terms as `explicitErrors` has
+# them (the rule's in the working precision where its products are), and
+# the factor groups' terms multiplied out in the wide type. `bare`: q
+# without its factor groups, where the caller has it.
+function ruleStoredErrors(q::Quadratic{T}, x::AbstractVector,
+                          rhs::Union{Nothing, Vector{T}};
+                          bare::Quadratic = Quad._explicitPart(q)
+                          )::Vector where {T}
+    TW = CS.wideType(T)
+    r = Vector{TW}(explicitErrors(bare, x, rhs))
+    X = TW.(x)
+    for g in something(q.lowRank, ())
+        g.hard && continue
+        rows = Quad._supportRows(collect(1:q.n), q.layout, g.support)
+        U = Matrix{T}(Array(g.U))
+        ζ = vec(wideTimes(Matrix(U'), X[rows]))
+        rhs === nothing && (ζ .+= TW.(Array(g.β)))
+        r[rows] .-= vec(wideTimes(U, TW.(Array(g.C)) * ζ))
+    end
+    return r
+end
+
+# q's own equalities in the wide type: the package's projector with its
+# Gram matrix formed and factored there (`_projectorIn`, as the package's
+# refinement takes it for errors in that type), or nothing without
+# equalities.
+function ownEqualities(q::Quadratic{T}) where {T}
+    projector = Quad._equalityProjector(q)
+    projector === nothing && return nothing
+    return Quad._extended(() -> Quad._projectorIn(CS.wideType(T), projector),
+                          T)
+end
+
+# X, in the wide type, moved onto the directions of the equalities `own`,
+# X − FG⁻¹FᴴX, or with `offsets` onto the set that they hold,
+# x − FG⁻¹(Fᴴx + φ) (the package's `_ontoEqualities!`): a new array, X
+# itself without equalities.
+function onOwn(own, X::AbstractVecOrMat, offsets::Bool = false
+               )::AbstractVecOrMat
+    own === nothing && return X
+    moved = copy(reshape(X, size(X, 1), :))
+    Quad._ontoEqualities!(moved, own, offsets)
+    return reshape(moved, size(X))
+end
+
+# The point of a quadratic with rule parts with the span of `wall`'s
+# columns eliminated. The package's direct methods refuse this, and its
+# span parts take A's products in the working precision beside rule parts
+# (`_spanArithmetic`), where a stiff core's terms round at ε times the
+# core: around a rule point they left the span coupled to its complement at
+# that size, and x wrong to 1e-7 of its length with a core of 1e10. So the
+# span's part is formed here, from products that take only the rule's term
+# in the working precision (`ruleStoredErrors`):
+#
+#     V = Z − B⁺(AZ),   AV = Fμ + ZH,   Θ = VᴴAV,
+#     A⁻¹ = B⁺ + VΘ⁻¹Vᴴ,   x = x_B + VΘ⁻¹Vᴴ(h − Ax_B),
+#
+# with Z the span's basis on the equalities' directions (the package's
+# `_wallBasis`), B⁺ the solves of the quadratic held to the span's
+# complement (`_heldToSpan`, whose point is the rule's, the span's columns
+# in its border), V in the wide type, corrected by B⁺(AV), what is left of
+# its coupling to the complement, while that contracts, and Θ diagonalized
+# in the extended precision (`_wallVectors`). The span's coefficients at
+# the quadratic's own right-hand side are the fluxes Vᴴ(h − Ax_B) at the
+# complement's part of the solution, read at each solve. Both AV and
+# h − Ax_B hold the equalities' multipliers, Fμ, which V must not see: V is
+# moved onto the directions of q's own equalities in the wide type
+# (`ownEqualities`), where a V orthogonal to F in the working precision
+# alone left ε‖μ‖ in the fluxes, for Θ⁻¹ to multiply. What the rule's
+# term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
+function ruleWallPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
+                       amplification::Real = 16, passes::Integer = 1,
+                       byEntries::Bool = false, apart::Bool = true
+                       )::Union{Symbol, WallPoint} where {T}
+    TW, RealT = CS.wideType(T), real(T)
+    n = q.n
+    columns = Matrix{T}(reshape(wall, size(wall, 1), :))
+    Z = Matrix{T}(Array(Quad._wallBasis(q, columns,
+                                        Quad._equalityProjector(q))))
+    K = size(Z, 2)
+    held = Quad._heldToSpan(q, Z)
+    inner = rulePoint(held; amplification, passes, byEntries, apart)
+    inner isa Symbol && return inner
+    none = zeros(T, n)
+    times(X::Matrix)::Matrix{TW} =
+        reduce(hcat, [.-ruleStoredErrors(q, X[:, j], none; bare = inner.bare)
+                      for j in 1:K])
+    function onComplement(R::Matrix)::Union{Nothing, Matrix{T}}
+        Y = first(solveAt(inner, held, T.(R); rounds = 1))
+        return all(isfinite, Y) ? Matrix{T}(reshape(Y, n, K)) : nothing
+    end
+    own = ownEqualities(q)
+    V = onOwn(own, TW.(Z))
+    left = Inf
+    for round in 1:5
+        Δ = onComplement(times(V))
+        Δ === nothing && return :singular
+        moved = Float64(norm(Δ))
+        round > 1 && moved >= left / 4 && break
+        V = onOwn(own, V .- TW.(Δ))
+        left = moved
+        moved <= eps(RealT)^2 * Float64(norm(V)) && break
+    end
+    Θ = V' * times(V)
+    θ, VQ = Quad._extended(RealT) do
+        values, vectors = Quad._wallVectors((; λ = nothing,
+                                             S = (Θ .+ Θ') ./ 2))
+        values, V * vectors
+    end
+    all(x -> isfinite(x) && !iszero(x), θ) || return :singular
+    done = merge(inner.done,
+                 (; span = K, coupling = left / Float64(norm(V))))
+    return WallPoint(inner, held, (; Z, own), Matrix(VQ), Vector(θ), TW[],
+                     done)
+end
+
+# B⁺r taken off the span with the span's part of it, VΘ⁻¹Vᴴr, in the wide
+# type, for a column r in that type or in the working precision; with what
+# the held quadratic's solve cancelled.
+function ruleWallColumn(point::WallPoint, r::AbstractVector, ::Type{T}
+                        )::Tuple where {T}
+    (; inner, held, span, V, θ) = point
+    TW = eltype(V)
+    C = Quad._offSpan!(reshape(Vector{T}(r), :, 1), span.Z)
+    Y, taken = solveAt(inner, held, C)
+    Quad._offSpan!(Y, span.Z)
+    return TW.(vec(Y)) .+ V * ((V' * TW.(r)) ./ θ), taken.cancellation
+end
+
+# One right-hand side at a rule's span point (nothing: q's own): x, the
+# rounds kept, their estimate and what the held quadratic's solve
+# cancelled. The first pass is the complement's part from the held
+# quadratic's point with the span's from its fluxes there, Vᴴ(h − Ax_B)/θ;
+# a column's is B⁺w + VΘ⁻¹Vᴴw. The rounds are on the whole of it. A
+# solution rounded to the working precision leaves the equalities' set by
+# ε of its length, and AV = Fμ + ZΘ holds multipliers μ of the stiff
+# cores' size, which turn that into a flux along the span, for Θ⁻¹ to
+# multiply (near a wall x is long besides): so the fluxes, and the errors
+# of the quadratic as stored (`ruleStoredErrors`), are taken at x moved
+# back onto that set in the wide type; the errors are taken off the
+# equalities' columns there (their multipliers are most of them) and
+# solved as a column, and the correction is that solve with the move. (The package's span points refine the complement's part alone,
+# their span's part being the extended precision's; here what the caller
+# names of a wall may leave the held quadratic near it still, and V then
+# has the held solves' errors.)
+function ruleWallOne(point::WallPoint, q::Quadratic{T},
+                     rhs::Union{Nothing, Vector{T}}, rounds::Integer
+                     )::Tuple where {T}
+    (; inner, held, span, V, θ) = point
+    TW = eltype(V)
+    if rhs === nothing
+        complement, taken = solveAt(inner, held)
+        cancelled = taken.cancellation
+        Y = Quad._offSpan!(reshape(complement, :, 1), span.Z)
+        # (The fluxes at the complement's part on the equalities' set in
+        # the wide type: AV = Fμ + ZΘ holds multipliers of the core's size,
+        # which what a rounding leaves of Fᴴx + φ would meet.)
+        back = onOwn(span.own, TW.(vec(Y)), true)
+        fluxes = V' * ruleStoredErrors(q, back, nothing; bare = inner.bare)
+        start = T.(back .+ V * (fluxes ./ θ))
+    else
+        wide, cancelled = ruleWallColumn(point, rhs, T)
+        start = T.(wide)
+    end
+    (rounds > 0 && all(isfinite, start)) || return start, 0, Inf, cancelled
+    function correction(z::AbstractVector)::Union{Nothing, AbstractVector}
+        back = onOwn(span.own, TW.(z), rhs === nothing)
+        errors = onOwn(span.own, ruleStoredErrors(q, back, rhs;
+                                                  bare = inner.bare))
+        δ = T.((back .- TW.(z)) .+ first(ruleWallColumn(point, errors, T)))
+        return all(isfinite, δ) ? δ : nothing
+    end
+    x, kept, estimate = CS.refinedRounds(correction, start, CS.unitOf(T),
+                                         rounds)
+    return x, kept, estimate, cancelled
+end
+
+# x at a rule's span point (or A⁻¹w on the equalities' directions for a
+# column, or a matrix's columns): `ruleWallOne` for each right-hand side.
+function ruleWallSolve(point::WallPoint, q::Quadratic{T},
+                       w::Union{Nothing, AbstractVecOrMat};
+                       rounds::Integer = 0)::Tuple where {T}
+    if w === nothing
+        x, kept, estimate, cancellation = ruleWallOne(point, q, nothing,
+                                                      rounds)
+    else
+        columns = Matrix{T}(reshape(w, size(w, 1), :))
+        X = similar(columns)
+        kept, estimate, cancellation = typemax(Int), 0.0, 0.0
+        for j in axes(columns, 2)
+            y, k, e, c = ruleWallOne(point, q, columns[:, j], rounds)
+            X[:, j] .= y
+            kept, estimate = min(kept, k), max(estimate, e)
+            cancellation = max(cancellation, c)
+        end
+        x = w isa AbstractMatrix ? X : vec(X)
+    end
+    return x, (; rounds = kept, stored = kept, estimate, cancellation,
+               steps = 0, widened = 1)
+end
+
 # x = X_R + VΘ⁻¹VᴴR: the complement's part from the held quadratic's point
 # (its rounds correct that part alone, as the package's do: developer notes
 # §6, "Refinement leaves the span alone"), taken off the span, and the
@@ -2127,6 +2572,7 @@ function solveAt(point::WallPoint, q::Quadratic,
     q = working(q)
     T = eltype(q)
     (; inner, held, span, V, θ) = point
+    inner isa RulePoint && return ruleWallSolve(point, q, w; rounds)
     TW = eltype(V)
     if w === nothing
         x, taken = solveAt(inner, held; rounds, residual)
@@ -2147,8 +2593,10 @@ end
 # of Θ (Haynsworth). The complement's certificate is the point's; the
 # span's values are the extended precision's, and are not certified here
 # beyond their signs (the package's `_wallCount` is).
-negativeCount(point::WallPoint)::Int =
-    negativeCount(point.inner) + count(<(0), point.θ)
+function negativeCount(point::WallPoint)::Union{Nothing, Int}
+    inner = negativeCount(point.inner)
+    return inner === nothing ? nothing : inner + count(<(0), point.θ)
+end
 function certifiedCount(point::WallPoint, q::Quadratic)::Tuple
     counted, τ = certifiedCount(point.inner, point.held)
     return counted === nothing ? nothing : counted + count(<(0), point.θ), τ

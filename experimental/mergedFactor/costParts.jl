@@ -1,10 +1,11 @@
 # What the merged solve costs on the parts beyond a diagonal and factor
 # groups (offset parts, couplings, mixed fields, no factor group, rule
-# parts), beside the package's solve, in one process. From the
-# repository's root:
+# parts), and with a wall's span named, beside the package's solve, in one
+# process. From the repository's root:
 #
-#     julia --project=ENV experimental/mergedFactor/costParts.jl
+#     julia --project=ENV experimental/mergedFactor/costParts.jl [parts] [walls]
 #
+# (both sets without an argument).
 # Times are the least of a few calls (`best`, costFinal.jl's), in ms, on
 # whatever cores the process has: the first line printed says which
 # threads. The rule examples are the package's own (packageExamples.jl:
@@ -38,9 +39,58 @@ function partsLine(name::String, q::Quadratic)::Nothing
     return nothing
 end
 
+# The same with a wall's span of K columns named (orthonormal, random: the
+# cost does not ask for a wall), beside the package's `solve(q; wall)`;
+# beside rule parts, where the package's direct method refuses a span,
+# beside the merged solve without one.
+function wallLine(name::String, q::Quadratic, K::Int)::Nothing
+    Z = Matrix(qr(randn(Xoshiro(7), q.n, K)).Q)[:, 1:K]
+    found = mergedSolve(q; wall = Z)
+    found.x === nothing &&
+        return println(rpad(name, 58), " declined: ", found.done.declined)
+    refused = q.rules !== nothing
+    t = (; solve = best(() -> solve(q)),
+         plain = best(() -> mergedSolve(q; count = false)),
+         walled = refused ? NaN : best(() -> solve(q; wall = Z)),
+         merged = best(() -> mergedSolve(q; wall = Z, count = false)),
+         round = best(() -> mergedSolve(q; wall = Z, count = false,
+                                        rounds = 1)))
+    agree = refused ? NaN :
+            Float64(norm(Array(found.x) .- Array(solve(q; wall = Z).x)) /
+                    norm(Array(found.x)))
+    @printf("%-46s n %6d K %d  solve(q) %9.3f ms  merged %9.3f (%5.2f×) | with the span: solve %9.3f (%5.2f×)  merged %9.3f (%5.2f× solve(q), %5.2f× the package's with the span)  one round %9.3f | factor %s, span %d, differs %.1e\n",
+            name, q.n, K, t.solve, t.plain, t.plain / t.solve, t.walled,
+            t.walled / t.solve, t.merged, t.merged / t.solve,
+            t.merged / t.walled, t.round, found.done.factor, found.done.span,
+            agree)
+    flush(stdout)
+    return nothing
+end
+
+const SETS = isempty(ARGS) ? ["parts", "walls"] : ARGS
 @printf("%d Julia threads, %d BLAS threads\n", Threads.nthreads(),
         BLAS.get_num_threads())
 for (n, F) in ((4000, 115), (20000, 38))
+    "walls" in SETS || break
+    rng = Xoshiro(1)
+    base = grown(F; n)(rng)
+    g = only(base.lowRank)
+    U, β, C = Array(g.U), Array(g.β), Array(g.C)
+    b, d = Array(base.b), Array(base.D.diag)
+    # A group on each of two and of four blocks, which nothing joins: the
+    # span's part in each (`splitPoint`).
+    onBlocks(B::Int) = Quadratic{Float64}(
+        n; b, D = d, blockSizes = fill(n ÷ B, B),
+        lowRank = [LowRank{Float64}(U[(c-1)*(n÷B)+1:c*(n÷B), :], β, C;
+                                    support = [c]) for c in 1:B])
+    for K in (1, 4)
+        wallLine("one block, one group", base, K)
+        wallLine("two blocks, a group on each", onBlocks(2), K)
+    end
+    wallLine("four blocks, a group on each", onBlocks(4), 1)
+end
+for (n, F) in ((4000, 115), (20000, 38))
+    "parts" in SETS || break
     rng = Xoshiro(1)
     base = grown(F; n)(rng)
     g = only(base.lowRank)
@@ -113,7 +163,21 @@ end
 stiff(T) = sizes -> [LowRank(rnd(MersenneTwister(77), T, sum(sizes), 12),
                              rnd(MersenneTwister(78), T, 12),
                              Matrix{T}(Diagonal(10.0 .^ range(10, 0; length = 12))))]
+# A span beside rule parts (the rule's own span point).
+if "walls" in SETS
+    for m in (128, 512)
+        wallLine("an operator rule of $m pixels, factored",
+                 ruleQuadratic(MersenneTwister(1), Float64; RULE_SHAPES[2]...,
+                               m, n₂ = m, n₃ = m, shift = 3.0,
+                               extra = stiff(Float64)), 1)
+        wallLine("a port rule of $m pixels, factored",
+                 ruleQuadratic(MersenneTwister(2), Float64; RULE_SHAPES[4]...,
+                               m, n₂ = m, n₃ = m, shift = 3.0,
+                               extra = stiff(Float64)), 1)
+    end
+end
 for m in (128, 512), factorization in (true, false)
+    "parts" in SETS || break
     how = factorization ? "factored" : "by products"
     partsLine("an operator rule of $m pixels, $how",
               ruleQuadratic(MersenneTwister(1), Float64; RULE_SHAPES[2]..., m,

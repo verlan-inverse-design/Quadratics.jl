@@ -14,7 +14,8 @@ include(joinpath(@__DIR__, "accuracy.jl"))
 # The package's rule examples and their dense references (packageExamples.jl).
 include(joinpath(@__DIR__, "packageExamples.jl"))
 using .PackageExamples: ruleQuadratic, RULE_SHAPES, ProductsOnlyRule,
-    mixedQuadratic, photonicData, heldReference, onS, rnd, randomPortBlocks
+    mixedQuadratic, photonicData, heldReference, onS, fieldsOnS, rnd,
+    randomPortBlocks
 
 # ‖x̂ − x‖/(ε‖x‖) against a reference of the package's helpers.
 relativeTo(found, x)::Float64 =
@@ -712,7 +713,7 @@ end
             end
         end
         # A column of right-hand sides.
-        q, _, _, A = program(1)
+        q, exact, _, A = program(1)
         at = MF.pointOf(q)
         @test at isa MF.RulePoint
         w = randn(Xoshiro(2), 16)
@@ -734,8 +735,14 @@ end
         @test found.done.factor === :rules
         @test relativeTo(found.x, onS(reference)) <= 2
         @test found.negativeCount == count(<(0), reference.values)
-        # A wall's span with rule parts is declined.
-        @test MF.pointOf(q; wall = randn(Xoshiro(4), 16)) === :rules
+        # A span beside the rule is eliminated around the rule's point
+        # (its own test set below), whatever the span: here a vector that
+        # is no wall's.
+        spanned = mergedSolve(q; wall = randn(Xoshiro(4), 16), rounds = 1)
+        @test spanned.done.span == 1
+        setprecision(BigFloat, BITS) do
+            @test errorIn(spanned.x, exact, Float64) <= 2
+        end
     end
 
     @testset "rule parts on the package's examples" begin
@@ -898,7 +905,244 @@ end
         end
     end
 
-    @testset "groups that share no row, a basis each" begin
+    @testset "a wall's span with rule parts" begin
+        Q = Quadratics
+        stiff(T) = sizes -> [LowRank(rnd(MersenneTwister(77), T, sum(sizes), 3),
+                                     rnd(MersenneTwister(78), T, 3),
+                                     Matrix{T}(Diagonal([1e10, 1e5, 1.0])))]
+        # A quadratic of the package's rule examples brought to a wall: its
+        # least eigenvalues on the equalities' subspace moved to δ, 10δ, …
+        # by a group along their vectors, which come with it.
+        function atWall(make, δ::Float64, vectors::Int = 1)
+            base = make(sizes -> [])
+            T = eltype(base)
+            reference = heldReference(base)
+            V = reference.vectors[:, 1:vectors]
+            V = T <: Complex ? T.(V) : T.(real.(V))
+            to = [10.0^(j - 1) * δ - Float64(reference.values[j])
+                  for j in 1:vectors]
+            return make(sizes -> [LowRank(V, zeros(T, vectors),
+                                          Matrix{T}(Diagonal(to)))]), V
+        end
+        # The package's direct method refuses a span beside rule parts, and
+        # its conjugate gradients take the span's part in the working
+        # precision; here the span's part is formed in the wide type
+        # around the rule's point (`ruleWallPoint`). An operator rule and a
+        # port rule, real and complex, factored or known by its products
+        # (the package's dense reference rule multiplies in any type): the
+        # wall's vector named, and one moved off it by 1e-3.
+        for T in (Float64, ComplexF64), i in (2, 4),
+                factorization in (true, false)
+            make = extra -> ruleQuadratic(
+                MersenneTwister(600 + i), T; RULE_SHAPES[i]..., shift = 3.0,
+                factorization,
+                extra = sizes -> [stiff(T)(sizes); extra(sizes)])
+            q, V = atWall(make, 1e-8)
+            reference = heldReference(q)
+            x, exact = onS(reference), count(<(0), reference.values)
+            off = V .+ 1e-3 .* rnd(MersenneTwister(3), T, size(V)...) ./
+                       sqrt(size(V, 1))
+            for wall in (V, off)
+                found = mergedSolve(q; wall)
+                @test found.done.factor === :rules
+                @test found.done.span == 1
+                @test relativeTo(found.x, x) <= 2
+                @test relativeTo(mergedSolve(q; wall, rounds = 1).x, x) <= 2
+                @test found.negativeCount === (factorization ? exact : nothing)
+            end
+            # Without the span the wall's own conditioning shows, and the
+            # rounds on the stored quadratic's errors take it back.
+            @test relativeTo(mergedSolve(q).x, x) > 1e3
+            @test relativeTo(mergedSolve(q; rounds = 2).x, x) <= 2
+            # A caller's columns.
+            point = MF.pointOf(q; wall = V)
+            @test point isa MF.WallPoint
+            @test point.inner isa MF.RulePoint
+            w = rnd(MersenneTwister(5), T, q.n, 2)
+            fields = fieldsOnS(reference, w)
+            Y, _ = MF.solveAt(point, q, w; rounds = 1)
+            @test relativeTo(Y[:, 1], fields[:, 1]) <= 2
+            @test relativeTo(Y[:, 2], fields[:, 2]) <= 2
+        end
+        # Held to two equalities beside the rule, the two least eigenvalues
+        # on their subspace at 1e-8 and 1e-7. Both vectors named: no round
+        # is needed (the fluxes are taken on the equalities' set in the
+        # wide type; taken at the solution as rounded they left 20 ε on
+        # one of these). One vector named: the held quadratic is near a
+        # wall still, and the rounds, on the whole solution, take it back
+        # (2.1e6 to 5.3e6 ε without them).
+        for T in (Float64, ComplexF64), i in (2, 4)
+            held = sizes -> [stiff(T)(sizes);
+                             Q.Equalities(rnd(MersenneTwister(79), T,
+                                              sum(sizes), 2),
+                                          rnd(MersenneTwister(80), T, 2))]
+            make = extra -> ruleQuadratic(
+                MersenneTwister(700 + i), T; RULE_SHAPES[i]..., shift = 3.0,
+                extra = sizes -> [held(sizes); extra(sizes)])
+            q, V = atWall(make, 1e-8, 2)
+            reference = heldReference(q)
+            x, exact = onS(reference), count(<(0), reference.values)
+            both = mergedSolve(q; wall = V)
+            @test both.done.span == 2
+            @test relativeTo(both.x, x) <= 2
+            @test both.negativeCount == exact
+            @test relativeTo(mergedSolve(q; wall = V[:, 1:1], rounds = 2).x,
+                             x) <= 5
+            # Without a span the rounds on the stored quadratic's errors,
+            # taken on the equalities' set (`ontoSet`), reach it too (a
+            # complex port rule: 3.1e5 ε left with the errors taken at the
+            # solution as rounded).
+            @test relativeTo(mergedSolve(q; rounds = 2).x, x) <= 2
+            point = MF.pointOf(q; wall = V)
+            w = rnd(MersenneTwister(5), T, q.n, 2)
+            fields = fieldsOnS(reference, w)
+            Y, _ = MF.solveAt(point, q, w)
+            @test relativeTo(Y[:, 1], fields[:, 1]) <= 2
+            @test relativeTo(Y[:, 2], fields[:, 2]) <= 2
+        end
+        # The photonic shape on mixed fields at a wall, the span on the
+        # realification's rows.
+        for factorization in (true, false)
+            m = 6
+            rng = MersenneTwister(400 + m)
+            data = photonicData(rng, m; shift = 2.0)
+            U = randn(rng, ComplexF64, 2m, 3) ./ sqrt(2m)
+            C = ComplexF64[1e10 0 0; 0 1e5 0; 0 0 1.0]
+            data = merge(data, (groups = [
+                data.groups; (U = U, β = randn(rng, ComplexF64, 3), C = C,
+                              support = [1, 2])],))
+            base = heldReference(Q._realification(
+                mixedQuadratic(data, Float64; factorization)))
+            v = Float64.(real.(base.vectors[:, 1]))
+            to = fill(1e-8 - Float64(base.values[1]), 1, 1)
+            data = merge(data, (groupsRows = [
+                (U = reshape(v, :, 1), β = zeros(1), C = to,
+                 support = [1, 2])],))
+            q = mixedQuadratic(data, Float64; factorization)
+            @test Q.isMixed(q)
+            reference = heldReference(Q._realification(q))
+            found = mergedSolve(q; wall = v)
+            @test found.done.span == 1
+            @test relativeTo(found.x, onS(reference)) <= 2
+            @test found.negativeCount ===
+                  (factorization ? count(<(0), reference.values) : nothing)
+        end
+        # A rule known by its products in the working precision: its term
+        # of the span's Schur complement is known to ε‖R‖, which is what
+        # places the wall, and the span gains nothing that the rule's own
+        # rounding does not take back (58 to 3200 ε at a wall of 1e-4; the
+        # package's conjugate gradients with the span: 4e10 to 2.5e12).
+        for seed in 1:3
+            rng = MersenneTwister(500 + seed)
+            m, n₂ = 12, 8
+            n = m + n₂
+            R₀ = Matrix(Symmetric(randn(rng, m, m)))
+            parts = (; b = randn(rng, n),
+                     D = [zeros(m); 1 .+ rand(rng, n₂)], blockSizes = [m, n₂],
+                     couplings = Q.PointwiseCoupling(2, 1, 1:n₂, 1:n₂,
+                                                     0.4 .* randn(rng, n₂)))
+            ϑ = Q.DiagonalParameter(0.5, 3 .+ rand(rng, m))
+            heavy = LowRank(randn(rng, n, 3), randn(rng, 3),
+                            Matrix(Diagonal([1e10, 1e5, 1.0])))
+            dense(groups) = Quadratic{Float64}(
+                n; parts..., lowRank = groups,
+                rules = Q.RuleTerm(1, Q.DenseRule(R₀; factorization = false),
+                                   ϑ))
+            base = heldReference(dense([heavy]))
+            v = Float64.(real.(base.vectors[:, 1]))
+            along = LowRank(reshape(v, :, 1), zeros(1),
+                            fill(1e-4 - Float64(base.values[1]), 1, 1))
+            q = Quadratic{Float64}(n; parts..., lowRank = [heavy, along],
+                                   rules = Q.RuleTerm(1, ProductsOnlyRule(R₀),
+                                                      ϑ))
+            found = mergedSolve(q; wall = v)
+            @test found.done.span == 1
+            @test found.negativeCount === nothing
+            @test relativeTo(found.x, onS(heldReference(dense([heavy,
+                                                              along])))) <=
+                  1e5
+        end
+        # A rule's block beside a block that nothing joins to it: the
+        # span's part in each (`splitPoint`), the rule's block at its own
+        # span point. A span in the rule's block alone, and one that
+        # reaches every row.
+        for seed in 1:2
+            rng = Xoshiro(20 + seed)
+            n₁, n₂ = 10, 8
+            R₀ = Matrix(Symmetric(randn(rng, n₁, n₁)))
+            w, e = 0.5, 3 .+ rand(rng, n₁)
+            d = [rand(rng, n₁); 1 .+ rand(rng, n₂)]
+            U₁, U₂ = randn(rng, n₁, 3), randn(rng, n₂, 3)
+            C₁ = Matrix(Diagonal([1e10, 1e3, 1.0]))
+            C₂ = Matrix(Diagonal([1e8, 1.0, -0.5]))
+            λ, vectors = eigen(Symmetric(
+                Diagonal(d[1:n₁]) + w .* R₀ + Diagonal(e) + U₁ * C₁ * U₁'))
+            v = vectors[:, 1]
+            groups = [LowRank(U₁, randn(rng, 3), C₁; support = [1]),
+                      LowRank(U₂, randn(rng, 3), C₂; support = [2]),
+                      LowRank(reshape(v, :, 1), zeros(1),
+                              fill(1e-8 - λ[1], 1, 1); support = [1])]
+            q = Quadratic{Float64}(
+                n₁ + n₂; b = randn(rng, n₁ + n₂), D = d,
+                blockSizes = [n₁, n₂], lowRank = groups,
+                rules = Q.RuleTerm(1, Q.DenseRule(R₀),
+                                   Q.DiagonalParameter(w, e)))
+            @test MF.components(q) == [[1], [2]]
+            reference = heldReference(q)
+            x, exact = onS(reference), count(<(0), reference.values)
+            within = reshape([v; zeros(n₂)], :, 1)
+            across = within .+ 0.1 .* randn(rng, n₁ + n₂)
+            for (wall, columns) in ((within, 1), (across, 2))
+                found = mergedSolve(q; wall)
+                @test found.done.factor === :apart
+                @test found.done.span == columns
+                @test relativeTo(found.x, x) <= 2
+                @test found.negativeCount == exact
+            end
+            whole = mergedSolve(q; wall = within, apart = false)
+            @test whole.done.factor === :rules
+            @test relativeTo(whole.x, x) <= 2
+            @test relativeTo(mergedSolve(q).x, x) > 1e3
+        end
+    end
+
+    @testset "rounds beside equalities near a wall" begin
+        Q = Quadratics
+        # Stiff columns and two equalities, the least eigenvalues on the
+        # equalities' subspace at 1e-8 and 1e-7. The rounds on the stored
+        # quadratic's errors take them at the solution moved onto the
+        # equalities' set in the wide type (`ontoSet`): taken at the
+        # solution as rounded, which leaves that set by ε of its length,
+        # the rounds kept none and left 8.5e4 to 3.3e6 ε on eleven of
+        # twelve such quadratics, and 6.6 to 250 ε with one of the two
+        # vectors named as a span.
+        for T in (Float64, ComplexF64), seed in 1:3
+            rng = Xoshiro(900 + seed)
+            n = 24
+            parts = (; b = randn(rng, T, n), D = 0.5 .+ rand(rng, n))
+            groups = [LowRank(randn(rng, T, n, 4), randn(rng, T, 4),
+                              Matrix{T}(Diagonal([1e10, 1e5, 1.0, -0.3]))),
+                      Q.Equalities(randn(rng, T, n, 2), randn(rng, T, 2))]
+            base = heldReference(Quadratic{T}(n; parts..., lowRank = groups))
+            V = base.vectors[:, 1:2]
+            V = T <: Complex ? T.(V) : T.(real.(V))
+            to = [1e-8 - Float64(base.values[1]),
+                  1e-7 - Float64(base.values[2])]
+            along = LowRank(V, zeros(T, 2), Matrix{T}(Diagonal(to)))
+            q = Quadratic{T}(n; parts..., lowRank = [groups; along])
+            reference = heldReference(q)
+            x = onS(reference)
+            e(; o...) = relativeTo(mergedSolve(q; dense = false, o...).x, x)
+            @test e() > 1e3
+            @test e(; rounds = 1) <= 2
+            @test e(; rounds = 1, wall = V[:, 1:1]) <= 2
+            @test e(; wall = V) <= 2
+            @test mergedSolve(q; dense = false, rounds = 1).negativeCount ==
+                  count(<(0), reference.values)
+        end
+    end
+
+    @testset "blocks that nothing joins, a solve each" begin
         Q = Quadratics
         rng = Xoshiro(3)
         core(w, r) = Matrix(Diagonal(w .* (1 .+ rand(rng, r))))
@@ -917,10 +1161,105 @@ end
             Quadratic{Float64}(28; b = randn(rng, 28), D,
                                blockSizes = [12, 10, 6], lowRank = groups,
                                o...)
-        # The sets, the parts by which the point's Gram matrix is formed,
-        # and the solve against the exact one; one basis of all the
-        # columns on every row (`apart = false`) solves the same.
+        # The sets of blocks, a point for each, and the solve against the
+        # exact one; all the groups as one on every row (`apart = false`)
+        # solve the same.
+        check(q, sets; o...) = begin
+            @test MF.components(q) == sets
+            x, A = exactAny(q)
+            setprecision(BigFloat, BITS) do
+                e(found) = errorIn(found.x, x, Float64)
+                point = MF.pointOf(q; dense = false, o...)
+                @test point isa MF.SplitPoint
+                @test [part.blocks for part in point.parts] == sets
+                found = mergedSolve(q; dense = false, o...)
+                @test found.done.factor === :apart
+                @test e(found) <= 30
+                @test e(mergedSolve(q; dense = false, rounds = 1, o...)) <= 2
+                @test found.negativeCount == exactInertia(A)[1]
+                @test mergedSolve(q; dense = false, count = :certified, o...
+                                  ).negativeCount == exactInertia(A)[1]
+                whole = MF.pointOf(q; dense = false, apart = false, o...)
+                @test !(whole isa MF.SplitPoint)
+                @test e(mergedSolve(q; dense = false, apart = false,
+                                    rounds = 1, o...)) <= 2
+                found
+            end
+        end
+        # A group on each of two blocks, a third block with its diagonal
+        # alone.
+        check(program([g1, g2]), [[1], [2], [3]])
+        # Equalities with the group that they meet, and on a block alone.
+        check(program([g1, g2, e1, e3]), [[1], [2], [3]])
+        # A group across two blocks joins them; so does a coupling.
+        check(program([g1, g2, g23, e1]), [[1], [2, 3]])
+        check(program([g1, g2, g3]; D = 2 .+ d,
+                      couplings = Q.PointwiseCoupling(
+                          1, 2, collect(1:10), collect(1:10),
+                          0.5 .* randn(rng, 10))), [[1, 2], [3]])
+        # Mixed fields, a group on each block of its field.
+        mixed = Quadratic(28; blockSizes = [12, 8], fields = [:real, :complex],
+                          b = randn(rng, 28), D = 1 .+ rand(rng, 28),
+                          lowRank = [LowRank(randn(rng, 12, 2), randn(rng, 2),
+                                             Matrix(Diagonal([1e6, 1.0]));
+                                             support = [1]),
+                                     LowRank(randn(rng, ComplexF64, 8, 3),
+                                             randn(rng, ComplexF64, 3),
+                                             Matrix{ComplexF64}(Diagonal(
+                                                 [1e8, 1e4, 1.0]));
+                                             support = [2])])
+        @test length(MF.pointOf(mixed; dense = false).parts) == 2
+        @test errorOfAny(mixed; dense = false, rounds = 1) <= 2
+        # Columns of right-hand sides, part by part.
+        q = program([g1, g2])
+        x, A = exactAny(q)
+        w = randn(rng, 28, 2)
+        y, _ = MF.solveAt(MF.pointOf(q; dense = false), q, w; rounds = 1)
+        setprecision(BigFloat, BITS) do
+            @test errorIn(y, A \ big.(w), Float64) <= 2
+        end
+        # Held from point to point, part by part.
+        held = MF.Held()
+        for k in 1:3
+            @test errorOfAny(program([g1, g2, e1, e3]; D = k .* d); held,
+                             dense = false, rounds = 1) <= 2
+        end
+        @test held.made == 1
+        @test held.served == 2
+        @test all(part -> part.made == 1 && part.served == 2, held.parts[1:2])
+        # Other sets of blocks: what was held is dropped.
+        @test errorOfAny(program([g1, g2, g23, e1]); held, dense = false,
+                         rounds = 1) <= 2
+        @test held.made == 2
+        @test length(held.parts) == 2
+        # A wall's span beside them is each part's own. The eigenvector of
+        # the least eigenvalue lies in one part, which alone eliminates
+        # it; columns that reach every row leave each part its own pieces.
+        Z = eigen(Symmetric(Float64.(A))).vectors[:, 1:1]
+        walled = check(q, [[1], [2], [3]]; wall = Z)
+        @test walled.done.span == 1
+        Z = Matrix(qr(randn(rng, 28, 2)).Q)
+        walled = check(q, [[1], [2], [3]]; wall = Z)
+        @test walled.done.span == 6
+    end
+
+    @testset "groups that share no row, a basis each" begin
+        Q = Quadratics
+        rng = Xoshiro(4)
+        core(w, r) = Matrix(Diagonal(w .* (1 .+ rand(rng, r))))
+        group(blocks, rows, r, w) =
+            LowRank{Float64}(randn(rng, rows, r), randn(rng, r), core(w, r);
+                             support = blocks)
+        g1, g2, g3 = group([1], 12, 3, 1e8), group([2], 10, 4, 1e4),
+                     group([3], 6, 2, 1e3)
+        d = 2 .+ [rand(rng, 12); 10.0 .^ range(-8, 0; length = 10);
+                  rand(rng, 6)]
+        # Blocks that couplings join are one quadratic, whose groups may
+        # still fall into sets that share no row: each set has its basis
+        # and its factor, and the Gram matrix is formed by the parts that
+        # share no row in the basis of the pointwise factorization.
         check(q, sets, parts) = begin
+            @test MF.components(q) == [[1, 2, 3]]
             @test MF.columnSets(q) == sets
             x, A = exactAny(q)
             setprecision(BigFloat, BITS) do
@@ -934,54 +1273,39 @@ end
                 @test found.negativeCount == exactInertia(A)[1]
                 @test mergedSolve(q; dense = false, count = :certified
                                   ).negativeCount == exactInertia(A)[1]
-                @test isempty(MF.pointOf(q; dense = false, apart = false
-                                         ).setup.parts)
+                @test MF.pointOf(q; dense = false, apart = false
+                                 ).setup.sets === nothing
                 @test e(mergedSolve(q; dense = false, apart = false,
                                     rounds = 1)) <= 2
             end
         end
-        # A group on each of two blocks, a third block without one.
-        check(program([g1, g2]), [[1], [2]], 2)
-        # Equalities with the group that they meet, and on a block alone.
-        check(program([g1, g2, e1, e3]), [[1, 3], [2], [4]], 3)
-        # A group across two blocks joins their sets.
-        check(program([g1, g2, g23, e1]), [[1, 4], [2, 3]], 2)
-        # A coupling joins the rows of its blocks in the basis of the
-        # pointwise factorization: the sets' bases stay, and the parts of
-        # the Gram matrix are those that still share no row.
-        check(program([g1, g2, g3]; D = 2 .+ d,
-                      couplings = Q.PointwiseCoupling(
-                          1, 2, collect(1:10), collect(1:10),
-                          0.5 .* randn(rng, 10))), [[1], [2], [3]], 2)
-        # Mixed fields, a group on each block of its field.
-        mixed = Quadratic(28; blockSizes = [12, 8], fields = [:real, :complex],
-                          b = randn(rng, 28), D = 1 .+ rand(rng, 28),
-                          lowRank = [LowRank(randn(rng, 12, 2), randn(rng, 2),
-                                             Matrix(Diagonal([1e6, 1.0]));
-                                             support = [1]),
-                                     LowRank(randn(rng, ComplexF64, 8, 3),
-                                             randn(rng, ComplexF64, 3),
-                                             Matrix{ComplexF64}(Diagonal(
-                                                 [1e8, 1e4, 1.0]));
-                                             support = [2])])
-        @test length(MF.pointOf(mixed; dense = false).setup.parts) == 2
-        @test errorOfAny(mixed; dense = false, rounds = 1) <= 2
+        program(groups, couplings; D = d) =
+            Quadratic{Float64}(28; b = randn(rng, 28), D,
+                               blockSizes = [12, 10, 6], lowRank = groups,
+                               couplings)
+        # The first block coupled to five rows of the second and the third
+        # to five others: the rows of the first and third blocks' groups
+        # stay apart, and so do the Gram matrix's two parts.
+        chain = [Q.PointwiseCoupling(1, 2, collect(1:5), collect(1:5),
+                                     0.5 .* randn(rng, 5)),
+                 Q.PointwiseCoupling(2, 3, collect(6:10), collect(1:5),
+                                     0.5 .* randn(rng, 5))]
+        check(program([g1, g3], chain), [[1], [2]], 2)
+        # The same couplings with a group on the second block as well: its
+        # rows meet both, and the parts are one.
+        check(program([g1, g2, g3], chain), [[1], [2], [3]], 0)
         # Held from point to point: every set's factor, and the whole.
         held = MF.Held()
         for k in 1:3
-            q = program([g1, g2, e1, e3]; D = k .* d)
-            @test errorOfAny(q; held, dense = false, rounds = 1) <= 2
+            @test errorOfAny(program([g1, g3], chain; D = k .* d); held,
+                             dense = false, rounds = 1) <= 2
         end
         @test held.made == 1
         @test held.served == 2
         @test all(part -> part.made == 1 && part.served == 2, held.parts)
-        # Other sets of groups: what was held is dropped.
-        @test errorOfAny(program([g1, g2, g23, e1]); held, dense = false,
-                         rounds = 1) <= 2
-        @test held.made == 2
-        @test length(held.parts) == 2
-        # A wall's span reaches every row: one set, as before.
-        q = program([g1, g2])
+        # A wall's span joins the sets: one basis beside its columns, the
+        # Gram matrix of its columns by the blocks that two groups share.
+        q = program([g1, g3], chain)
         x, A = exactAny(q)
         Z = eigen(Symmetric(Float64.(A))).vectors[:, 1:1]
         walled = mergedSolve(q; wall = Z, dense = false, rounds = 1)
@@ -993,7 +1317,7 @@ end
 
     @testset "what it declines" begin
         # No entry of the diagonal positive beyond the dense solve's size
-        # (a wall's span with rule parts: above).
+        # (what is refused of rule parts: with the package's examples).
         rng = Xoshiro(9)
         bare = Quadratic{Float64}(300; b = randn(rng, 300),
                                   lowRank = [LowRank{Float64}(
