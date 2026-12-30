@@ -20,6 +20,13 @@ using .PackageExamples: ruleQuadratic, RULE_SHAPES, ProductsOnlyRule,
 relativeTo(found, x)::Float64 =
     Float64(norm(big.(Array(found)) .- x) / norm(x)) / eps()
 
+# The merged solve's error against the exact solution of any quadratic
+# without rule parts (accuracy.jl's `exactAny`).
+errorOfAny(q::Quadratic; o...)::Float64 =
+    setprecision(BigFloat, BITS) do
+        errorIn(mergedSolve(q; o...).x, first(exactAny(q)), Float64)
+    end
+
 errorOfMerged(q::Quadratic; o...)::Float64 =
     setprecision(BigFloat, BITS) do
         errorIn(mergedSolve(q; o...).x, first(exactHeld(q)), Float64)
@@ -888,6 +895,99 @@ end
             @test !MF.wideProducts(only(q.rules).rule)
             @test relativeTo(mergedSolve(q).x, x) <= 400
             @test relativeTo(mergedSolve(q; rounds = 2).x, x) <= 100
+        end
+    end
+
+    @testset "groups that share no row, a basis each" begin
+        Q = Quadratics
+        rng = Xoshiro(3)
+        core(w, r) = Matrix(Diagonal(w .* (1 .+ rand(rng, r))))
+        group(blocks, rows, r, w) =
+            LowRank{Float64}(randn(rng, rows, r), randn(rng, r), core(w, r);
+                             support = blocks)
+        g1, g2, g3 = group([1], 12, 3, 1e8), group([2], 10, 4, 1e4),
+                     group([3], 6, 2, 1e3)
+        g23 = group([2, 3], 16, 2, 1e6)
+        e1 = Q.Equalities(randn(rng, 12, 2), randn(rng, 2); support = [1])
+        e3 = Q.Equalities(randn(rng, 6, 1), randn(rng, 1); support = [3])
+        # (A diagonal spread over eight decades on the second block.)
+        d = [1 .+ rand(rng, 12); 10.0 .^ range(-8, 0; length = 10);
+             1 .+ rand(rng, 6)]
+        program(groups; D = d, o...) =
+            Quadratic{Float64}(28; b = randn(rng, 28), D,
+                               blockSizes = [12, 10, 6], lowRank = groups,
+                               o...)
+        # The sets, the parts by which the point's Gram matrix is formed,
+        # and the solve against the exact one; one basis of all the
+        # columns on every row (`apart = false`) solves the same.
+        check(q, sets, parts) = begin
+            @test MF.columnSets(q) == sets
+            x, A = exactAny(q)
+            setprecision(BigFloat, BITS) do
+                e(found) = errorIn(found.x, x, Float64)
+                point = MF.pointOf(q; dense = false)
+                @test length(point.setup.sets) == length(sets)
+                @test length(point.setup.parts) == parts
+                found = mergedSolve(q; dense = false)
+                @test e(found) <= 30
+                @test e(mergedSolve(q; dense = false, rounds = 1)) <= 2
+                @test found.negativeCount == exactInertia(A)[1]
+                @test mergedSolve(q; dense = false, count = :certified
+                                  ).negativeCount == exactInertia(A)[1]
+                @test isempty(MF.pointOf(q; dense = false, apart = false
+                                         ).setup.parts)
+                @test e(mergedSolve(q; dense = false, apart = false,
+                                    rounds = 1)) <= 2
+            end
+        end
+        # A group on each of two blocks, a third block without one.
+        check(program([g1, g2]), [[1], [2]], 2)
+        # Equalities with the group that they meet, and on a block alone.
+        check(program([g1, g2, e1, e3]), [[1, 3], [2], [4]], 3)
+        # A group across two blocks joins their sets.
+        check(program([g1, g2, g23, e1]), [[1, 4], [2, 3]], 2)
+        # A coupling joins the rows of its blocks in the basis of the
+        # pointwise factorization: the sets' bases stay, and the parts of
+        # the Gram matrix are those that still share no row.
+        check(program([g1, g2, g3]; D = 2 .+ d,
+                      couplings = Q.PointwiseCoupling(
+                          1, 2, collect(1:10), collect(1:10),
+                          0.5 .* randn(rng, 10))), [[1], [2], [3]], 2)
+        # Mixed fields, a group on each block of its field.
+        mixed = Quadratic(28; blockSizes = [12, 8], fields = [:real, :complex],
+                          b = randn(rng, 28), D = 1 .+ rand(rng, 28),
+                          lowRank = [LowRank(randn(rng, 12, 2), randn(rng, 2),
+                                             Matrix(Diagonal([1e6, 1.0]));
+                                             support = [1]),
+                                     LowRank(randn(rng, ComplexF64, 8, 3),
+                                             randn(rng, ComplexF64, 3),
+                                             Matrix{ComplexF64}(Diagonal(
+                                                 [1e8, 1e4, 1.0]));
+                                             support = [2])])
+        @test length(MF.pointOf(mixed; dense = false).setup.parts) == 2
+        @test errorOfAny(mixed; dense = false, rounds = 1) <= 2
+        # Held from point to point: every set's factor, and the whole.
+        held = MF.Held()
+        for k in 1:3
+            q = program([g1, g2, e1, e3]; D = k .* d)
+            @test errorOfAny(q; held, dense = false, rounds = 1) <= 2
+        end
+        @test held.made == 1
+        @test held.served == 2
+        @test all(part -> part.made == 1 && part.served == 2, held.parts)
+        # Other sets of groups: what was held is dropped.
+        @test errorOfAny(program([g1, g2, g23, e1]); held, dense = false,
+                         rounds = 1) <= 2
+        @test held.made == 2
+        @test length(held.parts) == 2
+        # A wall's span reaches every row: one set, as before.
+        q = program([g1, g2])
+        x, A = exactAny(q)
+        Z = eigen(Symmetric(Float64.(A))).vectors[:, 1:1]
+        walled = mergedSolve(q; wall = Z, dense = false, rounds = 1)
+        @test walled.done.span == 1
+        setprecision(BigFloat, BITS) do
+            @test errorIn(walled.x, x, Float64) <= 2
         end
     end
 

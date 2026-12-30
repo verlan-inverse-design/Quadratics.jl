@@ -128,7 +128,11 @@ const CS = ColumnSolve
 # :basis (T_E read off the basis), :cholQR2 or :householder (the basis had
 # no factor: made of U). `base`: nothing, or for a setup in the basis of a
 # point's pointwise factorization (`inFactorBasis`) the setup of the columns
-# that it was brought from.
+# that it was brought from. `sets`: nothing, or for the setup of groups in
+# sets that share no row (`columnSets`) each set's own setup with its rows
+# and its columns here; `parts`: the rows and columns of the sets of
+# columns that share no row as the columns stand (none: all as one), by
+# which the point's Gram matrix is formed.
 struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     n::Int
     p::Int
@@ -144,14 +148,19 @@ struct ColumnSetup{T<:Number, RealT<:Real, TW<:Number}
     given::Union{Nothing, Matrix{T}}
     rung::Symbol
     base::Any
+    sets::Any
+    parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
 end
+
+const _NO_PARTS = Tuple{Vector{Int}, Vector{Int}}[]
 
 # What a caller keeps from point to point: the package's held bases (of the
 # groups as one, by the group's number, as a `SolveSetup` keeps them), the
 # equalities that they were made beside, the factor made of the basis's
 # columns, and the last point, whose raised rows the next starts from.
 # `made`, `served`: how often the factor was made and how often it served as
-# it was.
+# it was. `keys`, `parts`: for groups in sets that share no row, the sets
+# and what is held of each.
 mutable struct Held
     const bases::Dict{Int, Quad._HeldBasis}
     beside::Any
@@ -159,8 +168,11 @@ mutable struct Held
     point::Any
     made::Int
     served::Int
+    keys::Any
+    parts::Vector{Held}
 end
-Held() = Held(Dict{Int, Quad._HeldBasis}(), nothing, nothing, nothing, 0, 0)
+Held() = Held(Dict{Int, Quad._HeldBasis}(), nothing, nothing, nothing, 0, 0,
+              nothing, Held[])
 
 # The small system I + Ŝ of a point, Ŝ = T̂₂₂WT̂₂₂ᴴ with T̂ = T_D T_E and its
 # block of the columns that are not the `p` equalities': the factors and W
@@ -293,6 +305,8 @@ end
 #   byEntries: W and f by the entries that are not zero (`coreByEntries`).
 #   dense: whether the dense solve in the wide type takes the quadratics
 #     that it suits (`pointOf`); false for the factored form always.
+#   apart: whether groups in sets that share no row have a basis each
+#     (`columnSets`); false for one basis of all the columns on every row.
 #   diagnose: whether N's and K's condition numbers are taken, for the
 #     record (two small eigenvalue problems a point).
 function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
@@ -301,9 +315,10 @@ function mergedSolve(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                      residual::Symbol = :factored, passes::Integer = 1,
                      count::Union{Bool, Symbol} = true,
                      byEntries::Bool = false, dense::Bool = true,
+                     apart::Bool = true,
                      diagnose::Bool = false)::NamedTuple where {T}
     point = pointOf(q; held, wall, amplification, passes, byEntries, dense,
-                    diagnose)
+                    apart, diagnose)
     point isa Symbol &&
         return (; x = nothing, status = :unsupported, negativeCount = nothing,
                 done = (; declined = point))
@@ -348,7 +363,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  wall::Union{Nothing, AbstractVecOrMat} = nothing,
                  amplification::Real = 16, passes::Integer = 1,
                  byEntries::Bool = false, dense::Bool = true,
-                 diagnose::Bool = false
+                 apart::Bool = true, diagnose::Bool = false
                  )::Union{Symbol, PointFactor, ReducedPoint,
                           WallPoint, RulePoint} where {T}
     q = working(q)
@@ -361,7 +376,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
         # complement at that size, and x wrong to 1e-7 of its length on
         # the package's rule shapes with a core of 1e10.)
         wall === nothing || return :rules
-        return rulePoint(q; held, amplification, passes, byEntries)
+        return rulePoint(q; held, amplification, passes, byEntries, apart)
     end
     free = freedom(q)
     stored = storedColumns(q)
@@ -372,7 +387,7 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
     wall === nothing ||
         return wallPoint(q, wall; amplification, passes, byEntries, dense,
                          diagnose)
-    form, one = formOf(q, held)
+    form, one = formOf(q, held; apart)
     setup = setupOf(held, form, one; passes)
     setup isa Symbol && return setup
     W, f = coreOf(form, setup, T; byEntries)
@@ -457,28 +472,168 @@ function inFactorBasis(setup::ColumnSetup{T, RealT, TW}, pointwise::NamedTuple
     return ColumnSetup{T, RealT, TW}(
         setup.n, setup.p, setup.order, U, Matrix(U'), QE, setup.TE,
         setup.TEw, setup.φ, vec(sum(abs2, QE; dims = 2)), setup.columns,
-        setup.given, setup.rung, setup)
+        setup.given, setup.rung, setup, setup.sets,
+        partsWithin(QE, setup.parts))
 end
 
-# q's groups as one on the package's basis (`reducedForm`), beside its
-# equalities as one, the basis made of all the columns or kept up from the
-# caller's held one; with the quadratic of the one group. A held basis is
-# for the equalities that it was made beside: with others, the caller's
-# bases are dropped.
-function formOf(q::Quadratic{T}, held::Union{Nothing, Held} = nothing
+# The parts of columns that still share no row in Q (a pointwise
+# factorization joins the rows of the blocks that it couples): those whose
+# rows meet are one part, and none is left where all are one.
+function partsWithin(Q::Matrix, parts::Vector{Tuple{Vector{Int}, Vector{Int}}}
+                     )::Vector{Tuple{Vector{Int}, Vector{Int}}}
+    isempty(parts) && return parts
+    link = collect(eachindex(parts))
+    root(c::Int)::Int = (while link[c] != c; c = link[c]; end; c)
+    owner = zeros(Int, size(Q, 1))
+    rows = Vector{Int}[]
+    for (c, (_, columns)) in enumerate(parts)
+        touched = falses(size(Q, 1))
+        for j in columns
+            touched .|= .!iszero.(view(Q, :, j))
+        end
+        push!(rows, findall(touched))
+        for i in rows[c]
+            if owner[i] == 0
+                owner[i] = c
+            else
+                a, b = root(c), root(owner[i])
+                a == b || (link[max(a, b)] = min(a, b))
+            end
+        end
+    end
+    roots = unique(root.(eachindex(parts)))
+    length(roots) == 1 && return _NO_PARTS
+    return [(sort!(unique!(reduce(vcat, [rows[c] for c in eachindex(parts)
+                                         if root(c) == r]))),
+             sort!(reduce(vcat, [parts[c][2] for c in eachindex(parts)
+                                 if root(c) == r]))) for r in roots]
+end
+
+# q's groups on the package's basis (`reducedForm`). Groups that a block
+# joins are one group, beside their equalities as one, their basis made of
+# all their columns or kept up from the caller's held one; with the
+# quadratic of the one group. Where the groups fall into sets that share no
+# row (`columnSets`) each set has its form on its own rows, and the form is
+# the sets' (`sets`), with the blocks of R̃ and C that the count's
+# certificate reads. A held basis is for the equalities that it was made
+# beside: with others, the caller's bases are dropped. `apart` = false: all
+# the groups as one, on every row.
+function formOf(q::Quadratic{T}, held::Union{Nothing, Held} = nothing;
+                apart::Bool = true
                 )::Tuple{NamedTuple, Quadratic{T}} where {T}
     storedColumns(q) == 0 && return bareForm(q), q
-    one = asOneGroup(q)
+    sets = apart ? columnSets(q) : [collect(eachindex(q.lowRank))]
+    if length(sets) == 1
+        held === nothing || held.keys === nothing || forget!(held, nothing)
+        one = asOneGroup(q)
+        return oneForm(one, held), one
+    end
+    if held !== nothing && held.keys != sets
+        forget!(held, sets)
+        held.parts = [Held() for _ in sets]
+    end
+    made = map(enumerate(sets)) do (c, set)
+        one, rows = setQuadratic(q, set)
+        (; form = oneForm(one, held === nothing ? nothing : held.parts[c]),
+         one, rows)
+    end
+    TW = CS.wideType(T)
+    R̃ = blocks(TW, [s.form.R̃ for s in made])
+    C = blocks(T, [s.form.C for s in made])
+    return (; sets = made, R̃, C), q
+end
+
+# The form of one group beside its equalities (`one`, as `asOneGroup` or
+# `setQuadratic` makes it), on the package's basis, held or made.
+function oneForm(one::Quadratic, held::Union{Nothing, Held})::NamedTuple
     if held !== nothing
-        hard = length(one.lowRank) > 1 ?
-               (Array(one.lowRank[2].U), Array(one.lowRank[2].β)) : nothing
+        at = findfirst(g -> g.hard, one.lowRank)
+        hard = at === nothing ? nothing :
+               (Array(one.lowRank[at].U), Array(one.lowRank[at].β))
         if !isequal(hard, held.beside)
             empty!(held.bases)
             held.beside, held.setup, held.point = hard, nothing, nothing
         end
     end
-    return CS.reducedForm(one, 1, held === nothing ? nothing : held.bases),
-           one
+    storedColumns(one) == 0 && return bareForm(one)
+    return CS.reducedForm(one, 1, held === nothing ? nothing : held.bases)
+end
+
+# What a caller holds, dropped for other sets of groups (`keys`).
+function forget!(held::Held, keys)::Nothing
+    empty!(held.bases)
+    held.beside, held.setup, held.point = nothing, nothing, nothing
+    held.keys, held.parts = keys, Held[]
+    return nothing
+end
+
+# The matrices as the diagonal blocks of one, in the element type S.
+function blocks(::Type{S}, parts::Vector)::Matrix{S} where {S}
+    M = zeros(S, sum(A -> size(A, 1), parts; init = 0),
+              sum(A -> size(A, 2), parts; init = 0))
+    i, j = 0, 0
+    for A in parts
+        M[i+1:i+size(A, 1), j+1:j+size(A, 2)] .= A
+        i, j = i + size(A, 1), j + size(A, 2)
+    end
+    return M
+end
+
+# The sets of q's groups (their numbers) that share no row: groups that a
+# block joins are in one set, equalities with the groups that they meet. A
+# basis of all the columns over all the rows costs the rows times the
+# square of all the columns; the sets' own cost each its rows times the
+# square of its columns, which is what the package's solve pays, each
+# group's basis on its support.
+function columnSets(q::Quadratic)::Vector{Vector{Int}}
+    groups = q.lowRank
+    link = collect(eachindex(groups))
+    root(g::Int)::Int = (while link[g] != g; g = link[g]; end; g)
+    first = Dict{Int, Int}()
+    every = 1:length(q.layout.sizes)
+    for (g, group) in enumerate(groups), block in something(group.support, every)
+        a, b = root(g), root(get!(first, block, g))
+        a == b || (link[max(a, b)] = min(a, b))
+    end
+    return [[g for g in eachindex(groups) if root(g) == r]
+            for r in unique(root.(eachindex(groups)))]
+end
+
+# The groups of one set as one group, and its equalities as one after it,
+# on the set's rows as one block (as `asOneGroup` has all the groups on
+# every row); with those rows.
+function setQuadratic(q::Quadratic{T}, set::Vector{Int}
+                      )::Tuple{Quadratic{T}, Vector{Int}} where {T}
+    groups = [q.lowRank[g] for g in set]
+    rowsOf(g)::Vector{Int} =
+        Quad._supportRows(collect(1:q.n), q.layout, g.support)
+    rows = sort!(unique!(reduce(vcat, rowsOf.(groups))))
+    at = zeros(Int, q.n)
+    at[rows] .= eachindex(rows)
+    stacked(of)::Tuple = begin
+        r = sum(g -> size(g.U, 2), of; init = 0)
+        U, C, β = zeros(T, length(rows), r), zeros(T, r, r), zeros(T, r)
+        last = 0
+        for g in of
+            columns = last+1:last+size(g.U, 2)
+            U[at[rowsOf(g)], columns] .= Array(g.U)
+            C[columns, columns] .= Array(g.C)
+            β[columns] .= Array(g.β)
+            last += size(g.U, 2)
+        end
+        (U, β, C)
+    end
+    lowRank = LowRank{T}[]
+    any(g -> !g.hard, groups) &&
+        push!(lowRank, LowRank{T}(stacked([g for g in groups if !g.hard])...))
+    if any(g -> g.hard, groups)
+        F, φ, _ = stacked([g for g in groups if g.hard])
+        push!(lowRank, Quad.Equalities(F, φ))
+    end
+    return Quadratic{T}(length(rows);
+                        b = q.b === nothing ? nothing : Array(q.b)[rows],
+                        D = diagonalOf(q)[rows], lowRank,
+                        completeSquares = false), rows
 end
 
 # The form of a quadratic without a column that is not an equality's: no
@@ -514,6 +669,7 @@ end
 function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
                  one::Quadratic{T}; passes::Integer = 1
                  )::Union{Symbol, ColumnSetup} where {T}
+    hasproperty(form, :sets) && return setsSetup(held, form, one.n, T; passes)
     size(form.U′, 2) == 0 && return columnSetup(form, one.n, T; passes)
     U = first(one.lowRank).U
     plain = form.columns === nothing && U isa Matrix{T} &&
@@ -530,6 +686,70 @@ function setupOf(held::Union{Nothing, Held}, form::NamedTuple,
                         given = held !== nothing && plain ? copy(U) : nothing)
     setup isa Symbol ||
         held === nothing || (held.setup = setup; held.made += 1)
+    return setup
+end
+
+# The factor for the form of groups in sets that share no row: each set's
+# own, held with the set or made, placed on its rows, the equalities'
+# columns of all the sets first. Q_E's columns of different sets share no
+# row, T_E is each set's on its columns, and the whole is the factor of all
+# the columns as `columnSetup` would make it, at the sets' cost. The
+# caller's holds it while every set's own serves.
+function setsSetup(held::Union{Nothing, Held}, form::NamedTuple, n::Int,
+                   ::Type{T}; passes::Integer = 1
+                   )::Union{Symbol, ColumnSetup} where {T}
+    TW, RealT = CS.wideType(T), real(T)
+    made = NamedTuple[]
+    for (c, set) in enumerate(form.sets)
+        own = held === nothing ? nothing : held.parts[c]
+        if own !== nothing && size(set.form.U′, 2) == 0
+            # (A set of equalities alone: its factor held while they stay,
+            # `oneForm`.)
+            if own.setup === nothing
+                own.setup = columnSetup(set.form, set.one.n, T; passes)
+                own.made += 1
+            else
+                own.served += 1
+            end
+            setup = own.setup
+        else
+            setup = setupOf(own, set.form, set.one; passes)
+        end
+        setup isa Symbol && return setup
+        push!(made, (; setup, set.rows))
+    end
+    if held !== nothing && held.setup !== nothing &&
+       held.setup.sets !== nothing && length(held.setup.sets) == length(made) &&
+       all(c -> held.setup.sets[c].setup === made[c].setup, eachindex(made))
+        held.served += 1
+        return held.setup
+    end
+    p = sum(set -> set.setup.p, made)
+    k = sum(set -> size(set.setup.QE, 2), made)
+    QE, U, TE = zeros(T, n, k), zeros(T, n, k), zeros(T, k, k)
+    TEw, φ, leverage = zeros(TW, k, k), zeros(TW, p), zeros(RealT, n)
+    order, placed = Int[], NamedTuple[]
+    hard, soft = 0, p
+    for (; setup, rows) in made
+        own = setup.p
+        more = size(setup.QE, 2) - own
+        columns = [hard .+ (1:own); soft .+ (1:more)]
+        QE[rows, columns] .= setup.QE
+        U[rows, columns] .= setup.U
+        TE[columns, columns] .= setup.TE
+        TEw[columns, columns] .= setup.TEw
+        φ[hard .+ (1:own)] .= setup.φ
+        leverage[rows] .= setup.leverage
+        append!(order, (soft - p) .+ setup.order)
+        push!(placed, (; setup, rows, columns))
+        hard, soft = hard + own, soft + more
+    end
+    rungs = unique(set.setup.rung for set in made)
+    setup = ColumnSetup{T, RealT, TW}(
+        n, p, order, U, Matrix(U'), QE, TE, TEw, φ, leverage, nothing,
+        nothing, length(rungs) == 1 ? only(rungs) : :mixed, nothing, placed,
+        [(set.rows, set.columns) for set in placed])
+    held === nothing || (held.setup = setup; held.made += 1)
     return setup
 end
 
@@ -550,7 +770,7 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
     p + m == 0 && return ColumnSetup{T, real(T), TW}(
         n, 0, Int[], zeros(T, n, 0), zeros(T, 0, n), zeros(T, n, 0),
         zeros(T, 0, 0), zeros(TW, 0, 0), zeros(TW, 0), zeros(real(T), n),
-        nothing, given, :basis, nothing)
+        nothing, given, :basis, nothing, nothing, _NO_PARTS)
     found = basisFactor(form, T)
     if found === nothing
         p == 0 || return :equalities
@@ -575,7 +795,8 @@ function columnSetup(form::NamedTuple, n::Int, ::Type{T};
     end
     return ColumnSetup{T, real(T), TW}(
         n, p, order, U, Matrix(U'), QE, TE, TW.(TE), φ,
-        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung, nothing)
+        vec(sum(abs2, QE; dims = 2)), form.columns, given, rung, nothing,
+        nothing, _NO_PARTS)
 end
 
 # What the package's basis has of a form's unit columns, the equalities'
@@ -641,6 +862,12 @@ function coreOf(form::NamedTuple, setup::ColumnSetup, ::Type{T};
                 byEntries::Bool = false)::Tuple where {T}
     TW = CS.wideType(T)
     isempty(setup.order) && return zeros(TW, 0, 0), zeros(TW, 0)
+    if hasproperty(form, :sets)
+        # (Each set's core on its own columns: W is their blocks.)
+        cores = [coreOf(set.form, setup.sets[c].setup, T; byEntries)
+                 for (c, set) in enumerate(form.sets)]
+        return blocks(TW, first.(cores)), reduce(vcat, last.(cores))
+    end
     W, f = byEntries ? coreByEntries(form, T) : CS.wideCore(form, T)
     o = setup.order
     return W[o, o], f[o]
@@ -875,8 +1102,19 @@ end
 # point, of D̂^(-1/2)Q_E, by the column factor's rungs (`factorOf`).
 function pointGram(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT};
                    diagnose::Bool = false)::Tuple where {T, RealT}
-    scaled = setup.QE ./ sqrt.(d̂)
-    N = Hermitian(scaled' * scaled)
+    if isempty(setup.parts)
+        scaled = setup.QE ./ sqrt.(d̂)
+        N = Hermitian(scaled' * scaled)
+    else
+        # (Columns in parts that share no row: the Gram matrix part by
+        # part, each over its own rows.)
+        G = zeros(T, size(setup.QE, 2), size(setup.QE, 2))
+        for (rows, columns) in setup.parts
+            part = setup.QE[rows, columns] ./ sqrt.(d̂[rows])
+            G[columns, columns] .= part' * part
+        end
+        N = Hermitian(G)
+    end
     κN = RealT(NaN)
     if diagnose
         values = eigvals(N)
@@ -884,7 +1122,7 @@ function pointGram(setup::ColumnSetup{T, RealT}, d̂::Vector{RealT};
     end
     F = cholesky(N; check = false)
     issuccess(F) && all(isfinite, F.U) && return Matrix(F.U), κN, :held
-    _, TD, rung = CS.factorOf(scaled)
+    _, TD, rung = CS.factorOf(setup.QE ./ sqrt.(d̂))
     size(TD, 1) == size(TD, 2) ||
         error("the factor at the point has fewer rows than columns")
     return TD, κN, rung
@@ -1618,11 +1856,11 @@ certifiedCount(point::ReducedPoint, q::Quadratic)::Tuple =
 # solve it for the columns; :singular where the small system is.
 function rulePoint(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                    amplification::Real = 16, passes::Integer = 1,
-                   byEntries::Bool = false
+                   byEntries::Bool = false, apart::Bool = true
                    )::Union{Symbol, RulePoint} where {T}
     TW, RealT = CS.wideType(T), real(T)
     n = q.n
-    form, one = formOf(q, held)
+    form, one = formOf(q, held; apart)
     setup = setupOf(held, form, one; passes)
     setup isa Symbol && return setup
     W, f = coreOf(form, setup, T; byEntries)

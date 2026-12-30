@@ -1,30 +1,38 @@
 1 Julia threads, 1 BLAS threads
-diagonal and groups (the cost table's program)             n   4000  solve(q)   251.915 ms  merged   266.404 ( 1.06×)  counted   265.925 ( 1.06×)  one round   275.884 ( 1.10×)  factor held, differs 4.2e-16
-an offset part                                             n   4000  solve(q)   248.925 ms  merged   256.502 ( 1.03×)  counted   256.721 ( 1.03×)  one round   298.004 ( 1.20×)  factor held, differs 5.3e-16
-couplings in pairs                                         n   4000  solve(q)   262.046 ms  merged   280.459 ( 1.07×)  counted   259.537 ( 0.99×)  one round   312.278 ( 1.19×)  factor held, differs 7.3e-16
-couplings in chains of three                               n   4000  solve(q)   275.702 ms  merged   266.718 ( 0.97×)  counted   260.695 ( 0.95×)  one round   316.558 ( 1.15×)  factor held, differs 8.9e-16
-pairs without a factor group                               n   4000  solve(q)     0.082 ms  merged     0.120 ( 1.47×)  counted     0.126 ( 1.54×)  one round     0.357 ( 4.38×)  factor held, differs 9.7e-17
-mixed fields, a group on each                              n   4000  solve(q)   663.719 ms  merged  2522.118 ( 3.80×)  counted  2720.073 ( 4.10×)  one round  2936.110 ( 4.42×)  factor held, differs 1.0e-14
-diagonal and groups (the cost table's program)             n  20000  solve(q)   144.134 ms  merged   145.239 ( 1.01×)  counted   144.786 ( 1.00×)  one round   196.219 ( 1.36×)  factor held, differs 1.1e-15
-an offset part                                             n  20000  solve(q)   140.957 ms  merged   143.882 ( 1.02×)  counted   140.822 ( 1.00×)  one round   171.496 ( 1.22×)  factor held, differs 8.5e-16
-couplings in pairs                                         n  20000  solve(q)   157.383 ms  merged   152.256 ( 0.97×)  counted   154.584 ( 0.98×)  one round   197.905 ( 1.26×)  factor held, differs 3.7e-15
-couplings in chains of three                               n  20000  solve(q)   172.658 ms  merged   167.007 ( 0.97×)  counted   165.562 ( 0.96×)  one round   210.913 ( 1.22×)  factor held, differs 3.7e-15
-pairs without a factor group                               n  20000  solve(q)     0.351 ms  merged     0.538 ( 1.53×)  counted     0.535 ( 1.53×)  one round     1.692 ( 4.82×)  factor held, differs 1.0e-16
-mixed fields, a group on each                              n  20000  solve(q)   216.500 ms  merged  1053.354 ( 4.87×)  counted  1040.211 ( 4.80×)  one round  1194.292 ( 5.52×)  factor held, differs 3.0e-15
-an operator rule of 128 pixels, factored                   n    384  solve(q)     2.976 ms  merged     3.288 ( 1.11×)  counted     3.472 ( 1.17×)  one round     3.610 ( 1.21×)  factor rules, differs 2.7e-13
-a port rule of 128 pixels, factored                        n    384  solve(q)     3.756 ms  merged     3.954 ( 1.05×)  counted     4.076 ( 1.09×)  one round     4.325 ( 1.15×)  factor rules, differs 3.9e-15
-the photonic shape, 128 pixels, factored                   n    384  solve(q)    17.958 ms  merged    19.105 ( 1.06×)  counted    19.775 ( 1.10×)  one round    21.368 ( 1.19×)  factor rules, differs 1.3e-15
-an operator rule of 128 pixels, by products                n    384  solve(q)     1.644 ms  merged     2.205 ( 1.34×)  counted     2.152 ( 1.31×)  one round     2.620 ( 1.59×)  factor rules, differs 6.2e-14
-a port rule of 128 pixels, by products                     n    384  solve(q)     1.985 ms  merged     2.407 ( 1.21×)  counted     2.475 ( 1.25×)  one round     2.787 ( 1.40×)  factor rules, differs 5.1e-15
-the photonic shape, 128 pixels, by products                n    384  solve(q)     9.119 ms  merged    12.038 ( 1.32×)  counted    11.981 ( 1.31×)  one round    14.827 ( 1.63×)  factor rules, differs 2.1e-15
-an operator rule of 512 pixels, factored                   n   1536  solve(q)    70.292 ms  merged    71.705 ( 1.02×)  counted    72.699 ( 1.03×)  one round    76.936 ( 1.09×)  factor rules, differs 3.2e-14
-a port rule of 512 pixels, factored                        n   1536  solve(q)   106.854 ms  merged   107.110 ( 1.00×)  counted   108.736 ( 1.02×)  one round   110.078 ( 1.03×)  factor rules, differs 1.2e-12
-the photonic shape, 512 pixels, factored                   n   1536  solve(q)   761.289 ms  merged   757.689 ( 1.00×)  counted   750.808 ( 0.99×)  one round   837.708 ( 1.10×)  factor rules, differs 7.8e-16
-an operator rule of 512 pixels, by products                n   1536  solve(q)    30.236 ms  merged    45.592 ( 1.51×)  counted    46.021 ( 1.52×)  one round    49.891 ( 1.65×)  factor rules, differs 1.3e-14
-a port rule of 512 pixels, by products                     n   1536  solve(q)    48.294 ms  merged    46.590 ( 0.96×)  counted    49.223 ( 1.02×)  one round    54.362 ( 1.13×)  factor rules, differs 6.4e-11
-the photonic shape, 512 pixels, by products                n   1536  solve(q)   341.307 ms  merged   367.616 ( 1.08×)  counted   362.723 ( 1.06×)  one round   425.261 ( 1.25×)  factor rules, differs 8.6e-15
+diagonal and groups (the cost table's program)             n   4000  solve(q)   266.129 ms  merged   265.013 ( 1.00×)  counted   274.860 ( 1.03×)  one round   301.851 ( 1.13×)  factor held, differs 4.2e-16
+an offset part                                             n   4000  solve(q)   255.712 ms  merged   257.253 ( 1.01×)  counted   261.383 ( 1.02×)  one round   294.329 ( 1.15×)  factor held, differs 5.3e-16
+couplings in pairs                                         n   4000  solve(q)   267.298 ms  merged   276.594 ( 1.03×)  counted   267.579 ( 1.00×)  one round   311.936 ( 1.17×)  factor held, differs 7.3e-16
+couplings in chains of three                               n   4000  solve(q)   291.201 ms  merged   270.850 ( 0.93×)  counted   282.384 ( 0.97×)  one round   319.931 ( 1.10×)  factor held, differs 8.9e-16
+pairs without a factor group                               n   4000  solve(q)     0.081 ms  merged     0.131 ( 1.62×)  counted     0.125 ( 1.54×)  one round     0.381 ( 4.70×)  factor held, differs 9.7e-17
+two real blocks, a group on each                           n   4000  solve(q)   312.672 ms  merged   373.306 ( 1.19×)  counted   371.482 ( 1.19×)  one round   441.132 ( 1.41×)  factor held, differs 1.2e-15
+two real blocks, one group across both                     n   4000  solve(q)   253.684 ms  merged   264.117 ( 1.04×)  counted   267.273 ( 1.05×)  one round   281.984 ( 1.11×)  factor held, differs 4.2e-16
+mixed fields, one complex group across both                n   4000  solve(q)  1020.969 ms  merged  1011.590 ( 0.99×)  counted  1009.855 ( 0.99×)  one round  1142.456 ( 1.12×)  factor held, differs 1.4e-15
+a complex field on one block                               n   2000  solve(q)   692.734 ms  merged  2300.461 ( 3.32×)  counted  2309.073 ( 3.33×)  one round  2519.499 ( 3.64×)  factor held, differs 6.1e-16
+mixed fields, a group on each                              n   4000  solve(q)   675.614 ms  merged   991.188 ( 1.47×)  counted   987.947 ( 1.46×)  one round  1197.423 ( 1.77×)  factor held, differs 1.0e-14
+diagonal and groups (the cost table's program)             n  20000  solve(q)   150.990 ms  merged   151.521 ( 1.00×)  counted   148.881 ( 0.99×)  one round   183.959 ( 1.22×)  factor held, differs 1.1e-15
+an offset part                                             n  20000  solve(q)   152.742 ms  merged   146.516 ( 0.96×)  counted   146.982 ( 0.96×)  one round   184.250 ( 1.21×)  factor held, differs 8.5e-16
+couplings in pairs                                         n  20000  solve(q)   169.846 ms  merged   158.004 ( 0.93×)  counted   170.670 ( 1.00×)  one round   207.976 ( 1.22×)  factor held, differs 3.7e-15
+couplings in chains of three                               n  20000  solve(q)   176.198 ms  merged   161.349 ( 0.92×)  counted   182.363 ( 1.03×)  one round   220.119 ( 1.25×)  factor held, differs 3.7e-15
+pairs without a factor group                               n  20000  solve(q)     0.348 ms  merged     0.551 ( 1.58×)  counted     0.563 ( 1.62×)  one round     1.776 ( 5.10×)  factor held, differs 1.0e-16
+two real blocks, a group on each                           n  20000  solve(q)   159.151 ms  merged   165.560 ( 1.04×)  counted   175.089 ( 1.10×)  one round   231.645 ( 1.46×)  factor held, differs 3.3e-15
+two real blocks, one group across both                     n  20000  solve(q)   145.253 ms  merged   161.937 ( 1.11×)  counted   159.996 ( 1.10×)  one round   175.684 ( 1.21×)  factor held, differs 1.1e-15
+mixed fields, one complex group across both                n  20000  solve(q)   410.561 ms  merged   519.234 ( 1.26×)  counted   521.742 ( 1.27×)  one round   571.432 ( 1.39×)  factor held, differs 2.8e-15
+a complex field on one block                               n  10000  solve(q)   240.772 ms  merged   285.139 ( 1.18×)  counted   283.822 ( 1.18×)  one round   372.840 ( 1.55×)  factor held, differs 4.9e-15
+mixed fields, a group on each                              n  20000  solve(q)   234.047 ms  merged   376.240 ( 1.61×)  counted   374.449 ( 1.60×)  one round   456.415 ( 1.95×)  factor held, differs 2.9e-15
+an operator rule of 128 pixels, factored                   n    384  solve(q)     3.270 ms  merged     3.832 ( 1.17×)  counted     3.715 ( 1.14×)  one round     3.835 ( 1.17×)  factor rules, differs 2.7e-13
+a port rule of 128 pixels, factored                        n    384  solve(q)     3.983 ms  merged     4.258 ( 1.07×)  counted     4.343 ( 1.09×)  one round     4.662 ( 1.17×)  factor rules, differs 3.9e-15
+the photonic shape, 128 pixels, factored                   n    384  solve(q)    22.804 ms  merged    19.524 ( 0.86×)  counted    20.745 ( 0.91×)  one round    22.254 ( 0.98×)  factor rules, differs 1.3e-15
+an operator rule of 128 pixels, by products                n    384  solve(q)     1.729 ms  merged     2.393 ( 1.38×)  counted     2.389 ( 1.38×)  one round     2.758 ( 1.59×)  factor rules, differs 6.2e-14
+a port rule of 128 pixels, by products                     n    384  solve(q)     2.174 ms  merged     2.618 ( 1.20×)  counted     2.626 ( 1.21×)  one round     3.210 ( 1.48×)  factor rules, differs 5.1e-15
+the photonic shape, 128 pixels, by products                n    384  solve(q)     9.668 ms  merged    12.814 ( 1.33×)  counted    12.703 ( 1.31×)  one round    15.545 ( 1.61×)  factor rules, differs 2.1e-15
+an operator rule of 512 pixels, factored                   n   1536  solve(q)    77.136 ms  merged    78.928 ( 1.02×)  counted    75.831 ( 0.98×)  one round    80.923 ( 1.05×)  factor rules, differs 3.2e-14
+a port rule of 512 pixels, factored                        n   1536  solve(q)   115.522 ms  merged   112.137 ( 0.97×)  counted   110.459 ( 0.96×)  one round   116.009 ( 1.00×)  factor rules, differs 1.2e-12
+the photonic shape, 512 pixels, factored                   n   1536  solve(q)   763.303 ms  merged   776.277 ( 1.02×)  counted   800.131 ( 1.05×)  one round   826.206 ( 1.08×)  factor rules, differs 7.8e-16
+an operator rule of 512 pixels, by products                n   1536  solve(q)    31.946 ms  merged    49.720 ( 1.56×)  counted    50.576 ( 1.58×)  one round    50.206 ( 1.57×)  factor rules, differs 1.3e-14
+a port rule of 512 pixels, by products                     n   1536  solve(q)    46.544 ms  merged    52.662 ( 1.13×)  counted    52.126 ( 1.12×)  one round    56.268 ( 1.21×)  factor rules, differs 6.4e-11
+the photonic shape, 512 pixels, by products                n   1536  solve(q)   350.152 ms  merged   368.760 ( 1.05×)  counted   356.891 ( 1.02×)  one round   424.213 ( 1.21×)  factor rules, differs 8.6e-15
 
-Groups on separate blocks against one group (scratch script mixedCost.jl of the session, 2026-12-29; one thread, the least of five; "basis" and "factor": the form on the package's basis and the factor read off it, of the merged solve's time):
+Before groups that share no row had a basis each (b8cbd6e: all the groups as one basis on every row; a scratch script of the session, 2026-12-29, the same programs; "basis" and "factor": the form on the package's basis and the factor read off it, of the merged solve's time):
 one block, one group (303 columns)                       n   4000  solve(q)    249.53 ms  merged    244.67 ( 0.98×)  [basis   195.49, factor    19.28; columns stored 303, basis 303]
 two real blocks, a group on each                         n   4000  solve(q)    306.47 ms  merged    974.50 ( 3.18×)  [basis   779.89, factor    35.57; columns stored 606, basis 606]
 two real blocks, one group across both                   n   4000  solve(q)    250.51 ms  merged    256.01 ( 1.02×)  [basis   187.71, factor    11.91; columns stored 303, basis 303]
