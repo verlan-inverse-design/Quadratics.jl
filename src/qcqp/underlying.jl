@@ -106,6 +106,10 @@ times the constraints' terms at those factors.
 fields and its x⊛, as for [`errors!`](@ref) (`dE` is then n_f × (1 + K′) and
 `Z` n × (1 + K′)). Arguments on another device are copied over, and a `dE`
 on another device receives a copy, each with a warning.
+
+Without `f`, the derivative for every family at once, its rows family after
+family, as [`errors!`](@ref) stacks them: J·Z, column by column, for the
+Jacobian J of all the point errors.
 """
 function errorsAlong!(dE::AbstractMatrix{<:Real}, L::Lagrangian,
                       evalSlot::Integer, f::Integer, Z::AbstractMatrix;
@@ -129,6 +133,19 @@ function errorsAlong!(dE::AbstractMatrix{<:Real}, L::Lagrangian,
         Zf = _familyRows(L, f, _matchDevice(s.x, Z, "errorsAlong!", "Z"), ws,
                          :familyZ)
         _familyErrorsAlong!(out, family, x, Y, Zf, ws)
+    end
+end
+
+function errorsAlong!(dE::AbstractMatrix{<:Real}, L::Lagrangian,
+                      evalSlot::Integer, Z::AbstractMatrix;
+                      workspace::Integer = 1,
+                      fields::Union{Nothing, AbstractMatrix} = nothing,
+                      point::Union{Nothing, AbstractVector} = nothing
+                      )::AbstractMatrix
+    Z = _matchDevice(_evalSlot(L, evalSlot).x, Z, "errorsAlong!", "Z")
+    return _everyFamily!(dE, L, evalSlot, workspace, fields, point,
+                         "errorsAlong!", "dE") do rows, f, fields, point
+        errorsAlong!(rows, L, evalSlot, f, Z; workspace, fields, point)
     end
 end
 
@@ -157,6 +174,9 @@ half of it (a scale for a damping or a preconditioner, not a certificate).
 
 `fields` and `point` as for [`errors!`](@ref); an `N` on another device
 receives a copy, with a warning.
+
+Without `f`, the norms for every family at once, its rows family after
+family, as [`errors!`](@ref) stacks them.
 """
 function gradientNorms!(N::AbstractMatrix{<:Real}, L::Lagrangian,
                         evalSlot::Integer, f::Integer;
@@ -175,6 +195,17 @@ function gradientNorms!(N::AbstractMatrix{<:Real}, L::Lagrangian,
     return _familyOperation!(N, L, s, f, ws, fields, point, "gradientNorms!",
                              "N", "norms") do out, x, Y
         _familyGradientNorms!(out, family, x, Y, ws)
+    end
+end
+
+function gradientNorms!(N::AbstractMatrix{<:Real}, L::Lagrangian,
+                        evalSlot::Integer; workspace::Integer = 1,
+                        fields::Union{Nothing, AbstractMatrix} = nothing,
+                        point::Union{Nothing, AbstractVector} = nothing
+                        )::AbstractMatrix
+    return _everyFamily!(N, L, evalSlot, workspace, fields, point,
+                         "gradientNorms!", "N") do rows, f, fields, point
+        gradientNorms!(rows, L, evalSlot, f; workspace, fields, point)
     end
 end
 
@@ -203,6 +234,45 @@ function _familyOperation!(kernel!, out::AbstractArray, L::Lagrangian,
         "$(_deviceName(s.x)), so the $what $plural formed there and copied")
     inner = kernel!(similar(s.x, eltype(out), size(out)), x, Y)
     copyto!(out, _onDeviceOf(out, inner))
+    return out
+end
+
+# One of those four operations for every family at once: `out` (which the
+# messages call `name`) holds the rows of all the families' underlying
+# constraints along its first dimension, family after family, n_f of family
+# f, as the full dual's vectors are laid out. `operation!(rows, f, fields,
+# point)` is family f's own call, into an array of its n_f rows on the
+# Lagrangian's device (the workspace's), which is then copied to its rows
+# of `out`: so each family's rows are its own call's to the bit, and a
+# caller whose algebra is elsewhere moves one array where it moved one a
+# family. `fields` and `point` are brought to the Lagrangian's device once;
+# an `out` on another device receives the copies, with a warning.
+function _everyFamily!(operation!, out::AbstractArray, L::Lagrangian,
+                       evalSlot::Integer, workspace::Integer, fields, point,
+                       operation::String, name::String)::AbstractArray
+    s = _evalSlot(L, evalSlot)
+    ws = _workspace(L, workspace)
+    counts = [family.count for family in L.families]
+    size(out, 1) == sum(counts) || throw(DimensionMismatch(
+        "$name has $(size(out, 1)) rows; the families have " *
+        "$(sum(counts)) underlying constraints in all"))
+    fields = _matchDevice(s.x, fields, operation, "fields")
+    point = _matchDevice(s.x, point, operation, "point")
+    same = _sameDevice(out, s.x)
+    same || _warnDeviceCopy(
+        operation,
+        "$name is on $(_deviceName(out)) but the Lagrangian is on " *
+        "$(_deviceName(s.x)), so each family's rows are formed there and " *
+        "copied")
+    offset = 0
+    for (f, count) in enumerate(counts)
+        rows = _scratch(ws, (:everyFamily, f), s.x, eltype(out), count,
+                        Base.tail(size(out))...)
+        operation!(rows, f, fields, point)
+        selectdim(out, 1, offset+1:offset+count) .=
+            same ? rows : _onDeviceOf(out, rows)
+        offset += count
+    end
     return out
 end
 
