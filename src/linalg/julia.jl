@@ -220,22 +220,8 @@ function choleskySolve(::JuliaBackend, A::AbstractMatrix,
     n = _checkSquare(A)
     _checkRightHandSide(A, B)
     T = promote_type(eltype(A), eltype(B))
-    L = zeros(T, n, n)
-    for j in 1:n
-        d = real(A[j, j])
-        for l in 1:j-1
-            d -= abs2(L[j, l])
-        end
-        d > 0 || throw(PosDefException(j))
-        L[j, j] = sqrt(d)
-        for i in j+1:n
-            s = T(A[i, j])
-            for l in 1:j-1
-                s -= L[i, l] * conj(L[j, l])
-            end
-            L[i, j] = s / L[j, j]
-        end
-    end
+    L, failed = _choleskyLower(T, A)
+    failed == 0 || throw(PosDefException(failed))
     X = Array{T}(B)
     for j in 1:size(X, 2)
         for i in 1:n                                 # L y = b
@@ -254,6 +240,73 @@ function choleskySolve(::JuliaBackend, A::AbstractMatrix,
         end
     end
     return X
+end
+
+function factorCholesky(::JuliaBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    _checkSquare(A)
+    L, failed = _choleskyLower(eltype(A), A)
+    return _choleskyFactor(L, upper), failed == 0 && all(isfinite, L)
+end
+
+# The lower Cholesky factor of A (its lower triangle read) in the element
+# type T, column by column, and the first column whose pivot is not
+# positive, 0 for none: the columns before that one are the factor's, the
+# others zero.
+function _choleskyLower(::Type{T}, A::AbstractMatrix
+                        )::Tuple{Matrix{T}, Int} where {T}
+    n = size(A, 1)
+    L = zeros(T, n, n)
+    for j in 1:n
+        d = real(A[j, j])
+        for l in 1:j-1
+            d -= abs2(L[j, l])
+        end
+        d > 0 || return L, j
+        L[j, j] = sqrt(d)
+        for i in j+1:n
+            s = T(A[i, j])
+            for l in 1:j-1
+                s -= L[i, l] * conj(L[j, l])
+            end
+            L[i, j] = s / L[j, j]
+        end
+    end
+    return L, 0
+end
+
+# Householder's reflections Hⱼ = I − 2vⱼvⱼᴴ, one a column: Hₖ ⋯ H₁A = R, and
+# Q is H₁ ⋯ Hₖ on the identity's columns. vⱼ is the column's part from its
+# diagonal entry down with its length added to that entry, along the
+# entry's phase, so that nothing cancels.
+function columnQR(::JuliaBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    R = Matrix{T}(A)
+    reflectors = Vector{Vector{T}}(undef, k)
+    for j in 1:k
+        v = R[j:m, j]
+        length² = real(sum(abs2, v))
+        if iszero(length²)                    # nothing to reflect
+            reflectors[j] = v
+            continue
+        end
+        phase = iszero(v[1]) ? one(T) : v[1] / abs(v[1])
+        v[1] += phase * sqrt(length²)
+        v ./= sqrt(real(sum(abs2, v)))
+        reflectors[j] = v
+        block = view(R, j:m, j:n)
+        block .-= 2 .* v .* (v' * block)
+        view(R, j+1:m, j) .= 0
+    end
+    Q = Matrix{T}(I, m, full ? m : k)
+    for j in k:-1:1
+        v = reflectors[j]
+        block = view(Q, j:m, :)
+        block .-= 2 .* v .* (v' * block)
+    end
+    return _qrFactors(Q, R[1:k, :])
 end
 
 """

@@ -36,7 +36,8 @@ macro_rules! bridge {
      $eigName:ident, $eigvalsName:ident, $lbltName:ident,
      $lbltFactorsName:ident, $triangularName:ident,
      $unitLowerInverseName:ident, $singularName:ident,
-     $singularValuesName:ident) => {
+     $singularValuesName:ident, $choleskyFactorName:ident,
+     $qrName:ident) => {
         /// dst = alpha * op(lhs) * op(rhs), or dst += … when `accumulate`;
         /// op conjugates when the matching flag is set. lhs is m × k, rhs is
         /// k × n and dst is m × n.
@@ -368,6 +369,60 @@ macro_rules! bridge {
                 OK
             })
         }
+
+        /// dst = the lower triangular factor of the Cholesky factorization
+        /// a = L Lᴴ (lower triangle of a read), with zeros above its
+        /// diagonal; NOT_POSITIVE_DEFINITE, with dst as it was, where a
+        /// pivot is not positive.
+        #[no_mangle]
+        pub unsafe extern "C" fn $choleskyFactorName(
+            a: *const $T, n: usize, aRowStride: isize, aColStride: isize,
+            dst: *mut $T, dstRowStride: isize, dstColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, n, n, aRowStride, aColStride);
+                let mut dst = MatMut::<$T>::from_raw_parts_mut(
+                    dst, n, n, dstRowStride, dstColStride);
+                match a.llt(Side::Lower) {
+                    Ok(factor) => {
+                        dst.copy_from(factor.L());
+                        OK
+                    }
+                    Err(_) => NOT_POSITIVE_DEFINITE,
+                }
+            })
+        }
+
+        /// The Householder QR factorization a = q r of an m × n matrix:
+        /// r is min(m, n) × n, upper trapezoidal, and q has `qCols`
+        /// columns, min(m, n) for the thin factor and m for the whole
+        /// unitary one.
+        #[no_mangle]
+        pub unsafe extern "C" fn $qrName(
+            a: *const $T, m: usize, n: usize,
+            aRowStride: isize, aColStride: isize,
+            q: *mut $T, qCols: usize, qRowStride: isize, qColStride: isize,
+            r: *mut $T, rRowStride: isize, rColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, m, n, aRowStride, aColStride);
+                let k = m.min(n);
+                let factor = a.qr();
+                let mut qOut = MatMut::<$T>::from_raw_parts_mut(
+                    q, m, qCols, qRowStride, qColStride);
+                if qCols == k {
+                    qOut.copy_from(factor.compute_thin_Q());
+                } else {
+                    qOut.copy_from(factor.compute_Q());
+                }
+                let mut rOut = MatMut::<$T>::from_raw_parts_mut(
+                    r, k, n, rRowStride, rColStride);
+                rOut.copy_from(factor.thin_R());
+                OK
+            })
+        }
     };
 }
 
@@ -377,28 +432,32 @@ bridge!(f32, f32, |a: f32| a, |x: f32| x,
         faerHermitianEigenvaluesF32, faerLbltF32,
         faerLbltFactorsF32, faerTriangularSolveF32,
         faerUnitLowerInverseF32, faerSingularF32,
-        faerSingularValuesF32);
+        faerSingularValuesF32, faerCholeskyFactorF32,
+        faerQrF32);
 bridge!(f64, f64, |a: f64| a, |x: f64| x,
         faerMatmulF64, faerLuFactorF64, faerLuFactoredSolveF64,
         faerCholeskySolveF64, faerHermitianEigenF64,
         faerHermitianEigenvaluesF64, faerLbltF64,
         faerLbltFactorsF64, faerTriangularSolveF64,
         faerUnitLowerInverseF64, faerSingularF64,
-        faerSingularValuesF64);
+        faerSingularValuesF64, faerCholeskyFactorF64,
+        faerQrF64);
 bridge!(c32, f32, |a: f32| c32::new(a, 0.0), |x: c32| x.re,
         faerMatmulC32, faerLuFactorC32, faerLuFactoredSolveC32,
         faerCholeskySolveC32, faerHermitianEigenC32,
         faerHermitianEigenvaluesC32, faerLbltC32,
         faerLbltFactorsC32, faerTriangularSolveC32,
         faerUnitLowerInverseC32, faerSingularC32,
-        faerSingularValuesC32);
+        faerSingularValuesC32, faerCholeskyFactorC32,
+        faerQrC32);
 bridge!(c64, f64, |a: f64| c64::new(a, 0.0), |x: c64| x.re,
         faerMatmulC64, faerLuFactorC64, faerLuFactoredSolveC64,
         faerCholeskySolveC64, faerHermitianEigenC64,
         faerHermitianEigenvaluesC64, faerLbltC64,
         faerLbltFactorsC64, faerTriangularSolveC64,
         faerUnitLowerInverseC64, faerSingularC64,
-        faerSingularValuesC64);
+        faerSingularValuesC64, faerCholeskyFactorC64,
+        faerQrC64);
 
 /// Approximate minimum degree ordering for the pattern of A + Aᵀ, where A is
 /// n × n in compressed sparse column form: 0-based column pointers (n + 1) and

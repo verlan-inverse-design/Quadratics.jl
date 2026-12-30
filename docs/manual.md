@@ -481,7 +481,7 @@ The direct methods are the ground truth and work in $O(n)$ per count on diagonal
 
 ### 3.5 The linear algebra underneath
 
-The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `solveTriangular` (a substitution with one triangle of a matrix), `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed), `hermitianInertia`, and `singularDecomposition` with `singularValues` (the thin decomposition $`\mathbf{A} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^{\dagger}`$ of a matrix of any shape, and its values alone); `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
+The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `solveTriangular` (a substitution with one triangle of a matrix), `choleskySolve`, `factorCholesky` (the factor itself, with whether the matrix was positive definite, where the solve throws), `isPositiveDefinite`, `columnQR` (Householder's factorization $\mathbf{A} = \mathbf{Q}\mathbf{R}$, thin or with the whole unitary factor), `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed), `hermitianInertia`, and `singularDecomposition` with `singularValues` (the thin decomposition $`\mathbf{A} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^{\dagger}`$ of a matrix of any shape, and its values alone); `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
 Two routines work on the span of columns $\mathbf{X}$ through its Gram matrix $\mathbf{M} = \mathbf{X}^{\dagger}\mathbf{X}$, on the host: `gramRange(M; tolerance)` returns `(scale, B)` with the columns of $`\mathbf{X}\,\mathrm{diag}(\mathtt{scale})\,\mathbf{B}`$ orthonormal, the directions whose eigenvalue is at most `tolerance` times the largest dropped once every column has unit length, and `hermitianPencil(G, M; tolerance)` returns `(θ, C, dropped)`, the pencil $\mathbf{G}\mathbf{c} = \theta\mathbf{M}\mathbf{c}$ on that range with $`\mathbf{C}^{\dagger}\mathbf{M}\mathbf{C} = \mathbf{I}`$: the Ritz pairs of an operator on the span, from $`\mathbf{G} = \mathbf{X}^{\dagger}\mathbf{A}\mathbf{X}`$.
 Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), chosen otherwise by `linearAlgebraBackend(arrays...)` from the arrays and element types:
 
@@ -505,6 +505,11 @@ Quad.solveLU(F, [1.0, 2.0]) == Quad.solveLU(A, [1.0, 2.0])   # true, bit for bit
 Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
 Quad.solveTriangular(A, [4.0, 7.0]) ≈ [1.0, 2.0]      # true: A's lower triangle
 Quad.solveTriangular(A, [6.0, 6.0]; upper = true) ≈ [1.0, 2.0]    # true: its upper one
+lower, definite = Quad.factorCholesky(A)      # A = LLᴴ, L lower triangular
+lower * lower' ≈ A, definite, Quad.factorCholesky(-A)[2]   # (true, true, false)
+Q, R = Quad.columnQR([3.0 1.0; 4.0 1.0; 0.0 1.0])     # 3 × 2: Q thin, R 2 × 2
+Q * R ≈ [3.0 1.0; 4.0 1.0; 0.0 1.0], R[1, 1] ≈ 5.0    # (true, true): ‖a₁‖ = 5
+size(first(Quad.columnQR([3.0 1.0; 4.0 1.0; 0.0 1.0]; full = true)))   # (3, 3)
 U, σ, V = Quad.singularDecomposition([3.0 0.0; 0.0 4.0; 0.0 0.0])  # 3 × 2: thin
 σ ≈ [4.0, 3.0], size(U), U * Diagonal(σ) * V' ≈ [3.0 0.0; 0.0 4.0; 0.0 0.0]   # (true, (3, 2), true)
 Quad.singularValues([3.0 0.0; 0.0 4.0; 0.0 0.0]) ≈ σ    # true
@@ -528,7 +533,7 @@ q64 = Quad.Quadratic{Quad.Twice64}(q)         # §2.1's, in twice the precision
 Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Twice64
 ```
 
-- **!** `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `choleskySolve` and `isPositiveDefinite` read only the lower triangle; eigenvalues come in nondecreasing order.
+- **!** `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `choleskySolve`, `factorCholesky` and `isPositiveDefinite` read only the lower triangle; eigenvalues come in nondecreasing order.
 - **!** `solveLU` throws `SingularException` only on an exactly zero pivot or a non-finite solution: it does not estimate the condition number.
 - **!** `solveTriangular(A, B; upper = false, adjoint = false, unit = false)` reads one triangle of `A`, the lower one unless `upper = true`, and never the other, so a factor stored beside another serves as it is; `adjoint = true` solves with that triangle's adjoint, and `unit = true` takes its diagonal for ones without reading it. It throws `SingularException` at an exactly zero entry of the diagonal and returns a solution that overflows as it is.
 - **!** `singularDecomposition(A)` returns `(U, σ, V)` with $k = \min(m, n)$ columns in `U` and `V`, orthonormal also where a singular value is zero, and the values in nonincreasing order: the first is the largest, where `hermitianEigen`'s first is the least.
@@ -1582,7 +1587,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
 | `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `solveTriangular`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `singularDecomposition`, `singularValues`, `Twice64`, `extendedType` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `solveTriangular`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `singularDecomposition`, `singularValues`, `factorCholesky`, `columnQR`, `Twice64`, `extendedType` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |
