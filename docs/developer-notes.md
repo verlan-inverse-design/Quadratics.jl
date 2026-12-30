@@ -1814,6 +1814,34 @@ By whole arrays four threads give nothing (0.72 s and 1.15 s for the one column 
 The two solutions are $`1.6\times 10^{-16}`$ of their size apart, and the residual in runs is the smaller: $`2\times 10^{-19}`$ for $`6\times 10^{-17}`$ on the one column, where the right-hand side lies along the stiff column and the second half no longer subtracts two quotients.
 What the 24 columns show is where the rest of a solve is: in the columns' basis and the compression, which copy and multiply out columns over the rows and are not taken in runs (the study's `experimental/hostPasses` has their lines), and in the passes that are still whole (the columns' norms, a candidate and its selection).
 
+**The basis's passes in runs** (2026-12-29; `_remainders` in `src/solve/columnBasis.jl`, `_rowPieces` in `src/solve/stages.jl`; the first of the passes named just above).
+Where a group's columns depend on each other, or pairs of them cancel, the basis takes what is left of a column off the ones it keeps, $`\mathbf{u}_{J} - \mathbf{U}_{K}\mathbf{r}`$, without rounding: for each kept column a fused multiply and subtract over the rows, with what that step rounds off summed apart ("The columns' basis", above).
+It was a pass of broadcasts over whole arrays, two or three for each kept column, on one thread.
+A profile of solves of one block on `main` (2026-12-29, the machine loaded) has the step to the basis at 1 to 6 % of a solve whose columns stand apart, and at 68 to 85 % of one whose columns depend or cancel, where this pass alone is 71 to 75 % of the solve at $10^{5}$ rows and 64 columns.
+
+The rows of a long array on the host are now taken a run at a time (`_rowPieces`: the runs of `_RUN_ROWS` rows of an array, none for an array of one run or on a device), every kept column's multiple off a run while its rows are at hand, the runs on Julia's threads (`_eachRun`, with as many tasks as `_runSlots` gives).
+Nothing is summed over the rows: each entry of the remainder and of what its rounding lost is its own row's and its own column's alone, and a task writes the rows of its runs and no others.
+So the pass is the whole arrays' to the bit, whatever the run length and the number of threads, and so is everything after it; a device takes whole arrays, as it does in the passes above.
+
+*Checked* (`test/test_runs.jl`, debugging tier, "the basis's remainders in runs, to the bit", 48 of 48): the remainders and what their rounding lost at runs of 1, 7, 16 and 60 rows against the whole arrays', to the bit, and against the difference in BigFloat, to twice the working precision; a group on its basis in runs of 3 and 16 rows, of columns of which a quarter are combinations of the others and of pairs whose cores nearly cancel, to the bit, in Float64, ComplexF64 and `Twice64` on the host; on a device, that the pass stays whole.
+Fourteen quadratics of 3000 to $10^{5}$ rows and 16 to 64 columns, dependent and cancelling, real and complex, have the same group on its basis and the same solution to the bit as on `main`.
+
+*Measured* (2026-12-30, this session's machine of four cores with nothing else at work; the step to the basis, `_onColumnBasis`, of one group whose columns are a quarter combinations of the others, or pairs of multiples whose cores nearly cancel; milliseconds, the least of four, faer):
+
+| the group | by whole arrays | in runs, one thread | in runs, four threads |
+|---|---|---|---|
+| dependent, $10^{5}\times 16$ | 52 to 59 | 48 | 34 |
+| dependent, $10^{5}\times 64$ | 571 to 599 | 529 | 287 |
+| dependent, $`4\times 10^{5}\times 32`$ | 769 to 788 | 647 | 428 |
+| cancelling, $10^{5}\times 64$ | 484 to 521 | 416 | 287 |
+| cancelling, $`4\times 10^{5}\times 32`$ | 517 to 596 | 606 | 459 |
+| dependent, $10^{5}\times 16$, complex | 152 to 157 | 146 | 117 |
+| cancelling, $10^{5}\times 16$, complex | 169 to 180 | 165 to 215 | 121 |
+
+On one thread the pass in runs takes what the whole arrays' did, to the scatter of the takes, which is a fifth either way (the last row's two takes in runs are 165 and 215 ms); on four the step to the basis takes 0.5 to 0.9 of it, the more the more of it is this pass.
+
+*Left whole* in the basis: the columns' products with each other (the Gram matrix and `_productsWith`), their norms, the copy of the basis's columns (`_basisColumns`) and the group's compression on it.
+
 **Refinement.** Eliminating a coordinate through $d_{i}$ amplifies rounding by up to about $d_{\max}/\lvert d_{i}\rvert$.
 The default threshold $\sqrt{\varepsilon}$ caps this at $\varepsilon^{-1/2}$, and one step of iterative refinement removes it; the errors are computed from the parts of $q$ in the factored form, $\mathbf{e} = \mathbf{b} - \mathbf{D}\mathbf{x} - \mathbf{U}\mathbf{C}(\mathbf{U}^{\dagger}\mathbf{x} + \boldsymbol{\beta})$ (half the gradient of $q$), so $\boldsymbol{\beta}$ is never expanded.
 Measured with $d_{1} = 10^{-6}$ next to entries of order one: $1.4\times 10^{-11}$ before and $9\times 10^{-16}$ after one step.
@@ -4252,6 +4280,15 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 - **What moves.** Nothing: each family's rows are its own call's to the bit (the battery compares them so), and no existing operation is touched.
 - **Checked.** In the standard tier, `test_underlying.jl` with the compact check of the operations without a family, each family's rows against its own call's to the bit, on the host in Float64 and on JLArrays in ComplexF64 (191 of 191), and `test_manual.jl` with the two new examples (260 of 260), whose values were checked by hand; `withFields`' testset of `test_solve.jl`, 27 of 27 (every method type copied field for field, a parametric method's type following its new field, a name that is no option and a value that the constructor refuses). The three tests that moved from the internal helper run in CI's standard tier. With subSetSum-playground's side on these operations (its branch), the four solves of its profile take the steps and reach the bounds that its loops did.
 - **Left.** `regularProduct!` and the dual solve's loops are subSetSum-playground's (its notes §6, "The solve's dense algebra through Quadratics"). The functions read off a family stay (Sean, 2026-12-30; "The families as data", above).
+
+**The basis's remainders in runs** (2026-12-30; §6, "The basis's passes in runs"; agreed with Sean on 2026-12-29 among the work that does not wait for the merged factor).
+
+- **What changes for existing code.** Nothing in the interface, and no result: where a group's columns depend on each other or cancel and the group has more rows than a run (4096, `Quadratics._RUN_ROWS[]`), what is left of the dependent columns is taken a run of rows at a time on Julia's threads. Each entry is its own row's, so the pass, the group on its basis and the solve after it are bit for bit what they were, on any number of threads.
+- **Why.** That pass was most of such a solve: 71 to 75 % of it at $10^{5}$ rows and 64 columns, on one thread whatever the machine.
+- **Time** (§6 has the table): the step to the basis of a group of $10^{5}$ rows and 64 dependent columns takes 287 ms on four threads where it took 599, and 529 on one; of $`4\times 10^{5}`$ rows and 32 columns, 428 ms for 769. On one thread nothing changes beyond the scatter of the takes.
+- **Checked.** `test/test_runs.jl` of the debugging tier with its new battery, 1295 of 1295; `test_columnBasis.jl` of that tier whole, 13 384 of 13 384; fourteen quadratics of 3000 to $10^{5}$ rows against `main`, the same to the bit.
+- **The round** (2026-12-30; four BLAS threads): `bitIdentity.jl`'s 3519 results are the same to the bit as the records that stand for `main`'s. No instance of the four harnesses has a group of more rows than a run, so that they take this pass over whole arrays, as before, and the other three were not run.
+- **Left.** The basis's other passes over the rows (§6, the same paragraph), and its small triangular solves, which wait on OpenBLAS's threads at every call: the next change.
 
 **Triangular solves through the interface** (2026-12-30; §8, "Triangular solves"; the restructuring's RS12, with the columns' basis among its callers on Sean's word of 2026-12-29).
 
