@@ -352,6 +352,7 @@ _factorColumns(point::_SplitPoint, q::Quadratic)::Int =
 _factorColumns(point::_HostPoint, q::Quadratic)::Int =
     _factorColumns(point.point, point.quadratic)
 function _factorColumns(point::_DensePoint, q::Quadratic{T})::Int where {T}
+    q = _workingQuadratic(q)
     _rank(q.lowRank) == 0 && return 0
     return size(last(gramRange(_stackedGram(q.layout, q.lowRank);
                                tolerance = _dependenceThreshold(real(T)))),

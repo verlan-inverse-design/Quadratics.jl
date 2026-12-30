@@ -464,12 +464,11 @@ end
 # slot's quadratic itself, unless they are the same.
 function _slotNormBound(L::Lagrangian, s::_EvalSlot,
                         setup::Union{Nothing, SolveSetup} = nothing)::Real
-    # (The merged solve's setup has a bound of its own, from the columns'
-    # factor, and the slot then needs no solved form for one. Held to
-    # equalities that bound is of the quadratic on their directions, what
-    # the columns have along the equalities' columns left out, and what is
-    # off S is bounded here too: the bound is then of the slot's quadratic
-    # itself, as below.)
+    # (The merged solve's setup has the bound of the slot's quadratic as
+    # it is assembled, from the Gram matrix that its basis was made of,
+    # and the slot then needs no solved form for one. Held to equalities
+    # the bound is formed as below, of the slot's quadratic itself, bit
+    # for bit what a slot without a kept setup gives.)
     merged = _keptSetup(s, setup)
     merged isa _MergedSetup &&
         return L.projector === nothing ? _setupNormA(merged) :
