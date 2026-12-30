@@ -201,22 +201,22 @@ end
     # one; on the Lagrangian's device; and the rows counted.
     total = sum(family.count for family in L.families)
     every(tail...) = B.to(zeros(RealT, total, tail...))
-    own(f, tail...) = B.to(zeros(RealT, L.families[f].count, tail...))
+    alone(f, tail...) = B.to(zeros(RealT, L.families[f].count, tail...))
     each(call) = reduce(vcat, [Array(call(f)) for f in 1:F])
     for (k, motion′, given) in (
             (K, B.to(Z), (;)),
             (3, B.to(motion), (; fields = B.to(fields), point = B.to(point))))
         @test isequal(Array(errors!(every(1 + k), L, 1; given...)),
-                      each(f -> errors!(own(f, 1 + k), L, 1, f; given...)))
+                      each(f -> errors!(alone(f, 1 + k), L, 1, f; given...)))
         @test isequal(
             Array(pairings!(every(1 + k, 1 + k), L, 1; given...)),
-            each(f -> pairings!(own(f, 1 + k, 1 + k), L, 1, f; given...)))
+            each(f -> pairings!(alone(f, 1 + k, 1 + k), L, 1, f; given...)))
         @test isequal(
             Array(errorsAlong!(every(1 + k), L, 1, motion′; given...)),
-            each(f -> errorsAlong!(own(f, 1 + k), L, 1, f, motion′;
+            each(f -> errorsAlong!(alone(f, 1 + k), L, 1, f, motion′;
                                    given...)))
         @test isequal(Array(gradientNorms!(every(1 + k), L, 1; given...)),
-                      each(f -> gradientNorms!(own(f, 1 + k), L, 1, f;
+                      each(f -> gradientNorms!(alone(f, 1 + k), L, 1, f;
                                                given...)))
     end
     @test B.name == "CPU" || errors!(every(1 + K), L, 1) isa B.array

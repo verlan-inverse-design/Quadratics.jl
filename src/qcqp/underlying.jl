@@ -268,6 +268,9 @@ function _everyFamily!(operation!, out::AbstractArray, L::Lagrangian,
     for (f, count) in enumerate(counts)
         rows = _scratch(ws, (:everyFamily, f), s.x, eltype(out), count,
                         Base.tail(size(out))...)
+        # (zeros, as a caller's own array would hold: a family's function
+        # that leaves an entry unwritten then leaves no earlier call's)
+        fill!(rows, 0)
         operation!(rows, f, fields, point)
         selectdim(out, 1, offset+1:offset+count) .=
             same ? rows : _onDeviceOf(out, rows)
