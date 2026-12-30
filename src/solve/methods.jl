@@ -9,7 +9,7 @@
     DirectSolve(T = Float64; smallDiagonal, smallPivot, coreTolerance,
                 singularTolerance, refinementSteps, pointwise, statusCounts,
                 ruleTolerance, ruleIterations, ruleRefinementSteps,
-                ruleSchurLimit)
+                ruleSchurLimit, merged, amplification)
 
 The direct solve (developer notes §6). The core C is compressed to an
 invertible diagonal Λ₊; the coordinates whose diagonal entry is not small are
@@ -115,6 +115,25 @@ system.
   system. Beyond it they are eliminated, and the rule block is solved by
   MINRES as above (developer notes §11, "Counts at an improper reduced
   parameter").
+- `merged = false`: with `true`, the merged solve (developer notes §6, "The
+  merged solve"). The columns of the factored part, the equalities' first,
+  are taken as an orthonormal factor read off their basis, [F′ U′] = Q T,
+  and the solve goes through Q and one small system of the columns' order
+  in twice the working precision, with no small set: a row whose division
+  by its diagonal entry would amplify a rounding by more than
+  `amplification` has that entry raised, and what the raise changes is
+  taken back by a small system of those rows. `refinementSteps` is then the
+  number of rounds on the solution's errors in factored form, and
+  `statusCounts` whether the count is certified and the status taken from
+  it. It holds equalities beside rule parts and eliminates the wall's span
+  beside them, which the bordered systems refuse. Where it declines (a
+  block plan's chunks, a diagonal without a positive entry beyond what its
+  dense solve takes, what the direct method refuses of rule parts) the
+  bordered systems take the solve.
+- `amplification = 16`: for the merged solve, the bound on what dividing a
+  row by its diagonal entry may amplify of a rounding before the entry is
+  raised; with rule parts, on what the step through the rule block's solves
+  may amplify before a round is taken unasked. At least 2.
 
 The elimination is accurate unless the right-hand side forces cancellation
 between D⁻¹rhs and the factored correction: a right-hand side along a
@@ -128,11 +147,12 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
             statusCounts = true, ruleTolerance = sqrt(eps(real(T))),
             ruleIterations = 1000, ruleRefinementSteps = 10,
             ruleSchurLimit = _RULE_SCHUR_LIMIT,
-            smallPivot = 0.0)::DirectSolve =
+            smallPivot = 0.0, merged = false,
+            amplification = 16)::DirectSolve =
     DirectSolve(smallDiagonal, coreTolerance, singularTolerance,
                 refinementSteps, pointwise, statusCounts, ruleTolerance,
                 ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                smallPivot)
+                smallPivot, merged, amplification)
 
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,

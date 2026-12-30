@@ -131,17 +131,18 @@ function _applyPoint(point::_FactoredPoint{T, RealT, TW},
                       )::AbstractVector{T} where {T, RealT, TW}
     (; setup, raised, small, correction, d̂) = point
     QE = setup.QE
-    γ = TW.(_onHost(_rowsProduct(QE', rhs ./ d̂)))
+    γ = TW.(_onHost(multiply(QE', rhs ./ d̂)))
     z = _pointCoordinates(small, γ, force, offsets; tight = correction !== nothing)
-    x = (rhs .+ _rowsProduct(QE, _movedTo(QE, UpperTriangular(small.TD) \ T.(z)))) ./ d̂
+    along = solveTriangular(small.TD, T.(z); upper = true)
+    x = (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
     correction === nothing && return x
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
     there = _indexSet(x, raised)
-    lift = UpperTriangular(small.TDw) \ z
-    x⁰ = (TW.(_onHost(rhs[there])) .+ correction.QS * lift) ./
+    lift = solveTriangular(small.TD, z; upper = true)
+    x⁰ = (TW.(_onHost(rhs[there])) .+ multiply(correction.QS, lift)) ./
          correction.d̂S
-    y = correction.F \ x⁰
-    more = _rowsProduct(QE, _movedTo(QE, T.(correction.M * y)))
+    y = _luSolution(correction.F, x⁰)
+    more = multiply(QE, _movedTo(QE, T.(multiply(correction.M, y))))
     more[there] = more[there] .+ _movedTo(QE, T.(y))
     x .+= more ./ d̂
     x[there] = _movedTo(QE, T.(y ./ correction.δ))
@@ -188,11 +189,12 @@ function _splitErrors(setup::_ColumnFactor{T, RealT, TW}, W::Matrix{TW},
                      )::Tuple where {T, RealT, TW}
     p, k = setup.p, size(setup.QE, 2)
     (; U, Ut) = _wideColumns(setup)
-    ψ̄ = UpperTriangular(setup.TEw) \
-        TW.(_onHost(_rowsProduct(setup.QE', coarse)))
+    ψ̄ = solveTriangular(setup.TE,
+                        TW.(_onHost(multiply(setup.QE', coarse)));
+                        upper = true)
     ρ₀ = r .- _timesWide(U, ψ̄)
     a = _adjointWide(U, Ut, x, TW)
-    forces = W * a[p+1:k]
+    forces = multiply(W, a[p+1:k])
     own && (forces .+= f)
     errors = own ? a[1:p] .+ setup.φ : a[1:p]
     return T.(ρ₀), forces .- ψ̄[p+1:k], errors
@@ -211,7 +213,7 @@ function _factorEqualities(setup::_ColumnFactor{T, RealT, TW}
     G = Ft === nothing ?
         reduce(hcat, [_adjointWide(F, nothing, F[:, j], TW) for j in 1:p]) :
         _wideTimes(Ft, TW.(F))
-    return (; F, Ft, gram = lu((G .+ G') ./ 2; check = false), φ = setup.φ)
+    return (; F, Ft, gram = factorLU((G .+ G') ./ 2), φ = setup.φ)
 end
 
 # x, in the wide type, moved onto the set that the equalities `held` hold,
@@ -229,7 +231,7 @@ function _ontoSet(held, x::AbstractVector{TW}, offsets::Bool
     held === nothing && return x
     measured = _adjointWide(held.F, held.Ft, x, TW)
     offsets && (measured .+= held.φ)
-    return x .- _timesWide(held.F, held.gram \ measured)
+    return x .- _timesWide(held.F, _luSolution(held.gram, measured))
 end
 
 # The errors of x for q as stored, split the same way. The form on the
@@ -262,8 +264,9 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         r = vec(Matrix{TW}(_toFactorBasis(pointwise, r)))
     end
     (; U, Ut) = _wideColumns(setup)
-    σ = UpperTriangular(setup.TEw) \
-        TW.(_onHost(_rowsProduct(setup.QE', T.(r))))
+    σ = solveTriangular(setup.TE,
+                        TW.(_onHost(multiply(setup.QE', T.(r))));
+                        upper = true)
     ρ₀ = r .- _timesWide(U, σ)
     errors = _adjointWide(_isOnDevice(U) ? U[:, 1:p] : U,
                          Ut === nothing ? nothing : Ut[1:p, :], x, TW)
@@ -295,7 +298,7 @@ function _errorsOver(q::Quadratic{T}, x::AbstractVector{TW},
         there = whole ? (:) : _indexSet(x, rows)
         ζ = _adjointWide(g.U, nothing, whole ? x : x[there], TW)
         own && (ζ .+= TW.(_onHost(g.β)))
-        term = _timesWide(g.U, TW.(_onHost(g.C)) * ζ)
+        term = _timesWide(g.U, multiply(TW.(_onHost(g.C)), ζ))
         whole ? (r .-= term) : (r[there] = r[there] .- term)
     end
     own ? (q.b === nothing || (r .+= q.b)) : (r .+= rhs)

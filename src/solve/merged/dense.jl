@@ -45,18 +45,19 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
             φ[columns] .= Array(g.β)
             at = last(columns)
         end
-        factored = qr(TW.(F))
-        R = Matrix(factored.R)
+        Q, R = columnQR(TW.(F); full = true)
+        R = R[1:p, :]
         sizeR = Float64.(abs.(diag(R)))
         all(>(sqrt(eps(RealT)) * maximum(sizeR)), sizeR) || return nothing
-        Q = factored.Q * Matrix{TW}(I, n, n)
         N = Q[:, p+1:n]
-        origin = .-(Q[:, 1:p] * (UpperTriangular(R)' \ TW.(φ)))
+        origin = .-multiply(Q[:, 1:p],
+                            solveTriangular(R, TW.(φ); upper = true,
+                                            adjoint = true))
     end
     k = n - p
     onN(X::AbstractVecOrMat)::Matrix =
         N === nothing ? Matrix(reshape(X, size(X, 1), :)) :
-                        N' * reshape(X, size(X, 1), :)
+                        multiply(N', reshape(X, size(X, 1), :))
     # The pointwise part on a wide matrix or vector, P = D + Ξ (the
     # couplings by the package's `_applyCouplings!`), and its magnitudes.
     couplings = collect(_couplingsOn(q))
@@ -68,7 +69,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
                                for (ξ, rows, cols) in couplings], X)
     basis = N === nothing ? Matrix{TW}(I, n, n) : N
     A = onN(pointwise(basis))
-    sizes = Float64.(abs.(basis))' * magnitudes(Float64.(abs.(basis)))
+    sizes = multiply(Float64.(abs.(basis))',
+                     magnitudes(Float64.(abs.(basis))))
     for (rows, U, C, _) in soft
         Y = zeros(TW, size(U, 2), k)
         if N === nothing
@@ -76,14 +78,15 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         else
             Y .= _wideTimes(Matrix(U'), N[rows, :])
         end
-        A .+= Y' * (C * Y)
+        A .+= multiply(Y', multiply(C, Y))
         absY = Float64.(abs.(Y))
-        sizes .+= absY' * (Float64.(abs.(C)) * absY)
+        sizes .+= multiply(absY', multiply(Float64.(abs.(C)), absY))
     end
     A = (A .+ A') ./ 2
-    F = lu(A; check = false)
-    issuccess(F) || return nothing
-    κ = Float64(opnorm(A, 1)) * Float64(opnorm(inv(F), 1))
+    F = factorLU(A)
+    F.info == 0 || return nothing
+    inverse = _luSolution(F, Matrix{TW}(I, k, k))
+    κ = Float64(opnorm(A, 1)) * Float64(opnorm(inverse, 1))
     (!conditioned || κ <= eps(RealT) / (64 * eps(real(TW)))) || return nothing
     h = q.b === nothing ? zeros(TW, n) : TW.(Array(q.b))
     if q.offsets !== nothing
@@ -92,9 +95,10 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         end
     end
     for (rows, U, C, β) in soft
-        along = C * β
+        along = multiply(C, β)
         origin === nothing ||
-            (along .+= C * vec(_wideTimes(Matrix(U'), origin[rows])))
+            (along .+= multiply(C, vec(_wideTimes(Matrix(U'),
+                                                  origin[rows]))))
         h[rows] .-= vec(_wideTimes(U, along))
     end
     origin === nothing || (h .-= pointwise(origin))
@@ -113,16 +117,16 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
     (; N, origin, F) = point
     lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
-                        N * reshape(Y, size(Y, 1), :)
+                        multiply(N, reshape(Y, size(Y, 1), :))
     taken = (; rounds = 0, stored = 0, estimate = Inf, cancellation = NaN,
              steps = 0, widened = 1)
     if w === nothing
-        x = vec(lifted(F \ point.force))
+        x = vec(lifted(_luSolution(F, point.force)))
         origin === nothing || (x .+= origin)
         return T.(x), taken
     end
     W = TW.(reshape(w, size(w, 1), :))
-    X = T.(lifted(F \ (N === nothing ? W : N' * W)))
+    X = T.(lifted(_luSolution(F, N === nothing ? W : multiply(N', W))))
     return w isa AbstractMatrix ? X : vec(X), taken
 end
 
@@ -131,7 +135,7 @@ end
 # (`_countWithin`), which is A on the subspace of the computed N.
 _pointCount(point::_DensePoint)::Int = hermitianInertia(point.A)[2]
 function _certifiedPointCount(point::_DensePoint)::Tuple
-    within(z::AbstractVector)::AbstractVector = point.bound * z
+    within(z::AbstractVector)::AbstractVector = multiply(point.bound, z)
     counted = _countWithin(point.A, within)
     return _isCertain(counted) ? counted.value : nothing, 0.0
 end

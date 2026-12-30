@@ -38,14 +38,14 @@
 # solve it for the columns; :singular where the small system is.
 function _rulePoint(q::Quadratic{T}; held::Union{Nothing, _HeldFactor} = nothing,
                    amplification::Real = 16, passes::Integer = 1,
-                   byEntries::Bool = true, apart::Bool = true
+                   apart::Bool = true
                    )::Union{Symbol, _RulePoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
     form, one = _basisForm(q, held; apart)
     setup = _columnFactor(held, form, one; passes)
     setup isa Symbol && return setup
-    W, f = _factorCore(form, setup, T; byEntries)
+    W, f = _factorCore(form, setup, T)
     p, k = setup.p, size(setup.QE, 2)
     bare = _explicitPart(q)
     method = DirectSolve(T)
@@ -66,15 +66,16 @@ function _rulePoint(q::Quadratic{T}; held::Union{Nothing, _HeldFactor} = nothing
     N = (N .+ N') ./ 2
     # The small system: the equalities' rows of T_EᴴN, and the columns'
     # rows [0 I] + T₂₂W(T_EᴴN).
-    B = setup.TEw' * N
+    B = multiply(setup.TEw', N)
     M = zeros(TW, k, k)
     M[1:p, :] .= B[1:p, :]
-    M[p+1:k, :] .= setup.TEw[p+1:k, p+1:k] * (W * B[p+1:k, :])
+    M[p+1:k, :] .= multiply(setup.TEw[p+1:k, p+1:k],
+                            multiply(W, B[p+1:k, :]))
     for j in p+1:k
         M[j, j] += 1
     end
-    F = lu(M; check = false)
-    issuccess(F) || return :singular
+    F = factorLU(M)
+    F.info == 0 || return :singular
     return _RulePoint{T, RealT, TW}(
         bare, package, method, workspace, setup, Qt, Y,
         Float64[norm(view(Y, :, j)) for j in 1:k], N, W, f, F, x₀,
@@ -103,14 +104,14 @@ function _throughRules(point::_RulePoint{T, RealT, TW}, x₀::Vector{T},
     (; setup, W) = point
     p, k = setup.p, size(setup.QE, 2)
     (k == 0 || !all(isfinite, x₀)) && return x₀, 1.0
-    a = setup.TEw' * vec(_wideTimes(point.Qt, TW.(x₀)))
+    a = multiply(setup.TEw', vec(_wideTimes(point.Qt, TW.(x₀))))
     rhs = zeros(TW, k)
     rhs[1:p] .= a[1:p]
     offsets === nothing || (rhs[1:p] .+= offsets)
-    along = W * a[p+1:k]
+    along = multiply(W, a[p+1:k])
     force === nothing || (along .+= force)
-    rhs[p+1:k] .= setup.TEw[p+1:k, p+1:k] * along
-    ν = point.F \ rhs
+    rhs[p+1:k] .= multiply(setup.TEw[p+1:k, p+1:k], along)
+    ν = _luSolution(point.F, rhs)
     x = T.(TW.(x₀) .- vec(_wideTimes(point.Y, ν)))
     length = Float64(norm(x))
     cancelled = iszero(length) ? 1.0 :
@@ -182,7 +183,8 @@ function _ruleStoredSplit(point::_RulePoint{T, RealT, TW}, q::Quadratic,
     p, k = setup.p, size(setup.QE, 2)
     (; U, Ut) = _hostColumns(setup)
     r = Vector{TW}(_ruleStoredErrors(q, x, rhs; bare = point.bare))
-    σ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * T.(r))
+    σ = solveTriangular(setup.TE, TW.(multiply(setup.QE', T.(r)));
+                        upper = true)
     ρ₀ = r .- vec(_wideTimes(U, σ))
     errors = vec(_wideTimes(Ut[1:p, :], TW.(x)))
     rhs === nothing && (errors .+= setup.φ)
@@ -277,10 +279,11 @@ function _pointCount(point::_RulePoint{T, RealT, TW}
     k == 0 && return point.count
     core = hermitianInertia(W)
     core[3] == 0 || return nothing
-    G = setup.TEw' * point.N * setup.TEw
+    G = multiply(multiply(setup.TEw', point.N), setup.TEw)
     hard, soft = 1:p, p+1:k
-    Γ = [W .+ W * G[soft, soft] * W   W * G[soft, hard];
-         G[hard, soft] * W            G[hard, hard]]
+    WG = multiply(W, G[soft, :])
+    Γ = [W .+ multiply(WG[:, soft], W)   WG[:, hard];
+         multiply(G[hard, soft], W)      G[hard, hard]]
     return point.count + hermitianInertia((Γ .+ Γ') ./ 2)[1] -
            core[1] - p
 end
@@ -305,7 +308,7 @@ function _ruleStoredErrors(q::Quadratic{T}, x::AbstractVector,
         U = Matrix{T}(Array(g.U))
         ζ = vec(_wideTimes(Matrix(U'), X[rows]))
         rhs === nothing && (ζ .+= TW.(Array(g.β)))
-        r[rows] .-= vec(_wideTimes(U, TW.(Array(g.C)) * ζ))
+        r[rows] .-= vec(_wideTimes(U, multiply(TW.(Array(g.C)), ζ)))
     end
     return r
 end
@@ -364,7 +367,7 @@ end
 # term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
 function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                        amplification::Real = 16, passes::Integer = 1,
-                       byEntries::Bool = true, apart::Bool = true
+                       apart::Bool = true
                        )::Union{Symbol, _SpanPoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
@@ -373,7 +376,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                                         _equalityProjector(q))))
     K = size(Z, 2)
     held = _heldToSpan(q, Z)
-    inner = _rulePoint(held; amplification, passes, byEntries, apart)
+    inner = _rulePoint(held; amplification, passes, apart)
     inner isa Symbol && return inner
     none = zeros(T, n)
     products(X::Matrix)::Matrix{TW} =
@@ -395,11 +398,11 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
         left = moved
         moved <= eps(RealT)^2 * Float64(norm(V)) && break
     end
-    Θ = V' * products(V)
+    Θ = multiply(V', products(V))
     θ, VQ = _extended(RealT) do
         values, vectors = _wallVectors((; λ = nothing,
                                              S = (Θ .+ Θ') ./ 2))
-        values, V * vectors
+        values, multiply(V, vectors)
     end
     all(x -> isfinite(x) && !iszero(x), θ) || return :singular
     done = merge(inner.done,
@@ -418,7 +421,8 @@ function _ruleSpanColumn(point::_SpanPoint, r::AbstractVector, ::Type{T}
     C = _offSpan!(reshape(Vector{T}(r), :, 1), span.Z)
     Y, taken = _pointSolve(inner, held, C)
     _offSpan!(Y, span.Z)
-    return TW.(vec(Y)) .+ V * ((V' * TW.(r)) ./ θ), taken.cancellation
+    return TW.(vec(Y)) .+ multiply(V, multiply(V', TW.(r)) ./ θ),
+           taken.cancellation
 end
 
 # One right-hand side at a rule's span point (nothing: q's own): x, the
@@ -450,8 +454,9 @@ function _ruleSpanOne(point::_SpanPoint, q::Quadratic{T},
         # the wide type: AV = Fμ + ZΘ holds multipliers of the core's size,
         # which what a rounding leaves of Fᴴx + φ would meet.)
         back = _onOwn(span.own, TW.(vec(Y)), true)
-        fluxes = V' * _ruleStoredErrors(q, back, nothing; bare = inner.bare)
-        start = T.(back .+ V * (fluxes ./ θ))
+        fluxes = multiply(V', _ruleStoredErrors(q, back, nothing;
+                                                bare = inner.bare))
+        start = T.(back .+ multiply(V, fluxes ./ θ))
     else
         wide, cancelled = _ruleSpanColumn(point, rhs, T)
         start = T.(wide)

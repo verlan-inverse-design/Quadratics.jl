@@ -37,6 +37,12 @@ struct DirectSolve <: SolveMethod
     # The small set's pivot test (src/solve/bordered.jl, `_partition`): i
     # joins S also when |dᵢ − σ| < smallPivot·aᵢ; 0 turns it off.
     smallPivot::Float64
+    # The merged solve (src/solve/merged/): whether the solve goes by the
+    # factor of the columns made with their basis, the bordered systems
+    # taking what it declines; and the bound on what dividing a row by its
+    # diagonal entry may amplify before the entry is raised.
+    merged::Bool
+    amplification::Float64
     function DirectSolve(smallDiagonal::Real, coreTolerance::Real,
                          singularTolerance::Real, refinementSteps::Integer,
                          pointwise::PointwiseFactorization,
@@ -45,14 +51,17 @@ struct DirectSolve <: SolveMethod
                          ruleIterations::Integer = 1000,
                          ruleRefinementSteps::Integer = 10,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                         smallPivot::Real = 0.0)::DirectSolve
+                         smallPivot::Real = 0.0, merged::Bool = false,
+                         amplification::Real = 16)::DirectSolve
         _checkNonnegative(; smallDiagonal, coreTolerance, singularTolerance,
                           refinementSteps, ruleTolerance, ruleIterations,
                           ruleRefinementSteps, ruleSchurLimit, smallPivot)
+        amplification >= 2 || throw(ArgumentError(
+            "amplification must be at least 2, got $amplification"))
         return new(smallDiagonal, coreTolerance, singularTolerance,
                    refinementSteps, pointwise, statusCounts, ruleTolerance,
                    ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                   smallPivot)
+                   smallPivot, merged, amplification)
     end
 end
 

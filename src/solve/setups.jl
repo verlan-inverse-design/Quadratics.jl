@@ -1,10 +1,12 @@
 # What a solve's setup answers. A setup is what every right-hand side of a
 # solve at one quadratic shares, made once: `solve` makes one and uses it,
 # and a caller that solves again keeps it (`SolveSetup`, and a Lagrangian's
-# evaluation slots, src/qcqp/setups.jl). There are four, each with its
+# evaluation slots, src/qcqp/setups.jl). There are five, each with its
 # methods in its own file:
 #
 #     _DirectSetup    the whole quadratic     src/solve/direct/solve.jl
+#     _MergedSetup    the same, by the        src/solve/merged/setup.jl
+#                     merged solve
 #     _ChunkedSetup   a block plan's chunks   src/solve/chunked.jl
 #     _WallSetup      either, or the solves   src/solve/wall.jl,
 #                     by products, with the   src/solve/wallProducts.jl
@@ -12,8 +14,9 @@
 #     _CGKept         conjugate gradients'    src/solve/iterative/kept.jl
 #                     set-up, kept
 #
-# The first three also hold `status` and `negativeCount`: what the counts
-# taken when the setup was made say of A (`_solveStatus`).
+# The first four also hold `status` and `negativeCount`: what the counts
+# taken when the setup was made say of A (`_solveStatus`; the merged
+# solve's, `_mergedStatus`).
 
 # -----------------------------------------------------------------------------
 # For the solve (`_directSolve!`, src/solve/direct/solve.jl)

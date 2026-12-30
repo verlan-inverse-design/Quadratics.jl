@@ -9,14 +9,6 @@
 # itself where it is there already), `_onHost`, `_indexSet` (host indices
 # for a gather or a scatter there), `_deviceRow`.
 
-# AB for arrays over the rows. On the host it is LinearAlgebra's product,
-# by which every record of this folder was made; on a device the package's
-# (`multiply`: the device's product, and column by column where cuBLAS
-# takes a thin right factor slowly, with the two factors of a Gram matrix
-# kept apart from cuBLAS's slow symmetric update).
-_rowsProduct(A::AbstractVecOrMat, B::AbstractVecOrMat)::AbstractVecOrMat =
-    _isOnDevice(A) || _isOnDevice(B) ? multiply(A, B) : A * B
-
 # The rows `rows` of a matrix over the rows, on the host.
 _gatheredRows(X::AbstractMatrix, rows::AbstractVector{Int})::Matrix =
     _onHost(X[_indexSet(X, rows), :])
@@ -65,10 +57,16 @@ function _writeRows!(B::AbstractMatrix, rows::Vector{Int},
     return B
 end
 
-# B M⁻¹ for B over the rows and a small Hermitian M on the host: the
-# host's solve there, and on a device the product with M's inverse.
-_rightDivided(B::AbstractMatrix, M::Hermitian)::AbstractMatrix =
-    _isOnDevice(B) ? _rowsProduct(B, _movedTo(B, Matrix(inv(M)))) : B / M
+# B M⁻¹ for B over the rows and a small Hermitian M on the host: on the
+# host by M's LU factorization, (M⁻¹Bᴴ)ᴴ, and on a device the product with
+# M's inverse. Not finite where M is singular.
+function _rightDivided(B::AbstractMatrix, M::Matrix)::AbstractMatrix
+    F = factorLU(M)
+    _isOnDevice(B) ||
+        return Matrix(_luSolution(F, Matrix(B'))')
+    inverse = _luSolution(F, Matrix{eltype(M)}(I, size(M)...))
+    return multiply(B, _movedTo(B, inverse))
+end
 
 # X R⁻¹ for R upper triangular m × m (host): LAPACK's triangular solve on
 # the host; elsewhere the same substitution by blocks of columns: a block
@@ -86,7 +84,6 @@ _rightDivided(B::AbstractMatrix, M::Hermitian)::AbstractMatrix =
 # (experimental/mergedFactor/results/device-kernels.txt). The blocks are of
 # 32 columns in double precision and 16 in single, by those timings.
 function _rightSolve(X::AbstractMatrix, R::AbstractMatrix)::AbstractMatrix
-    X isa Array && return X / UpperTriangular(R)
     Q = copy(X)
     Rd = _onDeviceOf(X, R)
     m = size(X, 2)
@@ -121,8 +118,8 @@ end
 # at 10⁶ rows of 100 columns in Float32; results/device-kernels.txt).
 (_weightedColumnsGram(Q::AbstractMatrix{T}, d::AbstractVector, roots::AbstractVector
               )::Matrix{T}) where {T} =
-    _isOnDevice(Q) ? _onHost(_rowsProduct(Q', Q ./ d)) :
-                  (scaled = Q ./ roots; scaled' * scaled)
+    _isOnDevice(Q) ? _onHost(multiply(Q', Q ./ d)) :
+                  (scaled = Q ./ roots; multiply(scaled', scaled))
 
 # MX in the wide type for M in the working precision, by the package's
 # products of the two (`_addTimes!`: for Float64 its kernel of three-word

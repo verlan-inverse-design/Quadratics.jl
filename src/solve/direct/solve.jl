@@ -94,6 +94,22 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
         norms = keptGram = nothing
         projector = missing
     end
+    # The merged solve, on the quadratic as given
+    # (src/solve/merged/setup.jl), unless the caller's block plan splits
+    # the quadratic into chunks; where it declines, the bordered systems,
+    # on the solved form, which the entries leave to be made here
+    # (`_solveEntry`).
+    if method.merged
+        if plan === nothing || !_isChunked(plan)
+            merged = _mergedSolves!(x, Y, given, W, method, workspace; wall)
+            merged === nothing || return merged
+        end
+        _declinedBesideRules(given, wall)
+        if q === given
+            q = _solvedForm(given)
+            plan = _solvedPlan(given, q, plan, method)
+        end
+    end
     projector === missing && (projector = _equalityProjector(q))
     # With the wall's span: the setup of q held to the span's complement
     # and the span's Schur complement (src/solve/wall.jl).
@@ -108,6 +124,19 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
              _directSolve!(Y, setup, method, q, W, workspace; projector,
                            given, accuracy)
     return stationary, fields, setup
+end
+
+# A quadratic with rule parts that the merged solve declined beside
+# equalities or a wall's span is refused: the bordered systems of rule
+# parts hold neither.
+function _declinedBesideRules(q::Quadratic, wall)::Nothing
+    (q.rules !== nothing && (_hasEqualities(q) || wall !== nothing)) &&
+        throw(ArgumentError(
+            "solve: the direct solve does not take this quadratic's rule " *
+            "parts beside its equalities or a wall's span (a rule over " *
+            "variable fields, couplings that do not compose with it, or a " *
+            "singular system); ConjugateGradient does, by products"))
+    return nothing
 end
 
 # What every right-hand side of a direct solve shares, at σ = 0 (with

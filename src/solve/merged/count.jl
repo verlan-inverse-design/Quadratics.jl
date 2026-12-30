@@ -54,36 +54,40 @@ function _certifiedPointCount(point::_FactoredPoint{T, RealT, TW}
     n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
     m = k - p
     scaled = setup.QE ./ sqrt.(d̂)
-    N = _onHost(_rowsProduct(scaled', scaled))
+    N = _onHost(multiply(scaled', scaled))
     dS, d̂S = _entriesAt(d, raised), _entriesAt(d̂, raised)
     G = Matrix(_gatheredRows(setup.QE, raised)') ./ transpose(d̂S)
     gram = [N G; G' Matrix(Diagonal(inv.(d̂S)))]
-    F = cholesky(Hermitian(gram); check = false)
-    issuccess(F) || return nothing, Inf
-    R = Matrix(F.U)
+    R, definite = _upperCholesky(gram)
+    definite || return nothing, Inf
     margin = 1 + 1e-6
     # |G − RᴴR| entry by entry, G the Gram matrix of the exact Q_⋆: with
     # P = |X̃|ᴴ|X̃|, X̃ = D̂^(-1/2)[Q_E E_S], and M = |T_E||T_E⁻¹| on the
     # columns of Q_E (a row of Q_E is within γ_k|q||T_E||T_E⁻¹| of Q_⋆'s),
     # γ_k(MᴴP + PM) + γ_k²MᴴPM + γ_{n+4}P + γ_{k+s+1}|Rᴴ||R|.
     absX = abs.(scaled)
-    P = [_onHost(_rowsProduct(absX', absX)) abs.(G);
+    P = [_onHost(multiply(absX', absX)) abs.(G);
          abs.(G)' Matrix(Diagonal(inv.(d̂S)))]
     P = margin * (1 + _γ(n + 2, u)) .* Float64.(P)
     M = zeros(k + s, k + s)
-    M[1:k, 1:k] .= margin .* Float64.(abs.(setup.TE)) *
-                   Float64.(abs.(inv(UpperTriangular(setup.TE))))
+    if k > 0
+        inverse = solveTriangular(setup.TE, Matrix{T}(I, k, k); upper = true)
+        M[1:k, 1:k] .= margin .* multiply(Float64.(abs.(setup.TE)),
+                                          Float64.(abs.(inverse)))
+    end
     γk = _γ(k, u)
     sizeR = margin .* Float64.(abs.(R))
-    B = γk .* (M' * P .+ P * M) .+ γk^2 .* (M' * P * M) .+
-        _γ(n + 4, u) .* P .+ _γ(k + s + 1, u) .* (sizeR' * sizeR)
+    MP = multiply(M', P)
+    B = γk .* (MP .+ MP') .+ γk^2 .* multiply(MP, M) .+
+        _γ(n + 4, u) .* P .+ _γ(k + s + 1, u) .* multiply(sizeR', sizeR)
     Rw = TW.(R)
-    Z = inv(UpperTriangular(Rw))
-    left = _normAbove(Matrix{TW}(I, k + s, k + s) - Rw * Z, uw) +
+    Z = solveTriangular(Rw, Matrix{TW}(I, k + s, k + s); upper = true)
+    left = _normAbove(Matrix{TW}(I, k + s, k + s) - multiply(Rw, Z), uw) +
            _γ(k + s + 1, uw) * _normAbove(R, u) * _normAbove(Z, uw)
     left < 1 || return nothing, Inf
     absZ = margin .* Float64.(abs.(Z))
-    ψ = margin * opnorm(absZ' * B * absZ, Inf) / (1 - left)^2
+    ψ = margin * opnorm(multiply(multiply(absZ', B), absZ), Inf) /
+        (1 - left)^2
     ψ < 1 / 2 || return nothing, Inf
     τ = ψ / (1 - ψ)
     # The matrix in the wide type, and the bounds of its formation.
@@ -101,13 +105,13 @@ function _certifiedPointCount(point::_FactoredPoint{T, RealT, TW}
     absC = _magnitudes(form.R̃)[o, :]
     r = size(form.R̃, 2)
     formed = zeros(m + s, m + s)
-    formed[1:m, 1:m] .= _γ(2m + 2, uw) .*
-                        (absT * _magnitudes(small.W) * absT') .+
-                        absT * (_γ(2r + 2, uw) .*
-                                (absC * _magnitudes(form.C) * absC')) * absT'
-    E = (_γ(2 * (m + s) + 2, uw) .* (absR * _magnitudes(core) * absR') .+
-         absR * formed * absR') .* (1 + _γ(2 * (m + s) + 2, u))
-    within(z::AbstractVector)::AbstractVector = τ .* z .+ E * z
+    sized(A::Matrix, B::Matrix)::Matrix = multiply(multiply(A, B), A')
+    formed[1:m, 1:m] .= _γ(2m + 2, uw) .* sized(absT, _magnitudes(small.W)) .+
+                        sized(absT, _γ(2r + 2, uw) .*
+                                    sized(absC, _magnitudes(form.C)))
+    E = (_γ(2 * (m + s) + 2, uw) .* sized(absR, _magnitudes(core)) .+
+         sized(absR, formed)) .* (1 + _γ(2 * (m + s) + 2, u))
+    within(z::AbstractVector)::AbstractVector = τ .* z .+ multiply(E, z)
     counted = _countWithin(Hm, within)
     _isCertain(counted) || return nothing, τ
     return counted.value, τ

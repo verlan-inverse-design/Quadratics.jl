@@ -317,7 +317,9 @@ _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.pointwise == b.pointwise &&
     a.ruleTolerance == b.ruleTolerance &&
     a.ruleIterations == b.ruleIterations &&
-    a.ruleSchurLimit == b.ruleSchurLimit
+    a.ruleSchurLimit == b.ruleSchurLimit &&
+    a.merged == b.merged &&
+    a.amplification == b.amplification
 # (A setup of conjugate gradients with the span, kept by a method `a`,
 # serves a method `b` of the same preconditioner and deflation whose
 # tolerance is no tighter: the span's own solve is as accurate as b asks.)

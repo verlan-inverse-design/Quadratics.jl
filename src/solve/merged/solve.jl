@@ -123,11 +123,6 @@
 #     equalities).
 #   passes: 2 for a second Gram matrix over the rows when the factor is
 #     made, after which Q_E is orthonormal to its rounding.
-#   byEntries: W and f summed over the entries that are not zero
-#     (`_coreByEntries`); false for the whole products in the wide type
-#     (`_wideProductsCore`), which on a complex field are generic products of
-#     double words (1665 ms of a solve of 2329 at 303 columns, where the
-#     entries take 34).
 #   dense: whether the dense solve in the wide type takes the quadratics
 #     that it suits (`_mergedPoint`); false for the factored form always.
 #   apart: whether groups in sets that share no row have a basis each
@@ -139,10 +134,10 @@ function _mergedSolve(q::Quadratic{T}; held::Union{Nothing, _HeldFactor} = nothi
                      amplification::Real = 16, rounds::Integer = 0,
                      residual::Symbol = :factored, passes::Integer = 1,
                      count::Union{Bool, Symbol} = true,
-                     byEntries::Bool = true, dense::Bool = true,
+                     dense::Bool = true,
                      apart::Bool = true,
                      diagnose::Bool = false)::NamedTuple where {T}
-    point = _mergedPoint(q; held, wall, amplification, passes, byEntries, dense,
+    point = _mergedPoint(q; held, wall, amplification, passes, dense,
                     apart, diagnose)
     point isa Symbol &&
         return (; x = nothing, status = :unsupported, negativeCount = nothing,
@@ -187,33 +182,33 @@ const _DENSE_ROWS = 256
 function _mergedPoint(q::Quadratic{T}; held::Union{Nothing, _HeldFactor} = nothing,
                  wall::Union{Nothing, AbstractVecOrMat} = nothing,
                  amplification::Real = 16, passes::Integer = 1,
-                 byEntries::Bool = true, dense::Bool = true,
+                 dense::Bool = true,
                  apart::Bool = true, diagnose::Bool = false
                  )::Union{Symbol, _FactoredPoint, _DensePoint, _SpanPoint,
                           _RulePoint, _SplitPoint, _HostPoint} where {T}
     # (On a device: a wall's span on the host, whole.)
     _isOnDevice(q) && wall !== nothing &&
         return _hostPoint(q, _mergedPoint; held, wall, amplification, passes,
-                      byEntries, dense, apart, diagnose)
+                      dense, apart, diagnose)
     if apart
         # (Blocks that nothing joins are quadratics of their own, a span
         # beside them each one's own part of it.)
         parts = _solveComponents(q)
         length(parts) > 1 &&
             return _splitPoint(q, parts; held, wall, amplification, passes,
-                              byEntries, dense, diagnose)
+                              dense, diagnose)
     end
     q = _workingQuadratic(q)
     # (On a device: rule parts on the host, whole.)
     _isOnDevice(q) && q.rules !== nothing &&
-        return _hostPoint(q, _mergedPoint; held, amplification, passes, byEntries,
+        return _hostPoint(q, _mergedPoint; held, amplification, passes,
                       dense, apart, diagnose)
     if q.rules !== nothing
         # (With a wall's span, the rule's own span point: `_ruleSpanPoint`.)
         wall === nothing ||
-            return _ruleSpanPoint(q, wall; amplification, passes, byEntries,
+            return _ruleSpanPoint(q, wall; amplification, passes,
                                  apart)
-        return _rulePoint(q; held, amplification, passes, byEntries, apart)
+        return _rulePoint(q; held, amplification, passes, apart)
     end
     free = _freeRows(q)
     stored = _storedColumns(q)
@@ -222,12 +217,12 @@ function _mergedPoint(q::Quadratic{T}; held::Union{Nothing, _HeldFactor} = nothi
         point === nothing || return point
     end
     wall === nothing ||
-        return _spanPoint(q, wall; amplification, passes, byEntries, dense,
+        return _spanPoint(q, wall; amplification, passes, dense,
                          diagnose)
     form, one = _basisForm(q, held; apart)
     setup = _columnFactor(held, form, one; passes)
     setup isa Symbol && return setup
-    W, f = _factorCore(form, setup, T; byEntries)
+    W, f = _factorCore(form, setup, T)
     from = held === nothing ? nothing : held.point
     # With couplings the pointwise part is P = D + Ξ = T D_T Tᴴ, and the
     # point is that of D_T with the columns in T's basis.

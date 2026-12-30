@@ -130,10 +130,9 @@ function _madeFactor(form::NamedTuple, n::Int, ::Type{T};
         U = _onAllRows(columns, form.rows, n)
         QE, rung = _rightSolve(U, TE), :basis
         for _ in 2:passes
-            F = cholesky(Hermitian(_onHost(_rowsProduct(QE', QE)));
-                         check = false)
-            issuccess(F) && all(isfinite, F.U) || break
-            QE, TE = _rightSolve(QE, Matrix(F.U)), F.U * TE
+            R, definite = _upperCholesky(_onHost(multiply(QE', QE)))
+            definite || break
+            QE, TE = _rightSolve(QE, R), multiply(R, TE)
         end
     end
     return _ColumnFactor{T, real(T), TW}(
@@ -199,113 +198,42 @@ function _basisFactor(form::NamedTuple, ::Type{T}
     return inOrder, Matrix(L') .* transpose(norms[order]), soft, φ
 end
 
-# W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, in the setup's order: summed
-# over the entries of R̃ and C that are not zero (`_coreByEntries`), or with
-# `byEntries` false by whole products there (`_wideProductsCore`).
-function _factorCore(form::NamedTuple, setup::_ColumnFactor, ::Type{T};
-                byEntries::Bool = true)::Tuple where {T}
+# W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, in the factor's order, summed
+# over the entries of R̃ and C that are not zero (the package's `_wideCore`,
+# the first half of `_decomposedForm`: the sizes of the terms go with them,
+# and an entry is zero where it is so to the rounding of its sum or of the
+# coefficients of the columns that left the basis).
+function _factorCore(form::NamedTuple, setup::_ColumnFactor, ::Type{T}
+                     )::Tuple where {T}
     TW = extendedType(T)
     isempty(setup.order) && return zeros(TW, 0, 0), zeros(TW, 0)
     if hasproperty(form, :sets)
         # (Each set's core on its own columns: W is their blocks.)
-        cores = [_factorCore(set.form, setup.sets[c].setup, T; byEntries)
+        cores = [_factorCore(set.form, setup.sets[c].setup, T)
                  for (c, set) in enumerate(form.sets)]
         return _blockDiagonal(TW, first.(cores)), reduce(vcat, last.(cores))
     end
-    W, f = byEntries ? _coreByEntries(form, T) : _wideProductsCore(form, T)
+    W, f, _ = _extended(real(T)) do
+        _wideCore(T, form.R̃, form.β̃, form.C, form.left, form.rounding)
+    end
     o = setup.order
     return W[o, o], f[o]
-end
-
-# `_wideProductsCore`'s W and f summed over the entries of R̃ and C that are not
-# zero, the sizes of the terms in the working precision: the same sums
-# (to the wide type's rounding: their order differs) and the same rule for
-# an entry that is zero, at a cost that follows what the core couples
-# and not the square of the columns' number. A lever on the point's cost,
-# measured in cost.jl; in the package it is the first half of
-# `_decomposedForm`, which `_wideProductsCore` copies.
-function _coreByEntries(form::NamedTuple, ::Type{T})::Tuple where {T}
-    TW, RealT = extendedType(T), real(T)
-    (; R̃, β̃, C, left) = form
-    m = size(R̃, 1)
-    rows = [findall(!iszero, view(R̃, :, j)) for j in axes(R̃, 2)]
-    W, f = zeros(TW, m, m), zeros(TW, m)
-    terms, along = zeros(RealT, m, m), zeros(RealT, m)
-    kept, keptAlong = zeros(RealT, m, m), zeros(RealT, m)
-    for k in axes(C, 2), j in axes(C, 1)
-        c = C[j, k]
-        iszero(c) && continue
-        both = !left[j] && !left[k]
-        for a in rows[j]
-            vc = R̃[a, j] * TW(c)
-            sizeA = RealT(abs(R̃[a, j])) * abs(c)
-            f[a] += vc * β̃[k]
-            along[a] += sizeA * RealT(abs(β̃[k]))
-            both && (keptAlong[a] += sizeA * RealT(abs(β̃[k])))
-            for b in rows[k]
-                W[a, b] += vc * conj(R̃[b, k])
-                term = sizeA * RealT(abs(R̃[b, k]))
-                terms[a, b] += term
-                both && (kept[a, b] += term)
-            end
-        end
-    end
-    W = (W .+ W') ./ 2
-    ofSum = 100 * RealT(eps(real(TW)))
-    ofLeft = _LEFT_TO * eps(RealT) * form.rounding
-    for b in 1:m, a in 1:m
-        lost = max(terms[a, b] - kept[a, b], 0)
-        abs(W[a, b]) <= ofLeft * lost + ofSum * terms[a, b] &&
-            (W[a, b] = zero(TW))
-    end
-    for a in 1:m
-        lost = max(along[a] - keptAlong[a], 0)
-        abs(f[a]) <= ofLeft * lost + ofSum * along[a] && (f[a] = zero(TW))
-    end
-    return W, f
-end
-
-# W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide type, an entry zero where it is so to
-# the rounding of its sum or of the coefficients of the columns that left:
-# the first half of the package's `_decomposedForm`
-# (src/solve/columnBasis.jl at 6279936, its lines 1488 to 1504), copied here
-# so that the column factor takes W and f before `_completedSquare` rounds
-# them; in the package it is to be split out of `_decomposedForm`, which
-# would call it, not duplicated.
-function _wideProductsCore(form::NamedTuple, ::Type{T})::Tuple where {T}
-    X = extendedType(T)
-    R̃, β̃, C, left = form.R̃, form.β̃, form.C, form.left
-    return _extended(real(T)) do
-        wide = X.(C)
-        onto = R̃ * wide
-        W, f = onto * R̃', onto * β̃
-        W = (W .+ W') ./ 2
-        A, kept = abs.(R̃), .!left
-        sums = A * abs.(wide)
-        stayed = view(A, :, kept) * abs.(view(wide, kept, kept))
-        terms, along = sums * A', sums * abs.(β̃)
-        lost = max.(terms .- stayed * view(A, :, kept)', 0)
-        lostAlong = max.(along .- stayed * abs.(view(β̃, kept)), 0)
-        ofSum = 100 * eps(real(X))
-        ofLeft = _LEFT_TO * eps(real(T)) * form.rounding
-        W[abs.(W) .<= ofLeft .* lost .+ ofSum .* terms] .= 0
-        f[abs.(f) .<= ofLeft .* lostAlong .+ ofSum .* along] .= 0
-        W, f
-    end
 end
 
 # =============================================================================
 # Helpers
 # =============================================================================
 
-# A factor without its host copies yet.
-
-(_ColumnFactor{T, RealT, TW}(n, p, order, U, QE, TE, TEw, φ, leverage, columns,
-                           given, rung, base, sets, parts
-                           )::_ColumnFactor{T, RealT, TW}) where {T, RealT, TW} =
-    _ColumnFactor{T, RealT, TW}(n, p, order, U, QE, TE, TEw, φ, leverage,
-                              columns, given, rung, base, sets, parts,
-                              Ref{Any}(nothing), Ref{Any}(nothing))
+# A factor of its arrays' types, without its host copies yet.
+function _ColumnFactor{T, RealT, TW}(
+        n, p, order, U::AbstractMatrix{T}, QE::AbstractMatrix{T}, TE, TEw,
+        φ, leverage::AbstractVector{RealT}, columns, given, rung, base, sets,
+        parts)::_ColumnFactor{T, RealT, TW} where {T, RealT, TW}
+    return _ColumnFactor{T, RealT, TW, typeof(U), typeof(QE),
+                         typeof(leverage)}(
+        n, p, order, U, QE, TE, TEw, φ, leverage, columns, given, rung,
+        base, sets, parts, Ref{Any}(nothing), Ref{Any}(nothing))
+end
 
 const _NO_PARTS = Tuple{Vector{Int}, Vector{Int}}[]
 
@@ -355,15 +283,15 @@ function _choleskyQR(X::AbstractMatrix{T}, passes::Integer;
     T̂ = Matrix{T}(I, m, m)
     u = _unitRoundoff(T)
     for pass in (shifted ? 0 : 1):passes
-        G = Hermitian(_onHost(Q' * Q))
+        G = _onHost(multiply(Q', Q))
         if pass == 0
             s = 11 * (n * m + m * (m + 1)) * u * real(tr(G))
-            G = Hermitian(G + real(T)(s) * I)
+            G = G + real(T)(s) * I
         end
-        F = cholesky(G; check = false)
-        issuccess(F) && all(isfinite, F.U) || return nothing
-        Q = _rightSolve(Q, F.U)
-        T̂ = F.U * T̂
+        R, definite = _upperCholesky(G)
+        definite || return nothing
+        Q = _rightSolve(Q, R)
+        T̂ = multiply(R, T̂)
     end
     return Q, T̂ ./ transpose(units)
 end
@@ -373,10 +301,8 @@ end
 # trapezoidal. (On a device, CUSOLVER's geqrf would take its place.)
 function _householderQR(X::AbstractMatrix{T})::Tuple where {T}
     units = _columnUnits(X)
-    F = qr(_onHost(X) .* transpose(units))
-    k = min(size(X)...)
-    Q = Matrix(F.Q)[:, 1:k]
-    return _onDeviceOf(X, Q), Matrix(F.R)[1:k, :] ./ transpose(units)
+    Q, R = columnQR(_onHost(X) .* transpose(units))
+    return _onDeviceOf(X, Q), R ./ transpose(units)
 end
 
 # The rungs in order: (Q, T̂, the rung's name). `from`: the rung to start

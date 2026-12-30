@@ -22,16 +22,18 @@
 # the wide type, made when a round first asks (`_hostColumns`); `twin`: for a
 # setup on a device, the same on the host, made when a round or a
 # certificate first asks (`_hostTwin`).
-struct _ColumnFactor{T<:Number, RealT<:Real, TW<:Number}
+struct _ColumnFactor{T<:Number, RealT<:Real, TW<:Number,
+                     TU<:AbstractMatrix{T}, TQ<:AbstractMatrix{T},
+                     TL<:AbstractVector{RealT}}
     n::Int
     p::Int
     order::Vector{Int}
-    U::AbstractMatrix{T}
-    QE::AbstractMatrix{T}
+    U::TU
+    QE::TQ
     TE::Matrix{T}
     TEw::Matrix{TW}
     φ::Vector{TW}
-    leverage::AbstractVector{RealT}
+    leverage::TL
     columns::Any
     given::Any
     rung::Symbol
@@ -61,23 +63,25 @@ mutable struct _HeldFactor
 end
 
 # The small system I + Ŝ of a point, Ŝ = T̂₂₂WT̂₂₂ᴴ with T̂ = T_D T_E and its
-# block of the columns that are not the `p` equalities': the factors and W
-# in the wide type, the factorization of fl(I + Ŝ) in the working precision
-# (Cholesky's where it is positive definite, else LU), and I + Ŝ's LU
-# factorization in the wide type, formed only where the iterations do not
-# settle. `steps`, `widened`: the steps of refinement and of GMRES taken,
-# and the solves taken in the wide type.
+# block of the columns that are not the `p` equalities': the two factors
+# with their adjoints laid out (`TDt`, `TEt`: the products in the wide type
+# take a matrix of the working precision, `_wideTimes`), W in the wide
+# type, the factorization of fl(I + Ŝ) in the working precision (`F`:
+# Cholesky's upper factor where it is positive definite, `definite`, else
+# its LU factorization), and I + Ŝ's LU factorization in the wide type,
+# formed only where the iterations do not settle. `steps`, `widened`: the
+# steps of refinement and of GMRES taken, and the solves taken in the wide
+# type.
 mutable struct _SmallSystem{T<:Number, TW<:Number}
     const p::Int
     const TD::Matrix{T}
-    const TDw::Matrix{TW}
-    const TEw::Matrix{TW}
-    const TD22w::Matrix{TW}
-    const TE22w::Matrix{TW}
+    const TDt::Matrix{T}
+    const TE::Matrix{T}
+    const TEt::Matrix{T}
     const W::Matrix{TW}
-    const F::Factorization
+    const F::Union{Matrix{T}, LUFactorization}
     const definite::Bool
-    wide::Union{Nothing, Factorization}
+    wide::Union{Nothing, LUFactorization}
     steps::Int
     widened::Int
 end
@@ -91,17 +95,19 @@ end
 # quadratic with couplings the factorization of its pointwise part, in
 # whose basis the setup, d and the solves are (`_pointwiseAt`). `done`: what
 # it took. d and d̂ are over the rows, where the setup's arrays are.
-struct _FactoredPoint{T<:Number, RealT<:Real, TW<:Number}
-    setup::_ColumnFactor{T, RealT, TW}
-    d::AbstractVector{RealT}
-    d̂::AbstractVector{RealT}
+struct _FactoredPoint{T<:Number, RealT<:Real, TW<:Number,
+                      TS<:_ColumnFactor{T, RealT, TW},
+                      TD<:AbstractVector{RealT}, TC, TF, TP, TN}
+    setup::TS
+    d::TD
+    d̂::TD
     raised::Vector{Int}
     small::_SmallSystem{T, TW}
     f::Vector{TW}
-    correction::Union{Nothing, NamedTuple}
-    form::Any
-    pointwise::Any
-    done::NamedTuple
+    correction::TC
+    form::TF
+    pointwise::TP
+    done::TN
 end
 
 # A point solved densely on the equalities' subspace, in the wide type: an
@@ -113,7 +119,7 @@ struct _DensePoint{T<:Number, TW<:Number}
     N::Union{Nothing, Matrix{TW}}
     origin::Union{Nothing, Vector{TW}}
     A::Matrix{TW}
-    F::Factorization
+    F::LUFactorization
     force::Vector{TW}
     bound::Matrix{Float64}
     done::NamedTuple
@@ -141,7 +147,7 @@ struct _RulePoint{T<:Number, RealT<:Real, TW<:Number}
     N::Matrix{TW}
     W::Matrix{TW}
     f::Vector{TW}
-    F::Factorization
+    F::LUFactorization
     x₀::Vector{T}
     count::Union{Nothing, Int}
     bound::Float64
@@ -184,6 +190,23 @@ struct _HostPoint
     quadratic::Quadratic
     like::AbstractArray
     done::NamedTuple
+end
+
+# The merged solve's setup of a quadratic, what its right-hand sides share
+# (src/solve/merged/setup.jl): the point, the quadratic that is solved (the
+# realification of a mixed one), the method, the bound of ‖A‖, the
+# projector of that quadratic's equalities, the wall's span as it was
+# named (nothing without one), and the count of A's negative eigenvalues
+# with the status that it gives.
+struct _MergedSetup{TP, TQ<:Quadratic, TE, TS}
+    point::TP
+    quadratic::TQ
+    method::DirectSolve
+    normA::Float64
+    projector::TE
+    span::TS
+    negativeCount::Union{Nothing, Int}
+    status::Symbol
 end
 
 # The term of a column's sum in the wide type TW, conj(u)x of an entry u of

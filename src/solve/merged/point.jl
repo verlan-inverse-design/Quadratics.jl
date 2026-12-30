@@ -56,10 +56,21 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
     done = (; grams, sweeps = swept, raised = length(raised),
             left = isempty(ρ) ? one(RealT) : maximum(abs, ρ), κN,
             κK = correction === nothing || !diagnose ? one(RealT) :
-                 RealT(cond(RealT.(real.(correction.K)))),
+                 _conditionNumber(RealT.(real.(correction.K))),
             factor = rung, setup = setup.rung)
     return _FactoredPoint{T, RealT, TW}(setup, d, d̂, raised, small, f,
                                      correction, form, pointwise, done)
+end
+
+# A point of its parts' types.
+function _FactoredPoint{T, RealT, TW}(
+        setup::_ColumnFactor{T, RealT, TW}, d::AbstractVector{RealT},
+        d̂::AbstractVector{RealT}, raised, small, f, correction, form,
+        pointwise, done)::_FactoredPoint{T, RealT, TW} where {T, RealT, TW}
+    return _FactoredPoint{T, RealT, TW, typeof(setup), typeof(d),
+                          typeof(correction), typeof(form),
+                          typeof(pointwise), typeof(done)}(
+        setup, d, d̂, raised, small, f, correction, form, pointwise, done)
 end
 
 # N = Q_EᴴD̂⁻¹Q_E, one Gram matrix over the rows, and its Cholesky factor
@@ -71,26 +82,25 @@ function _pointGram(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT};
     QE = setup.QE
     roots = sqrt.(d̂)
     if isempty(setup.parts)
-        N = Hermitian(_weightedColumnsGram(QE, d̂, roots))
+        N = _weightedColumnsGram(QE, d̂, roots)
     else
         # (Columns in parts that share no row: the Gram matrix part by
         # part, each over its own rows.)
-        G = zeros(T, size(QE, 2), size(QE, 2))
+        N = zeros(T, size(QE, 2), size(QE, 2))
         for (rows, columns) in setup.parts
             there = _indexSet(QE, rows)
-            G[columns, columns] .= _weightedColumnsGram(
+            N[columns, columns] .= _weightedColumnsGram(
                 QE[there, _indexSet(QE, columns)], d̂[there],
                 roots[there])
         end
-        N = Hermitian(G)
     end
     κN = RealT(NaN)
-    if diagnose
-        values = eigvals(N)
+    if diagnose && !isempty(N)
+        values = hermitianEigenvalues(N)
         κN = values[1] > 0 ? values[end] / values[1] : RealT(Inf)
     end
-    F = cholesky(N; check = false)
-    issuccess(F) && all(isfinite, F.U) && return Matrix(F.U), κN, :held
+    TD, definite = _upperCholesky(N)
+    definite && return TD, κN, :held
     _, TD, rung = _factorOf(QE ./ roots)
     size(TD, 1) == size(TD, 2) ||
         error("the factor at the point has fewer rows than columns")
@@ -105,44 +115,94 @@ function _smallSystem(TD::Matrix{T}, setup::_ColumnFactor{T, RealT, TW},
                      W::Matrix{TW})::_SmallSystem{T, TW} where {T, RealT, TW}
     p, k = setup.p, size(TD, 1)
     lo = p+1:k
-    TD22, TE22 = TD[lo, lo], setup.TE[lo, lo]
-    T̂ = UpperTriangular(TD22) * UpperTriangular(TE22)
-    Ŝ = T̂ * T.(W) * T̂'
+    T̂ = multiply(TD[lo, lo], setup.TE[lo, lo])
+    Ŝ = multiply(multiply(T̂, T.(W)), T̂')
     M = Matrix{T}(I, k - p, k - p) .+ (Ŝ .+ Ŝ') ./ 2
-    F = cholesky(Hermitian(M); check = false)
-    definite = issuccess(F)
-    return _SmallSystem{T, TW}(p, TD, TW.(TD), setup.TEw, TW.(TD22),
-                              setup.TEw[lo, lo], W,
-                              definite ? F : lu(M; check = false), definite,
-                              nothing, 0, 0)
+    R, definite = _upperCholesky(M)
+    return _SmallSystem{T, TW}(p, TD, Matrix(TD'), setup.TE,
+                              Matrix(setup.TE'), W,
+                              definite ? R : factorLU(M), definite, nothing,
+                              0, 0)
+end
+
+# The Cholesky factor R of a Hermitian matrix, A = RᴴR with R upper
+# triangular, and whether A is positive definite to the working precision
+# (the factor is not to be read where it is not); of no column, the matrix
+# itself.
+function _upperCholesky(A::Matrix{T})::Tuple{Matrix{T}, Bool} where {T}
+    isempty(A) && return A, true
+    R, definite = factorCholesky(A; upper = true)
+    return R, definite
+end
+
+# F⁻¹B for the factorization of fl(I + Ŝ) in the working precision.
+function _smallFactorSolve(small::_SmallSystem{T}, B::AbstractVecOrMat{T}
+                           )::AbstractVecOrMat{T} where {T}
+    isempty(B) && return copy(B)
+    small.definite || return _luSolution(small.F, B)
+    return solveTriangular(
+        small.F, solveTriangular(small.F, B; upper = true, adjoint = true);
+        upper = true)
+end
+
+# A⁻¹B by a kept LU factorization, and not finite where the factorization
+# broke down or the solution is not finite: the interface throws there, and
+# the points decline by what is not finite.
+function _luSolution(F::LUFactorization, B::AbstractVecOrMat
+                     )::AbstractVecOrMat
+    try
+        return solveLU(F, B)
+    catch err
+        err isa SingularException || rethrow()
+        return fill!(similar(B, eltype(F.factors)), NaN)
+    end
+end
+
+# The condition number of a small matrix by its singular values (for the
+# record: `diagnose`).
+function _conditionNumber(A::Matrix{RealT})::RealT where {RealT<:Real}
+    isempty(A) && return one(RealT)
+    σ = singularValues(A)
+    return σ[end] > 0 ? σ[1] / σ[end] : RealT(Inf)
 end
 
 # T̂y = T_D(T_E y) and T̂ᴴy for y in the wide type: the two factors one
 # after the other, so that their product is not rounded.
-(_ontoFactors(small::_SmallSystem{T, TW}, y::AbstractVecOrMat{TW}
-      )::AbstractVecOrMat{TW}) where {T, TW} =
-    UpperTriangular(small.TDw) * (UpperTriangular(small.TEw) * y)
-(_backFactors(small::_SmallSystem{T, TW}, y::AbstractVecOrMat{TW}
-      )::AbstractVecOrMat{TW}) where {T, TW} =
-    UpperTriangular(small.TEw)' * (UpperTriangular(small.TDw)' * y)
+(_ontoFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
+      )::Vector{TW}) where {T, TW} =
+    vec(_wideTimes(small.TD, _wideTimes(small.TE, y)))
+(_backFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
+      )::Vector{TW}) where {T, TW} =
+    vec(_wideTimes(small.TEt, _wideTimes(small.TDt, y)))
 
-# T̂₂₂y for y on the columns' block, and (I + Ŝ)y there, by products in the
-# wide type: Ŝ is not formed.
-(_onto22(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
-        )::Vector{TW}) where {T, TW} =
-    UpperTriangular(small.TD22w) * (UpperTriangular(small.TE22w) * y)
+# T̂₂₂y and T̂₂₂ᴴy for y on the columns' block, and (I + Ŝ)y there, by
+# products in the wide type: Ŝ is not formed. (The factors are upper
+# triangular, so T̂₂₂y is the block of T̂y for y zero on the equalities'
+# columns, and T̂₂₂ᴴy that of T̂ᴴy.)
+function _onto22(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
+                 )::Vector{TW} where {T, TW}
+    p = small.p
+    p == 0 && return _ontoFactors(small, y)
+    return _ontoFactors(small, [zeros(TW, p); y])[p+1:end]
+end
+function _back22(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
+                 )::Vector{TW} where {T, TW}
+    p = small.p
+    p == 0 && return _backFactors(small, y)
+    return _backFactors(small, [zeros(TW, p); y])[p+1:end]
+end
 (_timesSmall(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
             )::Vector{TW}) where {T, TW} =
-    y .+ _onto22(small, small.W * (UpperTriangular(small.TE22w)' *
-                                  (UpperTriangular(small.TD22w)' * y)))
+    y .+ _onto22(small, multiply(small.W, _back22(small, y)))
 
 # I + Ŝ in the wide type, formed by the congruences of
 # experimental/columnFactor (the package's kernel for products in twice the
 # precision).
 function _wideSystem(small::_SmallSystem{T, TW})::Matrix{TW} where {T, TW}
-    k = size(small.TD22w, 1)
-    onE = _wideCongruence(T.(small.TE22w), small.W)
-    return Matrix{TW}(I, k, k) .+ _wideCongruence(T.(small.TD22w), onE)
+    lo = small.p+1:size(small.TD, 1)
+    onE = _wideCongruence(small.TE[lo, lo], small.W)
+    return Matrix{TW}(I, length(lo), length(lo)) .+
+           _wideCongruence(small.TD[lo, lo], onE)
 end
 
 # z with (I + Ŝ)z = v in the wide type, by the rungs of
@@ -159,22 +219,22 @@ function _solveSmall!(small::_SmallSystem{T, TW}, v::AbstractVector{TW};
                      tight::Bool = false)::Vector{TW} where {T, TW}
     isempty(v) && return Vector(v)
     product(y::Vector{TW})::Vector{TW} = _timesSmall(small, y)
+    solve(y::Vector{T})::Vector{T} = _smallFactorSolve(small, y)
     if small.definite
         to = tight ? 2.0^10 * Float64(eps(real(TW))) : _unitRoundoff(T) / 2
-        z, steps, converged = _refinedSmall(product, small.F, Vector(v), T; to)
+        z, steps, converged = _refinedSmall(product, solve, Vector(v), T; to)
         small.steps += steps
         converged && return z
     end
-    if !tight && issuccess(small.F)
-        z, steps, converged = _smallGMRES(product, y -> TW.(small.F \ T.(y)),
+    if !tight && (small.definite || small.F.info == 0)
+        z, steps, converged = _smallGMRES(product, y -> TW.(solve(T.(y))),
                                        Vector(v), _SMALL_LIMITS.gmresSteps)
         small.steps += steps
         converged && return z
     end
-    small.wide === nothing &&
-        (small.wide = lu(_wideSystem(small); check = false))
+    small.wide === nothing && (small.wide = factorLU(_wideSystem(small)))
     small.widened += 1
-    return small.wide \ v
+    return _luSolution(small.wide, Vector(v))
 end
 
 # The coordinates z of a solve, x = D̂⁻¹(rhs + Q_E T_D⁻¹z), from
@@ -189,16 +249,18 @@ function _pointCoordinates(small::_SmallSystem{T, TW}, γ::AbstractVector{TW},
                      tight::Bool = false)::Vector{TW} where {T, TW}
     p, k = small.p, length(γ)
     lo = p+1:k
-    g = UpperTriangular(small.TEw)' * γ
+    g = vec(_wideTimes(small.TEt, γ))
     z = zeros(TW, k)
     along = g[lo]
     if p > 0
         c = offsets === nothing ? g[1:p] : g[1:p] .+ offsets
-        z[1:p] .= .-(UpperTriangular(small.TDw[1:p, 1:p])' \
-                     (UpperTriangular(small.TEw[1:p, 1:p])' \ c))
+        z[1:p] .= .-solveTriangular(
+            small.TD[1:p, 1:p],
+            solveTriangular(small.TE[1:p, 1:p], c; upper = true,
+                            adjoint = true); upper = true, adjoint = true)
         along .+= _backFactors(small, z)[lo]
     end
-    forces = small.W * along
+    forces = multiply(small.W, along)
     force === nothing || (forces .+= force)
     z[lo] .= _solveSmall!(small, .-_onto22(small, forces); tight)
     return z
@@ -224,12 +286,12 @@ const _SMALL_LIMITS = (; refinementSteps = 10, contraction = 0.5, gmresSteps = 6
 # the size of a step relative to ‖z‖ at which it has converged, for a z
 # wanted to more than the working precision (experimental/mergedFactor: the
 # small matrices of its raised rows).
-function _refinedSmall(times::Function, F::Factorization, v::Vector{TW},
+function _refinedSmall(times::Function, solve::Function, v::Vector{TW},
                 ::Type{T}; to::Float64 = _unitRoundoff(T) / 2)::Tuple where {T, TW}
-    z = TW.(F \ T.(v))
+    z = TW.(solve(T.(v)))
     previous = Inf
     for step in 1:_SMALL_LIMITS.refinementSteps
-        δ = F \ T.(v .- times(z))
+        δ = solve(T.(v .- times(z)))
         z .+= TW.(δ)
         ν = Float64(norm(δ))
         ν <= to * Float64(norm(z)) && return z, step, true
@@ -260,8 +322,9 @@ function _smallGMRES(A::Function, P::Function, v::Vector{TW},
         end
         H[j+1, j] = norm(w)
         e = [β; zeros(TW, j)]
-        y = H[1:j+1, 1:j] \ e
-        residual = norm(H[1:j+1, 1:j] * y .- e)
+        y = _leastSquares(H[1:j+1, 1:j], e)
+        y === nothing && return zero(v), j, false
+        residual = norm(multiply(H[1:j+1, 1:j], y) .- e)
         if residual <= 4 * eps(real(TW)) * β || iszero(H[j+1, j])
             return sum(y[i] .* Z[i] for i in 1:j), j, true
         end
@@ -271,22 +334,23 @@ function _smallGMRES(A::Function, P::Function, v::Vector{TW},
     return zero(v), steps, false
 end
 
+# The least-squares solution of Hy = e for H of more rows than columns, by
+# the interface's QR factorization; nothing where H's columns are dependent
+# to a zero on R's diagonal.
+function _leastSquares(H::Matrix{TW}, e::Vector{TW}
+                       )::Union{Nothing, Vector{TW}} where {TW}
+    Q, R = columnQR(H)
+    any(iszero, diag(R)) && return nothing
+    return solveTriangular(R, multiply(Q', e); upper = true)
+end
+
 # S = T̂WT̂ᴴ in the wide type: by the package's kernel for products of the
 # working precision with twice it (`_addTwiceTimes!`, three-word sums) where
 # it has one for these types, Y = T̂W and S = (T̂Yᴴ)ᴴ, and generic
 # arithmetic otherwise.
 function _wideCongruence(T̂::Matrix{T}, W::Matrix{TW})::Matrix{TW} where {T, TW}
-    k, m = size(T̂)
-    if hasmethod(_addTwiceTimes!, Tuple{Matrix{TW}, Matrix{T},
-                                             Matrix{TW}})
-        Y = zeros(TW, k, m)
-        _addTwiceTimes!(Y, T̂, W)
-        Z = zeros(TW, k, k)
-        _addTwiceTimes!(Z, T̂, Matrix(Y'))
-        S = Matrix(Z')
-    else
-        S = TW.(T̂) * W * TW.(T̂)'
-    end
+    Y = _wideTimes(T̂, W)
+    S = Matrix(_wideTimes(T̂, Matrix(Y'))')
     return (S .+ S') ./ 2
 end
 
@@ -321,11 +385,12 @@ end
 # ε‖T_D⁻¹‖² and no better, which a row's 1/d̂ᵢ multiplies.
 function _heldAgainst(small::_SmallSystem{T})::Tuple where {T}
     p, k = small.p, size(small.TD, 1)
-    soft = inv(small.F)
+    k == 0 && return zeros(T, 0, 0), zeros(T, 0, 0)
+    soft = _smallFactorSolve(small, Matrix{T}(I, k - p, k - p))
     P = Matrix{T}(I, k, k)
     P[p+1:k, p+1:k] .= I - soft                   # (I + Ŝ)⁻¹Ŝ
-    X = UpperTriangular(small.TD) \ P
-    H = Matrix(X / UpperTriangular(small.TD)')
+    X = solveTriangular(small.TD, P; upper = true)
+    H = Matrix(solveTriangular(small.TD, Matrix(X'); upper = true)')
     return (H .+ H') ./ 2, soft
 end
 
@@ -346,11 +411,11 @@ function _leftOf(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
                 )::Tuple where {T, RealT}
     X = Matrix(_gatheredRows(setup.QE, rows)') ./
         transpose(sqrt.(_entriesAt(d̂, rows)))
-    V = UpperTriangular(small.TD)' \ X
+    V = solveTriangular(small.TD, X; upper = true, adjoint = true)
     lo = small.p+1:size(V, 1)
     Vlo = V[lo, :]
     left = (1 .- vec(sum(abs2, V; dims = 1))) .+
-           real.(vec(sum(conj.(Vlo) .* (soft * Vlo); dims = 1)))
+           real.(vec(sum(conj.(Vlo) .* multiply(soft, Vlo); dims = 1)))
     return V, left
 end
 
@@ -455,16 +520,20 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
         if !isempty(new)
             Vn = first(_leftOf(setup, small, soft, d̂₀, new))
             PV = copy(Vn)
-            PV[p+1:k, :] .-= soft * Vn[p+1:k, :]
-            columns = .-_rowsProduct(QE, _movedTo(QE, UpperTriangular(small.TD) \ PV)) ./
+            PV[p+1:k, :] .-= multiply(soft, Vn[p+1:k, :])
+            columns = .-multiply(
+                QE, _movedTo(QE, solveTriangular(small.TD, PV;
+                                                 upper = true))) ./
                       sqrt.(d̂₀)
             B, S, V = hcat(B, columns), [S; new], hcat(V, Vn)
             Vlo = V[p+1:k, :]
-            own = (I - V' * V) .+ Vlo' * (soft * Vlo)
+            own = (I - multiply(V', V)) .+
+                  multiply(Vlo', multiply(soft, Vlo))
             _writeRows!(B, S, own)
         end
-        inner = Hermitian(Matrix(Diagonal(
-            _entriesAt(d̂₀, S) ./ (_entriesAt(d̂, S) .- _entriesAt(d̂₀, S)))) .+ own)
+        inner = Matrix(Diagonal(
+            _entriesAt(d̂₀, S) ./
+            (_entriesAt(d̂, S) .- _entriesAt(d̂₀, S)))) .+ own
         drop = real.(vec(sum(_rightDivided(B, inner) .* conj.(B); dims = 2)))
         fresh = _hostIndices(.!known .& .!lost .&
                             (abs.(drop) .> RealT(1) / 4))
@@ -508,8 +577,8 @@ function _raisedCorrection(setup::_ColumnFactor{T, RealT, TW},
     G = Matrix(QS') ./ transpose(d̂S)                      # k × s
     Z = reduce(hcat, [_pointCoordinates(small, G[:, j], nothing, nothing;
                                   tight = true) for j in axes(G, 2)])
-    M = UpperTriangular(small.TDw) \ Z
-    K = Matrix(Diagonal(dS ./ (d̂S .* δ))) .- G' * M
+    M = solveTriangular(small.TD, Z; upper = true)
+    K = Matrix(Diagonal(dS ./ (d̂S .* δ))) .- multiply(Matrix(G'), M)
     K = (K .+ K') ./ 2
-    return (; δ, QS, M, K, F = lu(K; check = false), d̂S)
+    return (; δ, QS, M, K, F = factorLU(K), d̂S)
 end

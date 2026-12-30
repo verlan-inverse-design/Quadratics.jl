@@ -361,13 +361,17 @@ function _solveEntry(q::Quadratic, W, method::SolveMethod,
             "W has $(size(W, 1)) rows; expected n = $(q.n)"))
         _checkRealified(q, W)
     end
-    solved = _solvedForm(q)
+    # (The merged solve makes its own form on the columns' basis: for it
+    # the solved form is made only where it declines, `_directSolves!`.)
+    merged = _isMerged(method)
+    solved = merged ? q : _solvedForm(q)
     W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve", "W"))
     deflation = _checkDeflation(q, deflation, "solve")
     X = W === nothing ? similar(_prototype(q), eltype(q), q.n) :
         similar(W, promote_type(eltype(q), eltype(W)), size(W))
     return _solve!(method, solved, X, W, workspace; deflation, given = q,
-                   plan = _solvedPlan(q, solved, plan, method),
+                   plan = merged ? plan :
+                          _solvedPlan(q, solved, plan, method),
                    _wallKeyword(solved, method, wall, "solve")...)
 end
 
@@ -396,8 +400,10 @@ function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
     _checkUnaliased(q, W, outputs...)
     W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve!", "W"))
     deflation = _checkDeflation(q, deflation, "solve!")
-    solved === nothing && (solved = _solvedForm(q))
-    plan = _solvedPlan(q, solved, plan, method)
+    # (As in `_solveEntry`: no solved form for the merged solve.)
+    merged = solved === nothing && _isMerged(method)
+    solved === nothing && (solved = merged ? q : _solvedForm(q))
+    merged || (plan = _solvedPlan(q, solved, plan, method))
     keyword = merge(_wallKeyword(solved, method, wall, "solve!"),
                     _keptKeyword(method, kept))
     return _intoCallerArrays(q, "solve!", outputs...) do X...
@@ -436,6 +442,12 @@ _holdsEqualitiesBesideRules(::Union{ConjugateGradient, PreconditionedLanczos,
                                     SplitLanczos, CarriedSplit})::Bool = true
 _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
     _holdsEqualitiesBesideRules(method.inner)
+# (The merged solve has the equalities' columns in the border of the rule
+# block's solves: src/rules/merged.jl.)
+_holdsEqualitiesBesideRules(method::DirectSolve)::Bool = method.merged
+
+# Whether a method is the direct solve by the merged solve.
+_isMerged(method)::Bool = method isa DirectSolve && method.merged
 
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.

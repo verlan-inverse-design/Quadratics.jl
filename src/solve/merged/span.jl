@@ -13,7 +13,7 @@
 # takes whole does not come here: `_mergedPoint`.)
 function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                    amplification::Real = 16, passes::Integer = 1,
-                   byEntries::Bool = true, dense::Bool = true,
+                   dense::Bool = true,
                    diagnose::Bool = false
                    )::Union{Symbol, _SpanPoint} where {T}
     q = _workingQuadratic(q)
@@ -21,7 +21,7 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     columns = Matrix{T}(reshape(wall, size(wall, 1), :))
     span = _wallSpan(q, columns, nothing; normA = normBound(q))
     held = _heldToSpan(q, span.Z)
-    inner = _mergedPoint(held; amplification, passes, byEntries, dense, diagnose)
+    inner = _mergedPoint(held; amplification, passes, dense, diagnose)
     inner isa Symbol && return inner
     function heldSolve(rhs::AbstractMatrix, again::Bool = false
                    )::Union{Nothing, Matrix}
@@ -42,7 +42,7 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     # along the vectors there too.)
     θ, V, stationary = _extended(RealT) do
         values, vectors = _wallVectors(schur)
-        VQ = schur.V * vectors
+        VQ = multiply(schur.V, vectors)
         values, VQ, _stationaryMeasure(span, VQ)
     end
     all(x -> isfinite(x) && !iszero(x), θ) || return :singular
@@ -73,14 +73,15 @@ function _pointSolve(point::_SpanPoint, q::Quadratic,
         x, taken = _pointSolve(inner, held; rounds, residual)
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
-        return T.(TW.(vec(X)) .+ V * (point.stationary ./ θ)), taken
+        return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
+               taken
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    y = (V' * TW.(C)) ./ θ
+    y = multiply(V', TW.(C)) ./ θ
     X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z);
                        rounds, residual)
     _offSpan!(X, span.Z)
-    X = T.(TW.(X) .+ V * y)
+    X = T.(TW.(X) .+ multiply(V, y))
     return w isa AbstractMatrix ? X : vec(X), taken
 end
 

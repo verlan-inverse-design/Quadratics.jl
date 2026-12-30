@@ -151,7 +151,7 @@ function _bareForm(q::Quadratic{T})::NamedTuple where {T}
     return (; U′ = similar(F, T, n, 0), R̃ = zeros(TW, 0, 0),
             β̃ = zeros(TW, 0), C = zeros(T, 0, 0), rows = collect(1:n),
             left = falses(0), rounding = 0, basis = nothing,
-            columns = nothing, gram = Matrix(_onHost(_rowsProduct(F', F))),
+            columns = nothing, gram = Matrix(_onHost(multiply(F', F))),
             full = nothing, fullColumns = () -> nothing,
             F = p == 0 ? nothing : F, φ = Vector{T}(_onHost(φ)))
 end
