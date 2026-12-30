@@ -262,9 +262,11 @@ before changing any solver, and keep both documents in step with the code.
   quote are checked by hand when the manual changes, with
   `docs/checkManual.jl`, which prints each value beside its comment.
 - The standard tier takes about 40 minutes on a desktop processor at four
-  threads and about 50 in CI; the debugging tier about 90 here, the old
-  default tier, which had grown to nearly three hours in CI. Both are
-  mostly compilation (developer notes §9, "Compile time").
+  threads; in CI its three shards take 30 to 40 minutes each, side by side
+  (95 minutes of test files in all, for the 67 of one process); the
+  debugging tier takes about 90 here, the old default tier, which had grown
+  to nearly three hours in CI. All are mostly compilation (developer notes
+  §9, "Compile time").
   On a pull request, a head that differs by documents alone (the Markdown
   and TeX files of `docs/` and of the root, and `experimental/`) from a
   head whose tests passed runs `test_manual.jl` alone in CI
