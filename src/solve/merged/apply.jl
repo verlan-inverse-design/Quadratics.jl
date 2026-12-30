@@ -32,7 +32,7 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     cancellation = iszero(largest) ? zero(RealT) :
                    maximum(abs, b ./ point.d̂) / largest
     kept, stored, estimate = 0, 0, Inf
-    if rounds > 0 && (!onDevice(setup.QE) ||
+    if rounds > 0 && (!_isOnDevice(setup.QE) ||
                       (pointwise === nothing && residual === :factored))
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)

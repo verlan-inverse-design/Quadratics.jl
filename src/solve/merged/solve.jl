@@ -443,7 +443,7 @@ _isOnDevice(q::Quadratic)::Bool = _isOnDevice(_prototype(q))
 _hostDiagonal(q::Quadratic{T}) where {T} =
     q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
 _rowsDiagonal(q::Quadratic{T}) where {T} =
-    !onDevice(q) ? _hostDiagonal(q) :
+    !_isOnDevice(q) ? _hostDiagonal(q) :
     q.D === nothing ? fill!(similar(_prototype(q), real(T), q.n), 0) :
     _overRows(q, q.D.diag)
 function _overRows(q::Quadratic{T}, v::AbstractVector

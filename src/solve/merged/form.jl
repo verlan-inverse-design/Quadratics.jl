@@ -48,7 +48,7 @@ function _oneForm(one::Quadratic, held::Union{Nothing, _HeldFactor})::NamedTuple
     end
     _storedColumns(one) == 0 && return _bareForm(one)
     return _reducedForm(one, 1, held === nothing ? nothing : held.bases;
-                          host = !onDevice(one))
+                          host = !_isOnDevice(one))
 end
 
 # What a caller holds, dropped for other sets of groups (`keys`).
