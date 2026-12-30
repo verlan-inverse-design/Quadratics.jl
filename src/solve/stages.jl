@@ -9,7 +9,9 @@
 # Four passes are taken so: the weighted Gram matrix of a bordered system
 # (`_weightedGramInRuns`), the bound of its formation
 # (`_absWeightedGramTimesInRuns`), a solve's two halves (`_solveInRuns!`),
-# and the errors of its solutions (`_solveErrorsInRuns!`).
+# and the errors of its solutions (`_solveErrorsInRuns!`). The columns'
+# basis takes a pass of its own so, whose entries are each their row's
+# alone and sum nothing over the rows (`_remainders`, by `_rowPieces`).
 
 # The length of a run of rows: a setting of the module, read where a
 # bordered system is formed (`_borderedSystem`). A structure with no stretch
@@ -89,6 +91,16 @@ function _groupStretches(layout::BlockLayout, groups)::Vector{_RowStretch}
                           [e-w+1:e for (e, w) in zip(ends, widths)]))
     end
     return stretches
+end
+
+# The rows of an array in runs of `runRows` rows, for a pass whose entries
+# are each their own row's (`_eachRun`): nothing for an array on a device,
+# whose broadcasts are its own, and for one of no more rows than a run.
+function _rowPieces(X::AbstractVecOrMat, runRows::Integer = _RUN_ROWS[]
+                    )::Union{Nothing, Vector{UnitRange{Int}}}
+    n = size(X, 1)
+    (_isOnDevice(X) || n <= runRows) && return nothing
+    return [first:min(first + runRows - 1, n) for first in 1:runRows:n]
 end
 
 # How many runs a stretch is cut into, and the rows of its run k within it.
