@@ -167,13 +167,10 @@ end
 # With rule parts no count is certified: with `statusCounts` the count is
 # the one read from the border's small matrices and the rule's own count
 # (`_pointCount`), and the status is the same rule's on such counts, as
-# the bordered systems' of rule parts is: the count below the window's end
-# is that of the point of the quadratic less the shift (`_shiftedBy`), made
-# as the point was (`wall`, `held`: the setup's), one point more for a
-# status; the window on the scale of the bordered systems' there
-# (`_statusScale`). Where the rule gives no count (products alone, or a
-# factorization that reports a perturbed pivot) there is none, and the
-# status is :converged, as theirs is.
+# the bordered systems' of rule parts is (`_ruleStatus`). Where the rule
+# gives no count (products alone, or a factorization that reports a
+# perturbed pivot) there is none, and the status is :converged, as theirs
+# is.
 #
 # Third, how many of the counts the dense solve in the wide type took over
 # from the point's own certificate (`_tallied`): the merged solve's
@@ -186,17 +183,7 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
         method.statusCounts || return nothing, :converged, 0
         found = _pointCount(point)
         found === nothing && return nothing, :converged, 0
-        open = _Count(0, 0, _directionCount(working))
-        function countAt(σ::Real)::_Count
-            at = Base.inferencebarrier(_mergedPoint)(
-                _shiftedBy(working, σ); held, wall,
-                amplification = method.amplification, method)
-            below = at isa Symbol ? nothing : _pointCount(at)
-            return below === nothing ? open : _Count(below)
-        end
-        window = real(eltype(working))(method.singularTolerance) *
-                 _statusScale(point, working)
-        return _solveStatus(_Count(found), countAt, window)..., 0
+        return _ruleStatus(found, point, working, method; wall, held)..., 0
     end
     if method.statusCounts
         counted, taken = _tallied(_pointCounter(
@@ -211,6 +198,40 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
     end
     return _certainValue(_pointCounter(point, working)(0)), :converged, 0
 end
+# The count and the status at a point with rule parts whose count below
+# zero is `found`, by the direct solve's rule (`_solveStatus`) on counts
+# that no certificate bounds: with a negative eigenvalue, :notConcave where
+# one lies below the window and :singular where all lie in it; without,
+# :converged where none lies below the window's upper end and :singular
+# otherwise. The count below a window's end is that of the point of the
+# quadratic less the shift (`_shiftedBy`), made as the point was (`wall`,
+# `held`: the setup's), one point more for a status; the window is on the
+# scale of the bordered systems' there (`_statusScale`). An eigenvalue
+# within a rounding of zero is counted on either side of it, and the count
+# at the window's end, far from every eigenvalue that the window holds, is
+# not: so the count is reported where that one bears it out (none below the
+# upper end; below the lower end, as many as below zero), and nothing
+# otherwise, as the status's rule has it for a count that is not
+# certified.
+function _ruleStatus(found::Int, point, working::Quadratic,
+                     method::DirectSolve; wall = nothing,
+                     held::Union{Nothing, _HeldFactor} = nothing
+                     )::Tuple{Union{Nothing, Int}, Symbol}
+    window = real(eltype(working))(method.singularTolerance) *
+             _statusScale(point, working)
+    function countAt(σ::Real)::Union{Nothing, Int}
+        at = Base.inferencebarrier(_mergedPoint)(
+            _shiftedBy(working, σ); held, wall,
+            amplification = method.amplification, method)
+        return at isa Symbol ? nothing : _pointCount(at)
+    end
+    found == 0 &&
+        return countAt(window) == 0 ? (0, :converged) : (nothing, :singular)
+    below = countAt(-window)
+    (below === nothing || below == 0) && return nothing, :singular
+    return below == found ? found : nothing, :notConcave
+end
+
 # A point's counter with the tally of the counts that it took again in the
 # wide type (`_Count.reformed`, as the bordered systems' counts carry
 # theirs).

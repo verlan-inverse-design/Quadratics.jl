@@ -131,7 +131,9 @@ system.
   refuses. With rule parts the pointwise part and the rule blocks are
   solved inside it as above, with `pointwise` and the rule options; the
   count is then read from small matrices and the rule's own count, not
-  certified, and the status's window takes one more such point; a rule
+  certified: the status's window takes one more such point, and
+  `negativeCount` is given where that point's count bears it out (`nothing`
+  with an eigenvalue in the window). A rule
   block solved by MINRES leaves no count, and the status is then
   `:converged` once the residual is at most `ruleTolerance`,
   `:maxIterations` otherwise.
