@@ -28,6 +28,7 @@ F="test_columnBasis.jl test_mixed.jl"
 G="test_solve.jl test_ruleParameter.jl test_blocks.jl test_pointwise.jl"
 G="$G test_blockPlan.jl test_manual.jl"
 H="test_retract.jl test_ruleLagrangian.jl test_heldLagrangian.jl"
+H="$H test_setups.jl"
 
 S1="test_columnBasis.jl test_lifted.jl test_linalg.jl test_blocks.jl"
 S2="test_stress.jl test_solve.jl test_blockedSolve.jl test_barrierModel.jl"

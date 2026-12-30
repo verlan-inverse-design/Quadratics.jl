@@ -1992,22 +1992,6 @@ DEBUGGING &&
     end
 end
 
-# Near the wall: a diagonal on [1, 2] and a factored part of rank r with a
-# negative core, the diagonal shifted (in BigFloat) so that λ_min(A) = θ.
-# Returns q and the exact eigendecomposition of A, ascending.
-function wallQuadratic(rng, T, n, r, θ)
-    RealT = real(T)
-    d = RealT.(range(1, 2; length = n))
-    U = rnd(rng, T, n, r)
-    C = -Matrix{RealT}(I, r, r)
-    b = rnd(rng, T, n)
-    q₀ = Quadratic{T}(n; b, D = Diagonal(d), lowRank = LowRank(U, C))
-    λ₀ = first(exactEigen(q₀)[1])
-    q = Quadratic{T}(n; b, D = Diagonal(RealT.(big.(d) .+ (big(θ) - λ₀))),
-                     lowRank = LowRank(U, C))
-    return q, exactEigen(q)
-end
-
 DEBUGGING &&
 @testset "conjugate gradients deflate a caller's space: \
           $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
