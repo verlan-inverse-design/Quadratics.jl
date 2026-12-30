@@ -102,7 +102,8 @@ solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
 on the Lagrangian's device that span A_λ's near-null space, such as the
 slot's fields at an earlier point with its wall direction; conjugate
 gradients solve its complement by products. On a slot with rule parts the
-methods by products take it and the direct ones refuse it by name; a slot
+methods by products take it, and of the direct methods the merged solve
+(`DirectSolve`'s `merged`): the bordered systems refuse it by name. A slot
 held to equalities takes it on S, the columns' parts on S's directions. On
 a mixed layout the span is on the realified
 rows, as the slot's vectors are, and a wall on complex coordinates takes

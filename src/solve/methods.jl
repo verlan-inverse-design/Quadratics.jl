@@ -123,32 +123,48 @@ system.
   by its diagonal entry would amplify a rounding by more than
   `amplification` has that entry raised, and what the raise changes is
   taken back by a small system of those rows. `refinementSteps` is then the
-  number of rounds on the solution's errors in factored form, and
-  `statusCounts` whether the count is certified and the status taken from
-  it. It holds equalities beside rule parts and eliminates the wall's span
-  beside them, which the bordered systems refuse. With rule parts the
-  pointwise part and the rule blocks are solved inside it as above, with
-  `pointwise` and the rule options: a rule block solved by MINRES leaves
-  no count, and the status is then `:converged` once the residual is at
-  most `ruleTolerance`, `:maxIterations` otherwise. Where it declines (a
-  block plan's chunks, a diagonal without a positive entry beyond what its
-  dense solve takes, what the direct method refuses of rule parts) the
-  bordered systems take the solve.
+  most rounds of each of two kinds, on the solution's errors in factored
+  form and then on those of the quadratic as stored, each kept while it
+  contracts; `statusCounts` is whether the count is certified and the
+  status taken from it. It holds equalities beside rule parts and
+  eliminates the wall's span beside them, which the unmerged method
+  refuses. With rule parts the pointwise part and the rule blocks are
+  solved inside it as above, with `pointwise` and the rule options; the
+  count is then read from small matrices and the rule's own count, not
+  certified, and the status's window takes one more such point; a rule
+  block solved by MINRES leaves no count, and the status is then
+  `:converged` once the residual is at most `ruleTolerance`,
+  `:maxIterations` otherwise.
+  Where it declines, the bordered systems take the solve, and the result
+  is theirs: `details` then has no `merged`, which is how a decline shows.
+  It declines an element type beyond the machine's floats (its small
+  systems are solved in twice the working precision), columns of a wider
+  type than the quadratic's or complex ones of a real quadratic, a block
+  plan's chunks, a diagonal without a positive entry beyond what its dense
+  solve takes, equalities beside columns whose basis gives no factor, a
+  small system that is singular, and what the direct method refuses of
+  rule parts. A wall's span beside rule parts is its alone: where it
+  declines that, the solve is refused by name, with the reason.
   Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
   have no part in it (there is no small set and no compression), but
   beside rule parts, where they are those of the solve of the pointwise
-  part and the rule blocks. A result then reads so: the residual's ‖A‖ is
-  the setup's own bound, the pointwise part's norm and the factored part's
-  on the columns' factor, not `normBound(q)`; `coreRank` is the number of
-  the factor's columns that are not the equalities', the columns' rank
-  where the bordered systems count the core values that their compression
-  keeps, and `nothing` for a point without one factor of its own (the dense
-  solve's, a quadratic in parts, a span, rule parts); `reformations` counts
-  the status's counts that the dense solve in the wide type took over;
+  part and the rule blocks. A solve's `accuracy` is not read and no result
+  is `:unsettled`: the rounds go to the working precision's rounding where
+  they contract, and `details.merged.estimate` is the last correction's
+  size relative to x (`Inf` without rounds).
+  A result then reads so: `coreRank` is the rank of the factor groups'
+  columns, the equalities' and a span's among them, as the columns' factor
+  holds them (a column without a core among them, which the bordered
+  systems' compression leaves out); `products` counts the certificate's
+  errors and those that the rounds formed; `reformations` counts the
+  status's counts that the dense solve in the wide type took over;
   `details` holds `merged`, what the point took, where the bordered
   systems' holds `refinement`; and without `statusCounts` a
   `negativeCount` of `nothing` says that none was taken (it is taken where
   it costs little or where the small systems find a negative eigenvalue).
+  On a device the factored form's solve stays where the quadratic's arrays
+  are; a wall's span, rule parts and the dense solve are the host's, and
+  the quadratic is brought there whole at each of their setups.
 - `amplification = 16`: for the merged solve, the bound on what dividing a
   row by its diagonal entry may amplify of a rounding before the entry is
   raised; with rule parts, on what the step through the rule block's solves

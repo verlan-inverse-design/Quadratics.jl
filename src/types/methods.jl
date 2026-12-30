@@ -115,7 +115,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   rounding, which proves nothing) or `:maxIterations` (conjugate gradients).
 - `residual`: the largest over columns of ‖e‖/(‖A‖‖x‖ + ‖rhs‖), the normwise
   backward error of the error e = rhs − Ax, computed from the parts of q (the
-  factored form for x⊛), with ‖A‖ = `normBound(q)`.
+  factored form for x⊛), with ‖A‖ = `normBound(q)` (of blocks that nothing
+  joins, the merged solve takes the largest of their own bounds).
 - `iterations`: refinement steps (direct, those in twice the working
   precision among them) or iterations (conjugate gradients).
 - `products`: products of A with a single vector, the cost measure of the
@@ -129,7 +130,9 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `coreRank`: the numerical rank of the factored part, the number of core
   values the direct method kept (resolved to coreTolerance in their own
   components, after the columns that add nothing to A left, an equality's
-  columns among those kept); `nothing` for the iterative methods.
+  columns among those kept; for the merged solve, the rank of the columns
+  that its factor holds, [`DirectSolve`](@ref)); `nothing` for the
+  iterative methods.
 - `equalityError`: for a quadratic held to equalities
   ([`Equalities`](@ref)), the largest of |Fᴴx + φ| over the equalities (of
   |Fᴴy| for the fields `solve(q, W)`), the equalities' own error, on

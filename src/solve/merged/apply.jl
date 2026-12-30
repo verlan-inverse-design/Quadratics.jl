@@ -268,6 +268,10 @@ end
 # with the diagonal's offsets as −D_t(x − o_t), what the package's
 # `_solveErrors!` forms on the host; for a quadratic without couplings or
 # rule parts (with them the rounds are the host's, `_pointSolve`).
+# (`_solveErrors!` multiplies by a device's own products, in one element
+# type; columns of the working precision with a vector in the wide type
+# are the rows' kernels, `_adjointWide` and `_timesWide`, which this is
+# written on.)
 function _errorsOver(q::Quadratic{T}, x::AbstractVector{TW},
                      rhs::Union{Nothing, AbstractVector{T}}, ::Type{TW}
                      )::AbstractVector{TW} where {T, TW}

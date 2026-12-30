@@ -1387,8 +1387,9 @@ end
 # in the working precision (`_spanArithmetic`), the held quadratic being
 # theirs to hold (developer notes §7, "Equalities by products", beside rule
 # parts); the direct methods, whose systems of rule parts hold no
-# equalities, refuse it by name. `method`: nothing for a caller that names
-# none.
+# equalities, refuse it by name, but for the merged solve, which
+# eliminates it there by its own parts (`_ruleSpanPoint`,
+# src/rules/merged.jl). `method`: nothing for a caller that names none.
 function _checkSpanRules(q::Quadratic, method, operation::String)::Nothing
     q.rules === nothing && return nothing
     (method === nothing || _holdsEqualitiesBesideRules(method)) ||

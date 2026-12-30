@@ -197,9 +197,10 @@ _setupSpan(setup::SolveSetup)::Union{Nothing, AbstractMatrix} =
 # `evalSlot` (the keyword `wall` of the slot's solves and checks), checked
 # as a quadratic's (`_checkWall`): nothing without one, and for the other
 # methods, which ignore it. On a slot whose quadratic has
-# rule parts the methods by products take it and the direct ones refuse it
-# by name (developer notes §6, "The span's part in the working
-# precision"); a slot held to equalities takes the span on S ("The span on
+# rule parts the methods by products take it, and of the direct methods
+# the merged solve; the bordered systems refuse it by name (developer notes
+# §6, "The span's part in the working precision"; `_checkSpanRules`). A
+# slot held to equalities takes the span on S ("The span on
 # S"). A mixed slot's span is on its rows, the realified ones, as its
 # vectors are, and goes to its realification, which the slot's solves run
 # on.
