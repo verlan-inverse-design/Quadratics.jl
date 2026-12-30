@@ -1,0 +1,30 @@
+# 12th Gen Intel(R) Core(TM) i9-12900K; Julia 1.13.5, 1 Julia threads, 1 BLAS threads; Quadratics at 9758b6b, its CPU backend Quadratics.FaerBackend()
+
+## counts: kernel launches and transfers of a solve on JLArrays (they do not depend on the machine)
+  grown(12; n = 1000): 1000 rows, 28 stored columns in 1 groups
+    the package's solve                  launches   210   to the host   47   to the device   54   on the device    4
+    the same, no status counts           launches   199   to the host   44   to the device   53   on the device    4
+    the package at a point, bases held   launches    56   to the host   21   to the device    4   on the device    2
+    merged, made at the call             launches   208   to the host   38   to the device   36   on the device    3
+    merged at a point, held              launches    38   to the host   18   to the device    2   on the device    0
+    merged, certified count              launches   212   to the host   40   to the device   36   on the device    5
+    merged with one round                launches   274   to the host   69   to the device   43   on the device    3
+    merged with one round, held          launches   104   to the host   49   to the device    9   on the device    0
+  grown(38; n = 4000): 4000 rows, 96 stored columns in 1 groups
+    the package's solve                  launches   449   to the host   81   to the device  127   on the device    4
+    the same, no status counts           launches   437   to the host   78   to the device  126   on the device    4
+    the package at a point, bases held   launches    64   to the host   21   to the device    4   on the device    2
+    merged, made at the call             launches   481   to the host   53   to the device   73   on the device    3
+    merged at a point, held              launches    44   to the host   18   to the device    2   on the device    0
+    merged, certified count              launches   485   to the host   55   to the device   73   on the device    5
+    merged with one round                launches   567   to the host   84   to the device   80   on the device    3
+    merged with one round, held          launches   130   to the host   49   to the device    9   on the device    0
+  the same in Float32: 4000 rows, 96 stored columns in 1 groups
+    the package's solve                  launches   189   to the host   50   to the device   45   on the device    4
+    the same, no status counts           launches   177   to the host   47   to the device   44   on the device    4
+    the package at a point, bases held   launches    73   to the host   24   to the device    5   on the device    2
+    merged, made at the call             launches   285   to the host   32   to the device   16   on the device    3
+    merged at a point, held              launches    39   to the host   18   to the device    2   on the device    0
+    merged, certified count              launches   289   to the host   34   to the device   16   on the device    5
+    merged with one round                launches   361   to the host   68   to the device   26   on the device    3
+    merged with one round, held          launches   115   to the host   54   to the device   12   on the device    0

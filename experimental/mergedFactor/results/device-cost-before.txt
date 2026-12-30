@@ -1,0 +1,106 @@
+# 12th Gen Intel(R) Core(TM) i9-12900K; Julia 1.13.5, 1 Julia threads, 1 BLAS threads; Quadratics at 2c42545, its CPU backend Quadratics.FaerBackend()
+# NVIDIA GeForce RTX 3090 Ti, CUDA.jl 6.6.0, 23.5 GiB
+
+Float64, n 100000, F 38: 100 stored columns, m = 100; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.0082461543654133, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 0.9994815215515186, steps = 2, widened = 0)
+  errors (ε‖x‖): host solve(q) 0.458, merged 0; CuArray solve(q) 0.509, merged 0.293, with one round 0.293
+  host: solve(q)                                          821.618 ms
+  host: the package at a point, its bases held            160.835 ms    0.20 × host solve(q)
+  host: merged, all made at the call                      755.378 ms    0.92 × host solve(q)
+  host: merged at a point, basis and factor held           65.831 ms    0.08 × host solve(q)
+  host: merged with one round, made at the call          1157.956 ms    1.41 × host solve(q)
+  host: merged with one round at a point, held            440.211 ms    0.54 × host solve(q)
+  CuArray: solve(q)                                        58.420 ms    0.07 × host solve(q)
+  solve(q) without the status' count                       50.632 ms    0.87 × solve(q) there
+  the package's basis (_solvedForm), made                  30.809 ms    0.53 × solve(q) there
+  the package at a point, its bases held                   25.177 ms    0.43 × solve(q) there
+  merged, all made at the call                             48.837 ms    0.84 × solve(q) there
+  merged with the count certified, made at the call        74.407 ms    1.27 × solve(q) there
+  merged at a point, basis and factor held                 12.337 ms    0.21 × solve(q) there
+    the basis, made (reducedForm)                          31.483 ms    0.54 × solve(q) there
+    the basis, held and checked                             1.515 ms    0.03 × solve(q) there
+    the factor off the basis (Q_E over the rows)            6.640 ms    0.11 × solve(q) there
+    W and f in the wide type, by their entries              0.951 ms    0.02 × solve(q) there
+    the diagonal brought to the host                        0.210 ms    0.00 × solve(q) there
+    the point: Gram matrix, small system, guard             8.864 ms    0.15 × solve(q) there
+    the solve at the point                                  0.612 ms    0.01 × solve(q) there
+  merged with one round, all made at the call             592.047 ms   10.13 × solve(q) there
+  merged with one round at a point, held                  424.008 ms    7.26 × solve(q) there
+  merged / solve(q) there: 0.84; merged point / package point: 0.49; with one round: 10.13, 16.84
+
+Float64, n 1000000, F 38: 96 stored columns, m = 96; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.0005823937046274, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 1.0016286269673778, steps = 2, widened = 0)
+  errors (ε‖x‖): host solve(q) 0.414, merged 0; CuArray solve(q) 0.512, merged 0.243, with one round 0.243
+  host: solve(q)                                         9777.707 ms
+  host: the package at a point, its bases held           1500.013 ms    0.15 × host solve(q)
+  host: merged, all made at the call                     9170.656 ms    0.94 × host solve(q)
+  host: merged at a point, basis and factor held          605.273 ms    0.06 × host solve(q)
+  host: merged with one round, made at the call         12845.816 ms    1.31 × host solve(q)
+  host: merged with one round at a point, held           4004.670 ms    0.41 × host solve(q)
+  CuArray: solve(q)                                       476.928 ms    0.05 × host solve(q)
+  solve(q) without the status' count                      424.195 ms    0.89 × solve(q) there
+  the package's basis (_solvedForm), made                 302.466 ms    0.63 × solve(q) there
+  the package at a point, its bases held                  160.348 ms    0.34 × solve(q) there
+  merged, all made at the call                            412.973 ms    0.87 × solve(q) there
+  merged with the count certified, made at the call       520.790 ms    1.09 × solve(q) there
+  merged at a point, basis and factor held                 82.125 ms    0.17 × solve(q) there
+    the basis, made (reducedForm)                         303.147 ms    0.64 × solve(q) there
+    the basis, held and checked                             5.558 ms    0.01 × solve(q) there
+    the factor off the basis (Q_E over the rows)           47.426 ms    0.10 × solve(q) there
+    W and f in the wide type, by their entries              0.886 ms    0.00 × solve(q) there
+    the diagonal brought to the host                        1.564 ms    0.00 × solve(q) there
+    the point: Gram matrix, small system, guard            68.890 ms    0.14 × solve(q) there
+    the solve at the point                                  2.248 ms    0.00 × solve(q) there
+  merged with one round, all made at the call            6606.735 ms   13.85 × solve(q) there
+  merged with one round at a point, held                 4410.345 ms    9.25 × solve(q) there
+  merged / solve(q) there: 0.87; merged point / package point: 0.51; with one round: 13.85, 27.50
+
+Float32, n 1000000, F 38: 96 stored columns, m = 96; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.0005838f0, κN = NaN32, κK = 1.0f0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 0.36302862f0, steps = 2, widened = 0)
+  errors (ε‖x‖): host solve(q) 1.47, merged 1.58; CuArray solve(q) 2.58, merged 1.09, with one round 0.00198
+  host: solve(q)                                         3931.335 ms
+  host: the package at a point, its bases held           1719.725 ms    0.44 × host solve(q)
+  host: merged, all made at the call                     2229.361 ms    0.57 × host solve(q)
+  host: merged at a point, basis and factor held          296.687 ms    0.08 × host solve(q)
+  host: merged with one round, made at the call          4707.806 ms    1.20 × host solve(q)
+  host: merged with one round at a point, held           2125.347 ms    0.54 × host solve(q)
+  CuArray: solve(q)                                      1974.769 ms    0.50 × host solve(q)
+  solve(q) without the status' count                      551.612 ms    0.28 × solve(q) there
+  the package's basis (_solvedForm), made                  44.184 ms    0.02 × solve(q) there
+  the package at a point, its bases held                 1184.540 ms    0.60 × solve(q) there
+  merged, all made at the call                             81.238 ms    0.04 × solve(q) there
+  merged with the count certified, made at the call        89.853 ms    0.05 × solve(q) there
+  merged at a point, basis and factor held                 15.025 ms    0.01 × solve(q) there
+    the basis, made (reducedForm)                          44.253 ms    0.02 × solve(q) there
+    the basis, held and checked                             1.983 ms    0.00 × solve(q) there
+    the factor off the basis (Q_E over the rows)           24.183 ms    0.01 × solve(q) there
+    W and f in the wide type, by their entries              0.047 ms    0.00 × solve(q) there
+    the diagonal brought to the host                        0.816 ms    0.00 × solve(q) there
+    the point: Gram matrix, small system, guard            10.828 ms    0.01 × solve(q) there
+    the solve at the point                                  1.015 ms    0.00 × solve(q) there
+  merged with one round, all made at the call            3547.512 ms    1.80 × solve(q) there
+  merged with one round at a point, held                 1964.773 ms    0.99 × solve(q) there
+  merged / solve(q) there: 0.04; merged point / package point: 0.01; with one round: 1.80, 1.66
+
+Float64, n 4000000, F 12: 34 stored columns, m = 34; the merged solve (grams = 1, sweeps = 0, raised = 0, left = 1.0000672268896416, κN = NaN, κK = 1.0, factor = :held, setup = :basis, rounds = 0, stored = 0, estimate = Inf, cancellation = 0.9999818045823566, steps = 2, widened = 0)
+  errors (ε‖x‖): host solve(q) 0.397, merged 0; CuArray solve(q) 0.478, merged 0.197, with one round 0.197
+  host: solve(q)                                         3859.437 ms
+  host: the package at a point, its bases held           1396.713 ms    0.36 × host solve(q)
+  host: merged, all made at the call                     3754.667 ms    0.97 × host solve(q)
+  host: merged at a point, basis and factor held          807.080 ms    0.21 × host solve(q)
+  host: merged with one round, made at the call          9720.453 ms    2.52 × host solve(q)
+  host: merged with one round at a point, held           5709.730 ms    1.48 × host solve(q)
+  CuArray: solve(q)                                       378.406 ms    0.10 × host solve(q)
+  solve(q) without the status' count                      314.786 ms    0.83 × solve(q) there
+  the package's basis (_solvedForm), made                 157.139 ms    0.42 × solve(q) there
+  the package at a point, its bases held                  215.120 ms    0.57 × solve(q) there
+  merged, all made at the call                            310.557 ms    0.82 × solve(q) there
+  merged with the count certified, made at the call       457.190 ms    1.21 × solve(q) there
+  merged at a point, basis and factor held                131.820 ms    0.35 × solve(q) there
+    the basis, made (reducedForm)                         157.187 ms    0.42 × solve(q) there
+    the basis, held and checked                            10.713 ms    0.03 × solve(q) there
+    the factor off the basis (Q_E over the rows)           32.820 ms    0.09 × solve(q) there
+    W and f in the wide type, by their entries              0.106 ms    0.00 × solve(q) there
+    the diagonal brought to the host                        5.168 ms    0.01 × solve(q) there
+    the point: Gram matrix, small system, guard           113.616 ms    0.30 × solve(q) there
+    the solve at the point                                  3.248 ms    0.01 × solve(q) there
+  merged with one round, all made at the call            9102.467 ms   24.05 × solve(q) there
+  merged with one round at a point, held                 6389.520 ms   16.89 × solve(q) there
+  merged / solve(q) there: 0.82; merged point / package point: 0.61; with one round: 24.05, 29.70

@@ -65,13 +65,16 @@ function least(f::Function; reps::Integer = 3)::Float64
 end
 
 # The package's solve at a point whose bases a caller holds (cost.jl's
-# `packagePoint`), its solution where q's arrays are.
-function packagePoint(q::Quadratic{T}, bases::Tuple)::AbstractVector{T} where {T}
+# `packagePoint`), its solution where q's arrays are; `method`: the
+# default, which takes the status' counts, or one without them (as a
+# Lagrangian's slot makes its setup, `_slotSetup`).
+function packagePoint(q::Quadratic{T}, bases::Tuple;
+                      method = Quad._defaultSolveMethod(q)
+                      )::AbstractVector{T} where {T}
     solved = Quad._solvedForm(q, bases)
     x = fill!(similar(MF.arraysOf(q), T, q.n), 0)
-    Quad._solveEntry!(x, nothing, solved, nothing,
-                      Quad._defaultSolveMethod(q), Workspace(), nothing,
-                      nothing, nothing; solved, given = q)
+    Quad._solveEntry!(x, nothing, solved, nothing, method, Workspace(),
+                      nothing, nothing, nothing; solved, given = q)
     return x
 end
 heldBases()::Tuple = (Dict{Int, Quad._HeldBasis}(),
@@ -121,6 +124,8 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
          noCount = least(() -> solve(qd; method = plain); reps),
          packageBasis = least(() -> Quad._solvedForm(qd); reps),
          packagePoint = least(() -> packagePoint(qd, bases); reps),
+         pointPlain = least(() -> packagePoint(qd, bases; method = plain);
+                            reps),
          merged = least(() -> mergedSolve(qd; count = false); reps),
          certified = least(() -> mergedSolve(qd; count = :certified); reps),
          mergedPoint = least(() -> mergedSolve(qd; held, count = false);
@@ -162,6 +167,7 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
     line("solve(q) without the status' count", t.noCount)
     line("the package's basis (_solvedForm), made", t.packageBasis)
     line("the package at a point, its bases held", t.packagePoint)
+    line("the same without the status' count", t.pointPlain)
     line("merged, all made at the call", t.merged)
     line("merged with the count certified, made at the call", t.certified)
     line("merged at a point, basis and factor held", t.mergedPoint)
@@ -176,6 +182,8 @@ function sizeLine(n::Int, F::Int, ::Type{T}; seed::Int = 1,
     @printf("  merged / solve(q) there: %.2f; merged point / package point: %.2f; with one round: %.2f, %.2f\n",
             t.merged / t.solve, t.mergedPoint / t.packagePoint,
             t.round / t.solve, t.pointRound / t.packagePoint)
+    @printf("  neither with a count: merged / solve(q) %.2f, merged point / package point %.2f\n",
+            t.merged / t.noCount, t.mergedPoint / t.pointPlain)
     @printf("  the device's memory taken by a call, in the quadratic's own (%.2f GiB): solve(q) %.1f, merged %.1f, with one round %.1f\n",
             bytes / 2^30, memory.solve, memory.merged, memory.round)
     flush(stdout)

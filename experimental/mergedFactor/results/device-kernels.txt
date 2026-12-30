@@ -1,0 +1,260 @@
+# NVIDIA GeForce RTX 3090 Ti, CUDA.jl 6.6.0; 12th Gen Intel(R) Core(TM) i9-12900K, 1 BLAS threads; Julia 1.13.5
+
+Float64, 100000 × 100 (κ(R) = 4.6): Q = U R⁻¹
+  column by column                       6.168 ms   rows off by   2.64 ε   ‖QᴴQ − I‖      8.1 ε
+  rightSolve                             4.106 ms   rows off by   1.80 ε   ‖QᴴQ − I‖      8.0 ε
+  blocks of 8, columns within            8.630 ms   rows off by   2.02 ε   ‖QᴴQ − I‖      8.0 ε
+  blocks of 16, columns within           5.032 ms   rows off by   1.82 ε   ‖QᴴQ − I‖      8.0 ε
+  blocks of 32, columns within           4.099 ms   rows off by   1.80 ε   ‖QᴴQ − I‖      8.0 ε
+  blocks of 32, their inverses           3.209 ms   rows off by   1.82 ε   ‖QᴴQ − I‖      8.3 ε
+  blocks of 64, their inverses           5.727 ms   rows off by   1.94 ε   ‖QᴴQ − I‖      8.2 ε
+  halves, to single columns              6.691 ms   rows off by   1.65 ε   ‖QᴴQ − I‖      8.0 ε
+  halves, to leaves of 8                 6.486 ms   rows off by   1.47 ε   ‖QᴴQ − I‖      8.1 ε
+  one product with the inverse           7.573 ms   rows off by   2.06 ε   ‖QᴴQ − I‖      8.1 ε
+  cuBLAS trsm (rdiv!)                    7.532 ms   rows off by   2.64 ε   ‖QᴴQ − I‖      8.0 ε
+Float64, 100000 × 100: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy       7.663 ms
+  Qᴴ(D⁻¹Q) (weightedGram)                7.173 ms
+  the same into held arrays              7.168 ms
+  scaled into a held array, syrk        31.180 ms
+  the scaled copy alone                  0.279 ms
+  the product alone (gemm)               6.779 ms
+  γ = Qᴴ(b ./ d), to the host            0.132 ms
+  x = (b + Q z) ./ d                     0.126 ms
+  leverages Σ|q|², to the host           0.233 ms
+  the diagonal to the host               0.125 ms
+  a vector to the device                 0.092 ms
+  host: share, ρ, read (amplified)       0.172 ms
+  host: drowning's weights and sums      0.341 ms
+  host: copy, compare, maximum           0.260 ms
+  device: share, ρ, read                 0.033 ms
+  device: drowning's weights and sums     0.052 ms
+  device: copy, compare, maximum         0.045 ms
+Float64, 100000 × 100: a round's products in the wide type, Quadratics.Twice64
+  the plain products U c and Uᴴx         0.233 ms
+  U c over the rows (timesWide)          1.418 ms
+  Uᴴx to the host (adjointWide)          1.303 ms
+  Uᴴx by the device's reduction          6.463 ms
+  b − D x in the wide type, rounded      0.021 ms
+
+Float64, 1000000 × 100 (κ(R) = 4.58): Q = U R⁻¹
+  column by column                      46.996 ms   rows off by   1.78 ε   ‖QᴴQ − I‖     18.3 ε
+  rightSolve                            32.505 ms   rows off by   1.48 ε   ‖QᴴQ − I‖     18.2 ε
+  blocks of 8, columns within           78.302 ms   rows off by   1.69 ε   ‖QᴴQ − I‖     18.2 ε
+  blocks of 16, columns within          42.709 ms   rows off by   2.10 ε   ‖QᴴQ − I‖     18.3 ε
+  blocks of 32, columns within          32.483 ms   rows off by   1.48 ε   ‖QᴴQ − I‖     18.2 ε
+  blocks of 32, their inverses          29.346 ms   rows off by   1.76 ε   ‖QᴴQ − I‖     18.3 ε
+  blocks of 64, their inverses          46.454 ms   rows off by   1.99 ε   ‖QᴴQ − I‖     18.2 ε
+  halves, to single columns             57.578 ms   rows off by   1.36 ε   ‖QᴴQ − I‖     18.2 ε
+  halves, to leaves of 8                56.607 ms   rows off by   1.31 ε   ‖QᴴQ − I‖     18.2 ε
+  one product with the inverse          53.288 ms   rows off by   1.99 ε   ‖QᴴQ − I‖     18.1 ε
+  cuBLAS trsm (rdiv!)                   72.198 ms   rows off by   2.69 ε   ‖QᴴQ − I‖     18.4 ε
+Float64, 1000000 × 100: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy      74.477 ms
+  Qᴴ(D⁻¹Q) (weightedGram)               69.647 ms
+  the same into held arrays             69.638 ms
+  scaled into a held array, syrk       306.752 ms
+  the scaled copy alone                  2.643 ms
+  the product alone (gemm)              66.995 ms
+  γ = Qᴴ(b ./ d), to the host            0.950 ms
+  x = (b + Q z) ./ d                     0.909 ms
+  leverages Σ|q|², to the host           1.843 ms
+  the diagonal to the host               2.313 ms
+  a vector to the device                 0.750 ms
+  host: share, ρ, read (amplified)       6.050 ms
+  host: drowning's weights and sums      3.524 ms
+  host: copy, compare, maximum           2.811 ms
+  device: share, ρ, read                 0.128 ms
+  device: drowning's weights and sums     0.122 ms
+  device: copy, compare, maximum         0.098 ms
+Float64, 1000000 × 100: a round's products in the wide type, Quadratics.Twice64
+  the plain products U c and Uᴴx         1.778 ms
+  U c over the rows (timesWide)         11.031 ms
+  Uᴴx to the host (adjointWide)         11.192 ms
+  Uᴴx by the device's reduction         63.220 ms
+  b − D x in the wide type, rounded      0.118 ms
+
+Float32, 1000000 × 100 (κ(R) = 4.58): Q = U R⁻¹
+  column by column                      23.879 ms   rows off by   1.15 ε   ‖QᴴQ − I‖     45.6 ε
+  rightSolve                             8.808 ms   rows off by   1.99 ε   ‖QᴴQ − I‖     45.7 ε
+  blocks of 8, columns within            8.526 ms   rows off by   1.76 ε   ‖QᴴQ − I‖     45.7 ε
+  blocks of 16, columns within           8.811 ms   rows off by   1.99 ε   ‖QᴴQ − I‖     45.7 ε
+  blocks of 32, columns within          11.562 ms   rows off by   1.94 ε   ‖QᴴQ − I‖     45.8 ε
+  blocks of 32, their inverses           5.088 ms   rows off by   1.80 ε   ‖QᴴQ − I‖     45.6 ε
+  blocks of 64, their inverses           4.237 ms   rows off by   2.02 ε   ‖QᴴQ − I‖     45.6 ε
+  halves, to single columns              9.132 ms   rows off by   1.86 ε   ‖QᴴQ − I‖     45.8 ε
+  halves, to leaves of 8                 7.493 ms   rows off by   1.84 ε   ‖QᴴQ − I‖     45.8 ε
+  one product with the inverse           1.304 ms   rows off by   2.51 ε   ‖QᴴQ − I‖     45.6 ε
+  cuBLAS trsm (rdiv!)                    8.625 ms   rows off by   2.74 ε   ‖QᴴQ − I‖     45.8 ε
+Float32, 1000000 × 100: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy       4.174 ms
+  Qᴴ(D⁻¹Q) (weightedGram)                3.263 ms
+  the same into held arrays              3.258 ms
+  scaled into a held array, syrk        76.234 ms
+  the scaled copy alone                  1.311 ms
+  the product alone (gemm)               1.952 ms
+  γ = Qᴴ(b ./ d), to the host            0.471 ms
+  x = (b + Q z) ./ d                     0.477 ms
+  leverages Σ|q|², to the host           0.928 ms
+  the diagonal to the host               0.463 ms
+  a vector to the device                 0.390 ms
+  host: share, ρ, read (amplified)       2.948 ms
+  host: drowning's weights and sums      2.244 ms
+  host: copy, compare, maximum           1.431 ms
+  device: share, ρ, read                 0.054 ms
+  device: drowning's weights and sums     0.056 ms
+  device: copy, compare, maximum         0.056 ms
+Float32, 1000000 × 100: a round's products in the wide type, Float64
+  the plain products U c and Uᴴx         0.891 ms
+  U c over the rows (timesWide)          0.732 ms
+  Uᴴx to the host (adjointWide)          1.730 ms
+  Uᴴx by the device's reduction          1.729 ms
+  b − D x in the wide type, rounded      0.024 ms
+
+Float64, 100000 × 300 (κ(R) = 4.71): Q = U R⁻¹
+  column by column                      48.121 ms   rows off by   2.24 ε   ‖QᴴQ − I‖     15.3 ε
+  rightSolve                            24.794 ms   rows off by   2.34 ε   ‖QᴴQ − I‖     15.3 ε
+  blocks of 8, columns within           67.436 ms   rows off by   2.27 ε   ‖QᴴQ − I‖     15.3 ε
+  blocks of 16, columns within          37.164 ms   rows off by   2.63 ε   ‖QᴴQ − I‖     15.3 ε
+  blocks of 32, columns within          24.787 ms   rows off by   2.34 ε   ‖QᴴQ − I‖     15.3 ε
+  blocks of 32, their inverses          22.141 ms   rows off by   2.69 ε   ‖QᴴQ − I‖     15.7 ε
+  blocks of 64, their inverses          24.497 ms   rows off by   2.26 ε   ‖QᴴQ − I‖     15.4 ε
+  halves, to single columns             31.248 ms   rows off by   1.98 ε   ‖QᴴQ − I‖     15.3 ε
+  halves, to leaves of 8                30.735 ms   rows off by   1.94 ε   ‖QᴴQ − I‖     15.3 ε
+  one product with the inverse          68.811 ms   rows off by   3.00 ε   ‖QᴴQ − I‖     15.3 ε
+  cuBLAS trsm (rdiv!)                   32.004 ms   rows off by   3.13 ε   ‖QᴴQ − I‖     15.3 ε
+Float64, 100000 × 300: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy      39.510 ms
+  Qᴴ(D⁻¹Q) (weightedGram)               38.065 ms
+  the same into held arrays             38.062 ms
+  scaled into a held array, syrk        61.220 ms
+  the scaled copy alone                  0.792 ms
+  the product alone (gemm)              37.165 ms
+  γ = Qᴴ(b ./ d), to the host            0.312 ms
+  x = (b + Q z) ./ d                     0.321 ms
+  leverages Σ|q|², to the host           0.404 ms
+  the diagonal to the host               0.124 ms
+  a vector to the device                 0.087 ms
+  host: share, ρ, read (amplified)       0.171 ms
+  host: drowning's weights and sums      0.167 ms
+  host: copy, compare, maximum           0.259 ms
+  device: share, ρ, read                 0.032 ms
+  device: drowning's weights and sums     0.050 ms
+  device: copy, compare, maximum         0.043 ms
+Float64, 100000 × 300: a round's products in the wide type, Quadratics.Twice64
+  the plain products U c and Uᴴx         0.608 ms
+  U c over the rows (timesWide)          4.105 ms
+  Uᴴx to the host (adjointWide)          3.410 ms
+  Uᴴx by the device's reduction         12.536 ms
+  b − D x in the wide type, rounded      0.019 ms
+
+Float32, 100000 × 300 (κ(R) = 4.73): Q = U R⁻¹
+  column by column                      22.268 ms   rows off by   1.76 ε   ‖QᴴQ − I‖     37.4 ε
+  rightSolve                             4.263 ms   rows off by   2.43 ε   ‖QᴴQ − I‖     37.4 ε
+  blocks of 8, columns within            5.555 ms   rows off by   2.13 ε   ‖QᴴQ − I‖     37.4 ε
+  blocks of 16, columns within           4.267 ms   rows off by   2.43 ε   ‖QᴴQ − I‖     37.4 ε
+  blocks of 32, columns within           4.939 ms   rows off by   2.45 ε   ‖QᴴQ − I‖     37.4 ε
+  blocks of 32, their inverses           2.143 ms   rows off by   1.88 ε   ‖QᴴQ − I‖     37.6 ε
+  blocks of 64, their inverses           1.736 ms   rows off by   2.03 ε   ‖QᴴQ − I‖     37.7 ε
+  halves, to single columns              4.324 ms   rows off by   1.68 ε   ‖QᴴQ − I‖     37.4 ε
+  halves, to leaves of 8                 3.935 ms   rows off by   1.66 ε   ‖QᴴQ − I‖     37.5 ε
+  one product with the inverse           1.989 ms   rows off by   2.37 ε   ‖QᴴQ − I‖     37.5 ε
+  cuBLAS trsm (rdiv!)                    2.987 ms   rows off by   2.83 ε   ‖QᴴQ − I‖     37.3 ε
+Float32, 100000 × 300: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy       1.902 ms
+  Qᴴ(D⁻¹Q) (weightedGram)                1.597 ms
+  the same into held arrays              1.605 ms
+  scaled into a held array, syrk         7.716 ms
+  the scaled copy alone                  0.279 ms
+  the product alone (gemm)               1.289 ms
+  γ = Qᴴ(b ./ d), to the host            0.159 ms
+  x = (b + Q z) ./ d                     0.154 ms
+  leverages Σ|q|², to the host           0.194 ms
+  the diagonal to the host               0.044 ms
+  a vector to the device                 0.030 ms
+  host: share, ρ, read (amplified)       0.091 ms
+  host: drowning's weights and sums      0.137 ms
+  host: copy, compare, maximum           0.055 ms
+  device: share, ρ, read                 0.026 ms
+  device: drowning's weights and sums     0.039 ms
+  device: copy, compare, maximum         0.037 ms
+Float32, 100000 × 300: a round's products in the wide type, Float64
+  the plain products U c and Uᴴx         0.285 ms
+  U c over the rows (timesWide)          0.275 ms
+  Uᴴx to the host (adjointWide)          0.534 ms
+  Uᴴx by the device's reduction          0.535 ms
+  b − D x in the wide type, rounded      0.008 ms
+
+Float64, 4000000 × 28 (κ(R) = 4.18): Q = U R⁻¹
+  column by column                      17.604 ms   rows off by   1.43 ε   ‖QᴴQ − I‖     13.1 ε
+  rightSolve                            20.019 ms   rows off by   1.43 ε   ‖QᴴQ − I‖     13.1 ε
+  blocks of 8, columns within           28.140 ms   rows off by   1.03 ε   ‖QᴴQ − I‖     13.1 ε
+  blocks of 16, columns within          21.578 ms   rows off by   1.15 ε   ‖QᴴQ − I‖     13.1 ε
+  blocks of 32, columns within          20.013 ms   rows off by   1.43 ε   ‖QᴴQ − I‖     13.1 ε
+  blocks of 32, their inverses          20.719 ms   rows off by   2.04 ε   ‖QᴴQ − I‖     13.2 ε
+  blocks of 64, their inverses          20.728 ms   rows off by   2.04 ε   ‖QᴴQ − I‖     13.2 ε
+  halves, to single columns             35.553 ms   rows off by   1.40 ε   ‖QᴴQ − I‖     13.0 ε
+  halves, to leaves of 8                34.337 ms   rows off by   1.07 ε   ‖QᴴQ − I‖     13.1 ε
+  one product with the inverse          14.997 ms   rows off by   2.04 ε   ‖QᴴQ − I‖     13.2 ε
+  cuBLAS trsm (rdiv!)                   58.241 ms   rows off by   2.38 ε   ‖QᴴQ − I‖     13.0 ε
+Float64, 4000000 × 28: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy      37.684 ms
+  Qᴴ(D⁻¹Q) (weightedGram)               32.313 ms
+  the same into held arrays             32.310 ms
+  scaled into a held array, syrk      1193.573 ms
+  the scaled copy alone                  2.926 ms
+  the product alone (gemm)              29.392 ms
+  γ = Qᴴ(b ./ d), to the host            1.372 ms
+  x = (b + Q z) ./ d                     1.156 ms
+  leverages Σ|q|², to the host           4.486 ms
+  the diagonal to the host               8.916 ms
+  a vector to the device                 3.034 ms
+  host: share, ρ, read (amplified)      25.159 ms
+  host: drowning's weights and sums     15.219 ms
+  host: copy, compare, maximum          13.868 ms
+  device: share, ρ, read                 0.421 ms
+  device: drowning's weights and sums     0.331 ms
+  device: copy, compare, maximum         0.258 ms
+Float64, 4000000 × 28: a round's products in the wide type, Quadratics.Twice64
+  the plain products U c and Uᴴx         2.336 ms
+  U c over the rows (timesWide)         11.888 ms
+  Uᴴx to the host (adjointWide)         12.393 ms
+  Uᴴx by the device's reduction         49.930 ms
+  b − D x in the wide type, rounded      0.422 ms
+
+Float32, 4000000 × 28 (κ(R) = 4.18): Q = U R⁻¹
+  column by column                       9.059 ms   rows off by   1.03 ε   ‖QᴴQ − I‖     21.8 ε
+  rightSolve                             7.316 ms   rows off by   1.36 ε   ‖QᴴQ − I‖     21.8 ε
+  blocks of 8, columns within            6.792 ms   rows off by   1.37 ε   ‖QᴴQ − I‖     21.9 ε
+  blocks of 16, columns within           7.314 ms   rows off by   1.36 ε   ‖QᴴQ − I‖     21.8 ε
+  blocks of 32, columns within          10.174 ms   rows off by   1.03 ε   ‖QᴴQ − I‖     21.8 ε
+  blocks of 32, their inverses           4.039 ms   rows off by   1.70 ε   ‖QᴴQ − I‖     21.8 ε
+  blocks of 64, their inverses           4.037 ms   rows off by   1.70 ε   ‖QᴴQ − I‖     21.8 ε
+  halves, to single columns              8.739 ms   rows off by   1.27 ε   ‖QᴴQ − I‖     21.5 ε
+  halves, to leaves of 8                 6.716 ms   rows off by   1.04 ε   ‖QᴴQ − I‖     21.9 ε
+  one product with the inverse           1.057 ms   rows off by   1.70 ε   ‖QᴴQ − I‖     21.8 ε
+  cuBLAS trsm (rdiv!)                    7.574 ms   rows off by   2.52 ε   ‖QᴴQ − I‖     21.9 ε
+Float32, 4000000 × 28: the point's Gram matrix QᴴD⁻¹Q and a solve's products
+  Gram matrix of D^(-1/2)Q, a copy       3.576 ms
+  Qᴴ(D⁻¹Q) (weightedGram)                2.552 ms
+  the same into held arrays              2.562 ms
+  scaled into a held array, syrk       284.751 ms
+  the scaled copy alone                  1.469 ms
+  the product alone (gemm)               1.101 ms
+  γ = Qᴴ(b ./ d), to the host            0.570 ms
+  x = (b + Q z) ./ d                     0.592 ms
+  leverages Σ|q|², to the host           2.255 ms
+  the diagonal to the host               1.733 ms
+  a vector to the device                 1.481 ms
+  host: share, ρ, read (amplified)      12.706 ms
+  host: drowning's weights and sums      9.422 ms
+  host: copy, compare, maximum           6.217 ms
+  device: share, ρ, read                 0.162 ms
+  device: drowning's weights and sums     0.129 ms
+  device: copy, compare, maximum         0.137 ms
+Float32, 4000000 × 28: a round's products in the wide type, Float64
+  the plain products U c and Uᴴx         1.027 ms
+  U c over the rows (timesWide)          0.831 ms
+  Uᴴx to the host (adjointWide)          1.462 ms
+  Uᴴx by the device's reduction          1.459 ms
+  b − D x in the wide type, rounded      0.075 ms

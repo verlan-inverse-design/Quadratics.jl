@@ -1530,7 +1530,7 @@ end
 # record of this folder was made. On a device Qᴴ(D⁻¹Q), a product of two
 # arrays: the Gram matrix of one array is a slow symmetric update there, or
 # a product with a copy of it (the package's `_apartFrom`); on an RTX 3090
-# Ti the product without the copy is 4 % to 22 % the shorter (4.2 to 3.2 ms
+# Ti the product without the copy is 4 % to 29 % the shorter (4.2 to 3.3 ms
 # at 10⁶ rows of 100 columns in Float32; results/device-kernels.txt).
 (weightedGram(Q::AbstractMatrix{T}, d::AbstractVector, roots::AbstractVector
               )::Matrix{T}) where {T} =
@@ -1947,8 +1947,8 @@ end
 # terms); for double words, sums over runs of `_RUN` rows, a thread a run
 # and a column, and the runs' sums the same way, level after level, since
 # a device's own reduction takes each of those sums far slower than a
-# kernel's thread does (129 ms for 15 at 4 × 10⁶ rows of 34 columns on an
-# RTX 3090 Ti, where the rows' kernel takes 15; results/device-kernels.txt).
+# kernel's thread does (63 ms for 11 at 10⁶ rows of 100 columns on an RTX
+# 3090 Ti, where the rows' kernel takes 11; results/device-kernels.txt).
 const _RUN = 16
 
 # Mc over the rows, for c on the host.
