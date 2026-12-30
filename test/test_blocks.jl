@@ -463,6 +463,69 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "spectrumBounds: chunk by chunk where the structure splits: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # A group of two columns on each of 32 blocks, their scales three
+    # orders apart: the structure splits into chunks (the grouped path with
+    # no group set aside), and the factored part's extremes are taken chunk
+    # by chunk (developer notes §7, "The carried split"). No two groups
+    # share a block, so the reference is each group's own matrix
+    # U_gC_gU_gᴴ, of its block's order, in BigFloat.
+    rng = Xoshiro(83)
+    RT = real(T)
+    K, m, r = 32, 6, 2
+    groups = map(1:K) do k
+        M = rnd(rng, T, r, r)
+        LowRank(RT(10)^(k % 4) .* rnd(rng, T, m, r),
+                Matrix(Hermitian(M + M')); support = [k])
+    end
+    q = B.to(Quadratic{T}(K * m; blockSizes = fill(m, K), lowRank = groups))
+    plan = blockPlan(q; path = :grouped, border = Int[])
+    @test Quadratics._isChunked(plan) && isempty(plan.border)
+    spectra = map(groups) do group
+        U, C = big.(group.U), big.(group.C)
+        hermitianEigen(JuliaBackend(), Matrix(Hermitian(U * C * U')))[1]
+    end
+    least, most = minimum(first, spectra), maximum(last, spectra)
+    # The extremes within their widening, 8·max(p, min(p², 16))·ε‖U|C|Uᴴ‖
+    # for the p columns of one eigenproblem, and as much again for the
+    # rounding of what it is measured by here.
+    function sharp(low, high, p)
+        widening = 16 * max(p, min(p^2, 16)) * eps(RT) * normBound(q)
+        return least - widening <= BigFloat(low) <= least &&
+               most <= BigFloat(high) <= most + widening
+    end
+    columns(plan) = maximum(chunk -> r * length(chunk.groups), plan.chunks)
+    low, high = spectrumBounds(q)
+    @test (low, high) == Quadratics._plannedFactorBounds(q, plan)
+    @test columns(plan) < K * r
+    @test sharp(low, high, columns(plan))
+    # The Gram matrix of all the columns gives the same extremes, widened
+    # by the rounding of all of them.
+    @test sharp(Quadratics._wholeFactorBounds(q)..., K * r)
+    # Held to equalities, the quadratic splits as it did, its equality
+    # groups in the plan's border: their cores are zero, and they add
+    # nothing to the extremes.
+    equalities = Quadratics.Equalities(rnd(rng, T, K * m, 2))
+    held = B.to(Quadratic{T}(K * m; blockSizes = fill(m, K),
+                             lowRank = [groups; equalities]))
+    heldPlan = blockPlan(held; path = :grouped, border = Int[])
+    @test Quadratics._isChunked(heldPlan) && length(heldPlan.border) == 1
+    @test sharp(spectrumBounds(held)..., columns(heldPlan))
+    # A group on every block leaves one chunk, and the bounds are the
+    # whole's: the automatic plan's border would set the group aside, and
+    # the chunks' extremes with the border's added would bound the spectrum
+    # without what the group cancels of the chunks'.
+    across = LowRank(rnd(rng, T, K * m, 1), fill(T(-1), 1, 1))
+    joined = B.to(Quadratic{T}(K * m; blockSizes = fill(m, K),
+                               lowRank = [groups; across]))
+    @test !isempty(blockPlan(joined).border)
+    @test !Quadratics._isChunked(blockPlan(joined; path = :grouped,
+                                           border = Int[]))
+    @test spectrumBounds(joined) == Quadratics._wholeFactorBounds(joined)
+end
+
+DEBUGGING &&
 @testset "outer products with sides on blocks: $(B.name), $T" for B in BACKENDS,
                                                                   T in B.eltypes
     rng = Xoshiro(9)

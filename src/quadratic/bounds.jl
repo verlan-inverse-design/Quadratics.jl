@@ -57,9 +57,12 @@ its rows, minᵢ (dᵢ − Σ |ξ|) and maxᵢ (dᵢ + Σ |ξ|) over the couplin
 the factored part by its extreme eigenvalues with zero between them, from
 the eigendecompositions on the host of the stacked U's Gram matrix balanced
 by the cores and of the cores' signs in its basis, widened by their
-rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns; and the rule parts
-by their bounds, as in [`normBound`](@ref), on both sides (for a rule that
-gives no norm bound they are an estimate's, as there, and bound nothing).
+rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns, chunk by chunk
+where the structure splits into chunks whose groups share no block (those
+of [`blockPlan`](@ref)'s grouped path with no group set aside), r a chunk's
+columns; and the rule parts by their bounds, as in [`normBound`](@ref), on
+both sides (for a rule that gives no norm bound they are an estimate's, as
+there, and bound nothing).
 
 They are sharper than ∓`normBound(q)`, which adds each group's |C_g| on its
 directions, where the cores' signs cancel or the spectrum is far from
@@ -117,20 +120,55 @@ function _couplingRadii(q::Quadratic{T})::AbstractVector{real(T)} where {T}
     return radii
 end
 
-# The extreme eigenvalues of the factored part Σ_g U_gC_gU_gᴴ = (USᴴ)J(USᴴ)ᴴ,
-# with zero between them: those of K = XᴴJX for the balanced Gram matrix
-# S UᴴU Sᴴ = XXᴴ (`_balancedGram`; X = WΛ^{1/2} from its eigendecomposition
-# on the host), which has the part's nonzero eigenvalues, widened by the
-# rounding of the two decompositions, of order rε‖U|C|Uᴴ‖ (‖J‖ ≤ 1; the
-# unbalanced Gram matrix's took rε‖C‖₂‖U‖₂² until 2026-12-12, developer
-# notes §2, "The norm bound"), and for a few columns more than that: up to
-# 86ε with LAPACK and 40ε with faer at any r from 3 to 8, 23ε at two. Zeros
-# when the part is absent, and the whole line for a core that is not finite.
+# The extreme eigenvalues of the factored part Σ_g U_gC_gU_gᴴ, with zero
+# between them: chunk by chunk where the structure splits (the chunks of
+# the grouped path with no group set aside, `_plannedFactorBounds`), whose
+# extremes are the whole's without the dense Gram matrix of every group's
+# columns, O(p²) memory and O(p³) time in their total rank p; and from that
+# Gram matrix where it does not (`_wholeFactorBounds`), as for a group on
+# every block, and with rule parts, which take no block path. The split is
+# the structure's own and not the automatic plan's, whose border would set
+# such a group aside: the chunks' extremes with a border's added bound the
+# spectrum too, as normBound's term does (`_factoredNorm`), without what
+# the border's groups cancel of the chunks' (developer notes §7, "The
+# carried split"). Zeros when the part is absent.
 function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
     RealT = real(T)
     (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
         return zero(RealT), zero(RealT)
-    balanced = _balancedGram(q.lowRank, _stackedGram(q.layout, q.lowRank))
+    q.rules === nothing || return _wholeFactorBounds(q)
+    plan = blockPlan(q; path = :grouped, border = Int[])
+    _isChunked(plan) && return _plannedFactorBounds(q, plan)
+    return _wholeFactorBounds(q)
+end
+
+# The extreme eigenvalues of q's stacked groups (`_factoredExtremes`), from
+# the Gram matrix of all their columns: the factored part's of a quadratic
+# kept whole, and of each chunk of a plan.
+function _wholeFactorBounds(q::Quadratic{T}
+                            )::Tuple{real(T), real(T)} where {T}
+    isMixed(q) && return _wholeFactorBounds(_realification(q))
+    RealT = real(T)
+    (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
+        return zero(RealT), zero(RealT)
+    lower, upper = _factoredExtremes(q.lowRank,
+                                     _stackedGram(q.layout, q.lowRank))
+    return RealT(lower), RealT(upper)
+end
+
+# The extreme eigenvalues of Σ_g U_gC_gU_gᴴ = (USᴴ)J(USᴴ)ᴴ for factor groups
+# (`LowRank`s) with the Gram matrix of their stacked U, and zero between
+# them: those of K = XᴴJX for the balanced Gram matrix S UᴴU Sᴴ = XXᴴ
+# (`_balancedGram`; X = WΛ^{1/2} from its eigendecomposition on the host),
+# which has the sum's nonzero eigenvalues, widened by the rounding of the
+# two decompositions, of order rε‖U|C|Uᴴ‖ (‖J‖ ≤ 1; the unbalanced Gram
+# matrix's took rε‖C‖₂‖U‖₂² until 2026-12-12, developer notes §2, "The norm
+# bound"), and for a few columns more than that: up to 86ε with LAPACK and
+# 40ε with faer at any r from 3 to 8, 23ε at two. The whole line for a core
+# that is not finite.
+function _factoredExtremes(groups, gram::AbstractMatrix)::Tuple{Real, Real}
+    RealT = real(eltype(gram))
+    balanced = _balancedGram(groups, gram)
     balanced === nothing && return RealT(-Inf), RealT(Inf)
     M, signs = balanced
     Λ, W = hermitianEigen(M)
@@ -139,8 +177,7 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
     # K = Xᴴ(JX) in one product, J the groups' signs block by block: a
     # product for each group forms a matrix of the whole's order each time.
     JX = zero(X)
-    for (group, J, columns) in zip(q.lowRank, signs,
-                                   _groupColumns(q.lowRank))
+    for (group, J, columns) in zip(groups, signs, _groupColumns(groups))
         group.hard && continue            # an equality group: J = sign(0) = 0
         isempty(columns) && continue
         JX[columns, :] = multiply(J, X[columns, :])
