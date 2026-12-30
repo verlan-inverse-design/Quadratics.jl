@@ -274,30 +274,39 @@ function applyRule!(Y, rule::PortRule, ϑ, X)::AbstractVecOrMat
     ϑ isa PortParameter || throw(ArgumentError(
         "a PortRule takes a PortParameter; got a $(nameof(typeof(ϑ))) " *
         "(define applyRule! for it)"))
-    return _portRuleProduct!(Y, rule, ϑ, X, _newBuffer)
+    return _portRuleProduct!(Y, rule, ϑ, nothing, X)
 end
 
-# Σⱼₗ Lⱼᴴ (ϑⱼₗ ∘ LₗX): the ports' values Zₗ = LₗX (Z₁ = X), then per port j
-# the pointwise combination Wⱼ = Σₗ ϑⱼₗ Zₗ, and Y = W₁ + Σⱼ LⱼᴴWⱼ, with the
-# temporaries from `buffer(role, like, T)`: new arrays (`_newBuffer`), or a
-# workspace's for a caller that applies the rule at every iteration
-# (`_scratchBuffer`, MINRES).
+# Y = R(ϑ)X for a port rule whose product the package forms, at its own
+# parameter ϑ with the improper part K (nothing for none): Σⱼₗ Lⱼᴴ(ϑⱼₗ ∘ Zₗ +
+# conj(Kⱼₗ) ∘ conj(Zₗ)). The ports' values Zₗ = LₗX are formed once (Z₁ = X),
+# then per port j the pointwise combination Wⱼ of them, and Y = W₁ + Σⱼ
+# LⱼᴴWⱼ, one product with each port's adjoint: the improper part costs no
+# port product of its own. Before that product `atPort(j, Wⱼ, Zⱼ)` may read
+# the port's values and add to its combination (a term's port couplings,
+# `_sharedPortProduct!`). The temporaries come from `buffer(role, like, T)`:
+# new arrays (`_newBuffer`), or a workspace's for a caller that applies the
+# rule at every iteration (`_scratchBuffer`, MINRES), which must not keep
+# what `atPort` is given.
 function _portRuleProduct!(Y::AbstractVecOrMat, rule::RulePart,
-                           ϑ::PortParameter, X::AbstractVecOrMat,
-                           buffer)::AbstractVecOrMat
+                           ϑ::PortParameter, K, X::AbstractVecOrMat,
+                           buffer = _newBuffer,
+                           atPort = nothing)::AbstractVecOrMat
     r = portCount(rule)
-    T = promote_type(eltype(ϑ.blocks), eltype(X))
+    T = promote_type(eltype(ϑ.blocks), eltype(X),
+                     K === nothing ? Bool : eltype(K))
     # The ports' values LₗX, l ≥ 2 (port 1's is X).
     Z = [buffer((:portValues, l), X, T) for l in 2:r]
     for (l, Zₗ) in zip(2:r, Z)
         applyPort!(Zₗ, rule, l, X)
     end
-    _portCombination!(Y, ϑ, X, Z, 1)
+    _portCombination!(Y, ϑ, K, X, Z, 1)
     if r > 1
         W = buffer(:portCombination, Y, T)
         product = buffer(:portProduct, Y, T)
         for j in 2:r
-            _portCombination!(W, ϑ, X, Z, j)
+            _portCombination!(W, ϑ, K, X, Z, j)
+            atPort === nothing || atPort(j, W, Z[j - 1])
             applyPortAdjoint!(product, rule, j, W)
             Y .+= product
         end
@@ -681,6 +690,16 @@ function _portCombination!(W::AbstractVecOrMat, ϑ::PortParameter,
     for l in 2:length(Z) + 1
         W .+= view(ϑ.blocks, :, j, l) .* Z[l - 1]
     end
+    return W
+end
+
+# The same with the improper part's combination added, K's (nothing for
+# none).
+function _portCombination!(W::AbstractVecOrMat, ϑ::PortParameter, K,
+                           X::AbstractVecOrMat, Z::AbstractVector,
+                           j::Integer)::AbstractVecOrMat
+    _portCombination!(W, ϑ, X, Z, j)
+    K === nothing || _addImproperCombination!(W, K, X, Z, j)
     return W
 end
 
