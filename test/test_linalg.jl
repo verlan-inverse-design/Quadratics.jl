@@ -693,6 +693,78 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the Cholesky factor and the QR factorization: \
+          $(nameof(typeof(backend))), $T" for (backend, T) in
+         hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
+                    Complex{BigFloat}))
+    rng = Xoshiro(31)
+    tol = tolerance(T)
+    # A = LLᴴ from the lower triangle alone, L lower triangular with a
+    # real positive diagonal; the upper factor is its adjoint; a matrix
+    # that is not positive definite is told, and nothing is thrown.
+    for n in (1, 2, 5, 12)
+        G = rnd(rng, T, n + 3, n)
+        A = G' * G
+        L, definite = factorCholesky(backend, A)
+        @test definite && L isa Matrix{T} && istril(L)
+        @test all(>(0), real.(diag(L))) && all(iszero, imag.(diag(L)))
+        @test norm(L * L' - A) <= tol * norm(A)
+        U, alsoDefinite = factorCholesky(backend, A; upper = true)
+        @test alsoDefinite && U == L'
+        garbage = copy(A)
+        n > 1 && (garbage[1, end] = T(NaN))
+        @test isequal(factorCholesky(backend, garbage)[1], L)
+        held = rnd(rng, T, n + 2, n + 2)
+        view(held, 2:n+1, 2:n+1) .= A
+        @test isequal(factorCholesky(backend, view(held, 2:n+1, 2:n+1))[1], L)
+        indefinite = copy(A)
+        indefinite[end, end] = -abs(indefinite[end, end])
+        @test !factorCholesky(backend, indefinite)[2]
+        @test !factorCholesky(backend, zeros(T, n, n))[2]
+        notFinite = copy(A)
+        notFinite[end, end] = T(NaN)
+        @test !factorCholesky(backend, notFinite)[2]
+    end
+    L, definite = factorCholesky(backend, zeros(T, 0, 0))
+    @test size(L) == (0, 0) && definite
+    @test_throws DimensionMismatch factorCholesky(backend, zeros(T, 2, 3))
+    # A = QR with orthonormal columns and R upper trapezoidal, its diagonal
+    # real and not negative, thin and whole; R against the reference's in
+    # BigFloat, the factors of independent columns being one pair.
+    for (m, n) in ((1, 1), (6, 6), (9, 4), (4, 9), (5, 1), (1, 5)),
+        full in (false, true)
+        A = rnd(rng, T, m, n)
+        k, columns = min(m, n), full ? m : min(m, n)
+        Q, R = columnQR(backend, A; full)
+        @test Q isa Matrix{T} && R isa Matrix{T}
+        @test size(Q) == (m, columns) && size(R) == (columns, n)
+        @test istriu(R) && all(>=(0), real.(diag(R))) &&
+              all(iszero, imag.(diag(R)))
+        @test norm(Q * R - A) <= tol * norm(A)
+        @test norm(Q' * Q - I) <= tol
+        real(T) === BigFloat && continue
+        wide = columnQR(JuliaBackend(), Complex{BigFloat}.(A); full)[2]
+        @test norm(Complex{BigFloat}.(R) .- wide) <= tol * norm(A)
+    end
+    # The columns of the whole factor past the matrix's own are a basis of
+    # their complement; a block of a larger array is the block's own;
+    # nothing to factor, and columns of zeros.
+    A = rnd(rng, T, 9, 3)
+    Q, R = columnQR(backend, A; full = true)
+    @test norm(Q[:, 4:end]' * A) <= tol * norm(A)
+    @test all(iszero, R[4:end, :])
+    held = rnd(rng, T, 9, 9)
+    @test isequal(columnQR(backend, view(held, 2:8, 3:6)),
+                  columnQR(backend, held[2:8, 3:6]))
+    Q, R = columnQR(backend, zeros(T, 4, 0); full = true)
+    @test Q == I && size(Q) == (4, 4) && size(R) == (4, 0)
+    Q, R = columnQR(backend, zeros(T, 4, 0))
+    @test size(Q) == (4, 0) && size(R) == (0, 0)
+    Q, R = columnQR(backend, zeros(T, 5, 2))
+    @test all(iszero, R) && norm(Q' * Q - I) <= tol
+end
+
+DEBUGGING &&
 @testset "Hermitian inertia: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
                     Complex{BigFloat}))
@@ -782,6 +854,15 @@ end
               hermitianEigenvalues(JuliaBackend(), H) rtol = tol
         @test choleskySolve(backend, H, B) ≈
               choleskySolve(JuliaBackend(), H, B) rtol = tol
+        # (a Cholesky factor, and the R of independent columns with its
+        # diagonal positive, are one matrix whichever backend made them)
+        L, definite = factorCholesky(backend, H)
+        @test definite
+        @test L ≈ factorCholesky(JuliaBackend(), H)[1] rtol = tol
+        @test !factorCholesky(backend, -H)[2]
+        Q, R = columnQR(backend, B)
+        @test norm(Q * R - B) <= tol * norm(B) && norm(Q' * Q - I) <= tol
+        @test R ≈ columnQR(JuliaBackend(), B)[2] rtol = tol
         @test solveLU(backend, H, B) ≈ solveLU(JuliaBackend(), H, B) rtol = tol
     end
 end
@@ -999,6 +1080,12 @@ end
         @test Ud isa JLArray && σd isa JLArray && Vd isa JLArray
         @test isequal(Array.((Ud, σd, Vd)), singularDecomposition(A))
         @test isequal(Array(singularValues(Ad)), singularValues(A))
+        Ld, definite = factorCholesky(Hd)
+        @test Ld isa JLArray && definite
+        @test isequal(Array(Ld), factorCholesky(H)[1])
+        Qd, Rd = columnQR(Ad; full = true)
+        @test Qd isa JLArray && Rd isa JLArray
+        @test isequal(Array.((Qd, Rd)), columnQR(A; full = true))
         X = solveTriangular(Hd, bd; upper = true, adjoint = true)
         @test X isa JLArray
         @test isequal(Array(X), solveTriangular(H, Array(bd); upper = true,

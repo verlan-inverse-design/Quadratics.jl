@@ -84,6 +84,27 @@ function choleskySolve(::LapackBackend, A::AbstractMatrix,
     return ldiv!(F, X)
 end
 
+# LAPACK's potrf on the lower triangle.
+function factorCholesky(::LapackBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    n = _checkSquare(A)
+    n == 0 && return Matrix{eltype(A)}(undef, 0, 0), true
+    F = cholesky(Hermitian(A, :L); check = false)
+    L = Matrix(F.L)
+    return _choleskyFactor(L, upper), issuccess(F) && all(isfinite, L)
+end
+
+# LAPACK's blocked Householder QR.
+function columnQR(::LapackBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    k == 0 && return Matrix{T}(I, m, full ? m : 0), zeros(T, full ? m : 0, n)
+    F = qr(Matrix(A))
+    Q = full ? Matrix{T}(F.Q * Matrix{T}(I, m, m)) : Matrix{T}(Matrix(F.Q))
+    return _qrFactors(Q, Matrix{T}(F.R))
+end
+
 function hermitianEigen(::LapackBackend,
                         A::AbstractMatrix)::Tuple{Vector, Matrix}
     n = _checkSquare(A)

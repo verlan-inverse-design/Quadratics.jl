@@ -356,7 +356,8 @@ include("qcqp/barrierModel.jl")      # and the barrier model
                solveTriangular, choleskySolve, isPositiveDefinite,
                hermitianEigen, hermitianEigenvalues, hermitianInertia,
                hermitianPart, gramRange, hermitianPencil,
-               singularDecomposition, singularValues
+               singularDecomposition, singularValues, factorCholesky,
+               columnQR
 
 # The CPU backend, chosen at every load (faer's library may be built after
 # precompilation): the one QUADRATICS_CPU_BACKEND names, and otherwise faer
