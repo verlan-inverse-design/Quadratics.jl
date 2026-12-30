@@ -353,9 +353,11 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public LinearAlgebraBackend, DeviceBackend, JuliaBackend,
                linearAlgebraBackend, LUFactorization
 @compat public multiply, multiply!, innerProduct, solveLU, factorLU,
-               choleskySolve, isPositiveDefinite, hermitianEigen,
-               hermitianEigenvalues, hermitianInertia, hermitianPart,
-               gramRange, hermitianPencil
+               solveTriangular, choleskySolve, isPositiveDefinite,
+               hermitianEigen, hermitianEigenvalues, hermitianInertia,
+               hermitianPart, gramRange, hermitianPencil,
+               singularDecomposition, singularValues, factorCholesky,
+               columnQR
 
 # The CPU backend, chosen at every load (faer's library may be built after
 # precompilation): the one QUADRATICS_CPU_BACKEND names, and otherwise faer

@@ -190,6 +190,59 @@ choleskySolve(A::AbstractMatrix, B::AbstractVecOrMat)::AbstractVecOrMat =
     choleskySolve(linearAlgebraBackend(A, B), A, B)
 
 """
+    factorCholesky(A; upper = false)
+    factorCholesky(backend, A; upper)
+
+The Cholesky factor of a Hermitian matrix `A`, of which only the lower
+triangle is read: `(L, definite)` with `A = LLᴴ`, `L` lower triangular with
+a positive diagonal and zeros above it; or, with `upper = true`,
+`(U, definite)` with `U = Lᴴ`, so that `A = UᴴU`. `definite` says whether
+the factorization went through, every pivot positive and the factor finite:
+where it is false the matrix is not numerically positive definite, and the
+array returned is no factor and is not to be read. Nothing is thrown for
+such a matrix ([`choleskySolve`](@ref) throws): a caller that keeps the
+factor, or falls back to another factorization, asks here.
+"""
+factorCholesky(A::AbstractMatrix; upper::Bool = false
+               )::Tuple{AbstractMatrix, Bool} =
+    factorCholesky(linearAlgebraBackend(A), A; upper)
+
+"""
+    columnQR(A; full = false)
+    columnQR(backend, A; full)
+
+The QR factorization `A = QR` of an m × n matrix by Householder
+reflections: `(Q, R)` with `Q` of orthonormal columns, m × min(m, n), and
+`R` upper trapezoidal, min(m, n) × n. With `full = true`, `Q` is the whole
+unitary factor, m × m, and `R` is m × n, its rows below the n-th zero: the
+columns of `Q` past the n-th are then an orthonormal basis of the
+complement of `A`'s columns. The diagonal of `R` is real and not negative,
+so that the factors of a matrix of full column rank are one pair, whichever
+backend made them. No column is pivoted, and no rank is estimated.
+"""
+columnQR(A::AbstractMatrix; full::Bool = false
+         )::Tuple{AbstractMatrix, AbstractMatrix} =
+    columnQR(linearAlgebraBackend(A), A; full)
+
+"""
+    solveTriangular(A, B; upper = false, adjoint = false, unit = false)
+    solveTriangular(backend, A, B; upper, adjoint, unit)
+
+`T⁻¹B` in a new array, by substitution, for the triangular matrix `T` that one
+triangle of the square `A` describes: its lower one, or its upper one with
+`upper = true`. `adjoint = true` gives `T⁻ᴴB`, and with `unit = true` the
+diagonal of `T` is taken for ones. `A`'s other triangle is not read, nor its
+diagonal with `unit`, so that a factor stored beside another serves as it
+is. Throws `SingularException` at the first exactly zero entry of a diagonal
+that is read; it estimates no condition number, and a solution that
+overflows comes back as it is.
+"""
+solveTriangular(A::AbstractMatrix, B::AbstractVecOrMat; upper::Bool = false,
+                adjoint::Bool = false,
+                unit::Bool = false)::AbstractVecOrMat =
+    solveTriangular(linearAlgebraBackend(A, B), A, B; upper, adjoint, unit)
+
+"""
     isPositiveDefinite(A)
     isPositiveDefinite(backend, A)
 
@@ -238,6 +291,32 @@ rounding.
 """
 hermitianEigenvalues(A::AbstractMatrix)::AbstractVector =
     hermitianEigenvalues(linearAlgebraBackend(A), A)
+
+"""
+    singularDecomposition(A)
+    singularDecomposition(backend, A)
+
+The thin singular value decomposition of `A` (m × n): `(U, σ, V)` with
+`A = U·Diagonal(σ)·V'`, where `U` (m × k) and `V` (n × k) have orthonormal
+columns, k = min(m, n), and the singular values `σ` are real, nonnegative
+and in nonincreasing order.
+"""
+singularDecomposition(A::AbstractMatrix
+                      )::Tuple{AbstractMatrix, AbstractVector,
+                               AbstractMatrix} =
+    singularDecomposition(linearAlgebraBackend(A), A)
+
+"""
+    singularValues(A)
+    singularValues(backend, A)
+
+The singular values of `A` alone, in nonincreasing order, without the
+vectors that [`singularDecomposition`](@ref) forms. In the Julia pipeline
+they are its values bit for bit; faer and LAPACK take routines of their own,
+which agree with it to rounding.
+"""
+singularValues(A::AbstractMatrix)::AbstractVector =
+    singularValues(linearAlgebraBackend(A), A)
 
 """
     hermitianInertia(A)
@@ -345,6 +424,20 @@ end
 _solutionLike(A, B)::AbstractVecOrMat =
     copyto!(similar(B, eltype(A), size(B)), B)
 
+# The right-hand side of a triangular solve, copied into an array of the
+# element type T, after the checks that the backends share: a square A, B's
+# rows, and no exact zero on a diagonal that is read.
+function _triangularSolution(::Type{T}, A::AbstractMatrix, B::AbstractVecOrMat,
+                             unit::Bool)::AbstractVecOrMat where {T}
+    n = _checkSquare(A)
+    _checkRightHandSide(A, B)
+    if !unit
+        place = findfirst(k -> iszero(A[k, k]), 1:n)
+        place === nothing || throw(SingularException(place))
+    end
+    return copyto!(similar(B, T, size(B)), B)
+end
+
 # The Hermitian matrix that the lower triangle of A describes (CPU, Julia).
 function _hermitianFromLower(A::AbstractMatrix)::Matrix
     n = _checkSquare(A)
@@ -357,4 +450,28 @@ function _hermitianFromLower(A::AbstractMatrix)::Matrix
         end
     end
     return H
+end
+
+# The factor as the interface returns it: the lower one, or its adjoint.
+_choleskyFactor(L::Matrix, upper::Bool)::Matrix = upper ? Matrix(L') : L
+
+# The factors of a QR factorization as the interface returns them, from a
+# backend's Q (m × k or m × m) and its upper trapezoidal R (k × n): R with
+# zero rows below where Q is the whole factor, and the diagonal of R made
+# real and not negative, a column of Q and the row of R taking the phase
+# that the entry had (a sign for real numbers, which rounds nothing).
+function _qrFactors(Q::Matrix, R::Matrix)::Tuple{Matrix, Matrix}
+    k, n = size(R)
+    for j in 1:min(k, n)
+        r = R[j, j]
+        (iszero(r) || (isreal(r) && real(r) > 0)) && continue
+        phase = r / abs(r)
+        view(Q, :, j) .*= phase
+        view(R, j, :) .*= conj(phase)
+        R[j, j] = abs(r)
+    end
+    size(Q, 2) == k && return Q, R
+    whole = zeros(eltype(R), size(Q, 2), n)
+    copyto!(view(whole, 1:k, :), R)
+    return Q, whole
 end

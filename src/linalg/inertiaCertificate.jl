@@ -292,26 +292,12 @@ function _comparisonAdjointSolve!(x::AbstractVector,
     return x
 end
 
-# L⁻¹ for a unit lower triangular L (zero above the diagonal, as
-# `_LBLtFactors` holds it): LAPACK's trtri for its types, blocked, and
-# otherwise forward substitution column by column.
-_unitLowerInverse(L::Matrix{<:LinearAlgebra.BlasFloat})::Matrix =
-    LinearAlgebra.LAPACK.trtri!('L', 'U', copy(L))
-function _unitLowerInverse(L::AbstractMatrix)::Matrix
-    N = size(L, 1)
-    X = zeros(eltype(L), N, N)
-    @inbounds for j in 1:N
-        X[j, j] = 1
-        for k in j:N-1
-            xk = X[k, j]
-            iszero(xk) && continue
-            for i in k+1:N
-                X[i, j] -= L[i, k] * xk
-            end
-        end
-    end
-    return X
-end
+# L⁻¹ for a unit lower triangular L on the host, with its ones on the
+# diagonal and its zeros above (as `_LBLtFactors` holds it), by each
+# backend's routine: faer's inverse of a triangle, LAPACK's trtri, the
+# reference's substitution on the identity's columns.
+_unitLowerInverse(L::AbstractMatrix)::Matrix =
+    _unitLowerInverse(linearAlgebraBackend(L), L)
 
 # |PAPᵀ|z for the Hermitian A that its lower triangle describes, with
 # (PAPᵀ)ᵢⱼ = A[p[i], p[j]].

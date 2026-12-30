@@ -49,6 +49,30 @@ function _substitute!(::LapackBackend, F::LUFactorization,
     return X
 end
 
+# LinearAlgebra's substitution on the triangle named: LAPACK's trtrs where
+# the columns are contiguous, its own loops otherwise.
+function solveTriangular(::LapackBackend, A::AbstractMatrix,
+                         B::AbstractVecOrMat; upper::Bool = false,
+                         adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    X = _triangularSolution(eltype(A), A, B, unit)
+    isempty(X) && return X
+    upper && return _substituted!(unit ? UnitUpperTriangular(A) :
+                                         UpperTriangular(A), X, adjoint)
+    return _substituted!(unit ? UnitLowerTriangular(A) : LowerTriangular(A),
+                         X, adjoint)
+end
+
+# (Apart from the method above, so that each wrapper's solve is compiled
+# for its type.)
+_substituted!(triangle::AbstractMatrix, X::AbstractVecOrMat,
+              adjoint::Bool)::AbstractVecOrMat =
+    ldiv!(adjoint ? triangle' : triangle, X)
+
+# LAPACK's trtri, blocked, on a copy.
+_unitLowerInverse(::LapackBackend, L::AbstractMatrix)::Matrix =
+    LAPACK.trtri!('L', 'U', Matrix(L))
+
 function choleskySolve(::LapackBackend, A::AbstractMatrix,
                        B::AbstractVecOrMat)::AbstractVecOrMat
     _checkSquare(A)
@@ -58,6 +82,27 @@ function choleskySolve(::LapackBackend, A::AbstractMatrix,
     F = cholesky(Hermitian(A, :L); check = false)
     issuccess(F) || throw(PosDefException(F.info))
     return ldiv!(F, X)
+end
+
+# LAPACK's potrf on the lower triangle.
+function factorCholesky(::LapackBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    n = _checkSquare(A)
+    n == 0 && return Matrix{eltype(A)}(undef, 0, 0), true
+    F = cholesky(Hermitian(A, :L); check = false)
+    L = Matrix(F.L)
+    return _choleskyFactor(L, upper), issuccess(F) && all(isfinite, L)
+end
+
+# LAPACK's blocked Householder QR.
+function columnQR(::LapackBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    k == 0 && return Matrix{T}(I, m, full ? m : 0), zeros(T, full ? m : 0, n)
+    F = qr(Matrix(A))
+    Q = full ? Matrix{T}(F.Q * Matrix{T}(I, m, m)) : Matrix{T}(Matrix(F.Q))
+    return _qrFactors(Q, Matrix{T}(F.R))
 end
 
 function hermitianEigen(::LapackBackend,
@@ -72,6 +117,34 @@ end
 function hermitianEigenvalues(::LapackBackend, A::AbstractMatrix)::Vector
     _checkSquare(A) == 0 && return Vector{real(eltype(A))}(undef, 0)
     return eigvals(Hermitian(A, :L))            # syevr / heevr, no vectors
+end
+
+# LAPACK's divide and conquer (gesdd), and its QR iteration (gesvd) where
+# that does not converge, as on some matrices a part of whose singular
+# values are about 10⁻¹² of the largest (developer notes §8, "Singular
+# values").
+function singularDecomposition(::LapackBackend, A::AbstractMatrix
+                               )::Tuple{Matrix, Vector, Matrix}
+    A = Matrix(A)
+    T, (m, n) = eltype(A), size(A)
+    isempty(A) && return zeros(T, m, 0), zeros(real(T), 0), zeros(T, n, 0)
+    F = try
+        svd(A)
+    catch err
+        err isa LinearAlgebra.LAPACKException || rethrow()
+        svd(A; alg = LinearAlgebra.QRIteration())
+    end
+    return F.U, F.S, Matrix(F.V)
+end
+
+function singularValues(::LapackBackend, A::AbstractMatrix)::Vector
+    isempty(A) && return zeros(real(eltype(A)), 0)
+    try
+        return LAPACK.gesdd!('N', Matrix(A))[2]
+    catch err
+        err isa LinearAlgebra.LAPACKException || rethrow()
+        return LAPACK.gesvd!('N', 'N', Matrix(A))[2]
+    end
 end
 
 function hermitianInertia(::LapackBackend, A::AbstractMatrix)::NTuple{3, Int}

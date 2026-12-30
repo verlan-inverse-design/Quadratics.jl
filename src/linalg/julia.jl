@@ -170,6 +170,49 @@ function _substitute!(::JuliaBackend, F::LUFactorization,
     return X
 end
 
+# Substitution in the promoted element type of A and B, a column of the
+# right-hand side at a time, by the stored columns of the triangle in both
+# cases. With T, each unknown found takes its multiples of T's column off
+# those still to find; with Tᴴ, whose rows T's columns are, each unknown is
+# what the ones found leave of its entry (the orders of LinearAlgebra's
+# substitutions: developer notes §8, "Triangular solves").
+function solveTriangular(::JuliaBackend, A::AbstractMatrix,
+                         B::AbstractVecOrMat; upper::Bool = false,
+                         adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    T = promote_type(eltype(A), eltype(B))
+    solution = _triangularSolution(T, A, B, unit)
+    isempty(solution) && return solution
+    n = size(A, 1)
+    X = reshape(solution, n, :)
+    # The unknowns in the order found: downward for the lower triangular of
+    # T and Tᴴ, and the rows beside the diagonal in the triangle's column.
+    found = upper == adjoint ? (1:1:n) : (n:-1:1)
+    for c in axes(X, 2), k in found
+        beside = upper ? (1:k-1) : (k+1:n)
+        if adjoint
+            x = X[k, c]
+            for i in beside
+                x -= conj(A[i, k]) * X[i, c]
+            end
+            X[k, c] = unit ? x : x / conj(A[k, k])
+        else
+            x = unit ? X[k, c] : X[k, c] / A[k, k]
+            X[k, c] = x
+            iszero(x) && continue
+            for i in beside
+                X[i, c] -= A[i, k] * x
+            end
+        end
+    end
+    return solution
+end
+
+# The substitution on the identity's columns, whose zeros it passes over.
+_unitLowerInverse(::JuliaBackend, L::AbstractMatrix)::Matrix =
+    solveTriangular(JuliaBackend(), L, Matrix{eltype(L)}(I, size(L)...);
+                    unit = true)
+
 # Cholesky A = LLᴴ from the lower triangle, then forward and back
 # substitution.
 function choleskySolve(::JuliaBackend, A::AbstractMatrix,
@@ -177,22 +220,8 @@ function choleskySolve(::JuliaBackend, A::AbstractMatrix,
     n = _checkSquare(A)
     _checkRightHandSide(A, B)
     T = promote_type(eltype(A), eltype(B))
-    L = zeros(T, n, n)
-    for j in 1:n
-        d = real(A[j, j])
-        for l in 1:j-1
-            d -= abs2(L[j, l])
-        end
-        d > 0 || throw(PosDefException(j))
-        L[j, j] = sqrt(d)
-        for i in j+1:n
-            s = T(A[i, j])
-            for l in 1:j-1
-                s -= L[i, l] * conj(L[j, l])
-            end
-            L[i, j] = s / L[j, j]
-        end
-    end
+    L, failed = _choleskyLower(T, A)
+    failed == 0 || throw(PosDefException(failed))
     X = Array{T}(B)
     for j in 1:size(X, 2)
         for i in 1:n                                 # L y = b
@@ -211,6 +240,73 @@ function choleskySolve(::JuliaBackend, A::AbstractMatrix,
         end
     end
     return X
+end
+
+function factorCholesky(::JuliaBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    _checkSquare(A)
+    L, failed = _choleskyLower(eltype(A), A)
+    return _choleskyFactor(L, upper), failed == 0 && all(isfinite, L)
+end
+
+# The lower Cholesky factor of A (its lower triangle read) in the element
+# type T, column by column, and the first column whose pivot is not
+# positive, 0 for none: the columns before that one are the factor's, the
+# others zero.
+function _choleskyLower(::Type{T}, A::AbstractMatrix
+                        )::Tuple{Matrix{T}, Int} where {T}
+    n = size(A, 1)
+    L = zeros(T, n, n)
+    for j in 1:n
+        d = real(A[j, j])
+        for l in 1:j-1
+            d -= abs2(L[j, l])
+        end
+        d > 0 || return L, j
+        L[j, j] = sqrt(d)
+        for i in j+1:n
+            s = T(A[i, j])
+            for l in 1:j-1
+                s -= L[i, l] * conj(L[j, l])
+            end
+            L[i, j] = s / L[j, j]
+        end
+    end
+    return L, 0
+end
+
+# Householder's reflections Hⱼ = I − 2vⱼvⱼᴴ, one a column: Hₖ ⋯ H₁A = R, and
+# Q is H₁ ⋯ Hₖ on the identity's columns. vⱼ is the column's part from its
+# diagonal entry down with its length added to that entry, along the
+# entry's phase, so that nothing cancels.
+function columnQR(::JuliaBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    R = Matrix{T}(A)
+    reflectors = Vector{Vector{T}}(undef, k)
+    for j in 1:k
+        v = R[j:m, j]
+        length² = real(sum(abs2, v))
+        if iszero(length²)                    # nothing to reflect
+            reflectors[j] = v
+            continue
+        end
+        phase = iszero(v[1]) ? one(T) : v[1] / abs(v[1])
+        v[1] += phase * sqrt(length²)
+        v ./= sqrt(real(sum(abs2, v)))
+        reflectors[j] = v
+        block = view(R, j:m, j:n)
+        block .-= 2 .* v .* (v' * block)
+        view(R, j+1:m, j) .= 0
+    end
+    Q = Matrix{T}(I, m, full ? m : k)
+    for j in k:-1:1
+        v = reflectors[j]
+        block = view(Q, j:m, :)
+        block .-= 2 .* v .* (v' * block)
+    end
+    return _qrFactors(Q, R[1:k, :])
 end
 
 """
@@ -347,6 +443,60 @@ function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
     converged || error(
         "the Jacobi eigenvalue method did not converge in $maxSweeps sweeps")
     return nothing
+end
+
+# One-sided Jacobi (Hestenes 1958): the columns of A, or those of Aᴴ where
+# A has more columns than rows, rotated in pairs until they are orthogonal
+# to the type's resolution relative to their norms (`_hyperbolicJacobi!`
+# with equal signs, the rotations accumulated). The columns' norms are then
+# the singular values and their directions the vectors of that side; a
+# column that is zero gets a unit vector made orthogonal to the others.
+function singularDecomposition(::JuliaBackend, A::AbstractMatrix;
+                               maxSweeps::Integer = 100
+                               )::Tuple{Matrix, Vector, Matrix}
+    if size(A, 1) < size(A, 2)
+        V, σ, U = singularDecomposition(JuliaBackend(), Matrix(A'); maxSweeps)
+        return U, σ, V
+    end
+    G = Matrix(A)
+    V = Matrix{eltype(G)}(I, size(G, 2), size(G, 2))
+    σ = _rotatedNorms!(G, V, maxSweeps)
+    order = sortperm(σ; rev = true)
+    σ, U, V = σ[order], G[:, order], V[:, order]
+    for (j, norm) in enumerate(σ)
+        iszero(norm) || (view(U, :, j) ./= norm)
+    end
+    # The zero columns come last: each takes the unit vector that the
+    # columns before it leave most of.
+    for j in findall(iszero, σ)
+        Q = U[:, 1:j-1]
+        left = 1 .- vec(sum(abs2, Q; dims = 2))
+        e = zeros(eltype(U), size(U, 1), 1)
+        e[argmax(left)] = 1
+        e = _projectOut(e, Q)
+        view(U, :, j) .= e ./ sqrt(real(sum(abs2, e)))
+    end
+    return U, σ, V
+end
+
+# The singular values alone: the same rotations without their product, so
+# that they are `singularDecomposition`'s bit for bit.
+function singularValues(::JuliaBackend, A::AbstractMatrix;
+                        maxSweeps::Integer = 100)::Vector
+    G = size(A, 1) < size(A, 2) ? Matrix(A') : Matrix(A)
+    return sort!(_rotatedNorms!(G, nothing, maxSweeps); rev = true)
+end
+
+# The norms of G's columns once they are rotated to be orthogonal, in place,
+# with the rotations' product in V where one is given.
+function _rotatedNorms!(G::Matrix, V::Union{Nothing, Matrix},
+                        maxSweeps::Integer)::Vector
+    p = size(G, 2)
+    swept = _hyperbolicJacobi!(G, ones(Int, p); sweeps = maxSweeps, V)
+    (swept < maxSweeps || p <= 1) || error(
+        "the Jacobi singular value method did not converge in " *
+        "$maxSweeps sweeps")
+    return [sqrt(real(sum(abs2, view(G, :, j)))) for j in 1:p]
 end
 
 # Bunch–Kaufman with partial pivoting (Bunch and Kaufman 1977), eliminating

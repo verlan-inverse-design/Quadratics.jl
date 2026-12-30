@@ -648,8 +648,8 @@ function _takeFarthest(G::AbstractMatrix{T}, norms::Vector,
     for run in runs
         members = left[run]
         k, c = length(order), length(members)
-        E::Matrix{T} = LowerTriangular(view(factor, 1:k, 1:k)) \
-                       _unitGram(G, norms, order, members)
+        E::Matrix{T} = solveTriangular(view(factor, 1:k, 1:k),
+                                       _unitGram(G, norms, order, members))
         far² = RealT[one(RealT) - sum(abs2, view(E, :, i); init = zero(RealT))
                      for i in 1:c]
         own = zeros(T, c, c)
@@ -746,8 +746,8 @@ function _takeApart(G::AbstractMatrix{T}, norms::Vector, order::Vector{Int},
     factor = L                             # (room for more at the first)
     for block in Iterators.partition(left, width)
         k = length(order)
-        E::Matrix{T} = LowerTriangular(view(factor, 1:k, 1:k)) \
-                       _unitGram(G, norms, order, block)
+        E::Matrix{T} = solveTriangular(view(factor, 1:k, 1:k),
+                                       _unitGram(G, norms, order, block))
         S::Matrix{T} = _unitGram(G, norms, block, block) - multiply(E', E)
         here = Int[]                  # the block's columns taken, in it
         for (j, column) in enumerate(block)
@@ -884,13 +884,13 @@ function _projectedOff(U::AbstractMatrix, basis::_ColumnBasis{T},
                        )::Tuple{Matrix{T}, Vector{Bool}, Matrix{T}} where {T}
     (; gram, own) = basis
     tolerance = 100 * eps(real(T))
-    J, K, L = taken.folded, taken.order, LowerTriangular(taken.L)
+    J, K, L = taken.folded, taken.order, taken.L
     function coefficients(products::AbstractMatrix)::Matrix{T}
-        E = L \ (products ./ norms[K])
+        E = solveTriangular(L, products ./ norms[K])
         for (p, count) in enumerate(taken.before)
             E[count+1:end, p] .= 0
         end
-        return (L' \ E) ./ norms[K]
+        return solveTriangular(L, E; adjoint = true) ./ norms[K]
     end
     function withoutSmall!(r::Matrix{T}, small::Vector)::Matrix{T}
         for p in eachindex(J), (a, k) in enumerate(K)
