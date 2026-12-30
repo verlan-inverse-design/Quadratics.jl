@@ -70,6 +70,7 @@ function evaluate(q::Quadratic, x::AbstractVector)::Real
     q.couplings === nothing || (value -= _couplingEnergy(q, x))
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: ζᴴ0ζ = 0
             ζ = _measure(q.layout, group, x) .+ group.β
             value -= real(innerProduct(ζ, multiply(group.C, ζ)))
         end
@@ -108,6 +109,7 @@ function pair(q::Quadratic, x::AbstractVector, Y::AbstractMatrix)::Real
     q.couplings === nothing || (value -= _couplingEnergy(q, Y))
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: Zᴴ0Z = 0
             Z = _measure(q.layout, group, Y)     # measurements Uᴴyₖ, columns
             value -= real(innerProduct(Z, multiply(group.C, Z)))
         end
@@ -136,8 +138,11 @@ q's device.
 """
 function constantTerm(q::Quadratic)::Real
     q.lowRank === nothing && return _explicitConstant(q)
+    # An equality group's term is βᴴ0β = 0.
     return _explicitConstant(q) -
-           sum(group -> real(innerProduct(group.β, multiply(group.C, group.β))),
+           sum(group -> group.hard ? zero(real(eltype(q))) :
+                        real(innerProduct(group.β,
+                                          multiply(group.C, group.β))),
                q.lowRank)
 end
 
@@ -171,6 +176,7 @@ function hPair(q::Quadratic, F̂::Lifted)::Real
     q.couplings === nothing || (value -= _couplingEnergy(q, B))
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: Zᴴ0Z = 0
             Z = _measurements(q.layout, group, F̂)
             value -= real(innerProduct(Z, multiply(group.C, Z)))
         end
@@ -312,8 +318,9 @@ end
 
 # An upper bound on ‖linearTerm(q)‖ = ‖b + Σ_t D_t o_t − Σ_g U_gC_gβ_g‖ that
 # forms no vector of length n, by the triangle inequality: ‖b‖ +
-# Σ_t ‖d_t ∘ o_t‖ + Σ_g ‖U_g‖_F‖C_gβ_g‖ (for the gradient's error bound in
-# the certificates, src/qcqp/slotCertificates.jl).
+# Σ_t ‖d_t ∘ o_t‖ + Σ_g ‖U_g‖_F‖C_gβ_g‖, an equality group's term zero with
+# its core (for the gradient's error bound in the certificates,
+# src/qcqp/slotCertificates.jl).
 function _linearTermBound(q::Quadratic)::Real
     RealT = real(eltype(q))
     bound = q.b === nothing ? zero(RealT) : RealT(norm(q.b))
@@ -321,7 +328,8 @@ function _linearTermBound(q::Quadratic)::Real
         (bound += sum(part -> sqrt(RealT(_sumOf(_productSquare, part.d,
                                                 part.o))), q.offsets))
     q.lowRank === nothing ||
-        (bound += sum(group -> RealT(norm(group.U)) *
+        (bound += sum(group -> group.hard ? zero(RealT) :
+                               RealT(norm(group.U)) *
                                RealT(norm(multiply(group.C, group.β))),
                       q.lowRank))
     return bound
@@ -364,6 +372,7 @@ function _evaluationScale(q::Quadratic{T}, x::AbstractVector,
     end
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group adds no terms
             ζ = _measure(q.layout, group, x) .+ group.β
             # On the host: r numbers each.
             z = _absMeasure(q.layout, group, x) .+ abs.(Array(group.β))
@@ -485,6 +494,7 @@ function _applyStored!(out::AbstractVecOrMat, q::Quadratic,
     q.couplings === nothing || _applyCouplings!(out, q, V)
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: U0UᴴV = 0
             Z = multiply(group.C, _measure(q.layout, group, V))   # C Uᴴ V
             _addFactorProduct!(out, q.layout, group, Z, true)
         end
@@ -525,6 +535,7 @@ function _hMul!(Ĝ::Lifted, q::Quadratic, F̂::Lifted)::Lifted
     q.couplings === nothing || _applyCouplings!(Ĝ.body, q, B, -1)
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: Û0Ûᴴf̂ⱼ = 0
             # C Ûᴴf̂ⱼ, then βᴴ C Ûᴴf̂ⱼ into the top row and U C Ûᴴf̂ⱼ into
             # the body.
             W = multiply(group.C, _measurements(q.layout, group, F̂))
@@ -553,6 +564,7 @@ function _stationaryRightHandSide!(rhs::AbstractVector, q::Quadratic,
     end
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: U0β = 0
             _addFactorProduct!(rhs, q.layout, group,
                                multiply(group.C, group.β), -1)
         end

@@ -77,12 +77,14 @@ function traceInner(q1::Quadratic, q2::Quadratic)::Real
     if q1.lowRank !== nothing          # Tr(L₁H₂) = −Σ_g Tr(C_g Û_gᴴH₂Û_g)
         explicit = _explicitPart(q2)
         for group in q1.lowRank
+            group.hard && continue        # an equality group: Tr(0·G) = 0
             G = _gram(explicit, _flatFactor(q1.layout, group))
             value -= real(_traceProduct(group.C, G))
         end
     end
     if q2.lowRank !== nothing          # Tr(Q̂₁L₂) = −Σ_h Tr(C_h Û_hᴴQ̂₁Û_h)
         for group in q2.lowRank
+            group.hard && continue        # an equality group: Tr(0·G) = 0
             G = _gram(q1, _flatFactor(q2.layout, group))
             value -= real(_traceProduct(group.C, G))
         end
@@ -123,6 +125,7 @@ function homogeneousMatrix(q::Quadratic{T})::AbstractMatrix{T} where {T}
     end
     if q.lowRank !== nothing
         for group in q.lowRank
+            group.hard && continue        # an equality group: Û0Ûᴴ = 0
             rows = size(group.U, 1)
             Û = similar(group.U, T, rows + 1, _rank(group))
             view(Û, 1, :) .= conj.(group.β)
