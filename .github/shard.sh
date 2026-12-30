@@ -18,13 +18,14 @@ set -euo pipefail
 
 A="test_lagrangian.jl test_blockedSolve.jl test_ruleFields.jl test_linalg.jl"
 B="test_stress.jl test_mixedRules.jl test_ruleFamily.jl test_underlying.jl"
-C="test_ruleSolve.jl test_lagrangianNeeds.jl test_runs.jl test_setups.jl"
+C="test_ruleSolve.jl test_lagrangianNeeds.jl test_runs.jl"
 D="test_equalities.jl test_lifted.jl"
 E="test_conformance.jl test_barrierModel.jl test_quadratic.jl test_rules.jl"
 F="test_columnBasis.jl test_mixed.jl"
 G="test_solve.jl test_ruleParameter.jl test_blocks.jl test_pointwise.jl"
 G="$G test_blockPlan.jl test_manual.jl"
 H="test_retract.jl test_ruleLagrangian.jl test_heldLagrangian.jl"
+H="$H test_setups.jl"
 
 S1="test_columnBasis.jl test_lifted.jl test_linalg.jl test_blocks.jl"
 S2="test_stress.jl test_solve.jl test_blockedSolve.jl test_barrierModel.jl"
