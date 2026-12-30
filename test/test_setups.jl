@@ -9,6 +9,11 @@
 # it does not answer. The table is checked against the methods there are,
 # both ways. The table, `SETUPS`, comes after what it names: the verbs, the
 # cases and the references.
+#
+# Not in the table: the setup that eliminates a span by products
+# (`_WallSetup{<:_ComplementProducts}`, src/solve/wallProducts.jl), which
+# no direct solve is made through (`_wallSolve!` drives it; its tests are
+# test_solve.jl's and test_lagrangian.jl's).
 
 # -----------------------------------------------------------------------------
 # The verbs
@@ -37,6 +42,14 @@ const DRIVEN_VERBS =
      :_setupCoreRank, :_setupReformations, :_setupZeroShiftError,
      KEPT_VERBS...)
 
+# What a direct setup of a quadratic with rule parts does not answer,
+# though its type has the methods: whether the working precision resolves
+# its system (asked of a solve whose terms may cancel, which one with rule
+# parts is not refined for), and a caller's columns by the split (a slot's
+# solve of columns with rule parts is the direct solve's,
+# src/qcqp/slots.jl).
+const RULE_DECLINES = (:_isResolved, :_splitSolve!)
+
 # The tolerance of the direct setups' status in the battery, wide enough
 # that an eigenvalue a hundredth of the window from zero, and one a hundred
 # windows from it, are both far above the rounding of A.
@@ -49,17 +62,34 @@ answers(verb::Symbol, setup)::Bool =
                      Tuple{AbstractMatrix, typeof(setup), Vararg{Any}} :
                      Tuple{typeof(setup), Vararg{Any}}))
 
+# A verb asked of a setup as the package asks it, with columns G.
+function ask(verb::Symbol, setup, q, G, workspace)
+    f = getfield(Quadratics, verb)
+    verb === :_setupSolve! &&
+        return f(similar(G), setup, q, copy(G), false, workspace)
+    verb in FILLING_VERBS &&
+        return f(similar(G), setup, q, copy(G), workspace)
+    verb === :_setupEltype && return f(setup, G)
+    verb === :_sameSpan && return f(setup, nothing)
+    verb === :_setupCheckStart &&
+        return f(setup, InertiaCount(eltype(G)), workspace)
+    return f(setup)
+end
+
 # -----------------------------------------------------------------------------
 # The cases
 # -----------------------------------------------------------------------------
 
 # A case of a setup: a quadratic on the host with its reference, the
 # columns of the wall's span that the setup is made with (nothing without
-# one), and whether the case is tame: every eigenvalue far outside the
-# status's window.
-function setupCase(label, host; wall = nothing, tame = true)
+# one), whether the case is tame (every eigenvalue far outside the
+# status's window), the options of the method that it is solved with
+# beside the entry's, and whether those starve a rule block's iterations,
+# so that its solves do not reach the rule's tolerance.
+function setupCase(label, host; wall = nothing, tame = true, options = (;),
+                   starved = false)
     ref = heldReference(host)
-    return (; label, host, wall, ref, tame)
+    return (; label, host, wall, ref, tame, options, starved)
 end
 
 # The largest magnitude of the diagonal, the scale of the status's window
@@ -141,6 +171,29 @@ function clusteredQuadratic(rng, T; flips = 0)
     return Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d),
                         blockSizes = fill(size, blocks), lowRank = groups)
 end
+
+# Quadratics with a rule part (`ruleQuadratic`: a rule on block 1, package
+# blocks coupled to it, factor groups across both): an operator rule and a
+# port rule, definite, and an operator rule with negative eigenvalues.
+# `factorization`: whether the rule gives one, or its blocks are solved by
+# iterations; among the latter the last is starved: no preconditioner, and
+# one iteration in one step of refinement.
+ruleCases(rng, T; factorization = true) =
+    [setupCase("an operator rule",
+               ruleQuadratic(rng, T; kind = :operator, shift = 8.0,
+                             factorization, preconditioner = :spectral)),
+     setupCase("a port rule",
+               ruleQuadratic(rng, T; kind = :ports, shift = 8.0,
+                             factorization, preconditioner = :diagonal)),
+     factorization ?
+     setupCase("an operator rule, indefinite",
+               ruleQuadratic(rng, T; kind = :operator)) :
+     setupCase("an operator rule, its iterations starved",
+               ruleQuadratic(rng, T; kind = :operator, m = 20,
+                             factorization, preconditioner = :identity);
+               options = (; ruleIterations = 1, ruleRefinementSteps = 1),
+               starved = true)]
+iterativeCases(rng, T) = ruleCases(rng, T; factorization = false)
 
 chunkedCases(rng, T) =
     [setupCase("definite", clusteredQuadratic(rng, T)),
@@ -241,44 +294,68 @@ sameOptions(a, b)::Bool =
 # -----------------------------------------------------------------------------
 
 # The table. An entry: the setup's type; the method that it is made with
-# in element type T; its cases; how it is made of a case; the functions of
+# in element type T, with a case's options; its cases; how it is made of a
+# case; the functions of
 # the level above the verbs, the solve from the setup with its result and a
-# caller's columns with theirs (nothing for a setup that no direct solve is
-# made through); and the verbs that it answers.
+# caller's columns with theirs (nothing for a setup that no direct solve,
+# or no split solve of columns, is made through); the verbs that it
+# answers; those that it declines, though its type has their methods; and
+# whether its solves are inexact (a rule block solved by iterations), so
+# that the solve's status follows the residual.
+directMethod(T; options...) =
+    DirectSolve(T; singularTolerance = WINDOW, options...)
 const SETUPS = [
     (name = "the whole quadratic", type = Quadratics._DirectSetup,
-     method = T -> DirectSolve(T; singularTolerance = WINDOW),
+     method = directMethod,
      cases = wholeCases,
      make = (case, method, workspace) ->
          Quadratics._directSetup(method, case.q, workspace),
      solve = Quadratics._directSolve!,
      columns = Quadratics._splitSolveCertified!,
-     verbs = DRIVEN_VERBS),
+     verbs = DRIVEN_VERBS, declines = (), inexact = false),
     (name = "a block plan's chunks", type = Quadratics._ChunkedSetup,
-     method = T -> DirectSolve(T; singularTolerance = WINDOW),
+     method = directMethod,
      cases = chunkedCases,
      make = (case, method, workspace) ->
          Quadratics._directSetup(method, case.q, workspace,
                                  blockPlan(case.q; path = :blocks)),
      solve = Quadratics._directSolve!,
      columns = Quadratics._splitSolveCertified!,
-     verbs = DRIVEN_VERBS),
+     verbs = DRIVEN_VERBS, declines = (), inexact = false),
     (name = "the wall's span eliminated", type = Quadratics._WallSetup,
-     method = T -> DirectSolve(T; singularTolerance = WINDOW),
+     method = directMethod,
      cases = wallCases,
      make = (case, method, workspace) ->
          Quadratics._wallSetup(method, case.q, case.wall, workspace,
                                blockPlan(case.q; path = :whole)),
      solve = Quadratics._directSolve!,
      columns = Quadratics._splitSolveCertified!,
-     verbs = DRIVEN_VERBS),
+     verbs = DRIVEN_VERBS, declines = (), inexact = false),
+    (name = "a quadratic with a rule part, factored",
+     type = Quadratics._DirectSetup,
+     method = directMethod,
+     cases = ruleCases,
+     make = (case, method, workspace) ->
+         Quadratics._directSetup(method, case.q, workspace),
+     solve = Quadratics._directSolve!, columns = nothing,
+     verbs = Tuple(setdiff(DRIVEN_VERBS, RULE_DECLINES)),
+     declines = RULE_DECLINES, inexact = false),
+    (name = "a quadratic with a rule part solved by iterations",
+     type = Quadratics._DirectSetup,
+     method = directMethod,
+     cases = iterativeCases,
+     make = (case, method, workspace) ->
+         Quadratics._directSetup(method, case.q, workspace),
+     solve = Quadratics._directSolve!, columns = nothing,
+     verbs = Tuple(setdiff(DRIVEN_VERBS, RULE_DECLINES)),
+     declines = RULE_DECLINES, inexact = true),
     (name = "conjugate gradients' set-up, kept", type = Quadratics._CGKept,
-     method = T -> ConjugateGradient(T),
+     method = (T; options...) -> ConjugateGradient(T; options...),
      cases = keptCases,
      make = (case, method, workspace) ->
          Quadratics._cgKept(method, workspace, nothing),
      solve = nothing, columns = nothing,
-     verbs = KEPT_VERBS)]
+     verbs = KEPT_VERBS, declines = (), inexact = false)]
 
 # -----------------------------------------------------------------------------
 # The battery
@@ -292,6 +369,9 @@ const SETUPS = [
 const FORWARD = 4
 const RESIDUAL = 16
 const FACTORIZATION = 64
+# And where a rule block is solved by iterations, in units of the rule's
+# tolerance and of κ: a solve's forward error.
+const ITERATED = 4
 
 @testset "the seam's table: every verb is a column, and a setup answers \
           the verbs that its entry lists and no other" begin
@@ -299,14 +379,23 @@ const FACTORIZATION = 64
     @test issetequal(SEAM_VERBS, DRIVEN_VERBS)
     for entry in SETUPS
         @test issubset(entry.verbs, SEAM_VERBS)
-        @test (entry.solve === nothing) == (entry.columns === nothing)
+        @test issubset(entry.declines, SEAM_VERBS)
+        @test isempty(intersect(entry.verbs, entry.declines))
+        @test entry.columns === nothing || entry.solve !== nothing
         T = Float64
         method = entry.method(T)
         case = first(entry.cases(Xoshiro(1), T))
-        setup = entry.make((; case..., q = case.host), method, Workspace())
+        q = case.host
+        setup = entry.make((; case..., q), method, Workspace())
         @test setup isa entry.type
         for verb in SEAM_VERBS
-            @test answers(verb, setup) == (verb in entry.verbs)
+            @test answers(verb, setup) ==
+                  (verb in entry.verbs || verb in entry.declines)
+        end
+        # A verb that the entry declines is not answered in silence.
+        G = rnd(Xoshiro(2), T, q.n, 2)
+        for verb in entry.declines
+            @test_throws Exception ask(verb, setup, q, G, Workspace())
         end
     end
 end
@@ -342,18 +431,24 @@ end
                                               T in machineTypes(B)
     rng = Xoshiro(20261230)
     RealT = real(T)
-    method = entry.method(T)
     asks(verb) = verb in entry.verbs
+    (; inexact) = entry
     for hostCase in entry.cases(rng, T)
         case = (; hostCase..., q = B.to(hostCase.host),
                 wall = hostCase.wall === nothing ? nothing :
                        B.to(hostCase.wall))
-        (; q, ref, tame) = case
+        (; q, ref, tame, starved) = case
+        @test !starved || inexact
         n = q.n
         workspace = Workspace()
+        method = entry.method(T; case.options...)
         setup = entry.make(case, method, workspace)
         @test setup isa entry.type
         κ = solveCondition(hostCase)
+        # What one solve through the setup is held to: the rounding of a
+        # factorization, or the tolerance of a rule block's iterations.
+        accuracy = inexact ? ITERATED * κ * method.ruleTolerance :
+                             FORWARD * κ * eps(RealT)
         normA = Float64(opnorm(ref.A))
         G = B.to(rnd(rng, T, n, 2))
         fields = fieldsOnS(ref, Array(G))
@@ -370,10 +465,14 @@ end
         end
 
         # The counts' status and count of negative eigenvalues, by the
-        # rule on the exact eigenvalues at the window's two ends.
-        if entry.solve !== nothing
+        # rule on the exact eigenvalues at the window's two ends; without
+        # a count where a rule block has no factorization to count by.
+        if entry.solve !== nothing && !inexact
             @test setup.status === status
             @test setup.negativeCount == count
+        elseif entry.solve !== nothing
+            @test setup.status === :converged
+            @test setup.negativeCount === nothing
         end
 
         # The element type of a solve: the quadratic's and the columns'.
@@ -385,13 +484,14 @@ end
             end
         end
 
-        # AX = G, to FORWARD κε; the same a second time (`again`).
+        # AX = G, to the setup's accuracy; the same a second time
+        # (`again`).
         if asks(:_setupSolve!)
             for again in (false, true)
                 X = B.to(zeros(T, n, 2))
                 @test Quadratics._setupSolve!(X, setup, q, copy(G), false,
                                               workspace; again) === X
-                @test errorOf(X, fields) <= FORWARD * κ * eps(RealT)
+                starved || @test errorOf(X, fields) <= accuracy
                 @test B.name == "CPU" || X isa B.array
             end
         end
@@ -404,13 +504,14 @@ end
                                                workspace) === Δ
             reference = case.wall === nothing ? fields :
                         complementSolve(hostCase, Array(G))
-            @test errorOf(Δ, reference) <= FORWARD * κ * eps(RealT)
+            starved || @test errorOf(Δ, reference) <= accuracy
         end
 
-        # No rule block is solved by iterations here; and where the
+        # Whether a rule block is solved by iterations; and where the
         # working precision resolves the system, the solutions have digits
         # in every direction.
-        asks(:_setupInexact) && @test !Quadratics._setupInexact(setup)
+        asks(:_setupInexact) &&
+            @test Quadratics._setupInexact(setup) == inexact
         if asks(:_isResolved)
             resolved = Quadratics._isResolved(setup)
             @test resolved || !tame
@@ -437,16 +538,19 @@ end
         # The factorizations' backward errors: none without couplings, and
         # at σ = 0 no more than the largest.
         coupled = case.host.couplings !== nothing
+        backward = inexact ? method.ruleTolerance :
+                             FACTORIZATION * eps(RealT)
         if asks(:_setupFactorizationError)
             error = Quadratics._setupFactorizationError(setup)
-            @test error isa Float64 &&
-                  0 <= error <= FACTORIZATION * eps(RealT)
+            # Starved iterations show in it: the certificate of a setup
+            # whose rule block was not solved.
+            @test error isa Float64 && error >= 0 &&
+                  (error <= backward) == !starved
             @test coupled || error == 0
         end
         if asks(:_setupZeroShiftError)
             error = Quadratics._setupZeroShiftError(setup)
-            @test error isa Float64 &&
-                  0 <= error <= FACTORIZATION * eps(RealT)
+            @test error isa Float64 && 0 <= error <= backward
             @test coupled || error == 0
             asks(:_setupFactorizationError) &&
                 @test error <= Quadratics._setupFactorizationError(setup)
@@ -491,7 +595,12 @@ end
         # What a direct check of the same quadratic starts from: nothing,
         # or a start from which the check brackets the least eigenvalue
         # and counts the negative ones.
-        if asks(:_setupCheckStart)
+        if asks(:_setupCheckStart) && inexact
+            # A rule block without a factorization gives no count to
+            # start from, and the checks by counts say so.
+            @test_throws RuleUnsupportedError Quadratics._setupCheckStart(
+                setup, DirectEigen(T), Workspace())
+        elseif asks(:_setupCheckStart)
             for check in (DirectEigen(T), InertiaCount(T))
                 start = Quadratics._setupCheckStart(setup, check,
                                                     Workspace())
@@ -521,10 +630,22 @@ end
                                  projector)
             reference = W === nothing ? onS(ref) : fields
             @test result.x === out
-            @test errorOf(out, reference) <= FORWARD * κ * eps(RealT)
-            @test result.status === status
-            @test result.negativeCount == count
-            @test result.residual <= RESIDUAL * eps(RealT)
+            if inexact
+                # The status follows the residual (the manual,
+                # `DirectSolve`): converged where the iterations reached
+                # the rule's tolerance, with solutions to that accuracy,
+                # and out of iterations where they were starved.
+                @test (result.residual <= method.ruleTolerance) == !starved
+                @test result.status ===
+                      (starved ? :maxIterations : :converged)
+                @test result.negativeCount === nothing
+                starved || @test errorOf(out, reference) <= accuracy
+            else
+                @test errorOf(out, reference) <= accuracy
+                @test result.status === status
+                @test result.negativeCount == count
+                @test result.residual <= RESIDUAL * eps(RealT)
+            end
             if W !== nothing && asks(:_setupNormA)
                 @test trueResidual(hostCase, out, G,
                                    Quadratics._setupNormA(setup)) <=
@@ -544,6 +665,7 @@ end
         # A caller's columns from the setup, with their result; and for a
         # refinement's correction, where a setup with the span solves the
         # complement's part alone.
+        entry.columns === nothing && continue
         for correction in (false, true)
             Z = B.to(zeros(T, n, 2))
             result = entry.columns(Z, setup, method, q, copy(G), workspace;
