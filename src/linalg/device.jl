@@ -30,6 +30,11 @@ solveLU(::DeviceBackend, A::AbstractMatrix,
 factorLU(::DeviceBackend, A::AbstractMatrix)::LUFactorization =
     factorLU(Array(A))
 
+solveTriangular(::DeviceBackend, A::AbstractMatrix, B::AbstractVecOrMat;
+                upper::Bool = false, adjoint::Bool = false,
+                unit::Bool = false)::AbstractVecOrMat =
+    _onDeviceOf(B, solveTriangular(Array(A), Array(B); upper, adjoint, unit))
+
 choleskySolve(::DeviceBackend, A::AbstractMatrix,
               B::AbstractVecOrMat)::AbstractVecOrMat =
     _onDeviceOf(B, choleskySolve(Array(A), Array(B)))

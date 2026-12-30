@@ -188,7 +188,8 @@ function _scaledCondition(B::Matrix)::Real
     norms = vec(sqrt.(real.(sum(abs2, B; dims = 1))))
     all(>(0), norms) || return RealT(Inf)
     scaled = B ./ transpose(norms)
-    inverse = solveLU(scaled, Matrix{eltype(B)}(I, size(B)...))
+    inverse = solveTriangular(scaled, Matrix{eltype(B)}(I, size(B)...);
+                              upper = true)
     all(isfinite, inverse) || return RealT(Inf)
     G, H = multiply(scaled', scaled), multiply(inverse', inverse)
     return RealT(sqrt(_gramNorm²(hermitianPart(G)) *

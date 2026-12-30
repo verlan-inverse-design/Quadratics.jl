@@ -489,6 +489,73 @@ DEBUGGING &&
     @test isPositiveDefinite(backend, H)
     @test !isPositiveDefinite(backend, -H)
     @test_throws PosDefException choleskySolve(backend, -H, B)
+
+    # A triangular solve reads one triangle of its matrix, as it is or as
+    # its adjoint, with its diagonal or with ones in its place: each of the
+    # eight against the triangle multiplied back, with NaN wherever it is
+    # not to read.
+    A = rnd(rng, T, n, n) ./ n + 2I
+    for upper in (false, true), adjoint in (false, true), unit in (false, true)
+        marked = copy(A)
+        for j in 1:n, i in 1:n
+            (upper ? i > j : i < j) && (marked[i, j] = T(NaN))
+            unit && i == j && (marked[i, j] = T(NaN))
+        end
+        triangle = upper ? triu(A) : tril(A)
+        unit && (triangle[diagind(triangle)] .= one(T))
+        adjoint && (triangle = Matrix(triangle'))
+        X = solveTriangular(backend, marked, B; upper, adjoint, unit)
+        @test X isa Matrix{T} && size(X) == size(B)
+        @test norm(triangle * X - B) <= tol * norm(triangle) * norm(X)
+        # A vector is solved as a column is, to rounding: faer and BLAS
+        # take the columns of a right-hand side together.
+        x = solveTriangular(backend, marked, B[:, 1]; upper, adjoint, unit)
+        @test x isa Vector{T}
+        @test x ≈ X[:, 1] rtol = tol
+    end
+    # The adjoint as a wrapper is the same solve: A' has A's lower triangle,
+    # conjugated, as its upper one.
+    @test solveTriangular(backend, A', B; upper = true) ≈
+          solveTriangular(backend, A, B; adjoint = true) rtol = tol
+    # A leading block of a larger array, as the columns' basis hands its
+    # factor over (and rows and columns two apart): the block's own solve,
+    # and nothing written to the arguments.
+    wide, kept = rnd(rng, T, 2n, 2n) ./ n + 2I, copy(B)
+    held = copy(wide)
+    @test isequal(solveTriangular(backend, view(wide, 1:n, 1:n), B),
+                  solveTriangular(backend, wide[1:n, 1:n], B))
+    @test solveTriangular(backend, view(wide, 1:2:2n, 1:2:2n), B;
+                          upper = true) ≈
+          solveTriangular(backend, wide[1:2:2n, 1:2:2n], B; upper = true) rtol =
+              tol
+    @test isequal(wide, held) && isequal(B, kept)
+    # An exactly zero entry of the diagonal throws, with its place, unless
+    # ones stand in the diagonal's place; a solution that overflows comes
+    # back as it is.
+    singular = copy(A)
+    singular[4, 4] = 0
+    @test_throws SingularException(4) solveTriangular(backend, singular, B)
+    @test all(isfinite, solveTriangular(backend, singular, B; unit = true))
+    real(T) === BigFloat ||
+        @test !isfinite(solveTriangular(backend, T[1e-30 0; 0 1],
+                                        T[floatmax(real(T)), 1])[1])
+    @test size(solveTriangular(backend, A, zeros(T, n, 0))) == (n, 0)
+    @test size(solveTriangular(backend, zeros(T, 0, 0),
+                               zeros(T, 0, 2))) == (0, 2)
+    @test_throws DimensionMismatch solveTriangular(backend, A,
+                                                   rnd(rng, T, n + 1))
+    @test_throws DimensionMismatch solveTriangular(backend, A[:, 1:n-1], b)
+    # The inverse of a unit lower triangle, which the certificate of a
+    # count takes: unit lower triangular itself, exactly.
+    for order in (1, 2, n, 40)
+        L = Matrix(UnitLowerTriangular(rnd(rng, T, order, order) ./ order))
+        X = Quadratics._unitLowerInverse(backend, L)
+        @test X isa Matrix{T} && all(isone, diag(X)) &&
+              all(iszero, triu(X, 1))
+        @test norm(L * X - I) <= tol * norm(X)
+        backend == linearAlgebraBackend(L) &&
+            @test isequal(Quadratics._unitLowerInverse(L), X)
+    end
 end
 
 DEBUGGING &&
@@ -857,6 +924,10 @@ end
         end
         X = solveLU(factorLU(Hd), bd)
         @test X isa JLArray && isequal(Array(X), Array(solveLU(Hd, bd)))
+        X = solveTriangular(Hd, bd; upper = true, adjoint = true)
+        @test X isa JLArray
+        @test isequal(Array(X), solveTriangular(H, Array(bd); upper = true,
+                                                adjoint = true))
         values, V = hermitianEigen(Hd)
         @test values isa JLArray && V isa JLArray
         @test Array(values) ≈ hermitianEigen(H)[1] rtol = tol

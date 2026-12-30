@@ -86,6 +86,36 @@ function _substitute!(::FaerBackend, F::LUFactorization,
     return X
 end
 
+# faer's substitution on the triangle named, the adjoint as the transposed
+# and conjugated view of the same data, whose triangle is the other one.
+function solveTriangular(::FaerBackend, A::AbstractMatrix, B::AbstractVecOrMat;
+                         upper::Bool = false, adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    X = _triangularSolution(eltype(A), A, B, unit)
+    isempty(X) && return X
+    _requireFaer()
+    status = GC.@preserve A X begin
+        triangle = _faerView(A)
+        adjoint && (triangle = _transposed(triangle, true))
+        _faerTriangularSolve!(triangle, upper == adjoint, unit, _faerView(X))
+    end
+    _checkFaerStatus(status, "solveTriangular")
+    return X
+end
+
+# faer's inverse of a unit triangle, written below the identity's diagonal.
+function _unitLowerInverse(::FaerBackend, L::AbstractMatrix)::Matrix
+    N = _checkSquare(L)
+    X = Matrix{eltype(L)}(I, N, N)
+    N <= 1 && return X
+    _requireFaer()
+    L = _factorizable(L)
+    status = GC.@preserve L X _faerUnitLowerInverse!(_faerView(L),
+                                                     _faerView(X))
+    _checkFaerStatus(status, "the inverse of a unit lower triangle")
+    return X
+end
+
 function choleskySolve(::FaerBackend, A::AbstractMatrix,
                        B::AbstractVecOrMat)::AbstractVecOrMat
     _checkSquare(A)
@@ -236,6 +266,8 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
     eigenvaluesName = Symbol("faerHermitianEigenvalues", suffix)
     lbltName = Symbol("faerLblt", suffix)
     lbltFactorsName = Symbol("faerLbltFactors", suffix)
+    triangularName = Symbol("faerTriangularSolve", suffix)
+    unitLowerInverseName = Symbol("faerUnitLowerInverse", suffix)
     @eval begin
         function _faerMatmul!(C::_FaerView{$T}, A::_FaerView{$T},
                               B::_FaerView{$T}, α::$RealT,
@@ -272,6 +304,24 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
                    Ptr{Csize_t}, Ptr{$T}, Csize_t, Cssize_t, Cssize_t),
                   A.pointer, A.rows, A.rowStride, A.colStride, permutation,
                   inverse, X.pointer, X.cols, X.rowStride, X.colStride)
+        end
+
+        function _faerTriangularSolve!(A::_FaerView{$T}, lower::Bool,
+                                       unit::Bool, X::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(triangularName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t, Bool, Bool, Bool,
+                   Ptr{$T}, Csize_t, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.rowStride, A.colStride, lower, unit,
+                  A.conjugate, X.pointer, X.cols, X.rowStride, X.colStride)
+        end
+
+        function _faerUnitLowerInverse!(L::_FaerView{$T},
+                                        X::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(unitLowerInverseName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  L.pointer, L.rows, L.rowStride, L.colStride,
+                  X.pointer, X.rowStride, X.colStride)
         end
 
         function _faerCholeskySolve!(A::_FaerView{$T},

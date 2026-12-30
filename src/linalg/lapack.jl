@@ -49,6 +49,30 @@ function _substitute!(::LapackBackend, F::LUFactorization,
     return X
 end
 
+# LinearAlgebra's substitution on the triangle named: LAPACK's trtrs where
+# the columns are contiguous, its own loops otherwise.
+function solveTriangular(::LapackBackend, A::AbstractMatrix,
+                         B::AbstractVecOrMat; upper::Bool = false,
+                         adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    X = _triangularSolution(eltype(A), A, B, unit)
+    isempty(X) && return X
+    upper && return _substituted!(unit ? UnitUpperTriangular(A) :
+                                         UpperTriangular(A), X, adjoint)
+    return _substituted!(unit ? UnitLowerTriangular(A) : LowerTriangular(A),
+                         X, adjoint)
+end
+
+# (Apart from the method above, so that each wrapper's solve is compiled
+# for its type.)
+_substituted!(triangle::AbstractMatrix, X::AbstractVecOrMat,
+              adjoint::Bool)::AbstractVecOrMat =
+    ldiv!(adjoint ? triangle' : triangle, X)
+
+# LAPACK's trtri, blocked, on a copy.
+_unitLowerInverse(::LapackBackend, L::AbstractMatrix)::Matrix =
+    LAPACK.trtri!('L', 'U', Matrix(L))
+
 function choleskySolve(::LapackBackend, A::AbstractMatrix,
                        B::AbstractVecOrMat)::AbstractVecOrMat
     _checkSquare(A)
