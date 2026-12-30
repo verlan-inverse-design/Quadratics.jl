@@ -426,7 +426,7 @@ Items are **RS1** to **RS37**, marked **Q** or **P** as the plan's are.
 
 **Beside W25 to W27.** The next session's work (`plan.md`, §5.8 to §5.10) gives the solve a factored form of its own beside the families', and is to take the place of the common basis of a group's columns, of the refinement for terms that cancel within a block, and, with W26, of the refinement between groups. Its prototype is in scripts and touches no source (Sean, 2026-12-26). So this plan and that work meet in three places, and are kept apart in them:
 
-- `solve/columnBasis.jl` and the first half of `solve/refinement.jl` (1 163 and about 700 lines) are moved with their files and not reworked: RS6's part in the columns' basis and RS12's two callers there wait, and nothing here merges or tunes the refinement's loops.
+- `solve/columnBasis.jl` and the first half of `solve/refinement.jl` (1 163 and about 700 lines) are moved with their files and not reworked: RS6's part in the columns' basis waits, and nothing here merges or tunes the refinement's loops (RS12's two callers there no longer wait: built with it on 2026-12-30, the basis's type and passes untouched).
 - The provider of A's structure at a shift (RS16) is the place where a solve's factored form is built once it exists; its design waits for the prototype's report, and it is built before that session builds, so that the new form goes into one place and not eight.
 - The cost that the session is to remove is level two's first (§2.1, 6). Until it does, the columns refined together (RS35; merged since, as #36) is the small change that returns most of it.
 
@@ -457,12 +457,12 @@ Built on 2026-12-28 (the notes' §9, "Nothing computed twice"; the playground's 
 
 ### Stage 3. The interface completed
 
-Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"): of RS11, `hermitianPart` at its sites and `_onHost` for `Array(multiply(…))`; of RS14, `gramRange` and `hermitianPencil`, with the walls' and the barrier model's callers; of RS15, the eigenvalues alone where the vectors were discarded. Left:
+Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"): of RS11, `hermitianPart` at its sites and `_onHost` for `Array(multiply(…))`; of RS14, `gramRange` and `hermitianPencil`, with the walls' and the barrier model's callers; of RS15, the eigenvalues alone where the vectors were discarded.
+Built on 2026-12-30 (the notes' §8, "Triangular solves", and §9's record): RS12, `solveTriangular` on the four backends with every caller, those of the columns' basis included (Sean, 2026-12-29), and the inverse of a unit lower triangle as a routine of each backend, where a substitution on the identity would cost half as much again. Left:
 
 | item | what | bits |
 |---|---|---|
 | **RS11**, the rest (**Q**) | `hermitianInertia` as `_factorLBLt(…).inertia` (one Rust export in four types goes: the bridge is rebuilt); `isPositiveDefinite` given the caller that does its work by hand (`_stiffNegative`, with the refinement's file); `multiply` for the plain products of the composition's count. | identical, but for faer's product in BLAS's place |
-| **RS12** (**Q**) | `solveTriangular` on the four backends; its callers `_scaledCondition` and `_unitLowerInverse` (with it `_certifiedInverse`); those of `columnBasis.jl` wait for W27. | moves: faer for LAPACK in the last bits |
 | **RS13** (**Q**) | `hermitianProduct`, with the device's rule for XᴴX inside it; the Gram sites, `_weightedGram`, `_wallParts`. | moves where the triangular product rounds otherwise |
 | **RS14**, the rest (**Q**) | `orthonormalBasis` and `ritzPairs` public, every threshold an argument, with the dual solve's four sites (stage 5). | identical where the arguments reproduce each site |
 | **RS15**, second half (**Q**) | The bisection of `_bisectedBound` replaced (row 13, its second half): with RS27, in stage 6, whose re-measurement of the split certificate it needs. | moves: the bound itself, within its allowance |

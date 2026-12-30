@@ -1239,7 +1239,7 @@ A similarity by $\mathbf{S}$, on each block of $\mathbf{M}$ the square root of i
 ```
 
 formed from right to left on the ones vector, every term nonnegative, and $\kappa\le 1/2$ certifies the count, the half covering the rounding of $\kappa$ itself.
-$`\lvert\mathbf{L}^{-1}\rvert`$ is bounded first by the inverse of $\mathbf{L}$'s comparison matrix (unit diagonal, $`-\lvert l_{ij}\rvert`$ below it), two substitutions in $O(N^{2})$, and where that fails by $\mathbf{L}^{-1}$ itself (`trtri`, $N^{3}/3$ more): the comparison matrix compounds along every path of the elimination, which on a dense $\mathbf{L}$ overestimates by orders (on random Hermitian matrices of order 100 and 300, $\kappa$ of $10^{20}$ and $10^{81}$ by it, $2.4\times 10^{-6}$ by $\mathbf{L}^{-1}$ at 300).
+$`\lvert\mathbf{L}^{-1}\rvert`$ is bounded first by the inverse of $\mathbf{L}$'s comparison matrix (unit diagonal, $`-\lvert l_{ij}\rvert`$ below it), two substitutions in $O(N^{2})$, and where that fails by $\mathbf{L}^{-1}$ itself (`_unitLowerInverse`, each backend's inverse of a triangle, §8: $N^{3}/3$ more): the comparison matrix compounds along every path of the elimination, which on a dense $\mathbf{L}$ overestimates by orders (on random Hermitian matrices of order 100 and 300, $\kappa$ of $10^{20}$ and $10^{81}$ by it, $2.4\times 10^{-6}$ by $\mathbf{L}^{-1}$ at 300).
 Where neither bound certifies it (a shift on or near an eigenvalue of $\mathbf{B}$, or a singular one), the count is the factorization's with the bounds of Weyl's and Ostrowski's theorems (`_inertiaBounds`): $\mathbf{M}$'s eigenvalues below $-t$ are negative ones of $\mathbf{B}$ and those above $t$ positive ones, $`t = \lVert\boldsymbol{\Gamma}\rVert_{\infty}\lVert\mathbf{M}(\mathbf{L})^{-1}\rVert_{1}\lVert\mathbf{M}(\mathbf{L})^{-1}\rVert_{\infty}`$, and it decides only what its bounds do.
 On a bordered system of order at most 200 such a count is first taken again, with $\mathbf{B}$ formed from its pieces in the extended precision, and is that one's, certified or with its own bounds (`_certifiedNegativeInertia`: "B formed again", below, the revision of Sean's decision of 2026-12-17, "Without the extended precision"); above that order, and for a matrix without pieces, there is no extended precision. Until 2026-12-17 such a count was taken again from the same stored $\mathbf{B}$, converted exactly and factored in Double64 by the reference's elimination, whose count stood where its own certificate held.
 Rows of $\mathbf{B}$ that are exactly zero are set aside first, each an exact zero eigenvalue.
@@ -2804,21 +2804,21 @@ Decisions of the fourth design discussion (2026-11-17), with the LAPACK route of
 The code is `src/linalg/` (`backends.jl` for the interface and its dispatch, one file per backend; beside them `inertiaCertificate.jl` for the certificate of an LBLᴴ factorization's inertia, `pivotedFactor.jl` for the factorization of a group's core and `twoByTwo.jl` for the kernels on a 2 × 2 block, each on the host in any element type) and the Rust bridge in `rust/` (`rust/src/lib.rs`), built by `deps/build.jl`.
 
 Structure comes first: the quadratic type keeps diagonal, factored and pointwise parts apart, so the dense work is $r\times n$ products and small factorizations.
-That remaining work goes through one interface (`multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, and the internal `_amdOrder` for the sparse orderings) with four implementations, chosen by `linearAlgebraBackend` from the array and element types:
+That remaining work goes through one interface (`multiply!`, `innerProduct`, `solveLU` and `factorLU`, `solveTriangular`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, and the internal `_amdOrder` for the sparse orderings and `_unitLowerInverse` for the certificate of a count) with four implementations, chosen by `linearAlgebraBackend` from the array and element types:
 
 - **`FaerBackend`**, the default for CPU arrays of Float32, Float64, ComplexF32 and ComplexF64 wherever its library is built (below, "An install without Rust").
-  The Rust library wraps faer behind a C ABI: products (with conjugation flags), LU with partial pivoting, Cholesky, the self-adjoint eigendecomposition, the $\mathbf{L}\mathbf{B}\mathbf{L}^{\intercal}$ factorization with faer's default pivoting (`PartialDiag`: Bunch–Kaufman's partial pivoting that also searches the rest of the diagonal; only $\mathbf{B}$ is returned, for the inertia) and the approximate minimum degree ordering.
+  The Rust library wraps faer behind a C ABI: products (with conjugation flags), LU with partial pivoting, substitution with a triangle and the inverse of a unit one, Cholesky, the self-adjoint eigendecomposition, the $\mathbf{L}\mathbf{B}\mathbf{L}^{\intercal}$ factorization with faer's default pivoting (`PartialDiag`: Bunch–Kaufman's partial pivoting that also searches the rest of the diagonal; only $\mathbf{B}$ is returned, for the inertia) and the approximate minimum degree ordering.
   Arrays and strided views pass as pointer, shape and strides, without copies; an adjoint is the same data with swapped strides and the conjugation flag.
   Only the products honour that flag: the factorizations read pointer and strides alone, so a complex adjoint is copied before it is factored (`_factorizable`; until 2026-11-28 it was factored as its transpose, and `solveLU(A', b)`, `choleskySolve` and `hermitianEigen` of a complex adjoint were wrong).
   faer runs sequentially (no thread pool), so results are reproducible run to run.
   Rust panics are caught and returned as status codes.
-- **`LapackBackend`** (2026-11-20), the same routines for the same types through Julia's LinearAlgebra: BLAS for the products and LAPACK's `getrf`, `potrf`, `syevr`/`heevr` and `sytrf`/`hetrf`, behind libblastrampoline (OpenBLAS by default, MKL when MKL.jl is loaded), with SuiteSparse's AMD for the orderings (it returned faer's orderings on every pattern tried; faer's AMD is a port of it).
+- **`LapackBackend`** (2026-11-20), the same routines for the same types through Julia's LinearAlgebra: BLAS for the products and LAPACK's `getrf`, `trtrs`, `trtri`, `potrf`, `syevr`/`heevr` and `sytrf`/`hetrf`, behind libblastrampoline (OpenBLAS by default, MKL when MKL.jl is loaded), with SuiteSparse's AMD for the orderings (it returned faer's orderings on every pattern tried; faer's AMD is a port of it).
   It is a parallel route, chosen process-wide with `setCPUBackend!` or the environment variable `QUADRATICS_CPU_BACKEND=lapack`, kept for two reasons: to compare the full stack on real problems, and an install with nothing to build, which matters for students (install Julia, add the package); since 2026-12-13 it is the default where faer's library is not built (below).
 - **`DeviceBackend`**: GPU arrays.
   Products go through `mul!`, which the GPU packages implement with the vendor libraries (CUBLAS for CUDA), with two arrays always: a product of an array with its own adjoint takes a copy of one side (`_apartFrom`), since LinearAlgebra sends it to syrk or herk, which the GPU packages leave to a generic kernel that is slower by orders (§9, "Timed on a GPU").
   Factorizations are only needed for small systems, so they are copied to the host, solved there with the backend that suits the element type, and copied back.
 - **`JuliaBackend`**: everything else, in particular the two high-precision tiers, double-double (`Twice64`, the package's own number, about 32 digits; below, "The extended type's arithmetic") and BigFloat: plain loops, independent of faer and of LinearAlgebra's factorizations, so that it is a reference.
-  Products are the triple loop, `solveLU` is LU with partial pivoting, `choleskySolve` is $\mathbf{L}\mathbf{L}^{\dagger}$ with substitution, `hermitianInertia` is Bunch–Kaufman with partial pivoting (Bunch and Kaufman 1977), its Schur complements kept Hermitian (below), and `hermitianEigen` is the cyclic Jacobi method (`hermitianEigenvalues` the same sweeps without the vectors, so its values are `hermitianEigen`'s bit for bit): each rotation removes the phase of $a_{pq}$, then diagonalizes the real $2\times 2$ block with $t = \tan\theta$ the smaller root of $t^{2} + 2\tau t - 1 = 0$, $\tau = (a_{qq} - a_{pp})/(2|a_{pq}|)$, skipping pairs with $|a_{pq}|\leq\varepsilon\sqrt{|a_{pp}a_{qq}|}$ (Demmel and Veselić's relative criterion, which keeps small eigenvalues accurate relative to their own size, as needed near the PSD wall; the square roots are taken apart where the product overflows, which until 2026-11-28 made the test infinite and skipped every pair), and sweeping until a sweep makes no rotation.
+  Products are the triple loop, `solveLU` is LU with partial pivoting, `solveTriangular` is substitution by the triangle's stored columns (below, "Triangular solves"), `choleskySolve` is $\mathbf{L}\mathbf{L}^{\dagger}$ with substitution, `hermitianInertia` is Bunch–Kaufman with partial pivoting (Bunch and Kaufman 1977), its Schur complements kept Hermitian (below), and `hermitianEigen` is the cyclic Jacobi method (`hermitianEigenvalues` the same sweeps without the vectors, so its values are `hermitianEigen`'s bit for bit): each rotation removes the phase of $a_{pq}$, then diagonalizes the real $2\times 2$ block with $t = \tan\theta$ the smaller root of $t^{2} + 2\tau t - 1 = 0$, $\tau = (a_{qq} - a_{pp})/(2|a_{pq}|)$, skipping pairs with $|a_{pq}|\leq\varepsilon\sqrt{|a_{pp}a_{qq}|}$ (Demmel and Veselić's relative criterion, which keeps small eigenvalues accurate relative to their own size, as needed near the PSD wall; the square roots are taken apart where the product overflows, which until 2026-11-28 made the test infinite and skipped every pair), and sweeping until a sweep makes no rotation.
   The phase is computed as $\mathrm{cis}(\arg a_{pq})$, so that it has unit modulus even when $a_{pq}$ is subnormal; computing it as $a_{pq}/|a_{pq}|$ lost orthogonality for $100\times 100$ ComplexF32 matrices at the PSD wall.
   In `Twice64`, whose arctangent goes through BigFloat, the phase is that quotient of the entry brought to the scale of one by a power of two, where no modulus is subnormal (`_unitPhase`).
 
@@ -2862,6 +2862,64 @@ The factors are Julia arrays, so a factorization is plain data, copied and colle
 For faer that means its factorization in place (`lu_in_place`) and its triangular solves on the packed factors, the steps of its `partial_piv_lu().solve_in_place`, which the bridge called until then: the two agree bit for bit on 4320 systems (the four element types, orders 1 to 700, one to 33 right-hand sides; random, graded, singular, with tied pivots, and of the bordered systems' shape).
 LAPACK's is `getrf` and `getrs`, as `lu` and `ldiv!` were, and the reference's keeps each multiplier where it was formed, so that a solve replays the elimination on its right-hand side, in the old loop's order.
 A singular matrix throws at its solves, as it did, not at the factorization, and a right-hand side must convert to the factorization's element type (a complex one needs the matrix factored as complex; `solveLU(A, B)` promotes both, in the reference pipeline).
+
+**Triangular solves** (2026-12-29; `solveTriangular`, `_unitLowerInverse`; the restructuring's RS12, with the columns' basis among its callers on Sean's word of that day).
+`solveTriangular(A, B; upper, adjoint, unit)` is $\mathbf{T}^{-1}\mathbf{B}$, or $`\mathbf{T}^{-\dagger}\mathbf{B}`$, for the triangular $\mathbf{T}$ that one triangle of $\mathbf{A}$ describes, which is all of $\mathbf{A}$ that it reads: a factor stored in a corner of a larger array, or beside another factor, is solved with as it is.
+faer's is its `triangular_solve` on the caller's storage, the adjoint as the transposed view of the same data with the conjugation flag, so that nothing is copied, a complex adjoint included (the factorizations copy one, above).
+LAPACK's is LinearAlgebra's substitution (`trtrs` where the columns are contiguous, its own loops otherwise).
+The reference's goes by the triangle's stored columns in both cases: with $\mathbf{T}$, each unknown found takes its multiples of $\mathbf{T}$'s column off those still to find, and with $`\mathbf{T}^{\dagger}`$, whose rows those columns are, each unknown is what the ones found leave of its entry.
+These are the orders of LinearAlgebra's generic substitutions in the same cases, on Julia 1.10 as on 1.13, so the solves of the high-precision types that were written with its wrappers kept their bits (320 of 320 solves in `Twice64` and BigFloat, real and complex, of the eight cases).
+An exactly zero entry of the diagonal throws, with its place; nothing else is looked for, and a solution that overflows comes back as it is.
+One thing the tests found: a column of the solution depends on the columns it is solved with, in its last bits, on faer and on LAPACK, which take the columns of a right-hand side together; the reference takes them one at a time.
+
+*Why the interface, and not LinearAlgebra's wrappers.* The columns' basis solved with its Cholesky factor by `LowerTriangular(L) \ B` at three places, whatever the backend: BLAS's routine, which OpenBLAS runs on its threads from an order of eight on.
+Its threads are woken at each call, and where the machine's cores are busy they wait for one.
+A solve with a factor of order $k$ and one with its adjoint, on $k/4$ columns (2026-12-29, this session's machine of four cores; microseconds, the least of five loops):
+
+| $k$ | LinearAlgebra, four BLAS threads, the machine quiet | the same, two other processes at work | LinearAlgebra, one BLAS thread | faer |
+|---|---|---|---|---|
+| 4, Float64 | 0.15 | 0.15 | 0.15 | 0.09 |
+| 8 | 0.82 | 4.5 | 0.31 | 0.30 |
+| 16 | 3.2 | 16 000 | 0.98 | 0.76 |
+| 32 | 6.5 | 16 000 | 4.8 | 2.9 |
+| 64 | 15 | 16 000 | 17 | 10 |
+| 256 | 316 | 16 000 | 526 | 201 |
+| 16, ComplexF64 | 4.3 | 16 000 | 1.6 | 1.6 |
+| 64 | 19 | 16 000 | 39 | 29 |
+| 256 | 398 | 16 000 | 1164 | 758 |
+
+At the orders a basis has, faer's is the fastest of the three on a quiet machine, by the threads' waking alone; from an order of 64 in complex arithmetic OpenBLAS's four threads are faster where they are free.
+Where they are not, each call waits about 8 ms from an order of 16 on, and the profile of dual solves under that load had 81 and 88 % of `knap12`'s and `lifted3`'s samples in the basis, nearly all of them in that wait.
+faer's runs on the caller's thread (above), so the basis's cost is its arithmetic's, and a solve's time no longer depends on what else the machine does, nor a test file's on the number of BLAS threads.
+Dual solves of subSetSum-playground's profile (`dualSolveProfile.jl`; seconds a solve, the faster of two, at four BLAS threads):
+
+| the solve | before, the machine quiet | after | before, two other processes at work | after |
+|---|---|---|---|---|
+| `cut32`, 100 steps | 0.64 | 0.64 | 3.11 | 1.40 |
+| `knap12`, 76 steps | 0.30 | 0.29 | 2.96 | 0.75 |
+| `lifted3`, 65 steps | 0.53 | 0.56 | 5.78 | 1.84 |
+| `own`, 114 steps and 111 | 3.39 | 3.36 | 77.4 | 59.1 |
+
+On a quiet machine nothing changes, the wait being a few microseconds a call; on a busy one the solves take 0.25 to 0.75 of their time.
+What the busy machine still costs them is the dual solve's own calls of LAPACK, in subSetSum-playground (its decompositions, its pencils and its cone solver's projections), which that repository takes through this interface in turn (the restructuring's stage 5).
+
+*The inverse of a unit triangle.* The certificate of a count takes $\mathbf{L}^{-1}$ of a factorization's unit lower triangular factor (§6, "Certified counts"; `_unitLowerInverse`), which was LAPACK's `trtri` whatever the backend.
+It is each backend's now: faer's own inverse of a triangle (`invert_unit_lower_triangular`), LAPACK's `trtri` as before, and the reference's substitution on the identity's columns, which passes over an unknown that is zero and so keeps the bits of the loop it replaces.
+The substitution on the identity through `solveTriangular`, which the restructuring's plan had for all three, is half as much work again on faer and on LAPACK, where no zero of the identity is passed over ($N^{3}/2$ for $N^{3}/3$).
+In milliseconds (the same machine and day):
+
+| $N$ | `trtri`, four BLAS threads, the machine quiet | the same, two other processes at work | `trtri`, one BLAS thread | faer's inverse | the substitution on the identity, faer |
+|---|---|---|---|---|---|
+| 200, Float64 | 0.31 | 72 | 0.31 | 0.15 | 0.20 |
+| 600 | 2.7 | 230 to 340 | 5.2 | 2.9 | 5.4 |
+| 1500 | 21 | 1500 to 1700 | 44 | 26 | 59 |
+| 600, ComplexF64 | 5.1 | 460 | 8.7 | 8.3 | 17 |
+| 1500 | 44 | 1200 | 107 | 103 | 249 |
+
+faer's inverse takes half of `trtri`'s time on one thread in real arithmetic and the same in complex; `trtri` on four free threads is ahead from an order of 600 (by a quarter in real arithmetic at 1500, by 2.3 in complex), and behind by orders where the threads are not free.
+The two inverses are 0.3 to 1.6 ε of their norm apart, and as near the inverse in BigFloat: each entry within 2.2 ε of the bound that the comparison matrix gives for it, up to an order of 200.
+
+*Elsewhere.* The condition number of the columns of a quadratic without a diagonal (`_scaledCondition`, §6) took its triangular inverse by `solveLU`; faer's LU of an upper triangular matrix has nothing to eliminate, and its solve is its triangular solve to the bit (13 orders from 1 to 200 in three element types), so that nothing moves there on faer.
 
 **An LBLᴴ factorization with its solve, built and reverted** (2026-12-13; `docs/plans/experiments.md`, items 1 and 2, until then).
 For one factorization of a bordered system's count and its solves (§6), `hermitianInertia` became the inertia of an internal `_factorLBLt` on every backend, which kept $\mathbf{L}$, the blocks and the pivots for a solve `_solveLBLt`, with rook pivoting on faer and LAPACK: faer's `lblt::factor::cholesky_in_place` and `lblt::solve::solve_in_place_with_conj` through new calls of the bridge, LAPACK's `sytrf`/`hetrf` and `sytrs`/`hetrs` (and their `_rook` variants), and the reference's elimination with its multipliers kept and a substitution by its blocks; its counts were bit for bit those of before (the harness's `compare`: all 3519 results identical).
