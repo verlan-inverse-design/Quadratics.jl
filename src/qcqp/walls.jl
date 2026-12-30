@@ -228,6 +228,9 @@ n_f × (1 + K′) × (1 + K′)): the pairings at any factor [x Y] that the
 caller gives, such as one moved within the fields' span at fixed
 multipliers. Arguments on another device are copied over, and a `P` on
 another device receives a copy, each with a warning.
+
+Without `f`, the pairings of every family at once, stacked along `P`'s
+first dimension family after family, as [`errors!`](@ref) stacks them.
 """
 function pairings!(P::AbstractArray{<:Real}, L::Lagrangian, evalSlot::Integer,
                    f::Integer; workspace::Integer = 1,
@@ -248,6 +251,17 @@ function pairings!(P::AbstractArray{<:Real}, L::Lagrangian, evalSlot::Integer,
     return _familyOperation!(P, L, s, f, ws, fields, point, "pairings!",
                              "P", "pairings") do out, x, Y
         _familyPairings!(out, family, x, Y, ws)
+    end
+end
+
+function pairings!(P::AbstractArray{<:Real}, L::Lagrangian,
+                   evalSlot::Integer; workspace::Integer = 1,
+                   fields::Union{Nothing, AbstractMatrix} = nothing,
+                   point::Union{Nothing, AbstractVector} = nothing
+                   )::AbstractArray
+    return _everyFamily!(P, L, evalSlot, workspace, fields, point,
+                         "pairings!", "P") do rows, f, fields, point
+        pairings!(rows, L, evalSlot, f; workspace, fields, point)
     end
 end
 

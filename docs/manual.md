@@ -479,9 +479,17 @@ counts.status, counts.λ                       # (:notConcave, nothing)
 
 The direct methods are the ground truth and work in $O(n)$ per count on diagonal-plus-factored quadratics; the iterative ones are for problems with no structure to factor (developer notes §6, §7).
 
+A method is a value, and `withFields(method; changes...)` is the method with the named options replaced and every other one as it is, for a program that was given a method and changes one option of it:
+
+```julia
+method = Quad.ConjugateGradient(; maxIterations = 500)
+loose = Quad.withFields(method; tolerance = 1e-6)
+(loose.tolerance, loose.maxIterations)           # (1.0e-6, 500)
+```
+
 ### 3.5 The linear algebra underneath
 
-The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
+The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `solveTriangular` (a substitution with one triangle of a matrix), `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed), `hermitianInertia`, and `singularDecomposition` with `singularValues` (the thin decomposition $`\mathbf{A} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^{\dagger}`$ of a matrix of any shape, and its values alone); `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
 Two routines work on the span of columns $\mathbf{X}$ through its Gram matrix $\mathbf{M} = \mathbf{X}^{\dagger}\mathbf{X}$, on the host: `gramRange(M; tolerance)` returns `(scale, B)` with the columns of $`\mathbf{X}\,\mathrm{diag}(\mathtt{scale})\,\mathbf{B}`$ orthonormal, the directions whose eigenvalue is at most `tolerance` times the largest dropped once every column has unit length, and `hermitianPencil(G, M; tolerance)` returns `(θ, C, dropped)`, the pencil $\mathbf{G}\mathbf{c} = \theta\mathbf{M}\mathbf{c}$ on that range with $`\mathbf{C}^{\dagger}\mathbf{M}\mathbf{C} = \mathbf{I}`$: the Ritz pairs of an operator on the span, from $`\mathbf{G} = \mathbf{X}^{\dagger}\mathbf{A}\mathbf{X}`$.
 Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), chosen otherwise by `linearAlgebraBackend(arrays...)` from the arrays and element types:
 
@@ -503,6 +511,11 @@ Quad.solveLU(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]  # true
 F = Quad.factorLU(A)                          # an LUFactorization, to reuse
 Quad.solveLU(F, [1.0, 2.0]) == Quad.solveLU(A, [1.0, 2.0])   # true, bit for bit
 Quad.choleskySolve(A, [1.0, 2.0]) ≈ A \ [1.0, 2.0]    # true
+Quad.solveTriangular(A, [4.0, 7.0]) ≈ [1.0, 2.0]      # true: A's lower triangle
+Quad.solveTriangular(A, [6.0, 6.0]; upper = true) ≈ [1.0, 2.0]    # true: its upper one
+U, σ, V = Quad.singularDecomposition([3.0 0.0; 0.0 4.0; 0.0 0.0])  # 3 × 2: thin
+σ ≈ [4.0, 3.0], size(U), U * Diagonal(σ) * V' ≈ [3.0 0.0; 0.0 4.0; 0.0 0.0]   # (true, (3, 2), true)
+Quad.singularValues([3.0 0.0; 0.0 4.0; 0.0 0.0]) ≈ σ    # true
 Quad.isPositiveDefinite(A), first(Quad.hermitianEigen(A)) ≈ eigvals(A)   # (true, true)
 Quad.multiply(Quad.JuliaBackend(), A, A) == A * A   # true
 Quad.hermitianPart([4.0 2.0; 0.0 3.0]) == [4.0 1.0; 1.0 3.0]   # true
@@ -525,6 +538,8 @@ Quad.solve(q64).x                             # [0.5, 0.0, -1.0] in Twice64
 
 - **!** `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `choleskySolve` and `isPositiveDefinite` read only the lower triangle; eigenvalues come in nondecreasing order.
 - **!** `solveLU` throws `SingularException` only on an exactly zero pivot or a non-finite solution: it does not estimate the condition number.
+- **!** `solveTriangular(A, B; upper = false, adjoint = false, unit = false)` reads one triangle of `A`, the lower one unless `upper = true`, and never the other, so a factor stored beside another serves as it is; `adjoint = true` solves with that triangle's adjoint, and `unit = true` takes its diagonal for ones without reading it. It throws `SingularException` at an exactly zero entry of the diagonal and returns a solution that overflows as it is.
+- **!** `singularDecomposition(A)` returns `(U, σ, V)` with $k = \min(m, n)$ columns in `U` and `V`, orthonormal also where a singular value is zero, and the values in nonincreasing order: the first is the largest, where `hermitianEigen`'s first is the least.
 - **!** `factorLU` of a singular matrix does not throw; the solves with its factorization do. A right-hand side must convert to the factorization's element type: a complex one needs the matrix factored as complex.
 - **!** `hermitianInertia` of a matrix with an entry that is not finite is whatever each backend's pivots give, three different answers for one matrix: check that the matrix is finite first, as the solvers' counts do.
 - **!** The reference pipeline is slow by design (written for clarity): a Twice64 eigendecomposition of order 100 takes about 0.2 s.
@@ -859,7 +874,7 @@ A solved slot gives:
 
 - `certificates(L, k)`, a `DualCertificates`: the certified bound `dual` on $\mathtt{D}(\boldsymbol{\lambda})$, the raw dual `rawDual` $= q_{\boldsymbol{\lambda}}(\tilde{\mathbf{x}})$ at the computed point and the `dualCorrection` and `dualRounding` between them, the `dualScale` of the dual's terms, the wall-source energy `energy` $= \mathbf{R}$, the penalized dual, the Shor value, the gap term `gap` $= \boldsymbol{\lambda}^{\intercal}\mathbf{e}$ and the `gradient` that it is formed from (`gradient!`'s, below), the point errors `pointErrors` $= \lVert\mathbf{e}\rVert_{\infty}$, the `defect` of the identity that ties them, a bound on how far the computed point can be from the exact one of the slot's quadratic as assembled (`displacement`), the label, whether the multipliers are in the cone, `certified` (a bound only then), and the solve's, the refinement's (`refine = true`) and the check's certificates. With `errorBounds = true` it also bounds how far the fields can be from the exact ones and the errors of the gradient and of $\mathbf{R}$ (`fieldDisplacement`, `gradientError`, `energyError`), which are `nothing` otherwise: they take the fields' residuals and a norm bound of every constraint, and nothing else reads them;
 - `gradient!(g, L, k)`: the gradient of the penalized dual in the multipliers, in their layout ($M + M_{\nu}$ entries, $2F$ with one instance and one store per family);
-- `errors!(E, L, k, f)`: the point errors of family $f$'s underlying constraints, $n_{f}\times(1 + K)$; with `fields = Y′` ($n\times K'$), those of other fields in place of the slot's $\mathbf{Y}$, such as a recombination of the sources would give;
+- `errors!(E, L, k, f)`: the point errors of family $f$'s underlying constraints, $n_{f}\times(1 + K)$; with `fields = Y′` ($n\times K'$), those of other fields in place of the slot's $\mathbf{Y}$, such as a recombination of the sources would give; without `f`, `errors!(E, L, k)`, those of every family at once, the families' rows one after another in one array of $\sum_{f}n_{f}$ rows, each family's its own call's to the bit, and `pairings!`, `errorsAlong!` and `gradientNorms!` take every family the same way (one array to move for a program whose own algebra is on the host);
 - `crossPairings!(P, L, k, f)`: the $K\times K$ largest cross pairings $`\max_{i}\lvert\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})\rvert`$ of the fields with family $f$'s underlying constraints, half of what superposing sources $k$ and $l$ would move its point errors by;
 - `pairings!(P, L, k, f)`: the pairings of the moment's columns $`\hat{\mathbf{z}}_{0} = (1, \mathbf{x})`$ and $`\hat{\mathbf{z}}_{k} = (0, \mathbf{y}_{k})`$ with each of family $f$'s underlying constraints, $`P_{i,1+k,1+l} = \mathrm{Re}(\hat{\mathbf{z}}_{k}^{\dagger}\hat{\mathbf{Q}}_{f,i}\hat{\mathbf{z}}_{l})`$ for $k, l = 0, \dots, K$, into `P` ($n_{f}\times(1 + K)\times(1 + K)$, real, on the Lagrangian's device): symmetric in its last two indices, with the point errors of `errors!` on its diagonal, the point–wall pairings $`\mathrm{Re}((\mathbf{b}_{f,i} - \mathbf{A}_{f,i}\mathbf{x})^{\dagger}\mathbf{y}_{l})`$ in its first row and the wall–wall pairings $`-\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})`$ below it. The point errors of a moment $`\hat{\mathbf{V}}\hat{\mathbf{M}}\hat{\mathbf{V}}^{\dagger}`$ in the span of the factor $`\hat{\mathbf{V}} = [\hat{\mathbf{z}}_{0}\ \cdots\ \hat{\mathbf{z}}_{K}]`$, for a real symmetric $\hat{\mathbf{M}}$ with $`\hat{M}_{00} = 1`$, are then $`\sum_{k,l}P_{i,1+k,1+l}\hat{M}_{kl}`$, as a lock-in needs them; `fields` and `point` give the pairings at any factor, as for `errors!`. The built-in structures have closed forms, each pairing to rounding relative to its terms; other families polarize `errors!`, which resolves a pairing only to $\varepsilon$ times the constraints' terms at the points it evaluates, unless the family gives its own `pairings!` (developer notes §10, "Pairings per constraint");
 - `hessianColumns!(G, L, k; multipliers)`, `solve!(Z, L, k, G)` and `directionQuadratic!(L, d)`: the products a dual program builds its Hessian and its own step rules from (developer notes §10, "Products for a dual program").
@@ -1005,6 +1020,9 @@ dE = Quad.errorsAlong!(zeros(n, 2), L, 1, 1, [point μ[1] .* Ŷ[:, 1]])
 dE[:, 2] ≈ 2 .* P[:, 2, 2]                     # true: along the factor itself
 N = Quad.gradientNorms!(zeros(n, 2), L, 1, 1)  # ‖ĝᵢ,ₖ‖² for each xᵢ(1 − xᵢ)
 N[:, 1] ≈ (0.5 .- point) .^ 2                  # true: ĝᵢ,₀ = (½ − xᵢ)eᵢ
+every = n + lower.count + between.count        # the underlying constraints
+E = Quad.errors!(zeros(every, 2), L, 1)        # of every family at once
+E[1:n, :] == Quad.errors!(zeros(n, 2), L, 1, 1)   # true: family 1's rows first
 v = [zeros(family.count) for family in (binary, lower, between)]
 v[1][2] = 1.0                                  # x₂(1 − x₂) alone
 Qv = Quad.underlyingQuadratic!(L, v)
@@ -1637,8 +1655,8 @@ diag(Ak - Af)                                 # [1, -1, 1, -1, 1, -1, 0, 0, 0]
 | `RuleCouplingError` | the parts of a quadratic with rule parts do not compose for `DirectSolve`, `DirectEigen`, `InertiaCount` and the Davidson methods (`CertifiedDavidson` through its search; §7.2, §7.3) | change the couplings, or use `ConjugateGradient`, `PreconditionedLanczos` or `SplitLanczos` |
 | `RuleUnsupportedError` | a method needs what a rule does not provide: counts without a factorization, `traceInner` with rules (§7.2, §7.3) | the message names the route that works |
 | `StaleEvalSlotError` | an operation on an evaluation slot before the stage it needs (§6.3) | `assemble!` and `solve!` the slot |
-| `SingularException`, `PosDefException` | `solveLU` on an exactly singular matrix, `choleskySolve` on one that is not positive definite (§3.5) | |
-| `ErrorException` | faer's bridge failed: its library is not built (with faer selected), a routine panicked, or the Hermitian eigensolver did not converge | the message says which; `Pkg.build("Quadratics")` builds the library, and `setCPUBackend!(LapackBackend())` runs the same routines through LAPACK |
+| `SingularException`, `PosDefException` | `solveLU` on an exactly singular matrix, `solveTriangular` on a triangle with a zero on its diagonal, `choleskySolve` on a matrix that is not positive definite (§3.5) | |
+| `ErrorException` | faer's bridge failed: its library is not built (with faer selected), a routine panicked, or the Hermitian eigensolver or the singular value decomposition did not converge | the message says which; `Pkg.build("Quadratics")` builds the library, and `setCPUBackend!(LapackBackend())` runs the same routines through LAPACK |
 
 ```julia
 try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
@@ -1656,9 +1674,9 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `weightedSum`, `weightedSum!`, `scale`, `scale!` | §2.6 |
 | `adapt` | §2.7 |
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
-| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
+| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient`, `withFields` | §3.1, §3.2, §3.4 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
-| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Twice64`, `extendedType` | §3.5 |
+| `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `solveTriangular`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `singularDecomposition`, `singularValues`, `Twice64`, `extendedType` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
 | `isMixed`, `blockField`, `blockSize`, `realified`, `coordinates` | §4.6 |
 | `PointwiseCoupling`, `PointwiseStructure`, `PointwiseFactorization` | §4.2 |

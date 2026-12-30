@@ -1193,8 +1193,8 @@ end
               all(a.iterations == b.iterations && a.products == b.products
                   for (a, b) in zip(again, (stationary, fields)))
         G = B.to(rnd(rng, T, n, 3))
-        loose = Quadratics._withFields(method;
-                                       tolerance = 1e3 * method.tolerance)
+        loose = Quadratics.withFields(method;
+                                      tolerance = 1e3 * method.tolerance)
         for solver in (method, loose)
             r = keptAgainstFresh(L, G, setup; method = solver)
             @test r.same && r.kept.status === :converged

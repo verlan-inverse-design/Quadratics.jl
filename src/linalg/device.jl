@@ -30,6 +30,11 @@ solveLU(::DeviceBackend, A::AbstractMatrix,
 factorLU(::DeviceBackend, A::AbstractMatrix)::LUFactorization =
     factorLU(Array(A))
 
+solveTriangular(::DeviceBackend, A::AbstractMatrix, B::AbstractVecOrMat;
+                upper::Bool = false, adjoint::Bool = false,
+                unit::Bool = false)::AbstractVecOrMat =
+    _onDeviceOf(B, solveTriangular(Array(A), Array(B); upper, adjoint, unit))
+
 choleskySolve(::DeviceBackend, A::AbstractMatrix,
               B::AbstractVecOrMat)::AbstractVecOrMat =
     _onDeviceOf(B, choleskySolve(Array(A), Array(B)))
@@ -51,6 +56,16 @@ end
 
 hermitianEigenvalues(::DeviceBackend, A::AbstractMatrix)::AbstractVector =
     _onDeviceOf(A, hermitianEigenvalues(Array(A)))
+
+function singularDecomposition(::DeviceBackend, A::AbstractMatrix
+                               )::Tuple{AbstractMatrix, AbstractVector,
+                                        AbstractMatrix}
+    U, σ, V = singularDecomposition(Array(A))
+    return _onDeviceOf(A, U), _onDeviceOf(A, σ), _onDeviceOf(A, V)
+end
+
+singularValues(::DeviceBackend, A::AbstractMatrix)::AbstractVector =
+    _onDeviceOf(A, singularValues(Array(A)))
 
 # =============================================================================
 # Helpers: copies between host and device

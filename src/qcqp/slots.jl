@@ -594,15 +594,21 @@ end
 """
     errors!(E, L, evalSlot, f; workspace = 1, fields = nothing,
             point = nothing)
+    errors!(E, L, evalSlot; workspace = 1, fields = nothing, point = nothing)
 
 The point errors of family f's underlying constraints at the evaluation
 slot's moment factor, into `E` (n_f × (1 + K), real, on the Lagrangian's
 device): E[i, 1] = q_{f,i}(x) and E[i, 1 + k] = −yₖᴴA_{f,i}yₖ with
 yₖ = μₖŷₖ, by the family's errors function on its rows; e_f = E·1 is the
-gradient of D̆ with respect to the collection's underlying multipliers. A
-separate call per family, since n_f differs from family to family. Needs the
-evaluation slot solved; an `E` on another device receives a copy, with a
-warning.
+gradient of D̆ with respect to the collection's underlying multipliers.
+Needs the evaluation slot solved; an `E` on another device receives a copy,
+with a warning.
+
+Without `f`, those of every family at once: `E` then has the rows of all
+the families' underlying constraints, family after family (Σ_f n_f of them,
+the layout of the full dual's vectors), and each family's rows are its own
+call's to the bit. [`pairings!`](@ref), [`errorsAlong!`](@ref) and
+[`gradientNorms!`](@ref) take every family the same way.
 
 `fields`, an n × K′ matrix, takes the place of the slot's scaled fields
 Y = Ŷ diag(μ), as the pairings take them, and `E` is then n_f × (1 + K′):
@@ -632,6 +638,17 @@ function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer,
     return _familyOperation!(E, L, s, f, ws, fields, point, "errors!", "E",
                              "errors") do out, x, Y
         _errors!(family.data, out, x, Y)
+    end
+end
+
+function errors!(E::AbstractMatrix, L::Lagrangian, evalSlot::Integer;
+                 workspace::Integer = 1,
+                 fields::Union{Nothing, AbstractMatrix} = nothing,
+                 point::Union{Nothing, AbstractVector} = nothing
+                 )::AbstractMatrix
+    return _everyFamily!(E, L, evalSlot, workspace, fields, point,
+                         "errors!", "E") do rows, f, fields, point
+        errors!(rows, L, evalSlot, f; workspace, fields, point)
     end
 end
 
