@@ -321,7 +321,7 @@ end
 # status is read from the count above, `_mergedStatus`.)
 _pointCounter(point::_RulePoint, q::Quadratic; o...)::Function =
     (σ::Real; escalate::Bool = true) ->
-        _Count(0, 0, _freeRows(_workingQuadratic(q)))
+        _Count(0, 0, _directionCount(_workingQuadratic(q)))
 _certifiedPointCount(point::_RulePoint, q::Quadratic)::Tuple = (nothing, Inf)
 
 # The errors of x for a quadratic with rule parts as stored, rhs − Ax

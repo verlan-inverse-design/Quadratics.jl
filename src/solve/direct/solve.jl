@@ -298,8 +298,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     end
     any(!isfinite, residuals) && (status = :singular)
     inexact && status !== :singular &&
-        (status = _largest(residuals) <= method.ruleTolerance ? :converged :
-                                                                :maxIterations)
+        (status = _inexactStatus(_largest(residuals), method))
     details = refined === nothing ? (;) : refined.details
     status === :converged && _leftUnsettled(details) && (status = :unsettled)
     return SolveResult(Xout, status, Float64(_largest(residuals)), steps,
@@ -324,6 +323,10 @@ _setupReformations(setup::_DirectSetup)::Int = setup.systems.reformations[]
 _isResolved(setup::_DirectSetup)::Bool = _isResolved(setup.system)
 _setupInexact(setup::_DirectSetup)::Bool =
     setup.system isa _CoupledSystem && !setup.system.counted
+# The status of a solve whose rule block is solved by iterations, from its
+# largest residual: there is no count to give one.
+_inexactStatus(residual::Real, method::DirectSolve)::Symbol =
+    residual <= method.ruleTolerance ? :converged : :maxIterations
 _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =
     _shiftedEltype(setup.factor, setup.compressed, E)
 _setupSolve!(X::AbstractMatrix, setup::_DirectSetup, q::Quadratic,

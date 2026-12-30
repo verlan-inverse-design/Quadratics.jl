@@ -221,7 +221,7 @@ function _mergedPoint(q::Quadratic{T};
                                   apart, method)
         return _rulePoint(q; held, amplification, passes, apart, method)
     end
-    free = _freeRows(q)
+    free = _directionCount(q)
     stored = _storedColumns(q)
     if dense && free <= _DENSE_FIRST && 0 < free <= stored
         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
@@ -383,7 +383,7 @@ function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
     end
     basis = _orthonormalColumns(Z)
     basis === nothing && return nothing
-    most = min(size(basis, 2), _freeRows(q) - 1)
+    most = min(size(basis, 2), _directionCount(q) - 1)
     return most > 0 ? Matrix(basis[:, 1:most]) : nothing
 end
 
@@ -446,11 +446,8 @@ _HeldFactor()::_HeldFactor =
     _HeldFactor(Dict{Int, _HeldBasis}(), nothing, nothing, nothing, 0, 0,
                 nothing, _HeldFactor[])
 
-# The dimension of q's equalities' subspace, and the number of its stored
-# columns that are not equalities'.
-_freeRows(q::Quadratic)::Int =
-    q.n - sum(g -> g.hard ? size(g.U, 2) : 0, something(q.lowRank, ());
-              init = 0)
+# The number of q's stored columns that are not equalities' (the dimension
+# of the equalities' subspace beside it is the package's `_directionCount`).
 _storedColumns(q::Quadratic)::Int =
     sum(g -> g.hard ? 0 : size(g.U, 2), something(q.lowRank, ()); init = 0)
 

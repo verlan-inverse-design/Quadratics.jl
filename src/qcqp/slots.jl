@@ -154,9 +154,16 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     # makes no solved form: with the caller's setup, from the columns'
     # factor that it keeps from point to point. What it declines goes on as
     # every direct solve.
+    # (The checks are the direct solve's own: the rules' before it, as
+    # `_solveKeepingSetup!` makes it, and after a decline the refusal of
+    # rule parts beside equalities or a span, which the bordered systems
+    # do not hold: `_directSolves!`.)
+    _takesMerged(method, s) && _checkRules(s.quadratic, "solve!")
     merged = !_takesMerged(method, s) ? nothing :
              _mergedSolves!(s.x, Ŷ, s.quadratic, Ŵ, method, ws; wall = span,
                             held = setup === nothing ? nothing : setup.factor)
+    merged === nothing && _isMerged(method) &&
+        _declinedBesideRules(s.quadratic, span)
     q = merged === nothing ? _structural(L, s, setup) : s.quadratic
     if merged !== nothing
         stationary, fields, made = merged
@@ -416,6 +423,7 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     # columns' factor that the caller keeps (`_mergedCheck`). What those
     # counts do not decide goes on by the bordered systems.
     if _takesMerged(method, s)
+        _checkRules(s.quadratic, "definiteCheck!")
         result = _mergedCheck(method, s.quadratic,
                               systems isa _MergedSetup ? systems : nothing;
                               wall = span,

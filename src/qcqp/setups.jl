@@ -112,9 +112,13 @@ function _mergedSlotSetup(s::_EvalSlot, method,
 end
 
 # Whether a slot's solve by `method` is the merged solve's to try: its
-# option, off a block plan's chunks.
+# option, off a block plan's chunks, and within the range that the direct
+# methods hold unscaled (`_rangeExponent`): beyond it the bordered systems
+# refuse a slot, whose setup is kept, by name, and the merged solve leaves
+# them to.
 _takesMerged(method, s::_EvalSlot)::Bool =
-    _isMerged(method) && !_isChunked(s.blockPlan)
+    _isMerged(method) && !_isChunked(s.blockPlan) &&
+    _rangeExponent(s.quadratic; light = false) === nothing
 
 # The setup that a caller's `SolveSetup` holds of the slot as it is
 # assembled now: one made by a solve of this slot (of its solved form,
@@ -369,7 +373,10 @@ _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.ruleIterations == b.ruleIterations &&
     a.ruleSchurLimit == b.ruleSchurLimit &&
     a.merged == b.merged &&
-    a.amplification == b.amplification
+    # (A merged setup's point is made by these two as well, its rule point
+    # keeping the method of its solves; a bordered setup by neither.)
+    (!a.merged || (a.amplification == b.amplification &&
+                   a.ruleRefinementSteps == b.ruleRefinementSteps))
 # (A setup of conjugate gradients with the span, kept by a method `a`,
 # serves a method `b` of the same preconditioner and deflation whose
 # tolerance is no tighter: the span's own solve is as accurate as b asks.)

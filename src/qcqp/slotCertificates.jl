@@ -465,9 +465,15 @@ end
 function _slotNormBound(L::Lagrangian, s::_EvalSlot,
                         setup::Union{Nothing, SolveSetup} = nothing)::Real
     # (The merged solve's setup has a bound of its own, from the columns'
-    # factor, and the slot then needs no solved form for one.)
+    # factor, and the slot then needs no solved form for one. Held to
+    # equalities that bound is of the quadratic on their directions, what
+    # the columns have along the equalities' columns left out, and what is
+    # off S is bounded here too: the bound is then of the slot's quadratic
+    # itself, as below.)
     merged = _keptSetup(s, setup)
-    merged isa _MergedSetup && return _setupNormA(merged)
+    merged isa _MergedSetup &&
+        return L.projector === nothing ? _setupNormA(merged) :
+               _keptNormBound(L, s.quadratic; plan = s.blockPlan)
     q = _structural(L, s, setup)
     L.projector === nothing || q === s.quadratic ||
         return _keptNormBound(L, s.quadratic; plan = s.blockPlan)

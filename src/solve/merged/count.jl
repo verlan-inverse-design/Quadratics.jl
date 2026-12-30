@@ -32,7 +32,7 @@ function _pointCounter(point::_FactoredPoint, q::Quadratic;
                        interval::Union{Nothing, Base.RefValue{Float64}} =
                            nothing)::Function
     q = _workingQuadratic(q)
-    free = _freeRows(q)
+    free = _directionCount(q)
     floor = _definiteFloor(point, q)
     floor === nothing || interval === nothing || (interval[] = 0.0)
     model, dense = Ref{Any}(missing), Ref{Any}(missing)
@@ -56,7 +56,11 @@ function _pointCounter(point::_FactoredPoint, q::Quadratic;
         open = _Count(0, 0, free)
         found === nothing || !_decides(found, σ) || return found
         escalate || return something(found, open)
+        # (Taken again by the dense solve in the wide type: a count formed
+        # again, as the bordered systems name theirs.)
         further = densely(σ)
+        further === nothing ||
+            (further = _Count(further.value, further.low, further.high, 1))
         further === nothing && !iszero(σ) &&
             (further = _shiftedCount(point, σ; amplification))
         return something(further, found, open)

@@ -39,11 +39,16 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
         q; held, wall, amplification = method.amplification, method)
     point isa Symbol && return nothing
     working = _workingQuadratic(q)
-    negativeCount, status = _mergedStatus(point, working, method)
+    negativeCount, status, reformations =
+        _mergedStatus(point, working, method)
+    # (The span as it was named, in a copy, as a wall's setup keeps its
+    # own: a caller's array may be written since, a slot's wall direction
+    # by a check.)
     return _MergedSetup(point, working, method,
                         Float64(_pointNormBound(point, working)),
-                        _equalityProjector(working), wall, negativeCount,
-                        status)
+                        _equalityProjector(working),
+                        wall === nothing ? nothing : copy(wall),
+                        negativeCount, status, reformations)
 end
 
 # The solve of one right-hand side from a merged setup, into Xout (a vector
@@ -74,7 +79,8 @@ function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
     return SolveResult(Xout, status, residual, kept,
                        size(X, 2) * (1 + 2 * kept), nothing, negativeCount,
                        _setupFactorizationError(setup),
-                       _setupCoreRank(setup), equalityError, 0,
+                       _setupCoreRank(setup), equalityError,
+                       _setupReformations(setup),
                        (; merged = merge(point.done, taken)))
 end
 
@@ -125,7 +131,7 @@ function _residualStatus(setup::_MergedSetup, method::DirectSolve,
                          residual::Real, otherwise::Symbol)::Symbol
     isfinite(residual) || return :singular
     _setupInexact(setup) || return otherwise
-    return residual <= method.ruleTolerance ? :converged : :maxIterations
+    return _inexactStatus(residual, method)
 end
 
 # The count of A's negative eigenvalues (on the equalities' subspace) that
@@ -147,26 +153,42 @@ end
 # (`_pointCount`; nothing where the rule gives products alone), the status
 # what it says, :converged for none or no count and :notConcave for some,
 # and the window is not taken.
+#
+# Third, how many of the counts the dense solve in the wide type took over
+# from the point's own certificate (`_tallied`): the merged solve's
+# `reformations`.
 function _mergedStatus(point, working::Quadratic, method::DirectSolve
-                       )::Tuple{Union{Nothing, Int}, Symbol}
+                       )::Tuple{Union{Nothing, Int}, Symbol, Int}
     if _holdsRules(point)
-        method.statusCounts || return nothing, :converged
+        method.statusCounts || return nothing, :converged, 0
         found = _pointCount(point)
         return found, found === nothing || found == 0 ? :converged :
-                                                         :notConcave
+                                                         :notConcave, 0
     end
     if method.statusCounts
-        counted = _pointCounter(point, working;
-                                amplification = method.amplification)
+        counted, taken = _tallied(_pointCounter(
+            point, working; amplification = method.amplification))
         window = real(eltype(working))(method.singularTolerance) *
                  _windowScale(working)
-        return _solveStatus(counted(0), counted, window)
+        return _solveStatus(counted(0), counted, window)..., taken[]
     end
     if !_countsCheaply(point)
         found = _pointCount(point)
-        (found === nothing || found == 0) && return nothing, :converged
+        (found === nothing || found == 0) && return nothing, :converged, 0
     end
-    return first(_certifiedPointCount(point, working)), :converged
+    return first(_certifiedPointCount(point, working)), :converged, 0
+end
+# A point's counter with the tally of the counts that it took again in the
+# wide type (`_Count.reformed`, as the bordered systems' counts carry
+# theirs).
+function _tallied(counted)::Tuple{Function, Base.RefValue{Int}}
+    taken = Ref(0)
+    function tallying(σ::Real)::_Count
+        count = counted(σ)
+        taken[] += count.reformed
+        return count
+    end
+    return tallying, taken
 end
 _countsCheaply(point)::Bool = false
 _countsCheaply(::_DensePoint)::Bool = true
@@ -220,7 +242,7 @@ _setupNormA(setup::_MergedSetup)::Real = setup.normA
 _setupMethod(setup::_MergedSetup)::DirectSolve = setup.method
 _setupInexact(setup::_MergedSetup)::Bool = _isInexact(setup.point)
 _isResolved(setup::_MergedSetup)::Bool = true
-_setupReformations(setup::_MergedSetup)::Int = 0
+_setupReformations(setup::_MergedSetup)::Int = setup.reformations
 # (With couplings, the backward error of the pointwise part's
 # factorization, in whose basis the point is made.)
 _setupFactorizationError(setup::_MergedSetup)::Float64 =

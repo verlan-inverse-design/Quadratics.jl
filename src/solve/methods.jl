@@ -134,6 +134,21 @@ system.
   block plan's chunks, a diagonal without a positive entry beyond what its
   dense solve takes, what the direct method refuses of rule parts) the
   bordered systems take the solve.
+  Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
+  have no part in it (there is no small set and no compression), but
+  beside rule parts, where they are those of the solve of the pointwise
+  part and the rule blocks. A result then reads so: the residual's ‖A‖ is
+  the setup's own bound, the pointwise part's norm and the factored part's
+  on the columns' factor, not `normBound(q)`; `coreRank` is the number of
+  the factor's columns that are not the equalities', the columns' rank
+  where the bordered systems count the core values that their compression
+  keeps, and `nothing` for a point without one factor of its own (the dense
+  solve's, a quadratic in parts, a span, rule parts); `reformations` counts
+  the status's counts that the dense solve in the wide type took over;
+  `details` holds `merged`, what the point took, where the bordered
+  systems' holds `refinement`; and without `statusCounts` a
+  `negativeCount` of `nothing` says that none was taken (it is taken where
+  it costs little or where the small systems find a negative eigenvalue).
 - `amplification = 16`: for the merged solve, the bound on what dividing a
   row by its diagonal entry may amplify of a rounding before the entry is
   raised; with rule parts, on what the step through the rule block's solves
