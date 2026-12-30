@@ -26,15 +26,16 @@ env:
 
 jobs:
   test:
-    name: Julia ${{ matrix.version }}${{ matrix.shard != 'all' && format(', shard {0}', matrix.shard) || '' }}
+    name: Julia ${{ matrix.version }}, shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         version: ['1.10', '1']   # the compat floor and the current release
-        # The extended tier in shards (.github/shard.sh), each a job of its
-        # own under GitHub's six-hour limit for one; the standard tier whole.
-        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E", "F", "G", "H"]' || '["all"]') }}
+        # The extended tier in eight shards, each a job of its own under
+        # GitHub's six-hour limit for one; the standard tier in three, so
+        # that a push waits for its slowest third (.github/shard.sh).
+        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E", "F", "G", "H"]' || '["1", "2", "3"]') }}
     env:
       QUADRATICS_BUILD_FAER: 'true'  # faer is tested here: fail without cargo
     steps:
@@ -45,28 +46,79 @@ jobs:
         run: |
           lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)|Hypervisor vendor|Virtualization type)' || true
           lscpu --extended=CPU,CORE,SOCKET,NODE || true
-      - uses: julia-actions/setup-julia@v2
+      # A pull request's head that differs by documents alone from a head
+      # whose tests passed runs the manual's file alone, in the shard that
+      # holds it, and nothing in the others: that file is the test of the
+      # documents (.github/documents.sh). The head before it is the one
+      # that a push replaced, or the base's where the pull request opens;
+      # that a head passed is a marker in the cache, by job and commit,
+      # which the last steps leave (a pull request's runs read their own
+      # markers and the default branch's).
+      - name: The head before this one
+        id: previous
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          echo "sha=${{ github.event.action == 'synchronize' && github.event.before || github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+      - name: Whether its tests passed
+        id: passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
         with:
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v2
-      - uses: dtolnay/rust-toolchain@stable   # cargo, for the faer bridge in rust/
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - uses: julia-actions/julia-buildpkg@v1  # runs deps/build.jl, which builds the bridge
+          path: .github/passed
+          key: passed-${{ matrix.version }}-${{ matrix.shard }}-${{ steps.previous.outputs.sha }}
+          lookup-only: true
       - name: The shard's test files
         id: shard
         shell: bash
         run: |
           files=$(.github/shard.sh ${{ matrix.shard }})
+          skip=false
+          if [ "${{ steps.passed.outputs.cache-hit }}" = true ]; then
+            previous=${{ steps.previous.outputs.sha }}
+            head=${{ github.event.pull_request.head.sha }}
+            git fetch --quiet --no-tags --depth=1 origin "$previous" "$head" || true
+            if [ "$(.github/documents.sh "$previous" "$head")" = true ]; then
+              case " $files " in
+                *" test_manual.jl "*) files=test_manual.jl ;;
+                *) skip=true ;;
+              esac
+              echo "Documents alone since $previous, whose tests passed: the manual's file alone, in its shard."
+            fi
+          fi
           echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      - uses: julia-actions/setup-julia@v2
+        if: steps.shard.outputs.skip != 'true'
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v2
+        if: steps.shard.outputs.skip != 'true'
+      - uses: dtolnay/rust-toolchain@stable   # cargo, for the faer bridge in rust/
+        if: steps.shard.outputs.skip != 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.shard.outputs.skip != 'true'
+        with:
+          workspaces: rust
+      - uses: julia-actions/julia-buildpkg@v1  # runs deps/build.jl, which builds the bridge
+        if: steps.shard.outputs.skip != 'true'
       # Ended before GitHub's six hours, at which a job leaves no log: Julia
       # then prints where it was, as in a solve that does not end.
       - uses: julia-actions/julia-runtest@v1
+        if: steps.shard.outputs.skip != 'true'
         timeout-minutes: 330
         with:
           test_args: ${{ steps.shard.outputs.files }}
           optimize: ${{ env.QUADRATICS_TEST_OPTIMIZE }}
+      - name: Mark this head as passed
+        if: success() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        shell: bash
+        run: mkdir -p .github/passed && echo passed > .github/passed/marker
+      - uses: actions/cache/save@v4
+        if: success() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        with:
+          path: .github/passed
+          key: passed-${{ matrix.version }}-${{ matrix.shard }}-${{ github.event.pull_request.head.sha || github.sha }}
 
   # The install without Rust and the LAPACK route (developer notes §8),
   # nightly and on demand: on a runner without Rust the build compiles

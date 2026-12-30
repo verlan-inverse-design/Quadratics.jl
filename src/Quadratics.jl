@@ -263,6 +263,9 @@ include("qcqp/barrierModel.jl")      # and the barrier model
 @compat public blockPlan, BlockPlan
 @compat public DirectSolve, ConjugateGradient, DirectEigen,
                PreconditionedLanczos, InertiaCount, PointwiseFactorization
+#   withFields (a method with some of its options replaced)
+#                                                       src/solve/methods.jl
+@compat public withFields
 #   SplitLanczos (the split certificate), CarriedSplit (that certificate
 #   carried from a nearby operator)                     src/splitCertificate.jl
 #   WallComplement (the check on the wall's complement) src/wallComplement.jl

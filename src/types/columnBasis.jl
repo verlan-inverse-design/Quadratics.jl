@@ -34,6 +34,24 @@ struct _ColumnBasis{T<:Number, TU<:AbstractMatrix}
     L::Matrix{T}
 end
 
+# One term of a group's core on the group's unit columns (`_coreTerm`,
+# src/solve/columnBasis.jl): W = R̃CR̃ᴴ, Hermitian to the bit, f = R̃Cβ̃ and
+# κ = β̃ᴴCβ̃ in the extended type X, no entry taken for zero, with the sizes
+# of the terms that every entry was summed from (`terms` for W, `along` for
+# f) and, apart, of those through a column that left the basis (`lost`,
+# `lostAlong`), in the type S of X's first word. A group's core at a point
+# is its terms' sum by their weights there (`_summedCore`). Nothing writes
+# one that is made.
+struct _CoreTerm{X<:Number, RealX<:Real, S<:Real}
+    W::Matrix{X}
+    f::Vector{X}
+    κ::RealX
+    terms::Matrix{S}
+    lost::Matrix{S}
+    along::Vector{S}
+    lostAlong::Vector{S}
+end
+
 # The basis of a factor group's columns as a caller's `SolveSetup` holds it
 # from one assembly of the quadratic to the next (`_groupBasis!`,
 # src/solve/columnBasis.jl): of the columns that stay as they are, found by
