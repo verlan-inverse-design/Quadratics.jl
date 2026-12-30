@@ -4756,6 +4756,8 @@ The eighth stays: `test_lagrangianNeeds.jl:663` in Complex{BigFloat}, a solution
 
   CI sets `haswell,-rdrnd`: every x86-64 runner that GitHub hosts has AVX2 (Julia's own binaries run their third target on them), the images cost what one target costs, and a runner without AVX2 would do what a refused job does today. In the playground's CI the three targets took 349 to 365 seconds for the 61 dependencies without a cache, where one target took 193 to 221. The cache has a name of its own (`targets=haswell`), so that none saved for one runner's processor is restored.
 
+  The trial here (three shards on Julia 1 and on 1.10; a job with a cache that its runner takes precompiles the package alone, 4 to 6 seconds, as all six did on `751b193`, on EPYC 9V45 and 9V74). Run 1, without a cache: the 61 dependencies in 110 seconds on an EPYC 9V45 and in 162 and 164 on two EPYC 7763 (Julia 1), the 63 of Julia 1.10 in 80 seconds on a Xeon 6975P, 86 on an EPYC 9V74 and 109 on an EPYC 7763.
+
 - **The tests' optimization level** (2026-12-28; `.github/workflows/ci.yml`, `test/runtests.jl`; measured by the fan-out study, `experimental/testTime/README.md` on `claude/fan-out-study`). A test file is compilation: `test_columnBasis.jl`, the standard tier's largest, takes 1339 s on a fast core, 1234 of them compiling (Julia 1.13.5), and 81 % of the compiling is the package's own functions, compiled again for each device, element type and structure of a quadratic (81 distinct `Quadratic{…}` types in that one file). Of the remedies tried there one costs nothing, the optimization level of the test process:
 
   | `test_columnBasis.jl`, seconds | default | `-O1` | `-O0` |
