@@ -1238,7 +1238,10 @@ DEBUGGING &&
         L = build([A * y for y in Y])
         @test scaledFields(L, 1) ≈ reduce(hcat, Y) rtol = 1e2 * tol
         report = Quadratics._packingReport(L, 1)
-        @test within(report.pairings[1, 2], 2θ * size^2) rtol = 1e2 * tol
+        # (The reference in the fields' type: the sizes and the shares are
+        # the Float64s above, and their product rounds in Float64.)
+        pairing = 2 * RealT(θ) * RealT(size)^2
+        @test within(report.pairings[1, 2], pairing) rtol = 1e2 * tol
         @test within(report.overlaps[1, 2], θ) rtol = 1e2 * tol
         @test abs(report.gap[1, 2]) <= 1e2 * tol * 9 * size^2
         # A field that no constraint sees overlaps nothing, itself included.
@@ -1269,7 +1272,7 @@ DEBUGGING &&
         Quadratics._packWalls!(L, 1)
         @test barrierReport(L).packSizes == [3]
         moved = errorsOf(L) .- before
-        @test moved ≈ size^2 .* [-2θ, 2θ, 0, 0, 0] rtol = 1e2 * tol atol =
+        @test moved ≈ pairing .* [-1, 1, 0, 0, 0] rtol = 1e2 * tol atol =
             1e2 * tol * size^2
         @test within(maximum(abs, moved), report.pairings[1, 2]) rtol =
             1e2 * tol
