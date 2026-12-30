@@ -20,8 +20,19 @@
 # false for the matrix whatever its condition number, which the count's
 # certificate reads where the factored form's does not hold: the signs of
 # the eigenvalues ask less of the matrix than the solution does.
+#
+# For the counts (`_pointCounter`) the point keeps what its matrix may
+# differ by from the quadratic as given on its equalities' directions: the
+# bounds of its formation, entry by entry, and for the basis a change of
+# norm `interval` times ‖A‖. The reflections give N within ν = √n γ of
+# orthonormal columns N_⋆ that span the complement of F + ΔF exactly, each
+# column of ΔF within γ of F's (Higham, Theorem 19.4, its constant taken as
+# 32); NᴴAN is within (2ν + ν²)‖A‖ of N_⋆ᴴAN_⋆, and the quadratic on the
+# complement of F is congruent to one within (2ζ + ζ²)‖A‖ of that on the
+# complement of F + ΔF, ζ = ‖ΔF‖/σ_min(F) (x ↦ x − F(FᴴF)⁻¹ΔFᴴx maps the one
+# onto the other).
 function _densePoint(q::Quadratic; conditioned::Bool = true
-                      )::Union{Nothing, _DensePoint}
+                     )::Union{Nothing, _DensePoint}
     q = _workingQuadratic(q)
     T = eltype(q)
     TW, RealT = extendedType(T), real(T)
@@ -35,7 +46,7 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     p = sum(g -> size(g.U, 2), hard; init = 0)
     p < n || return nothing
     d = TW.(_hostDiagonal(q))
-    N, origin = nothing, nothing
+    N, origin, interval = nothing, nothing, 0.0
     if p > 0
         F, φ = zeros(T, n, p), zeros(T, p)
         at = 0
@@ -49,6 +60,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         R = R[1:p, :]
         sizeR = Float64.(abs.(diag(R)))
         all(>(sqrt(eps(RealT)) * maximum(sizeR)), sizeR) || return nothing
+        interval = _basisTilt(F, R, n)
+        interval === nothing && return nothing
         N = Q[:, p+1:n]
         origin = .-multiply(Q[:, 1:p],
                             solveTriangular(R, TW.(φ); upper = true,
@@ -71,6 +84,14 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     A = onN(pointwise(basis))
     sizes = multiply(Float64.(abs.(basis))',
                      magnitudes(Float64.(abs.(basis))))
+    # (‖A‖ by the largest row sum of its parts' magnitudes.)
+    scale = fill!(similar(sizes, n), 0)
+    scale .= vec(magnitudes(ones(n, 1)))
+    for (rows, U, C, _) in soft
+        absU = Float64.(abs.(U))
+        scale[rows] .+= multiply(absU, multiply(
+            Float64.(abs.(C)), multiply(absU', ones(length(rows)))))
+    end
     for (rows, U, C, _) in soft
         Y = zeros(TW, size(U, 2), k)
         if N === nothing
@@ -105,15 +126,36 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     r = sum(part -> size(part[2], 2), soft; init = 0)
     bound = _γ(n + r + 4, _wideRoundoff(TW)) .* sizes
     return _DensePoint{T, TW}(
-        n, N, origin, A, F, vec(onN(h)), bound,
+        n, N, origin, A, F, vec(onN(h)), bound, interval,
+        (1 + 1e-6) * maximum(scale; init = 0.0),
         (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κN = NaN,
          κK = κ, factor = :dense, setup = :dense))
 end
 
+# What the reflections' rounding may change of the quadratic on the
+# equalities' directions, as a part of ‖A‖ (`_densePoint`): 2ν + ν² + 2ζ +
+# ζ², from F's columns, the factor R of them in the wide type and the rows
+# n; nothing where R is not told from singular.
+function _basisTilt(F::Matrix, R::Matrix{TW}, n::Integer
+                    )::Union{Nothing, Float64} where {TW}
+    p = size(R, 1)
+    uw = _wideRoundoff(TW)
+    γ = _γ(32 * n * p, uw)
+    Z = solveTriangular(R, Matrix{TW}(I, p, p); upper = true)
+    lacking = _normAbove(Matrix{TW}(I, p, p) - multiply(R, Z), uw) +
+              _γ(p + 1, uw) * _normAbove(R, uw) * _normAbove(Z, uw)
+    lacking < 1 / 2 || return nothing
+    turned = γ * _normAbove(F, _boundRoundoff(eltype(F))) *
+             _normAbove(Z, uw) / (1 - lacking)
+    turned < 1 / 2 || return nothing
+    ζ, ν = turned / (1 - turned), sqrt(n) * γ
+    return (1 + 1e-6) * (2ν + ν^2 + 2ζ + ζ^2)
+end
+
 function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
-                 w::Union{Nothing, AbstractVecOrMat} = nothing;
-                 rounds::Integer = 0, residual::Symbol = :factored
-                 )::Tuple where {T, TW}
+                     w::Union{Nothing, AbstractVecOrMat} = nothing;
+                     rounds::Integer = 0, residual::Symbol = :factored,
+                     complement::Bool = false)::Tuple where {T, TW}
     (; N, origin, F) = point
     lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
@@ -130,14 +172,37 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
     return w isa AbstractMatrix ? X : vec(X), taken
 end
 
-# The dense point's counts: the inertia of NᴴAN in the wide type; certified
-# for every matrix within the rounding of its formation, entry by entry
-# (`_countWithin`), which is A on the subspace of the computed N.
+# The dense point's counts: the inertia of NᴴAN in the wide type, and
+# certified, below any shift, for the quadratic as given: the count of the
+# matrix less the shift lies between those of it moved by what the basis's
+# rounding may change (`interval` of ‖A‖ and of the shift) either way, each
+# certified for every matrix within the rounding of its formation, entry by
+# entry (`_countWithin`).
 _pointCount(point::_DensePoint)::Int = hermitianInertia(point.A)[2]
-function _certifiedPointCount(point::_DensePoint)::Tuple
-    within(z::AbstractVector)::AbstractVector = multiply(point.bound, z)
-    counted = _countWithin(point.A, within)
-    return _isCertain(counted) ? counted.value : nothing, 0.0
+function _pointCounter(point::_DensePoint{T, TW},
+                       q::Union{Nothing, Quadratic} = nothing; o...
+                       )::Function where {T, TW}
+    uw = _wideRoundoff(TW)
+    function below(shift::Float64)::_Count
+        A = copy(point.A)
+        rounding = zeros(size(A, 1))
+        for i in axes(A, 1)
+            A[i, i] -= real(TW)(shift)
+            rounding[i] = 2uw * (abs(Float64(real(A[i, i]))) + abs(shift))
+        end
+        within(z::AbstractVector)::AbstractVector =
+            multiply(point.bound, z) .+ rounding .* z
+        return _countWithin(A, within)
+    end
+    function counted(σ::Real; escalate::Bool = true)::_Count
+        at = Float64(σ)
+        by = (1 + 1e-6) * point.interval * (point.scale + abs(at)) +
+             eps(Float64) * abs(at)
+        iszero(by) && return below(at)
+        low, high = below(at - by).low, below(at + by).high
+        return _Count(clamp(low, low, high), low, max(low, high))
+    end
+    return counted
 end
-_certifiedPointCount(point::_DensePoint, q::Quadratic)::Tuple =
-    _certifiedPointCount(point)
+_certifiedPointCount(point::_DensePoint)::Tuple =
+    (_certainValue(_pointCounter(point)(0)), 0.0)

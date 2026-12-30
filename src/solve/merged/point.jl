@@ -11,11 +11,11 @@
 # setup's arrays are: each step of the guard is a pass or a sum there, and
 # only the rows that it reads or raises come to the host.
 function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
-                     d::AbstractVector{RealT}, W::Matrix{TW}, f::Vector{TW};
-                     amplification::Real = 16, sweeps::Integer = 3,
-                     from = nothing, diagnose::Bool = false, form = nothing,
-                     pointwise = nothing, most::Integer = length(d) ÷ 2
-                     )::Union{Symbol, _FactoredPoint} where {T, RealT, TW}
+                        d::AbstractVector{RealT}, W::Matrix{TW}, f::Vector{TW};
+                        amplification::Real = 16, sweeps::Integer = 3,
+                        from = nothing, diagnose::Bool = false, form = nothing,
+                        pointwise = nothing, most::Integer = length(d) ÷ 2
+                        )::Union{Symbol, _FactoredPoint} where {T, RealT, TW}
     d = _movedTo(setup.QE, d)
     any(>(0), d) || return :unsupported
     # An entry that is not positive starts at the largest, and so does one
@@ -45,7 +45,7 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
         ((!any(lost) && all(<=(amplification), abs.(ρ))) || swept == sweeps) &&
             break
         d̂ = _sweptRaise(setup, small, soft, d̂, ρ, read, left, lost;
-                       amplification, final = swept == sweeps - 1)
+                         amplification, final = swept == sweeps - 1)
         count(d̂ .!= d) > most && return :dense
         swept += 1
     end
@@ -59,7 +59,7 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                  _conditionNumber(RealT.(real.(correction.K))),
             factor = rung, setup = setup.rung)
     return _FactoredPoint{T, RealT, TW}(setup, d, d̂, raised, small, f,
-                                     correction, form, pointwise, done)
+                                        correction, form, pointwise, done)
 end
 
 # A point of its parts' types.
@@ -68,8 +68,7 @@ function _FactoredPoint{T, RealT, TW}(
         d̂::AbstractVector{RealT}, raised, small, f, correction, form,
         pointwise, done)::_FactoredPoint{T, RealT, TW} where {T, RealT, TW}
     return _FactoredPoint{T, RealT, TW, typeof(setup), typeof(d),
-                          typeof(correction), typeof(form),
-                          typeof(pointwise), typeof(done)}(
+                          typeof(correction), typeof(pointwise)}(
         setup, d, d̂, raised, small, f, correction, form, pointwise, done)
 end
 
@@ -78,7 +77,7 @@ end
 # positive definite in the working precision the factor is made at the
 # point, of D̂^(-1/2)Q_E, by the column factor's rungs (`_factorOf`).
 function _pointGram(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT};
-                   diagnose::Bool = false)::Tuple where {T, RealT}
+                    diagnose::Bool = false)::Tuple where {T, RealT}
     QE = setup.QE
     roots = sqrt.(d̂)
     if isempty(setup.parts)
@@ -109,10 +108,9 @@ end
 
 # The small system of a point: fl(I + Ŝ) of the columns' block, factored in
 # the working precision, by Cholesky where it is positive definite and by
-# LU otherwise (as `smallSolve` of experimental/columnFactor, the
-# factorization kept for the point's solves).
+# LU otherwise, the factorization kept for the point's solves.
 function _smallSystem(TD::Matrix{T}, setup::_ColumnFactor{T, RealT, TW},
-                     W::Matrix{TW})::_SmallSystem{T, TW} where {T, RealT, TW}
+                      W::Matrix{TW})::_SmallSystem{T, TW} where {T, RealT, TW}
     p, k = setup.p, size(TD, 1)
     lo = p+1:k
     T̂ = multiply(TD[lo, lo], setup.TE[lo, lo])
@@ -120,9 +118,9 @@ function _smallSystem(TD::Matrix{T}, setup::_ColumnFactor{T, RealT, TW},
     M = Matrix{T}(I, k - p, k - p) .+ (Ŝ .+ Ŝ') ./ 2
     R, definite = _upperCholesky(M)
     return _SmallSystem{T, TW}(p, TD, Matrix(TD'), setup.TE,
-                              Matrix(setup.TE'), W,
-                              definite ? R : factorLU(M), definite, nothing,
-                              0, 0)
+                               Matrix(setup.TE'), W,
+                               definite ? R : factorLU(M), definite, nothing,
+                               0, 0)
 end
 
 # The Cholesky factor R of a Hermitian matrix, A = RᴴR with R upper
@@ -169,10 +167,10 @@ end
 # T̂y = T_D(T_E y) and T̂ᴴy for y in the wide type: the two factors one
 # after the other, so that their product is not rounded.
 (_ontoFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
-      )::Vector{TW}) where {T, TW} =
+              )::Vector{TW}) where {T, TW} =
     vec(_wideTimes(small.TD, _wideTimes(small.TE, y)))
 (_backFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
-      )::Vector{TW}) where {T, TW} =
+              )::Vector{TW}) where {T, TW} =
     vec(_wideTimes(small.TEt, _wideTimes(small.TDt, y)))
 
 # T̂₂₂y and T̂₂₂ᴴy for y on the columns' block, and (I + Ŝ)y there, by
@@ -192,11 +190,11 @@ function _back22(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
     return _backFactors(small, [zeros(TW, p); y])[p+1:end]
 end
 (_timesSmall(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
-            )::Vector{TW}) where {T, TW} =
+             )::Vector{TW}) where {T, TW} =
     y .+ _onto22(small, multiply(small.W, _back22(small, y)))
 
-# I + Ŝ in the wide type, formed by the congruences of
-# experimental/columnFactor (the package's kernel for products in twice the
+# I + Ŝ in the wide type, formed by two congruences there
+# (`_wideCongruence`: the package's kernel for products in twice the
 # precision).
 function _wideSystem(small::_SmallSystem{T, TW})::Matrix{TW} where {T, TW}
     lo = small.p+1:size(small.TD, 1)
@@ -205,18 +203,18 @@ function _wideSystem(small::_SmallSystem{T, TW})::Matrix{TW} where {T, TW}
            _wideCongruence(small.TD[lo, lo], onE)
 end
 
-# z with (I + Ŝ)z = v in the wide type, by the rungs of
-# experimental/columnFactor's `smallSolve` on the point's factorization:
+# z with (I + Ŝ)z = v in the wide type, by three rungs on the point's
+# factorization, each taken where the one before does not settle:
 # refinement on Cholesky's factors, the residuals by products in the wide
-# type (`_refinedSmall`), until a step no longer changes z rounded to the working
-# precision, or, `tight`, to 2^10 roundings of the wide type (what the
+# type (`_refinedSmall`), until a step no longer changes z rounded to the
+# working precision, or, `tight`, to 2^10 roundings of the wide type (what the
 # raised rows' small matrices are formed from); GMRES with the factorization
 # as its preconditioner (`_smallGMRES`) where the refinement does not settle or
 # the system is indefinite; and I + Ŝ formed and factored in the wide type,
 # once a point, where neither settles, and for a `tight` solve that the
 # refinement does not reach.
 function _solveSmall!(small::_SmallSystem{T, TW}, v::AbstractVector{TW};
-                     tight::Bool = false)::Vector{TW} where {T, TW}
+                      tight::Bool = false)::Vector{TW} where {T, TW}
     isempty(v) && return Vector(v)
     product(y::Vector{TW})::Vector{TW} = _timesSmall(small, y)
     solve(y::Vector{T})::Vector{T} = _smallFactorSolve(small, y)
@@ -228,7 +226,7 @@ function _solveSmall!(small::_SmallSystem{T, TW}, v::AbstractVector{TW};
     end
     if !tight && (small.definite || small.F.info == 0)
         z, steps, converged = _smallGMRES(product, y -> TW.(solve(T.(y))),
-                                       Vector(v), _SMALL_LIMITS.gmresSteps)
+                                          Vector(v), _SMALL_LIMITS.gmresSteps)
         small.steps += steps
         converged && return z
     end
@@ -244,9 +242,9 @@ end
 # subspace), and the columns' from the small system,
 # (I + Ŝ)z₂ = −T̂₂₂(W(g_U + T̂₁₂ᴴz₁) + force).
 function _pointCoordinates(small::_SmallSystem{T, TW}, γ::AbstractVector{TW},
-                     force::Union{Nothing, AbstractVector{TW}},
-                     offsets::Union{Nothing, AbstractVector{TW}};
-                     tight::Bool = false)::Vector{TW} where {T, TW}
+                           force::Union{Nothing, AbstractVector{TW}},
+                           offsets::Union{Nothing, AbstractVector{TW}};
+                           tight::Bool = false)::Vector{TW} where {T, TW}
     p, k = small.p, length(γ)
     lo = p+1:k
     g = vec(_wideTimes(small.TEt, γ))
@@ -269,14 +267,15 @@ end
 # The limits of the small system's iterations, and where their numbers come
 # from.
 #   refinementSteps: plain refinement took one or two steps on every positive
-#     definite system measured (3954 programs, README); ten leaves room and
-#     bounds the work.
+#     definite system measured (3954 programs: developer notes §6, "The
+#     merged solve"); ten leaves room and bounds the work.
 #   contraction: a step that is not at most half the one before it is not
 #     converging (refinement's errors fall by a constant factor a step where
 #     it converges; half allows for rounding near the end).
 #   gmresSteps: GMRES took at most 39 steps on the indefinite systems measured
 #     (486 programs); 60 leaves room.
-const _SMALL_LIMITS = (; refinementSteps = 10, contraction = 0.5, gmresSteps = 60)
+const _SMALL_LIMITS = (; refinementSteps = 10, contraction = 0.5,
+                       gmresSteps = 60)
 
 # Plain refinement z ← z + F⁻¹(v − (I + SK)z), the residuals in the wide
 # type: converged when a step is at most a quarter of the working
@@ -284,10 +283,11 @@ const _SMALL_LIMITS = (; refinementSteps = 10, contraction = 0.5, gmresSteps = 6
 # to the working precision); abandoned where a step is not at most
 # `contraction` times the one before it, or after `refinementSteps`. `to`:
 # the size of a step relative to ‖z‖ at which it has converged, for a z
-# wanted to more than the working precision (experimental/mergedFactor: the
-# small matrices of its raised rows).
+# wanted to more than the working precision (the small matrices of the
+# raised rows). `solve`: F⁻¹ on a vector of the working precision.
 function _refinedSmall(times::Function, solve::Function, v::Vector{TW},
-                ::Type{T}; to::Float64 = _unitRoundoff(T) / 2)::Tuple where {T, TW}
+                       ::Type{T}; to::Float64 = _unitRoundoff(T) / 2
+                       )::Tuple where {T, TW}
     z = TW.(solve(T.(v)))
     previous = Inf
     for step in 1:_SMALL_LIMITS.refinementSteps
@@ -307,7 +307,7 @@ end
 # level: four roundings), at most `steps` steps. Returns (z, steps,
 # converged).
 function _smallGMRES(A::Function, P::Function, v::Vector{TW},
-               steps::Integer)::Tuple where {TW}
+                     steps::Integer)::Tuple where {TW}
     β = norm(v)
     iszero(β) && return zero(v), 0, true
     V = [v ./ β]
@@ -362,7 +362,7 @@ end
 # not told from zero, and no reading at that entry can say otherwise.
 # (Two passes over the weights where no row is found, which is the rule.)
 function _drowningRows(setup::_ColumnFactor{T, RealT}, d::AbstractVector{RealT}
-                  )::Vector{Int} where {T, RealT}
+                       )::Vector{Int} where {T, RealT}
     w = ifelse.(d .> 0, setup.leverage ./ d, zero(RealT))
     found = Int[]
     while true
@@ -407,8 +407,8 @@ end
 # small the row's entry is beside what holds it. Returns V (k × the rows)
 # and the readings.
 function _leftOf(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
-                soft::Matrix{T}, d̂::AbstractVector{RealT}, rows::Vector{Int}
-                )::Tuple where {T, RealT}
+                 soft::Matrix{T}, d̂::AbstractVector{RealT}, rows::Vector{Int}
+                 )::Tuple where {T, RealT}
     X = Matrix(_gatheredRows(setup.QE, rows)') ./
         transpose(sqrt.(_entriesAt(d̂, rows)))
     V = solveTriangular(small.TD, X; upper = true, adjoint = true)
@@ -430,8 +430,8 @@ end
 # Returns ρ, which rows were read, and their readings 1 − λᵢ (one for the
 # others).
 function _amplified(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
-                   soft::Matrix{T}, d̂::AbstractVector{RealT}, H::Matrix{T}
-                   )::Tuple where {T, RealT}
+                    soft::Matrix{T}, d̂::AbstractVector{RealT}, H::Matrix{T}
+                    )::Tuple where {T, RealT}
     share = setup.leverage .* opnorm(H, 1) ./ d̂
     ρ = 1 ./ (1 .- min.(share, RealT(1) / 2))
     read = share .> RealT(1) / 2
@@ -450,8 +450,8 @@ end
 # right to (three bits of it at the least otherwise), the row held by more
 # than about 1/(8kε) times its entry. What such a row is amplified by is
 # not read, only that it is beyond every bound.
-_unread(setup::_ColumnFactor{T, RealT}, read::AbstractVector{Bool},
-       left::AbstractVector{RealT}) where {T, RealT} =
+(_unread(setup::_ColumnFactor{T, RealT}, read::AbstractVector{Bool},
+         left::AbstractVector{RealT})::AbstractVector{Bool}) where {T, RealT} =
     read .& (abs.(left) .<= 8 * size(setup.QE, 2) * eps(RealT))
 
 # By how much the entry of a row amplified by ρ is raised: to what the
@@ -461,7 +461,7 @@ _unread(setup::_ColumnFactor{T, RealT}, read::AbstractVector{Bool},
 # (Raised to all of a negative hold the entry would cancel it, and the
 # raised system be singular along the row.) At least twofold, and at most
 # 2^40 at a time.
-_raisedBy(ρ::RealT) where {RealT<:Real} =
+(_raisedBy(ρ::RealT)::RealT) where {RealT<:Real} =
     clamp(ρ > 0 ? ρ - 1 : (1 - ρ) / 2, RealT(2), RealT(2)^40)
 
 # The diagonal raised until no row is amplified beyond the bound, settled
@@ -494,12 +494,12 @@ _raisedBy(ρ::RealT) where {RealT<:Real} =
 # last time the diagonal may be raised, when every row beyond the bound
 # goes to the largest entry at the least.
 function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
-                    soft::Matrix{T}, d̂₀::AbstractVector{RealT},
-                    ρ₀::AbstractVector{RealT}, read₀::AbstractVector{Bool},
-                    left₀::AbstractVector{RealT}, lost::AbstractVector{Bool};
-                    amplification::Real = 16, rounds::Integer = 12,
-                    final::Bool = false
-                    )::AbstractVector{RealT} where {T, RealT}
+                     soft::Matrix{T}, d̂₀::AbstractVector{RealT},
+                     ρ₀::AbstractVector{RealT}, read₀::AbstractVector{Bool},
+                     left₀::AbstractVector{RealT}, lost::AbstractVector{Bool};
+                     amplification::Real = 16, rounds::Integer = 12,
+                     final::Bool = false
+                     )::AbstractVector{RealT} where {T, RealT}
     n, k, p, QE = setup.n, size(setup.QE, 2), small.p, setup.QE
     largest = maximum(d̂₀)
     d̂ = _restarted.(lost, setup.leverage, d̂₀, ρ₀, largest,
@@ -536,10 +536,10 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
             (_entriesAt(d̂, S) .- _entriesAt(d̂₀, S)))) .+ own
         drop = real.(vec(sum(_rightDivided(B, inner) .* conj.(B); dims = 2)))
         fresh = _hostIndices(.!known .& .!lost .&
-                            (abs.(drop) .> RealT(1) / 4))
+                             (abs.(drop) .> RealT(1) / 4))
         if !isempty(fresh)
             _writeEntries!(left, fresh,
-                        last(_leftOf(setup, small, soft, d̂₀, fresh)))
+                           last(_leftOf(setup, small, soft, d̂₀, fresh)))
             _writeEntries!(known, fresh, true)
         end
         ρ .= _reading.(known, lost, d̂, d̂₀, left, drop, ρ)
@@ -550,14 +550,14 @@ end
 # A row's entry where the sweep starts from: its own; and for a row that is
 # not read (`lost`) the largest entry where its leverage ℓ is within `held`
 # and it is below that, else raised by the most a reading raises.
-_restarted(lost::Bool, ℓ::Real, d₀::RealT, ρ₀::RealT, largest::RealT,
-          held::Real) where {RealT<:Real} =
+(_restarted(lost::Bool, ℓ::Real, d₀::RealT, ρ₀::RealT, largest::RealT,
+            held::Real)::RealT) where {RealT<:Real} =
     !lost ? d₀ : ℓ <= held && d₀ < largest ? largest : d₀ * _raisedBy(ρ₀)
 
 # What a row is amplified by once the rows of the sweep are raised: for a
 # row that is read, from its reading less what the raised rows take of it.
-_reading(known::Bool, lost::Bool, d̂::RealT, d̂₀::RealT, left::RealT,
-        drop::RealT, ρ::RealT) where {RealT<:Real} =
+(_reading(known::Bool, lost::Bool, d̂::RealT, d̂₀::RealT, left::RealT,
+          drop::RealT, ρ::RealT)::RealT) where {RealT<:Real} =
     known && !lost ? inv(d̂ / d̂₀ * (left - drop)) : ρ
 
 # The small matrices of the rows raised: δ = d̂_S − d_S, the rows Q_E,S,
@@ -567,16 +567,16 @@ _reading(known::Bool, lost::Bool, d̂::RealT, d̂₀::RealT, left::RealT,
 # wide type: the small system's solutions for them to that type's rounding
 # (`tight`), since K may be far worse conditioned than the rows it corrects.
 function _raisedCorrection(setup::_ColumnFactor{T, RealT, TW},
-                          d::AbstractVector{RealT},
-                          d̂::AbstractVector{RealT}, raised::Vector{Int},
-                          small::_SmallSystem{T, TW}
-                          )::NamedTuple where {T, RealT, TW}
+                           d::AbstractVector{RealT},
+                           d̂::AbstractVector{RealT}, raised::Vector{Int},
+                           small::_SmallSystem{T, TW}
+                           )::NamedTuple where {T, RealT, TW}
     dS, d̂S = TW.(_entriesAt(d, raised)), TW.(_entriesAt(d̂, raised))
     δ = d̂S .- dS
     QS = TW.(_gatheredRows(setup.QE, raised))                   # s × k
     G = Matrix(QS') ./ transpose(d̂S)                      # k × s
     Z = reduce(hcat, [_pointCoordinates(small, G[:, j], nothing, nothing;
-                                  tight = true) for j in axes(G, 2)])
+                                        tight = true) for j in axes(G, 2)])
     M = solveTriangular(small.TD, Z; upper = true)
     K = Matrix(Diagonal(dS ./ (d̂S .* δ))) .- multiply(Matrix(G'), M)
     K = (K .+ K') ./ 2

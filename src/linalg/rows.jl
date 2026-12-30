@@ -1,13 +1,16 @@
-# The arrays over the rows are the quadratic's own kind, a host Array or a
-# device's: the columns and their factor Q_E, the right-hand sides and the
-# solutions, and the guard's vectors (the diagonal as given and as raised,
-# the leverages, what each row is amplified by). Everything of the columns'
-# order is on the host, in the wide type where the solve needs it, and so
-# are the few rows that the guard reads or raises, which are gathered
-# (`_entriesAt`, `_gatheredRows`) and written back (`_writeEntries!`). The package's
-# helpers carry between the two: `_movedTo` (an array where another is,
-# itself where it is there already), `_onHost`, `_indexSet` (host indices
-# for a gather or a scatter there), `_deviceRow`.
+# Arrays over the rows of a quadratic, on the host or a device, for the
+# merged solve (src/solve/merged/): what is over the rows is the
+# quadratic's own kind of array, a host Array or a device's (the columns and
+# their factor Q_E, the right-hand sides and the solutions, the guard's
+# vectors), and stays where it is; everything of the columns' order is on
+# the host, in the wide type where the solve needs it, and so are the few
+# rows that the guard reads or raises, which are gathered (`_entriesAt`,
+# `_gatheredRows`) and written back (`_writeEntries!`, `_writeRows!`).
+# Here: those gathers and scatters, the triangular solve over the rows
+# (`_rightSolve`), the Gram matrix of a point (`_weightedColumnsGram`), and
+# the products of a round in the wide type (`_timesWide`, `_adjointWide`).
+# They stand on the helpers of device.jl (`_movedTo`, `_onHost`,
+# `_indexSet`, `_deviceRow`) and on the interface's products.
 
 # The rows `rows` of a matrix over the rows, on the host.
 _gatheredRows(X::AbstractMatrix, rows::AbstractVector{Int})::Matrix =
@@ -18,7 +21,7 @@ _gatheredRows(X::AbstractMatrix, rows::AbstractVector{Int})::Matrix =
 _entriesAt(v::AbstractVector, rows::AbstractVector{Int})::Vector =
     _isOnDevice(v) ? _onHost(v[_indexSet(v, rows)]) : v[rows]
 function _writeEntries!(v::AbstractVector, rows::AbstractVector{Int},
-                     values)::AbstractVector
+                        values)::AbstractVector
     isempty(rows) && return v
     if _isOnDevice(v)
         v[_indexSet(v, rows)] =
@@ -39,7 +42,7 @@ _scaledColumns(M::AbstractMatrix, v::AbstractVector)::AbstractMatrix =
 # Columns on the rows `rows` of n as columns on every row, zeros elsewhere;
 # the columns themselves where their rows are all of them.
 function _onAllRows(columns::AbstractMatrix{T}, rows::Vector{Int}, n::Int
-                   )::AbstractMatrix{T} where {T}
+                    )::AbstractMatrix{T} where {T}
     rows == 1:n && return columns
     U = fill!(similar(columns, T, n, size(columns, 2)), 0)
     U[_indexSet(U, rows), :] = columns
@@ -48,7 +51,7 @@ end
 
 # The rows `rows` of a matrix over the rows set to the host matrix M.
 function _writeRows!(B::AbstractMatrix, rows::Vector{Int},
-                  M::Matrix)::AbstractMatrix
+                     M::Matrix)::AbstractMatrix
     if _isOnDevice(B)
         B[_indexSet(B, rows), :] = _movedTo(B, M)
     else
@@ -68,21 +71,22 @@ function _rightDivided(B::AbstractMatrix, M::Matrix)::AbstractMatrix
     return multiply(B, _movedTo(B, inverse))
 end
 
-# X R⁻¹ for R upper triangular m × m (host): LAPACK's triangular solve on
-# the host; elsewhere the same substitution by blocks of columns: a block
-# less the multiples of the columns before it, one product of the device's,
-# then column by column within it, each a thin product with the block's
-# columns before it. Each entry of the result is still its column's entry
-# less a sum of products, divided by the diagonal's, so that a row is
-# backward stable as by any order of the substitution (Higham, Lemma 8.4
-# and Theorem 8.5: the bound that `_certifiedPointCount` of
-# experimental/mergedFactor reads); a block's own part by its inverse, or
-# the whole by R's, would be faster still and has no such bound. On an RTX
-# 3090 Ti, against a column at a time over all the columns before it: 32 ms
-# for 47 at 10⁶ rows of 100 columns in Float64, and 8.8 ms for 24 in
-# Float32, where the device's products are fast and the thin ones are not
-# (experimental/mergedFactor/results/device-kernels.txt). The blocks are of
-# 32 columns in double precision and 16 in single, by those timings.
+# X R⁻¹ for X over the rows and R upper triangular, m × m, on the host: the
+# substitution by blocks of columns, on the host as on a device. A block
+# less the multiples of the columns before it is one product of the
+# interface's; then column by column within it, each a thin product with
+# the block's columns before it. Each entry of the result is still its
+# column's entry less a sum of products, divided by the diagonal's, so
+# that a row is backward stable as by any order of the substitution
+# (Higham, Accuracy and Stability, Lemma 8.4 and Theorem 8.5: the bound
+# that the count's certificate reads, `_certifiedPointCount`); a block's
+# own part by its inverse, or the whole by R's, would be faster still and
+# has no such bound. On an RTX 3090 Ti, against a column at a time over
+# all the columns before it: 32 ms for 47 at 10⁶ rows of 100 columns in
+# Float64, and 8.8 ms for 24 in Float32, where the device's products are
+# fast and the thin ones are not (developer notes §6, "The merged solve",
+# *On a device*). The blocks are of 32 columns in double precision and 16
+# in single, by those timings.
 function _rightSolve(X::AbstractMatrix, R::AbstractMatrix)::AbstractMatrix
     Q = copy(X)
     Rd = _onDeviceOf(X, R)
@@ -110,22 +114,21 @@ function _columnUnits(X::AbstractMatrix)::Vector
 end
 
 # QᴴD⁻¹Q on the host, for Q and the diagonal d over the rows (`roots`: its
-# square roots). On the host the Gram matrix of D^(-1/2)Q, by which every
-# record of this folder was made. On a device Qᴴ(D⁻¹Q), a product of two
-# arrays: the Gram matrix of one array is a slow symmetric update there, or
-# a product with a copy of it (the package's `_apartFrom`); on an RTX 3090
-# Ti the product without the copy is 4 % to 29 % the shorter (4.2 to 3.3 ms
-# at 10⁶ rows of 100 columns in Float32; results/device-kernels.txt).
-(_weightedColumnsGram(Q::AbstractMatrix{T}, d::AbstractVector, roots::AbstractVector
-              )::Matrix{T}) where {T} =
+# square roots). On the host the Gram matrix of D^(-1/2)Q. On a device
+# Qᴴ(D⁻¹Q), a product of two arrays: the Gram matrix of one array is a slow
+# symmetric update there, or a product with a copy of it (`_apartFrom`); on
+# an RTX 3090 Ti the product without the copy is 4 % to 29 % the shorter
+# (4.2 to 3.3 ms at 10⁶ rows of 100 columns in Float32).
+(_weightedColumnsGram(Q::AbstractMatrix{T}, d::AbstractVector,
+                      roots::AbstractVector)::Matrix{T}) where {T} =
     _isOnDevice(Q) ? _onHost(multiply(Q', Q ./ d)) :
-                  (scaled = Q ./ roots; multiply(scaled', scaled))
+                     (scaled = Q ./ roots; multiply(scaled', scaled))
 
 # MX in the wide type for M in the working precision, by the package's
 # products of the two (`_addTimes!`: for Float64 its kernel of three-word
 # sums).
 function _wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
-                   )::Matrix{TW} where {T, TW}
+                    )::Matrix{TW} where {T, TW}
     Y = zeros(TW, size(M, 1), size(X, 2))
     isempty(M) && return Y
     _addTimes!(Y, M, Matrix(reshape(X, size(X, 1), :)))
@@ -141,23 +144,23 @@ end
 # products is one kernel, a row a thread. The columns' sums are, for a
 # wide type that the device has (Float64), one reduction of their terms'
 # broadcast (the package's `_columnSums`, which forms no array of the
-# terms); for double words, sums over runs of `_WIDE_RUN` rows, a thread a run
-# and a column, and the runs' sums the same way, level after level, since
-# a device's own reduction takes each of those sums far slower than a
-# kernel's thread does (63 ms for 11 at 10⁶ rows of 100 columns on an RTX
-# 3090 Ti, where the rows' kernel takes 11; results/device-kernels.txt).
+# terms); for double words, sums over runs of `_WIDE_RUN` rows, a thread a
+# run and a column, and the runs' sums the same way, level after level,
+# since a device's own reduction takes each of those sums far slower than
+# a kernel's thread does (63 ms for 11 at 10⁶ rows of 100 columns on an RTX
+# 3090 Ti, where the rows' kernel takes 11).
 const _WIDE_RUN = 16
 
 # Mc over the rows, for c on the host.
 function _timesWide(M::AbstractMatrix{T}, c::AbstractVector{TW}
-                   )::AbstractVector{TW} where {T, TW}
+                    )::AbstractVector{TW} where {T, TW}
     _isOnDevice(M) || return vec(_wideTimes(M, c))
     rows = similar(M, TW, size(M, 1))
     isempty(c) && return fill!(rows, 0)
     rows .= _rowTimes.(Ref(M), Ref(_movedTo(M, c)), axes(M, 1))
     return rows
 end
-@inline function _rowTimes(M, c, i::Integer)
+@inline function _rowTimes(M, c, i::Integer)::Number
     total = zero(eltype(c))
     @inbounds for j in eachindex(c)
         total += M[i, j] * c[j]
@@ -168,7 +171,7 @@ end
 # Mᴴx on the host, for x over the rows in the working precision or the wide
 # type.
 function _adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
-                     x::AbstractVector, ::Type{TW})::Vector{TW} where {T, TW}
+                      x::AbstractVector, ::Type{TW})::Vector{TW} where {T, TW}
     _isOnDevice(M) || return vec(_wideTimes(Mt, TW.(x)))
     isempty(M) && return zeros(TW, size(M, 2))
     term = _WideTerm{TW}()
@@ -185,11 +188,11 @@ function _adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
     return vec(_onHost(sums))
 end
 
-@inline (::_WideTerm{TW})(u, x) where {TW} = TW(conj(u)) * x
+@inline ((::_WideTerm{TW})(u, x)::TW) where {TW} = TW(conj(u)) * x
 
 # The sum of term(M[i, j], x[i]) over the rows i of a run, and of M[i, j]
 # itself.
-@inline function _runSum(term, M, x, run::Integer, j::Integer)
+@inline function _runSum(term, M, x, run::Integer, j::Integer)::Number
     first = (run - 1) * _WIDE_RUN + 1
     @inbounds total = term(M[first, j], x[first])
     @inbounds for i in first+1:min(run * _WIDE_RUN, size(M, 1))
@@ -197,7 +200,7 @@ end
     end
     return total
 end
-@inline function _runSum(M, run::Integer, j::Integer)
+@inline function _runSum(M, run::Integer, j::Integer)::Number
     first = (run - 1) * _WIDE_RUN + 1
     @inbounds total = M[first, j]
     @inbounds for i in first+1:min(run * _WIDE_RUN, size(M, 1))

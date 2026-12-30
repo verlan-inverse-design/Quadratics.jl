@@ -7,8 +7,8 @@
 # (`_changedColumns`), unless the package brought them to one by powers of
 # two first (`_evenColumns`, which reads the cores too).
 function _columnFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
-                 one::Quadratic{T}; passes::Integer = 1
-                 )::Union{Symbol, _ColumnFactor} where {T}
+                       one::Quadratic{T}; passes::Integer = 1
+                       )::Union{Symbol, _ColumnFactor} where {T}
     hasproperty(form, :sets) && return _setsFactor(held, form, one.n, T; passes)
     size(form.U′, 2) == 0 && return _madeFactor(form, one.n, T; passes)
     U = first(one.lowRank).U
@@ -35,9 +35,9 @@ end
 # row, T_E is each set's on its columns, and the whole is the factor of all
 # the columns as `_madeFactor` would make it, at the sets' cost. The
 # caller's holds it while every set's own serves.
-function _setsFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple, n::Int,
-                   ::Type{T}; passes::Integer = 1
-                   )::Union{Symbol, _ColumnFactor} where {T}
+function _setsFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
+                     n::Int, ::Type{T}; passes::Integer = 1
+                     )::Union{Symbol, _ColumnFactor} where {T}
     TW, RealT = extendedType(T), real(T)
     made = NamedTuple[]
     for (c, set) in enumerate(form.sets)
@@ -153,7 +153,7 @@ end
 # runs it). Nothing where the factor does not cover the columns, or an
 # equality's column has left the basis.
 function _basisFactor(form::NamedTuple, ::Type{T}
-                     )::Union{Nothing, Tuple} where {T}
+                      )::Union{Nothing, Tuple} where {T}
     TW = extendedType(T)
     m, r = size(form.U′, 2), size(form.C, 1)
     p = form.F === nothing ? 0 : size(form.F, 2)
@@ -251,7 +251,7 @@ end
 # A setup on the host: itself there, and for one on a device its columns
 # and its factor brought over, once.
 function _hostTwin(setup::_ColumnFactor{T, RealT, TW}
-                  )::_ColumnFactor{T, RealT, TW} where {T, RealT, TW}
+                   )::_ColumnFactor{T, RealT, TW} where {T, RealT, TW}
     _isOnDevice(setup.QE) || return setup
     if setup.twin[] === nothing
         setup.twin[] = _ColumnFactor{T, RealT, TW}(
@@ -276,7 +276,7 @@ _wideColumns(setup::_ColumnFactor)::NamedTuple =
 # norms. Returns (Q, T̂), or nothing where a Gram matrix is not positive
 # definite in the working precision.
 function _choleskyQR(X::AbstractMatrix{T}, passes::Integer;
-                shifted::Bool = false)::Union{Nothing, Tuple} where {T}
+                     shifted::Bool = false)::Union{Nothing, Tuple} where {T}
     n, m = size(X)
     units = _columnUnits(X)
     Q = X .* transpose(_onDeviceOf(X, units))

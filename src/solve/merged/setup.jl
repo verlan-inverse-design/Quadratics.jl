@@ -33,8 +33,10 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
                       held::Union{Nothing, _HeldFactor} = nothing
                       )::Union{Nothing, _MergedSetup}
     eltype(q) <: _FaerTypes || return nothing
-    point = _mergedPoint(q; held, wall,
-                         amplification = method.amplification)
+    # (The point's kind is known when it is made: what follows is compiled
+    # for the point that arrives.)
+    point = Base.inferencebarrier(_mergedPoint)(
+        q; held, wall, amplification = method.amplification)
     point isa Symbol && return nothing
     working = _workingQuadratic(q)
     negativeCount, status = _mergedStatus(point, working, method)
@@ -74,21 +76,70 @@ function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
                        (; merged = merge(point.done, taken)))
 end
 
+# The solve of a caller's columns from a merged setup, AZ = G (a Lagrangian's
+# evaluation slot's, src/qcqp/slots.jl), reported as the split solve of the
+# bordered systems reports its own (`_splitSolveCertified!`): the status
+# :converged, or :singular where the solution is not finite, and no count,
+# the setup's being its own solve's. For a refinement's `correction`, G the
+# errors of solutions, no round is taken, and with the wall's span the
+# complement's part alone is solved (`_pointSolve`'s `complement`), as the
+# bordered systems' correction is.
+function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
+                         method::DirectSolve, G::AbstractMatrix,
+                         workspace::Workspace; correction::Bool = false
+                         )::SolveResult
+    (; point, quadratic) = setup
+    columns = _columns(quadratic, G)
+    solved, taken = correction ?
+        _pointSolve(point, quadratic, columns; rounds = 0,
+                    complement = true) :
+        _pointSolve(point, quadratic, columns;
+                    rounds = method.refinementSteps)
+    Z .= _asMatrix(solved)
+    _, residual, equalityError = _solutionCertificates(
+        quadratic, Z, columns, setup.projector, setup.normA, workspace,
+        :mergedErrors)
+    kept = taken.rounds + taken.stored
+    return SolveResult(Z, isfinite(residual) ? :converged : :singular,
+                       residual, kept, size(Z, 2) * (1 + 2 * kept), nothing,
+                       nothing, _setupZeroShiftError(setup), nothing,
+                       equalityError, 0,
+                       (; merged = merge(point.done, taken)))
+end
+
 # The count of A's negative eigenvalues (on the equalities' subspace) that
 # a merged setup reports, and its status. With the method's `statusCounts`
-# the count is the point's certified one (`_certifiedPointCount`) and the
-# status what it says: :converged for none, :notConcave for some, and
-# :singular with no count where it is not certified. Without, the status
-# is :converged, which then says nothing of definiteness, and the count is
-# taken only where it costs little or where it matters: the dense solve's
-# certified count, and for any other point the certified count where the
-# small systems' inertias find a negative eigenvalue; nothing otherwise.
+# they are the direct solve's own, by its rule (`_solveStatus`) on the
+# point's certified counts (`_pointCounter`): the count below zero, and
+# one more below the window's end, ∓`singularTolerance` times the
+# diagonal's scale, that says whether an eigenvalue lies within the window
+# (:singular), below it (:notConcave) or none below its upper end
+# (:converged); where the count below zero is not certified, what the two
+# others certify. Without, the status is :converged, which then says
+# nothing of definiteness, and the count is taken only where it costs
+# little or where it matters: the dense solve's certified count, and for
+# any other point the certified count where the small systems' inertias
+# find a negative eigenvalue; nothing otherwise.
+#
+# With rule parts no count is certified: with `statusCounts` the count is
+# the one read from the border's small matrices and the rule's own count
+# (`_pointCount`; nothing where the rule gives products alone), the status
+# what it says, :converged for none or no count and :notConcave for some,
+# and the window is not taken.
 function _mergedStatus(point, working::Quadratic, method::DirectSolve
                        )::Tuple{Union{Nothing, Int}, Symbol}
+    if _holdsRules(point)
+        method.statusCounts || return nothing, :converged
+        found = _pointCount(point)
+        return found, found === nothing || found == 0 ? :converged :
+                                                         :notConcave
+    end
     if method.statusCounts
-        counted = first(_certifiedPointCount(point, working))
-        return counted, counted === nothing ? :singular :
-                        counted == 0 ? :converged : :notConcave
+        counted = _pointCounter(point, working;
+                                amplification = method.amplification)
+        window = real(eltype(working))(method.singularTolerance) *
+                 _windowScale(working)
+        return _solveStatus(counted(0), counted, window)
     end
     if !_countsCheaply(point)
         found = _pointCount(point)
@@ -99,6 +150,22 @@ end
 _countsCheaply(point)::Bool = false
 _countsCheaply(::_DensePoint)::Bool = true
 _countsCheaply(point::_HostPoint)::Bool = _countsCheaply(point.point)
+
+# Whether a point is of a quadratic with rule parts, or has one in it.
+_holdsRules(point)::Bool = false
+_holdsRules(::_RulePoint)::Bool = true
+_holdsRules(point::_HostPoint)::Bool = _holdsRules(point.point)
+_holdsRules(point::_SpanPoint)::Bool = _holdsRules(point.inner)
+_holdsRules(point::_SplitPoint)::Bool =
+    any(part -> _holdsRules(part.point), point.parts)
+
+# The scale d_max of a status's window, as the direct methods take it: the
+# pointwise part's norm (the largest entry of a diagonal alone), and the
+# factored part's where there is none.
+function _windowScale(q::Quadratic{T})::real(T) where {T}
+    pointwise = _pointwiseNorm(q)
+    return real(T)(pointwise > 0 ? pointwise : normBound(q))
+end
 
 # A bound of ‖A‖ at a point, the scale of a solution's residual. For a
 # point in factored form it is the pointwise part's bound and the factored

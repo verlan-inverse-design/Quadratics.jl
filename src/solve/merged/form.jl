@@ -9,9 +9,10 @@
 # certificate reads. A held basis is for the equalities that it was made
 # beside: with others, the caller's bases are dropped. `apart` = false: all
 # the groups as one, on every row.
-function _basisForm(q::Quadratic{T}, held::Union{Nothing, _HeldFactor} = nothing;
-                apart::Bool = true
-                )::Tuple{NamedTuple, Quadratic{T}} where {T}
+function _basisForm(q::Quadratic{T},
+                    held::Union{Nothing, _HeldFactor} = nothing;
+                    apart::Bool = true
+                    )::Tuple{NamedTuple, Quadratic{T}} where {T}
     _storedColumns(q) == 0 && return _bareForm(q), q
     sets = apart ? _columnSets(q) : [collect(eachindex(q.lowRank))]
     if length(sets) == 1
@@ -48,7 +49,7 @@ function _oneForm(one::Quadratic, held::Union{Nothing, _HeldFactor})::NamedTuple
     end
     _storedColumns(one) == 0 && return _bareForm(one)
     return _reducedForm(one, 1, held === nothing ? nothing : held.bases;
-                          host = !_isOnDevice(one))
+                        host = !_isOnDevice(one))
 end
 
 # What a caller holds, dropped for other sets of groups (`keys`).
@@ -75,7 +76,7 @@ end
 # group's on the rows `at(g)` and zero elsewhere, where q's arrays are, with
 # the offsets and the cores block by block (U, β, C).
 function _stackedGroups(q::Quadratic{T}, of::Vector, total::Int, at::Function
-                       )::Tuple where {T}
+                        )::Tuple where {T}
     like = _prototype(q)
     r = sum(g -> size(g.U, 2), of; init = 0)
     U = fill!(similar(like, T, total, r), 0)
@@ -103,7 +104,9 @@ function _columnSets(q::Quadratic)::Vector{Vector{Int}}
     root(g::Int)::Int = (while link[g] != g; g = link[g]; end; g)
     first = Dict{Int, Int}()
     every = 1:length(q.layout.sizes)
-    for (g, group) in enumerate(groups), block in something(group.support, every)
+    for (g, group) in enumerate(groups),
+        block in something(group.support, every)
+
         a, b = root(g), root(get!(first, block, g))
         a == b || (link[max(a, b)] = min(a, b))
     end
@@ -115,7 +118,7 @@ end
 # on the set's rows as one block (as `_asOneGroup` has all the groups on
 # every row); with those rows.
 function _setQuadratic(q::Quadratic{T}, set::Vector{Int}
-                      )::Tuple{Quadratic{T}, Vector{Int}} where {T}
+                       )::Tuple{Quadratic{T}, Vector{Int}} where {T}
     groups = [q.lowRank[g] for g in set]
     rowsOf(g)::Vector{Int} =
         _supportRows(collect(1:q.n), q.layout, g.support)
@@ -153,7 +156,8 @@ function _bareForm(q::Quadratic{T})::NamedTuple where {T}
             left = falses(0), rounding = 0, basis = nothing,
             columns = nothing, gram = Matrix(_onHost(multiply(F', F))),
             full = nothing, fullColumns = () -> nothing,
-            F = p == 0 ? nothing : F, φ = Vector{T}(_onHost(φ)))
+            F = p == 0 ? nothing : F, φ = Vector{T}(_onHost(φ)),
+            stored = nothing)
 end
 
 # q with all its factor groups as one, and all its equalities as one after
@@ -191,16 +195,18 @@ end
 # columns. With the form: the `basis` itself (nothing where nothing is
 # folded), its unit columns as the package handed them (`columns`: the same
 # array from point to point while a held basis serves) and the group's Gram
-# matrix on the host (experimental/mergedFactor reads the factor off them);
+# matrix on the host (the columns' factor is read off them, `_basisFactor`);
 # and for a group with equalities beside it, their columns F and offsets φ
 # and the basis that has them, `full`, of whose columns the group's are
-# those that are not the equalities' (`fullColumns()`: its unit columns).
-# `host` = false leaves the arrays over the rows (U′, F, the full columns)
-# where the quadratic's are, for a caller that works there
-# (experimental/mergedFactor on a device).
+# those that are not the equalities' (`fullColumns()`: its unit columns);
+# and the group's columns as the basis was made of them (`stored`: the
+# count's certificate measures what the basis leaves of them,
+# `_basisErrors`). `host` = false leaves the arrays over the rows (U′, F,
+# the full columns) where the quadratic's are, for a solve that works there
+# (on a device).
 function _reducedForm(q::Quadratic{T}, g::Integer,
-                     holds::Union{Nothing, Dict} = nothing;
-                     host::Bool = true)::NamedTuple where {T}
+                      holds::Union{Nothing, Dict} = nothing;
+                      host::Bool = true)::NamedTuple where {T}
     TW = extendedType(T)
     qe = _evenColumns(q)
     group = qe.lowRank[g]
@@ -238,7 +244,8 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
         end
         return (; U′, R̃, β̃ = TW.(β), C, rows, left = falses(size(C, 1)),
                 rounding = 0, basis = nothing, columns = nothing, gram,
-                full = nothing, fullColumns = () -> nothing, F, φ)
+                full = nothing, fullColumns = () -> nothing, F, φ,
+                stored = group.U)
     end
     alone, U′, basis = found
     R̃, β̃ = _onUnitColumns(TW, alone, basis, β)
@@ -251,5 +258,5 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
     fullColumns() = rowsArray(_unitColumns(group.U, basis))
     return (; U′ = !host || U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows,
             left, rounding, basis = alone, columns = U′, gram, full = basis,
-            fullColumns, F, φ)
+            fullColumns, F, φ, stored = group.U)
 end

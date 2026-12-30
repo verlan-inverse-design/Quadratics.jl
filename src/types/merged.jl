@@ -91,13 +91,15 @@ end
 # matrices of their correction (δ, Q_E's rows, M_S and K with its
 # factorization, in the wide type; nothing where no row is raised). `form`:
 # the form on the basis that the core was taken from (the count's
-# certificate reads its coefficients). `pointwise`: nothing, or for a
-# quadratic with couplings the factorization of its pointwise part, in
-# whose basis the setup, d and the solves are (`_pointwiseAt`). `done`: what
-# it took. d and d̂ are over the rows, where the setup's arrays are.
+# certificate reads its coefficients; nothing else does, and it is no part
+# of the point's type, which the solves are compiled for). `pointwise`:
+# nothing, or for a quadratic with couplings the factorization of its
+# pointwise part, in whose basis the setup, d and the solves are
+# (`_pointwiseAt`). `done`: what it took. d and d̂ are over the rows, where
+# the setup's arrays are.
 struct _FactoredPoint{T<:Number, RealT<:Real, TW<:Number,
                       TS<:_ColumnFactor{T, RealT, TW},
-                      TD<:AbstractVector{RealT}, TC, TF, TP, TN}
+                      TD<:AbstractVector{RealT}, TC, TP}
     setup::TS
     d::TD
     d̂::TD
@@ -105,15 +107,18 @@ struct _FactoredPoint{T<:Number, RealT<:Real, TW<:Number,
     small::_SmallSystem{T, TW}
     f::Vector{TW}
     correction::TC
-    form::TF
+    form::Any
     pointwise::TP
-    done::TN
+    done::NamedTuple
 end
 
 # A point solved densely on the equalities' subspace, in the wide type: an
 # orthonormal basis N of the subspace's directions (nothing without
 # equalities: every direction), a point of the subspace (`origin`), NᴴAN
-# with its LU factorization, and q's own right-hand side on N.
+# with its LU factorization, and q's own right-hand side on N. For the
+# counts: the bounds of the matrix's formation, entry by entry (`bound`),
+# what the basis's rounding may change of the quadratic on those
+# directions, as a part of ‖A‖ (`interval`), and a bound of ‖A‖ (`scale`).
 struct _DensePoint{T<:Number, TW<:Number}
     n::Int
     N::Union{Nothing, Matrix{TW}}
@@ -122,6 +127,8 @@ struct _DensePoint{T<:Number, TW<:Number}
     F::LUFactorization
     force::Vector{TW}
     bound::Matrix{Float64}
+    interval::Float64
+    scale::Float64
     done::NamedTuple
 end
 
@@ -158,9 +165,11 @@ end
 # to the span's complement (`held`, the span's columns its equalities), the
 # package's span, and the span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ with the span's
 # coefficients at the quadratic's own right-hand side (`stationary`; with
-# rule parts they are read at each solve, `_ruleSpanSolve`).
+# rule parts they are read at each solve, `_ruleSpanSolve`). The inner
+# point is in factored form, dense or a rule's; its solves are compiled for
+# the point that arrives, as a quadratic's own are.
 struct _SpanPoint
-    inner::Union{_FactoredPoint, _DensePoint, _RulePoint}
+    inner::Any
     held::Quadratic
     span::Any
     V::Matrix
