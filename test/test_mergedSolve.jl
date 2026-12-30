@@ -290,21 +290,47 @@ DEBUGGING &&
         # no factor group at all
         Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(1 .+ rand(rng, n)),
                      couplings = pairs, blockSizes = sizes))
-    for host in programs
+    # The solve, its fields, its count and the definite check by its
+    # counts, against the references.
+    function checks(host)
         ref = heldReference(host)
         result = solve(B.to(host); method = merged)
         @test haskey(result.details, :merged)
         @test mergedError(result.x, onS(ref), T) <= 32
-        @test result.status === :converged
+        @test result.status === exactStatus(ref, 0)
+        @test result.negativeCount == exactCount(ref)
         W = rnd(rng, T, n, 2)
         fields = solve(B.to(host), B.to(W); method = merged)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 32
+        mergedVerdictChecks(B.to(host), host, T)
+        return ref
+    end
+    for host in programs
+        @test exactCount(checks(host)) == 0
     end
     # The caller's options of the pointwise factorization reach the point.
     options = Quadratics.PointwiseFactorization(; pivotThreshold = 0.5)
     setup = Quadratics._mergedSetup(
         DirectSolve(T; merged = true, pointwise = options), first(programs))
     @test setup.point.pointwise.options === options
+    # Blocks apart, the first group's core negative: the counts of the
+    # parts sum to A's.
+    negative = LowRank(rnd(rng, T, 14, 2), rnd(rng, T, 2),
+                       Matrix{T}(Diagonal(RealT.(.-(2 .+ rand(rng, 2)))));
+                       support = [1])
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(1 .+ rand(rng, n)),
+                        lowRank = [negative, group(14, 2, [2]),
+                                   group(10, 2, [3])], blockSizes = sizes)
+    @test exactCount(checks(host)) > 0
+    # A group on each block, the blocks joined by couplings alone: one
+    # quadratic with several sets of columns.
+    joins = PointwiseCoupling(2, 3, 1:10, 1:10, 0.3 .* rnd(rng, T, 10))
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(1 .+ rand(rng, n)),
+                        lowRank = [group(14, 2, [1]), group(14, 2, [2]),
+                                   group(10, 2, [3])],
+                        couplings = [pairs, joins], blockSizes = sizes)
+    @test length(Quadratics._solveComponents(host)) == 1
+    @test exactCount(checks(host)) == 0
 end
 
 DEBUGGING &&
