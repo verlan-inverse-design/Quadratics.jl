@@ -151,6 +151,14 @@ end
         @test check.negativeCount == exactCount(ref)
         @test check.λ === nothing && check.w === nothing
     end
+    # As many stored columns as rows: the dense solve, before anything
+    # else.
+    host = mergedProgram(rng, T, 12; families = 3, width = 4)
+    ref = heldReference(host)
+    result = solve(B.to(host); method = merged)
+    @test result.details.merged.factor === :dense
+    @test mergedError(result.x, onS(ref), T) <= 64
+    @test result.negativeCount == exactCount(ref)
 end
 
 @testset "the merged solve: what it declines goes to the bordered \
@@ -195,15 +203,59 @@ DEBUGGING &&
         result = solve(B.to(host); method = merged)
         @test result.details.merged.raised >= length(nonpositive)
         @test mergedError(result.x, onS(ref), T) <= 64
-        @test result.negativeCount in (nothing, exactCount(ref))
+        @test result.negativeCount == exactCount(ref)
     end
     # A row far below what its columns hold it by is raised, and the solve
     # is as right as beside it.
-    host = mergedProgram(rng, T, n; decades = 0, stiffness = 1e10)
-    Array(host.D.diag)[7] = real(T)(1e-13)
+    start = mergedProgram(rng, T, n; decades = 0, stiffness = 1e10)
+    d = Array(start.D.diag)
+    d[7] = real(T)(1e-13)
+    host = Quadratic{T}(n; b = start.b, D = Diagonal(d),
+                        lowRank = start.lowRank, completeSquares = false)
     ref = heldReference(host)
     result = solve(B.to(host); method = merged)
+    @test result.details.merged.raised >= 1
     @test mergedError(result.x, onS(ref), T) <= 64
+    # The dense point as the solve's: as many stored columns as rows (the
+    # dense solve before anything else), held to equalities too, and no
+    # positive entry of the diagonal (nothing to factor about); with the
+    # status counts and without them, and with a wall's span (any span
+    # serves: the least eigenvector's). The status is the exact one where
+    # no eigenvalue lies within a thousand windows of the window's ends,
+    # and the exact one or :singular nearer.
+    quiet = DirectSolve(T; merged = true, statusCounts = false)
+    for host in (mergedProgram(rng, T, 12; families = 3, width = 4),
+                 mergedProgram(rng, T, 12; families = 3, width = 4,
+                               equalities = 2),
+                 mergedProgram(rng, T, n; nonpositive = collect(1:n)))
+        q, ref = B.to(host), heldReference(host)
+        window = real(T)(merged.singularTolerance) * Quadratics._windowScale(q)
+        far = all(v -> abs(abs(v) - big(window)) > 1e3 * window, ref.values)
+        wall = B.to(T.(ref.vectors[:, 1:1]))
+        for method in (merged, quiet), span in (nothing, wall)
+            result = solve(q; method, wall = span)
+            @test result.details.merged.factor === :dense
+            @test mergedError(result.x, onS(ref), T) <= 64
+            if method.statusCounts
+                @test result.negativeCount == exactCount(ref)
+                @test result.status === exactStatus(ref, window) ||
+                      (!far && result.status === :singular)
+            else
+                @test result.status === :converged
+                @test result.negativeCount in (nothing, exactCount(ref))
+            end
+        end
+    end
+    # Beyond the dense solve's rows a diagonal without a positive entry is
+    # declined, to the bordered systems, with their result.
+    if B.name == "CPU"
+        host = mergedProgram(rng, T, 300; nonpositive = collect(1:300))
+        declined = solve(host; method = merged)
+        bordered = solve(host; method = DirectSolve(T))
+        @test !haskey(declined.details, :merged)
+        @test declined.x == bordered.x
+        @test declined.status === bordered.status
+    end
 end
 
 DEBUGGING &&
