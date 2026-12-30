@@ -69,12 +69,9 @@ function realified(q::Quadratic{T})::Quadratic where {T}
     rules = q.rules === nothing ? nothing :
             [RuleTerm(term.blocks, term.rule, copy(term.ϑ))
              for term in q.rules]
-    labels = copy(q.labels)
-    (; pointwise, ruleStructure) = _quadraticStructures(
-        layout, labels, groups, couplings, rules, _deviceArray(q))
-    return Quadratic{RealT}(_GivenParts(), layout, labels, q.c, b, D,
-                            offsets, groups, couplings, pointwise, rules,
-                            ruleStructure)
+    return _plannedQuadratic(RealT, layout, q.c, b, D, offsets, groups,
+                             couplings, rules, _deviceArray(q);
+                             labels = copy(q.labels))
 end
 
 # =============================================================================

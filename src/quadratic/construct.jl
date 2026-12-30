@@ -467,6 +467,24 @@ function _withCouplingsOf(q::Quadratic{T}; b = nothing, D = nothing,
                  nothing, q.couplings, nothing, nothing, true, q)
 end
 
+# A new quadratic of parts that are already checked, of its types and its own
+# (a sum's, a retraction's, a realified quadratic's), taken as they are: its
+# structures planned (`_quadraticStructures`, on the device of `like`), then
+# built. `labels` are the quadratic's own, which the rules' blocks are
+# labelled in: none given by default. Compiled for the parts that arrive
+# (src/types/).
+function _plannedQuadratic(::Type{T}, layout::BlockLayout, c::Real, b, D,
+                           offsets, lowRank, couplings, rules, like;
+                           labels::_RuleLabels =
+                               _checkLabels(nothing, blockCount(layout))
+                           )::Quadratic{T} where {T}
+    (; pointwise, ruleStructure) = _quadraticStructures(
+        layout, labels, lowRank, couplings, rules, like)
+    build = Base.inferencebarrier(Quadratic{T})
+    return build(_GivenParts(), layout, labels, c, b, D, offsets, lowRank,
+                 couplings, pointwise, rules, ruleStructure)
+end
+
 # The structures of a new quadratic's parts (checked, of its types, on the
 # device of `like`): the ports checked, the block of each rule labelled
 # :rule in `labels` (which this writes), and the pointwise and rule
