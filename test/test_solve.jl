@@ -972,11 +972,19 @@ DEBUGGING &&
         exact = reference(parts, μ, δ)
         @test within(quotient, exact[1]; rtol = 4 * eps())
         @test within(reach, exact[2]; rtol = 4 * eps())
-        # From below wherever the working precision resolves S̃'s least
-        # eigenvalues; where it does not (a cluster 10⁻¹³ apart or less),
-        # the rotations' wherever the step has not reached a pair.
+        # From below wherever the working precision's decomposition
+        # resolves the two pairs; where it does not, the rotations'
+        # wherever the step has not reached a pair. A cluster 10⁻¹³ apart
+        # or less is resolved by neither backend. A graded S̃'s eigenvalue
+        # nearest zero is far below ε‖S̃‖: faer's decomposition resolves it
+        # with the grading as it runs here, from the first row down, and
+        # LAPACK's does not (developer notes §6, "The readings from below").
         below = Quadratics._pairsFromBelow(parts.S, Float64)
-        resolved ? (@test below !== nothing) : (stood[below !== nothing] += 1)
+        if !resolved
+            stood[below !== nothing] += 1
+        elseif onFaer() || grading == 0
+            @test below !== nothing
+        end
         below === nothing && continue
         θ, u₁, u₀ = below
         tolerance = Quadratics._BELOW_ROUNDINGS * K * eps(RX) *
