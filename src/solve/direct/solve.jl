@@ -134,10 +134,9 @@ end
 # name and with the reason, as the bordered systems refuse the span there
 # (`_checkSpanRules`). Whatever else it declines the bordered systems
 # take: equalities beside rule parts too, which their systems hold with the
-# other columns of the compressed core (on 2026-12-30, of 189 quadratics
-# of the tests' rule shapes held to two equalities, in Float64, ComplexF64
-# and Twice64, every count exact and every solution within a few ε times
-# its condition number).
+# other columns of the compressed core (developer notes §6, "The merged
+# solve", *The parts*: measured with the entry's refusal passed by, which
+# stands for the method without the option).
 function _declinedSpan(q::Quadratic, wall, declined::Symbol,
                        operation::String)::Nothing
     (q.rules !== nothing && wall !== nothing) || return nothing
