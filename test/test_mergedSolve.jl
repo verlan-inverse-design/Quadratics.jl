@@ -340,27 +340,27 @@ DEBUGGING &&
     merged = DirectSolve(T; merged = true)
     RealT = real(T)
     n = 36
-    for gap in (1e-6, 1e-10), equalities in (0, 1)
-        # A quadratic whose least eigenvalue on S's directions is `gap`:
-        # its diagonal shifted in BigFloat by the reference's.
-        start = mergedProgram(rng, T, n; decades = 0, stiffness = 1e4,
-                              negative = 1, equalities)
-        least = first(heldReference(start).values)
-        host = Quadratic{T}(n; b = start.b,
-                            D = Diagonal(RealT.(big.(start.D.diag) .+
-                                                (big(gap) - least))),
-                            lowRank = start.lowRank,
-                            completeSquares = false)
+    # A quadratic whose least eigenvalue on S's directions is `gap`, above
+    # zero and below it; the status is the exact one or :singular, by the
+    # window as the solve has it, and where it is not :singular the count
+    # is the exact one.
+    for gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
+        host = mergedProgramAt(rng, T, n, gap; equalities)
         ref = heldReference(host)
         wall = T.(ref.vectors[:, 1:1])
+        window = RealT(merged.singularTolerance) *
+                 Quadratics._windowScale(B.to(host))
         result = solve(B.to(host); method = merged, wall = B.to(wall))
         @test haskey(result.details, :merged)
         @test result.details.merged.span == 1
         @test mergedError(result.x, onS(ref), T) <= 64
+        @test result.status in (exactStatus(ref, window), :singular)
+        result.status === :singular ||
+            @test result.negativeCount == exactCount(ref)
         W = rnd(rng, T, n, 2)
         fields = solve(B.to(host), B.to(W); method = merged,
                        wall = B.to(wall))
-        @test all(isfinite, Array(fields.x))
+        @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
     end
 end
 
@@ -483,6 +483,7 @@ DEBUGGING &&
     merged = DirectSolve(T; merged = true)
     RealT = real(T)
     n = 40
+    shifted = Ref(0)
     # The counts below zero and below the window's ends hold the exact
     # ones, by the point's own certificate alone too (`escalate` = false);
     # the status is the exact one wherever the window's ends are a million
@@ -496,6 +497,16 @@ DEBUGGING &&
         for σ in (zero(window), -window, window), escalate in (true, false)
             c = counted(σ; escalate)
             @test c.low <= count(<(big(σ)), ref.values) <= c.high
+        end
+        # The count below a window's end by the point at the shifted
+        # diagonal, on the same factor, where it is made.
+        if point isa Quadratics._FactoredPoint
+            for σ in (-window, window)
+                s = Quadratics._shiftedCount(point, σ)
+                s === nothing && continue
+                shifted[] += 1
+                @test s.low <= count(<(big(σ)), ref.values) <= s.high
+            end
         end
         result = solve(q; method = merged)
         expected = exactStatus(ref, window)
@@ -543,6 +554,8 @@ DEBUGGING &&
     result = solve(B.to(big_); method = merged)
     @test result.negativeCount == exact
     @test result.status === :notConcave
+    # (Some shifted counts were made, and checked.)
+    @test shifted[] > 0
 end
 
 DEBUGGING &&
