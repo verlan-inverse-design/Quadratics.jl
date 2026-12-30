@@ -11,6 +11,15 @@
 using Test
 include(joinpath(@__DIR__, "accuracy.jl"))
 
+# The package's rule examples and their dense references (packageExamples.jl).
+include(joinpath(@__DIR__, "packageExamples.jl"))
+using .PackageExamples: ruleQuadratic, RULE_SHAPES, ProductsOnlyRule,
+    mixedQuadratic, photonicData, heldReference, onS, rnd, randomPortBlocks
+
+# ‖x̂ − x‖/(ε‖x‖) against a reference of the package's helpers.
+relativeTo(found, x)::Float64 =
+    Float64(norm(big.(Array(found)) .- x) / norm(x)) / eps()
+
 errorOfMerged(q::Quadratic; o...)::Float64 =
     setprecision(BigFloat, BITS) do
         errorIn(mergedSolve(q; o...).x, first(exactHeld(q)), Float64)
@@ -704,21 +713,187 @@ end
         setprecision(BigFloat, BITS) do
             @test errorIn(y, A \ big.(w), Float64) <= 2
         end
-        # What is declined with rule parts: equalities, a wall's span.
+        # Held to an equality beside the rule: its column is part of the
+        # border (the package's own direct solve refuses this).
         held = Q.Quadratic(16; b = Array(q.b), D = Array(q.D.diag),
                            blockSizes = [10, 6], couplings = q.couplings,
                            rules = q.rules,
                            lowRank = [q.lowRank;
                                       Q.Equalities(randn(Xoshiro(3), 16, 1),
-                                                   zeros(1);
+                                                   randn(Xoshiro(4), 1);
                                                    support = [1, 2])])
-        @test mergedSolve(held).done.declined === :rules
+        reference = heldReference(held)
+        found = mergedSolve(held; rounds = 1)
+        @test found.done.factor === :rules
+        @test relativeTo(found.x, onS(reference)) <= 2
+        @test found.negativeCount == count(<(0), reference.values)
+        # A wall's span with rule parts is declined.
         @test MF.pointOf(q; wall = randn(Xoshiro(4), 16)) === :rules
+    end
+
+    @testset "rule parts on the package's examples" begin
+        Q = Quadratics
+        # Stiff columns across every block, beside the examples' own groups.
+        stiff(T) = sizes -> [LowRank(rnd(MersenneTwister(77), T, sum(sizes), 3),
+                                     rnd(MersenneTwister(78), T, 3),
+                                     Matrix{T}(Diagonal([1e10, 1e5, 1.0])))]
+        check(q; counted::Bool = true) = begin
+            R = Q.isMixed(q) ? Q._realification(q) : q
+            reference = heldReference(R)
+            x, exact = onS(reference), count(<(0), reference.values)
+            found = mergedSolve(q)
+            @test found.done.factor === :rules
+            @test relativeTo(found.x, x) <= 1e4
+            @test relativeTo(mergedSolve(q; rounds = 1).x, x) <= 2
+            @test found.negativeCount === (counted ? exact : nothing)
+            found
+        end
+        # The shapes that the package's direct methods distinguish (an
+        # operator rule or a port rule; pairs and chains on the package
+        # side; couplings on the rule's ports), definite and not, the rule
+        # factored or known by its products (MINRES in the package's solve
+        # of the rule block, and then no count).
+        for T in (Float64, ComplexF64), (i, shape) in enumerate(RULE_SHAPES),
+                shift in (3.0, 0.0), factorization in (true, false)
+            check(ruleQuadratic(MersenneTwister(100 + i), T; shape..., shift,
+                                factorization, extra = stiff(T));
+                  counted = factorization)
+        end
+        # Held to equalities beside the rule.
+        for T in (Float64, ComplexF64), (i, shape) in
+                enumerate(RULE_SHAPES[[1, 3, 4]]), shift in (3.0, 0.0)
+            both = sizes -> [stiff(T)(sizes);
+                             Q.Equalities(rnd(MersenneTwister(79), T,
+                                              sum(sizes), 2),
+                                          rnd(MersenneTwister(80), T, 2))]
+            check(ruleQuadratic(MersenneTwister(200 + i), T; shape..., shift,
+                                extra = both))
+        end
+        # Mixed fields, the photonic shape: a complex field with its port
+        # rule beside a real density coupled to the rule's port, a complex
+        # group across both; with a stiff group, the rule factored or
+        # known by its products, an improper part stored or not.
+        for (shift, factorization, improper) in
+                ((2.0, true, false), (2.0, false, true), (-0.5, true, true),
+                 (-0.5, false, false)), m in (6, 24), heavy in (false, true)
+            rng = MersenneTwister(400 + m)
+            data = photonicData(rng, m; shift, improper)
+            if heavy
+                U = randn(rng, ComplexF64, 2m, 3) ./ sqrt(2m)
+                C = ComplexF64[1e10 0 0; 0 1e5 0; 0 0 1.0]
+                data = merge(data, (groups = [
+                    data.groups; (U = U, β = randn(rng, ComplexF64, 3), C = C,
+                                  support = [1, 2])],))
+            end
+            q = mixedQuadratic(data, Float64; factorization)
+            @test Q.isMixed(q)
+            check(q; counted = factorization)
+        end
+        # The guard: where the step amplifies beyond the bound the solve
+        # takes a round by itself, and none with the bound lifted. A rule
+        # block with an eigenvalue of 1e-6 along a direction that a stiff
+        # column holds: 𝒫⁻¹ is 1e6 there, where A⁻¹ is 1e-8.
+        rng = Xoshiro(5)
+        V = Matrix(qr(randn(rng, 10, 10)).Q)
+        R₀ = V * Diagonal([1e-6; 1 .+ rand(rng, 9)]) * V'
+        U = hcat([V[:, 1]; zeros(6)] .+ 0.1 .* randn(rng, 16),
+                 randn(rng, 16, 2))
+        q = Quadratic{Float64}(
+            16; b = randn(rng, 16), D = [zeros(10); 1 .+ rand(rng, 6)],
+            blockSizes = [10, 6],
+            rules = Q.RuleTerm(1, Q.DenseRule(Matrix(Symmetric(R₀))),
+                               Q.DiagonalParameter(1.0, zeros(10))),
+            lowRank = LowRank(U, randn(rng, 3),
+                              Matrix(Diagonal([1e8, 1e3, 1.0]))))
+        found = mergedSolve(q)
+        @test found.done.cancellation > 1e3
+        @test found.done.rounds == 1
+        x = onS(heldReference(q))
+        @test relativeTo(found.x, x) <= 2
+        open = mergedSolve(q; amplification = Inf)
+        @test open.done.rounds == 0
+        @test relativeTo(open.x, x) > 1e3
+        # The columns' factor is held from point to point as without a
+        # rule, while the rule's parameter and the diagonal move.
+        held = MF.Held()
+        for shift in (3.0, 3.5, 4.0)
+            q = ruleQuadratic(MersenneTwister(7), Float64; RULE_SHAPES[4]...,
+                              shift, extra = stiff(Float64))
+            @test relativeTo(mergedSolve(q; held, rounds = 1).x,
+                             onS(heldReference(q))) <= 2
+        end
+        @test held.made == 1
+        @test held.served == 2
+        # The diagonal in parts with centres beside a rule, on the rule's
+        # block and on the other, far from the solution.
+        for seed in 1:3
+            rng = MersenneTwister(seed)
+            m, n₂ = 10, 6
+            n = m + n₂
+            parts = [Q.OffsetDiagonal([rand(rng, m); zeros(n₂)],
+                                      [randn(rng, m); zeros(n₂)];
+                                      support = [1]),
+                     Q.OffsetDiagonal([zeros(m); 1 .+ rand(rng, n₂)],
+                                      [zeros(m); 1e4 .* randn(rng, n₂)];
+                                      support = [2])]
+            check(Quadratic{Float64}(
+                n; b = randn(rng, n), D = parts, blockSizes = [m, n₂],
+                couplings = Q.PointwiseCoupling(2, 1, 1:n₂, 1:n₂,
+                                                0.3 .* randn(rng, n₂)),
+                rules = Q.RuleTerm(1, Q.DenseRule(Matrix(Symmetric(
+                                       randn(rng, m, m)))),
+                                   Q.DiagonalParameter(0.5, 3 .+ rand(rng, m))),
+                lowRank = LowRank(randn(rng, n, 4), randn(rng, 4),
+                                  Matrix(Diagonal([1e10, 1e3, 1.0, -0.5])))))
+        end
+        # Declined, as the package's direct method refuses it: a rule over
+        # variable fields.
+        rng = MersenneTwister(9)
+        over = Quadratic{Float64}(
+            10; b = randn(rng, 10), D = 2 .+ rand(rng, 10), blockSizes = [5, 5],
+            rules = Q.RuleTerm(1:2, Q.DensePortRule(0.5 .* randn(rng, 5, 5)),
+                               Q.PortParameter(randomPortBlocks(rng, Float64,
+                                                                5, 4))),
+            lowRank = LowRank(randn(rng, 10, 2), randn(rng, 2),
+                              Matrix(Diagonal([1e6, 1.0]))))
+        @test mergedSolve(over).done.declined === :rules
+    end
+
+    @testset "a rule known by its products in the working precision" begin
+        Q = Quadratics
+        # The package's test rule of the minimal interface, which multiplies
+        # and nothing else: its term of the errors is formed in the working
+        # precision, the rest in the wide type, and the rounds leave what
+        # that term rounds, ε|R||x| through A⁻¹ (0.4 to 9 ε on eight such
+        # programs, from 0.7 to 38 without rounds: README).
+        for seed in 1:3
+            rng = MersenneTwister(500 + seed)
+            m, n₂ = 12, 8
+            n = m + n₂
+            R₀ = Matrix(Symmetric(randn(rng, m, m)))
+            parts = (; b = randn(rng, n),
+                     D = [zeros(m); 1 .+ rand(rng, n₂)], blockSizes = [m, n₂],
+                     couplings = Q.PointwiseCoupling(2, 1, 1:n₂, 1:n₂,
+                                                     0.4 .* randn(rng, n₂)),
+                     lowRank = LowRank(randn(rng, n, 3), randn(rng, 3),
+                                       Matrix(Diagonal([1e10, 1e5, 1.0]))))
+            ϑ = Q.DiagonalParameter(0.5, 3 .+ rand(rng, m))
+            q = Quadratic{Float64}(n; parts...,
+                                   rules = Q.RuleTerm(1, ProductsOnlyRule(R₀),
+                                                      ϑ))
+            # (The reference from the same quadratic with the dense rule.)
+            x = onS(heldReference(Quadratic{Float64}(
+                n; parts..., rules = Q.RuleTerm(
+                    1, Q.DenseRule(R₀; factorization = false), ϑ))))
+            @test !MF.wideProducts(only(q.rules).rule)
+            @test relativeTo(mergedSolve(q).x, x) <= 400
+            @test relativeTo(mergedSolve(q; rounds = 2).x, x) <= 100
+        end
     end
 
     @testset "what it declines" begin
         # No entry of the diagonal positive beyond the dense solve's size
-        # (rule parts beside equalities or a wall's span: above).
+        # (a wall's span with rule parts: above).
         rng = Xoshiro(9)
         bare = Quadratic{Float64}(300; b = randn(rng, 300),
                                   lowRank = [LowRank{Float64}(

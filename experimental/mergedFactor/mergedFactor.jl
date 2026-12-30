@@ -1,7 +1,8 @@
 # The columns' basis and the column factor as one construction (README.md
-# beside this file): a quadratic with a diagonal, factor groups and
-# equalities in, x out, with the wall's span eliminated where one is named.
-# Nothing in the package loads it.
+# beside this file): a quadratic in (its diagonal, in parts with centres or
+# not, pointwise couplings, factor groups, equalities, rule parts; on one
+# field or mixed), x out, with the wall's span eliminated where one is
+# named. Nothing in the package loads it.
 #
 # experimental/columnFactor makes the factor in a second step at every
 # point: the package's basis of the columns, U = U′R̃ (developer notes §6,
@@ -91,6 +92,14 @@
 # (`factorOf`); the rounds' rule (`refinedRounds`); the span's parts
 # (`_wallSpan`, `_heldToSpan`, `_wallSchur`, `_wallRefined`,
 # `_wallDiagonalized`); and the count's certificate (`_countWithin`).
+#
+# The parts beyond a diagonal and factor groups each go by what the
+# package has for them: the centres of the diagonal's parts into the
+# right-hand side; pointwise couplings by the package's factorization of
+# the pointwise part, in whose basis the point is made (`pointwiseAt`); a
+# mixed quadratic on its realification (`working`); and rule parts as a
+# border of the package's own solve of the quadratic without its factor
+# groups, from one setup that is kept (`rulePoint`).
 isdefined(@__MODULE__, :ColumnSolve) ||
     include(joinpath(@__DIR__, "..", "columnFactor", "columnSolve.jl"))
 
@@ -212,6 +221,35 @@ struct ReducedPoint{T<:Number, TW<:Number}
     done::NamedTuple
 end
 
+# A point of a quadratic with rule parts, 𝒫 = D + Ξ + R the pointwise and
+# rule parts: the package's setup of the quadratic without its factor
+# groups (`bare`, with the method and the workspace of its solves), kept
+# for every right-hand side; the columns' factor [F′ U′] = Q_E T_E, as the
+# other points have it; Y = 𝒫⁻¹Q_E and N = Q_EᴴY; the core W and the force
+# f; the small system of the columns' forces with its LU factorization, in
+# the wide type; and x₀, the package's solve of the bare quadratic's own
+# right-hand side. `count`: the package's count for 𝒫 (nothing where it has
+# none); `lengths`: the lengths of Y's columns; `bound`: what a solve may
+# cancel before it takes a round by itself.
+struct RulePoint{T<:Number, RealT<:Real, TW<:Number}
+    bare::Quadratic
+    package::Any
+    method::Any
+    workspace::Any
+    setup::ColumnSetup{T, RealT, TW}
+    Qt::Matrix{T}
+    Y::Matrix{T}
+    lengths::Vector{Float64}
+    N::Matrix{TW}
+    W::Matrix{TW}
+    f::Vector{TW}
+    F::Factorization
+    x₀::Vector{T}
+    count::Union{Nothing, Int}
+    bound::Float64
+    done::NamedTuple
+end
+
 # A point with the wall's span eliminated: the point of the quadratic held
 # to the span's complement (`held`, the span's columns its equalities), the
 # package's span, and the span's part of A⁻¹ = B⁺ + VΘ⁻¹Vᴴ with the span's
@@ -226,42 +264,27 @@ struct WallPoint
     done::NamedTuple
 end
 
-# A point of a quadratic with rule parts: the columns' basis U′ (on all the
-# rows), Y = 𝒫⁻¹U′ with 𝒫 = D + Ξ + R the pointwise and rule parts, solved
-# by the package for the quadratic without its factor groups (`bare`), the
-# small matrices G = U′ᴴY and I + WG with its LU factorization, in the wide
-# type, and the force f. `count`: the package's count for 𝒫 (nothing where
-# it has none).
-struct RulePoint{T<:Number, TW<:Number}
-    bare::Quadratic
-    U::Matrix{T}
-    Y::Matrix{T}
-    G::Matrix{TW}
-    W::Matrix{TW}
-    F::Factorization
-    f::Vector{TW}
-    count::Union{Nothing, Int}
-    done::NamedTuple
-end
-
 # =============================================================================
 # The solve
 # =============================================================================
 
-# The solve of q (a diagonal, factor groups and equalities, without
-# couplings, offset parts or rule parts): (; x, status, negativeCount,
-# done). `status`: :solved; :converged or :notConcave where the count is
-# certified (`count = :certified`); or :unsupported (x nothing;
-# `done.declined` says why). `negativeCount`: the count of A's negative
-# eigenvalues (on the equalities' subspace) by the small systems' inertias;
-# nothing without `count`, and for `count = :certified` where the
-# certificate does not hold.
+# The solve of q: (; x, status, negativeCount, done). `status`: :solved;
+# :converged or :notConcave where the count is certified
+# (`count = :certified`); or :unsupported (x nothing; `done.declined` says
+# why: :rules for a wall's span with rule parts and for what the package's
+# direct method refuses of them, :unsupported for no positive entry of the
+# diagonal beyond the dense solve's size, :singular). `negativeCount`: the
+# count of A's negative eigenvalues (on the equalities' subspace) by the
+# small systems' inertias; nothing without `count`, for
+# `count = :certified` where the certificate does not hold, and with a rule
+# that gives products alone (the package counts nothing there).
 #   held: what the caller keeps from point to point (`Held`); nothing for a
 #     basis and a factor made of all the columns at this call.
 #   wall: the wall's span, a vector or an n × K matrix, to eliminate.
 #   amplification: the bound τ on what dividing a row by its diagonal entry
 #     may amplify before the row is raised (Inf: none is raised but those
-#     with dᵢ ≤ 0).
+#     with dᵢ ≤ 0); with rule parts, on what the step through the rule
+#     block's solves may amplify before a round is taken unasked.
 #   rounds: rounds of refinement; `residual`: on the errors in factored
 #     form (:factored), or multiplied out by the package (:given, without
 #     equalities).
@@ -315,12 +338,12 @@ end
 const _SMALL = 16
 const _DENSE = 256
 
-# The point of q: the dense one in the wide type where it suits (a small
-# subspace with as many stored columns as rows, or more than half the rows
-# raised) and its matrix is well enough conditioned (`reducedPoint`); with
-# a wall, the wall's (`wallPoint`); else the form on the package's basis,
-# the factor (held or made), the core, and the point at q's diagonal; or
-# why there is none.
+# The point of q: with rule parts, the rule's (`rulePoint`); the dense one
+# in the wide type where it suits (a small subspace with as many stored
+# columns as rows, or more than half the rows raised) and its matrix is
+# well enough conditioned (`reducedPoint`); with a wall, the wall's
+# (`wallPoint`); else the form on the package's basis, the factor (held or
+# made), the core, and the point at q's diagonal; or why there is none.
 function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  wall::Union{Nothing, AbstractVecOrMat} = nothing,
                  amplification::Real = 16, passes::Integer = 1,
@@ -328,10 +351,18 @@ function pointOf(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
                  diagnose::Bool = false
                  )::Union{Symbol, PointFactor, ReducedPoint,
                           WallPoint, RulePoint} where {T}
-    why = unsupported(q)
-    why === nothing || return why
-    q.rules === nothing || return wall === nothing ? rulePoint(q) : :rules
     q = working(q)
+    if q.rules !== nothing
+        # (A wall's span with rule parts is declined, as the package's
+        # direct solve refuses it. The span's parts, `_wallSpan` and
+        # `_wallSchur`, take A's products in the working precision beside
+        # rule parts, where a stiff core's terms round at ε times its own
+        # size: around a rule point they left the span coupled to its
+        # complement at that size, and x wrong to 1e-7 of its length on
+        # the package's rule shapes with a core of 1e10.)
+        wall === nothing || return :rules
+        return rulePoint(q; held, amplification, passes, byEntries)
+    end
     free = freedom(q)
     stored = storedColumns(q)
     if dense && free <= _SMALL && 0 < free <= stored
@@ -378,13 +409,6 @@ storedColumns(q::Quadratic)::Int =
 # q's diagonal on the host (zeros where it has none).
 diagonalOf(q::Quadratic{T}) where {T} =
     q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
-
-# Why q is outside what this covers, or nothing: rule parts on a mixed
-# quadratic or beside equalities (and with a wall's span, `pointOf`).
-unsupported(q::Quadratic)::Union{Nothing, Symbol} =
-    q.rules !== nothing &&
-    (Quad.isMixed(q) || any(g -> g.hard, something(q.lowRank, ()))) ?
-    :rules : nothing
 
 # The quadratic that is solved: a mixed one's realification, the real
 # quadratic of the same form on its rows (`_realification`, as the
@@ -815,7 +839,7 @@ end
 function asOneGroup(q::Quadratic{T})::Quadratic{T} where {T}
     groups = q.lowRank
     length(groups) == 1 && length(q.layout.sizes) == 1 &&
-        size(only(groups).U, 1) == q.n && return q
+        size(only(groups).U, 1) == q.n && q.rules === nothing && return q
     stacked(of)::Tuple = begin
         r = sum(g -> size(g.U, 2), of; init = 0)
         U, C, β = zeros(T, q.n, r), zeros(T, r, r), zeros(T, r)
@@ -1243,12 +1267,23 @@ function factoredErrors(point::PointFactor{T, RealT, TW}, rhs::Vector{T},
                         x::AbstractVector{T}, own::Bool
                         )::Tuple where {T, RealT, TW}
     (; setup, small, d) = point
+    return splitErrors(setup, small.W, point.f, rhs .- d .* x,
+                       TW.(rhs) .- TW.(d) .* TW.(x), x, own)
+end
+
+# The split above for the errors r of the part that is not the columns'
+# (rhs − Dx, or with rule parts rhs − 𝒫x), in the wide type, with `coarse`
+# the same in the working precision, which ψ̄ is taken from.
+function splitErrors(setup::ColumnSetup{T, RealT, TW}, W::Matrix{TW},
+                     f::Vector{TW}, coarse::Vector{T}, r::Vector{TW},
+                     x::AbstractVector{T}, own::Bool
+                     )::Tuple where {T, RealT, TW}
     p, k = setup.p, size(setup.QE, 2)
-    ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * (rhs .- d .* x))
-    ρ₀ = TW.(rhs) .- TW.(d) .* TW.(x) .- vec(wideTimes(setup.U, ψ̄))
+    ψ̄ = UpperTriangular(setup.TEw) \ TW.(setup.QE' * coarse)
+    ρ₀ = r .- vec(wideTimes(setup.U, ψ̄))
     a = vec(wideTimes(setup.Ut, TW.(x)))
-    forces = small.W * a[p+1:k]
-    own && (forces .+= point.f)
+    forces = W * a[p+1:k]
+    own && (forces .+= f)
     errors = own ? a[1:p] .+ setup.φ : a[1:p]
     return T.(ρ₀), forces .- ψ̄[p+1:k], errors
 end
@@ -1546,116 +1581,240 @@ certifiedCount(point::ReducedPoint, q::Quadratic)::Tuple =
 # =============================================================================
 
 # The point of a quadratic with rule parts, A = 𝒫 + Σ U_gC_gU_gᴴ with
-# 𝒫 = D + Ξ + R(ϑ) its pointwise part and its rule blocks. The package's
-# direct method solves 𝒫 (it eliminates the other blocks into the rule's
-# parameter and takes the rule block by the rule's own factorization, or by
-# MINRES where the rule gives products alone: developer notes §11), here for
-# the quadratic without its factor groups, built of q's own stored parts.
-# On the columns' basis, U = U′R̃ with W = R̃CR̃ᴴ and f = R̃Cβ̃ in the wide
-# type, the groups are a change of low rank of 𝒫:
+# 𝒫 = D + Ξ + R(ϑ) its pointwise part and its rule blocks, held to its
+# equalities where it has any. The package's direct method solves 𝒫 (it
+# eliminates the other blocks into the rule's parameter and takes the rule
+# block by the rule's own factorization, or by MINRES where the rule gives
+# products alone: developer notes §11), here for the quadratic without its
+# factor groups (`_explicitPart`), from one setup that is kept for every
+# right-hand side (`_solveKeepingSetup!`, `_directSolve!`, as a
+# Lagrangian's slot keeps its solve's). The columns are what the other
+# points have, [F′ U′] = Q_E T_E on the package's basis with W = R̃CR̃ᴴ and
+# f = R̃Cβ̃ in the wide type, and they are a border of 𝒫:
 #
-#     Y = 𝒫⁻¹U′,   G = U′ᴴY,   (I + WG)ψ = W U′ᴴx₀ + f,   x = x₀ − Yψ,
+#     Y = 𝒫⁻¹Q_E,   N = Q_EᴴY,   x = x₀ − Yν,   x₀ = 𝒫⁻¹(b + Σ_t D_t o_t),
+#     a = T_Eᴴ(Q_Eᴴx₀ − Nν)                     (the columns' arguments),
+#     a_F + φ′ = 0,   ν_U − T₂₂(W a_U + f) = 0   (ν = T_E[μ; ψ]),
 #
-# with x₀ = 𝒫⁻¹(b + Σ_t D_t o_t) the package's solve of the bare quadratic,
-# G and I + WG in the wide type, and x summed there and rounded once. 𝒫 is
-# neither diagonal nor definite, so there is no row to raise and no
-# Cholesky factor of G to take: what the factored form guards by its rows,
-# this leaves to the rounds on the stored quadratic's errors. :rules where
-# the package does not solve 𝒫 for the columns.
-function rulePoint(q::Quadratic{T})::Union{Symbol, RulePoint} where {T}
-    TW = CS.wideType(T)
+# a system of the columns' order for ν, which is the other points'
+# (I + Ŝ)z₂ where N is the identity: formed and factored (LU) in the wide
+# type, with x summed there and rounded once. A realification's rule is the
+# package's realified one, so a mixed quadratic takes the same path. The
+# package's own direct methods refuse rule parts beside equalities (its
+# default there is conjugate gradients on the restricted quadratic); here
+# the equalities' columns are part of the border.
+#
+# 𝒫 is neither diagonal nor definite, so there is no row to raise and no
+# Cholesky factor of N to take. What the guard reads in its place is the
+# step itself. The package's solves leave residuals of ε‖𝒫‖ times the
+# lengths of what they return, so x = x₀ − Yν has a residual, in A's own
+# system, of ε‖𝒫‖(‖x₀‖ + Σⱼ‖yⱼ‖|νⱼ|), where a solve that rounded nothing
+# but x would leave ε‖𝒫‖‖x‖: the ratio (‖x₀‖ + Σⱼ‖yⱼ‖|νⱼ|)/‖x‖ is what the
+# step amplifies of a rounding, the rows' ρ of the other points. Where it
+# exceeds the bound (`amplification`) the solve takes a round on its errors
+# in factored form (`ruleErrors`), asked for or not.
+# :rules where the package's direct method refuses the bare quadratic (a
+# rule over variable fields, couplings that do not compose) or does not
+# solve it for the columns; :singular where the small system is.
+function rulePoint(q::Quadratic{T}; held::Union{Nothing, Held} = nothing,
+                   amplification::Real = 16, passes::Integer = 1,
+                   byEntries::Bool = false
+                   )::Union{Symbol, RulePoint} where {T}
+    TW, RealT = CS.wideType(T), real(T)
     n = q.n
-    bare = Quadratic{T}(n; b = q.b === nothing ? nothing : Array(q.b),
-                        D = q.offsets === nothing ? q.D : q.offsets,
-                        blockSizes = collect(q.layout.sizes),
-                        couplings = q.couplings, rules = q.rules)
-    m = 0
-    U, W, f = zeros(T, n, 0), zeros(TW, 0, 0), zeros(TW, 0)
-    if storedColumns(q) > 0
-        form, _ = formOf(q)
-        m = size(form.U′, 2)
-        U = zeros(T, n, m)
-        U[form.rows, :] .= form.U′
-        W, f = CS.wideCore(form, T)
+    form, one = formOf(q, held)
+    setup = setupOf(held, form, one; passes)
+    setup isa Symbol && return setup
+    W, f = coreOf(form, setup, T; byEntries)
+    p, k = setup.p, size(setup.QE, 2)
+    bare = Quad._explicitPart(q)
+    method = Quad.DirectSolve(T)
+    workspace = Quad.Workspace()
+    x₀, Y = zeros(T, n), zeros(T, n, k)
+    package = try
+        last(Quad._solveKeepingSetup!(x₀, k == 0 ? nothing : Y, bare,
+                                      k == 0 ? nothing : setup.QE, method,
+                                      workspace, Quad.Workspace()))
+    catch err
+        err isa Union{Quad.RuleUnsupportedError, Quad.RuleCouplingError,
+                      ArgumentError} || rethrow()
+        return :rules
     end
-    Y, count = zeros(T, n, m), nothing
-    if m > 0
-        found = Quad.solve(bare, U)
-        (found.x !== nothing && all(isfinite, found.x)) || return :rules
-        Y, count = Matrix{T}(found.x), found.negativeCount
+    (all(isfinite, x₀) && all(isfinite, Y)) || return :rules
+    Qt = Matrix(setup.QE')
+    N = wideTimes(Qt, TW.(Y))
+    N = (N .+ N') ./ 2
+    # The small system: the equalities' rows of T_EᴴN, and the columns'
+    # rows [0 I] + T₂₂W(T_EᴴN).
+    B = setup.TEw' * N
+    M = zeros(TW, k, k)
+    M[1:p, :] .= B[1:p, :]
+    M[p+1:k, :] .= setup.TEw[p+1:k, p+1:k] * (W * B[p+1:k, :])
+    for j in p+1:k
+        M[j, j] += 1
     end
-    G = wideTimes(Matrix(U'), TW.(Y))
-    G = (G .+ G') ./ 2
-    F = lu(Matrix{TW}(I, m, m) .+ W * G; check = false)
-    issuccess(F) || return :rules
-    return RulePoint{T, TW}(bare, U, Y, G, W, F, f, count,
-                            (; grams = 0, sweeps = 0, raised = 0, left = NaN,
-                             κN = NaN, κK = NaN, factor = :rules,
-                             setup = :basis))
+    F = lu(M; check = false)
+    issuccess(F) || return :singular
+    return RulePoint{T, RealT, TW}(
+        bare, package, method, workspace, setup, Qt, Y,
+        Float64[norm(view(Y, :, j)) for j in 1:k], N, W, f, F, x₀,
+        package.negativeCount, Float64(amplification),
+        (; grams = 0, sweeps = 0, raised = 0, left = NaN, κN = NaN,
+         κK = NaN, factor = :rules, setup = setup.rung))
 end
 
-# A⁻¹ at a rule point for q's own right-hand side (`own`: x₀ the package's
-# solve of the bare quadratic, with the force f) or for a column w.
-function throughRules(point::RulePoint{T, TW}, w::Union{Nothing, Vector{T}}
-                      )::Union{Nothing, Vector{T}} where {T, TW}
-    found = w === nothing ? Quad.solve(point.bare) : Quad.solve(point.bare, w)
-    (found.x !== nothing && all(isfinite, found.x)) || return nothing
-    x₀ = TW.(Vector{T}(found.x))
-    forces = point.W * vec(wideTimes(Matrix(point.U'), x₀))
-    w === nothing && (forces .+= point.f)
-    ψ = point.F \ forces
-    return T.(x₀ .- vec(wideTimes(point.Y, ψ)))
+# 𝒫⁻¹rhs by the point's kept setup, the package's solve with its own
+# refinement (not finite where it breaks down).
+function throughPackage(point::RulePoint{T}, rhs::Vector{T}
+                        )::Vector{T} where {T}
+    X = zeros(T, length(rhs), 1)
+    Quad._directSolve!(X, point.package, point.method, point.bare,
+                       reshape(rhs, :, 1), point.workspace)
+    return vec(X)
 end
 
-# x at a rule point (or A⁻¹w for a column, or a matrix's columns); the
-# rounds are on the errors of the quadratic as stored (`_refinedErrors`,
-# with its rule parts), rounded once and solved again through the point.
-function solveAt(point::RulePoint{T, TW}, q::Quadratic,
+# The solution of 𝒫x + U′(W U′ᴴx + force) + F′μ = 𝒫x₀ with F′ᴴx + offsets
+# = 0, from x₀ (nothing for no force, no offsets): x, and what the step
+# amplifies of the package's roundings, (‖x₀‖ + Σⱼ‖yⱼ‖|νⱼ|)/‖x‖.
+function throughRules(point::RulePoint{T, RealT, TW}, x₀::Vector{T},
+                      force::Union{Nothing, AbstractVector{TW}},
+                      offsets::Union{Nothing, AbstractVector{TW}}
+                      )::Tuple{Vector{T}, Float64} where {T, RealT, TW}
+    (; setup, W) = point
+    p, k = setup.p, size(setup.QE, 2)
+    (k == 0 || !all(isfinite, x₀)) && return x₀, 1.0
+    a = setup.TEw' * vec(wideTimes(point.Qt, TW.(x₀)))
+    rhs = zeros(TW, k)
+    rhs[1:p] .= a[1:p]
+    offsets === nothing || (rhs[1:p] .+= offsets)
+    along = W * a[p+1:k]
+    force === nothing || (along .+= force)
+    rhs[p+1:k] .= setup.TEw[p+1:k, p+1:k] * along
+    ν = point.F \ rhs
+    x = T.(TW.(x₀) .- vec(wideTimes(point.Y, ν)))
+    length = Float64(norm(x))
+    cancelled = iszero(length) ? 1.0 :
+                (Float64(norm(x₀)) +
+                 sum(point.lengths .* Float64.(abs.(ν)))) / length
+    return x, cancelled
+end
+
+# Whether a rule's products can be had in the wide type: the package's
+# dense reference rules multiply in any type (a realified one as its rule
+# does); any other rule gives the working precision's, which is all that a
+# rule's products promise (developer notes §6, "The span's part in the
+# working precision").
+wideProducts(rule)::Bool =
+    rule isa Union{Quad.DenseRule, Quad.DensePortRule} ||
+    (rule isa Quad._RealifiedRule && wideProducts(rule.rule))
+
+# rhs − 𝒫x for the bare quadratic (nothing: its own right-hand side, with
+# the centres of the diagonal's parts), in the wide type: by the package's
+# errors there where every rule's products can be had in it
+# (`_refinedErrors`); else the pointwise part in the wide type
+# (`_pointwiseErrors!`, `_applyCouplings!`) and the rule terms, with the
+# couplings on their ports, in the working precision (`_applyRules!`).
+function explicitErrors(bare::Quadratic{T}, x::AbstractVector{T},
+                        rhs::Union{Nothing, Vector{T}}
+                        )::Vector where {T}
+    TW = CS.wideType(T)
+    X = reshape(TW.(x), :, 1)
+    all(term -> wideProducts(term.rule), bare.rules) &&
+        return vec(first(Quad._refinedErrors(
+            bare, nothing, X, rhs === nothing ? nothing :
+                              reshape(TW.(rhs), :, 1))))
+    E = zeros(TW, bare.n, 1)
+    if rhs === nothing
+        Quad._pointwiseErrors!(E, bare, X)
+        bare.b === nothing || (E .+= Array(bare.b))
+    else
+        E .= rhs
+        bare.D === nothing || (E .-= Array(bare.D.diag) .* X)
+        Quad._applyCouplings!(E, bare, X, -1)
+    end
+    R = zeros(T, bare.n, 1)
+    Quad._applyRules!(R, bare, reshape(Vector{T}(x), :, 1), -1)
+    return vec(E .+ R)
+end
+
+# The errors of a solution x at a rule point in factored form, as
+# `factoredErrors` has them with rhs − 𝒫x in the place of rhs − Dx: ρ₀ over
+# the rows, small, the columns' forces in the wide type, and the
+# equalities' errors.
+function ruleErrors(point::RulePoint{T, RealT, TW},
+                    rhs::Union{Nothing, Vector{T}}, x::AbstractVector{T}
+                    )::Tuple where {T, RealT, TW}
+    r = Vector{TW}(explicitErrors(point.bare, x, rhs))
+    return splitErrors(point.setup, point.W, point.f, T.(r), r, x,
+                       rhs === nothing)
+end
+
+# x at a rule point (or A⁻¹w on the equalities' directions for a column, or
+# a matrix's columns), with the rounds on its errors in factored form: the
+# rounds asked for, and one where the step cancels more than the point's
+# bound. `cancellation`: the most that a column's step cancelled.
+function solveAt(point::RulePoint{T, RealT, TW}, q::Quadratic,
                  w::Union{Nothing, AbstractVecOrMat} = nothing;
                  rounds::Integer = 0, residual::Symbol = :factored
-                 )::Tuple where {T, TW}
-    wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
-    one(rhs::Union{Nothing, Vector{T}})::Tuple = begin
-        x = throughRules(point, rhs)
-        x === nothing && return fill(T(NaN), q.n), 0, Inf
-        rounds > 0 || return x, 0, Inf
-        correction(z::AbstractVector)::Union{Nothing, AbstractVector} =
-            throughRules(point, T.(vec(first(Quad._refinedErrors(
-                q, nothing, wide(z), rhs === nothing ? nothing : wide(rhs))))))
-        CS.refinedRounds(correction, x, CS.unitOf(T), rounds)
+                 )::Tuple where {T, RealT, TW}
+    own = w === nothing
+    function one(rhs::Union{Nothing, Vector{T}})::Tuple
+        x, cancelled = throughRules(
+            point, own ? point.x₀ : throughPackage(point, rhs),
+            own ? point.f : nothing, own ? point.setup.φ : nothing)
+        take = cancelled > point.bound ? max(rounds, 1) : rounds
+        (take > 0 && all(isfinite, x)) || return x, 0, Inf, cancelled
+        correction(z::AbstractVector)::Union{Nothing, AbstractVector} = begin
+            ρ₀, force, errors = ruleErrors(point, rhs, z)
+            first(throughRules(point, throughPackage(point, ρ₀), force,
+                               errors))
+        end
+        y, kept, estimate = CS.refinedRounds(correction, x, CS.unitOf(T),
+                                             take)
+        return y, kept, estimate, cancelled
     end
-    kept, estimate = rounds, 0.0
-    if w === nothing
-        x, kept, estimate = one(nothing)
+    if own
+        x, kept, estimate, cancellation = one(nothing)
     else
         columns = Matrix{T}(reshape(w, size(w, 1), :))
         X = similar(columns)
+        kept, estimate, cancellation = typemax(Int), 0.0, 0.0
         for j in axes(columns, 2)
-            X[:, j], k, e = one(columns[:, j])
+            X[:, j], k, e, c = one(columns[:, j])
             kept, estimate = min(kept, k), max(estimate, e)
+            cancellation = max(cancellation, c)
         end
         x = w isa AbstractMatrix ? X : vec(X)
     end
-    return x, (; rounds = kept, stored = kept, estimate, cancellation = NaN,
+    return x, (; rounds = kept, stored = 0, estimate, cancellation,
                steps = 0, widened = 1)
 end
 
-# The count at a rule point, from the package's count for 𝒫 (exact where
-# the rule has a factorization; none where it gives products alone, and
-# then none here): by Haynsworth on [𝒫 U′W; WU′ᴴ −W], whose Schur
-# complements are A and −(W + WGW),
+# The count at a rule point (on the equalities' subspace), from the
+# package's count for 𝒫 (exact where the rule has a factorization; none
+# where it gives products alone, and then none here): by Haynsworth on
+# [𝒫 U′ F′; U′ᴴ −W⁻¹ 0; F′ᴴ 0 0], whose Schur complements are A bordered by
+# its p equalities and −Γ with Γ = [W⁻¹ + G_UU, G_UF; G_FU, G_FF],
+# G = [F′ U′]ᴴ𝒫⁻¹[F′ U′] = T_EᴴNT_E,
 #
-#     i₋(A) = i₋(𝒫) + i₊(W + WGW) − i₊(W),
+#     i₋(A on the subspace) = i₋(𝒫) + i₊(Γ) − i₊(W) − p,
 #
-# for a core W that is not singular (nothing otherwise). Not certified.
-function negativeCount(point::RulePoint)::Union{Nothing, Int}
+# with Γ's inertia read after the congruence by diag(W, I), for a core W
+# that is not singular (nothing otherwise). Not certified.
+function negativeCount(point::RulePoint{T, RealT, TW}
+                       )::Union{Nothing, Int} where {T, RealT, TW}
     point.count === nothing && return nothing
-    isempty(point.G) && return point.count
-    W = point.W
+    (; setup, W) = point
+    p, k = setup.p, size(setup.QE, 2)
+    k == 0 && return point.count
     core = Quad.hermitianInertia(W)
     core[3] == 0 || return nothing
-    S = W .+ W * point.G * W
-    return point.count + Quad.hermitianInertia((S .+ S') ./ 2)[1] - core[1]
+    G = setup.TEw' * point.N * setup.TEw
+    hard, soft = 1:p, p+1:k
+    Γ = [W .+ W * G[soft, soft] * W   W * G[soft, hard];
+         G[hard, soft] * W            G[hard, hard]]
+    return point.count + Quad.hermitianInertia((Γ .+ Γ') ./ 2)[1] -
+           core[1] - p
 end
 certifiedCount(point::RulePoint, q::Quadratic)::Tuple = (nothing, Inf)
 
