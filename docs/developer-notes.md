@@ -993,6 +993,30 @@ Timed with half of the columns kept and half folded on all of them, a dense core
 A sum over the pairs of the core's entries and then over the pairs of their rows, the first form tried here, after the prototype's, takes the square of this on a dense core (164 ms at 128 columns in Float64, where the products took 31): it suits cores in small blocks alone.
 On the package's own programs nothing moves: the four harnesses give `main`'s records to the bit (3 519, 1 394 and 1 464 results, and the campaign's 165 solves). A complex core's last bits of the extended type, where Julia 1.13's product associated otherwise, reach none of their results.
 
+*A core that is a sum over terms* (2026-12-30; `_coreTerm`, `_summedCore`, `_roundingTerm`; asked for by the merged-factor session, for a slot's solve on a held basis).
+In a dual program a group's core is a sum over the terms of the slot's quadratic by their weights, $`\mathbf{C} = \sum_{t}\alpha_{t}\mathbf{C}_{t}`$ each on its term's columns, and the weights alone change from point to point while the basis serves.
+So the wide core is made in two parts: each term's $`\mathbf{W}_{t} = \tilde{\mathbf{R}}_{t}\mathbf{C}_{t}\tilde{\mathbf{R}}_{t}^{\dagger}`$, $`\mathbf{f}_{t}`$ and $\kappa_{t}$ once, with the sizes of the terms of every entry and no entry taken for zero (`_coreTerm`, a `_CoreTerm`), and at a point their sum by the weights, the sizes by $\lvert\alpha_{t}\rvert$, with the rule for a zero entry applied to the sum (`_summedCore`).
+`_wideCore` is the sum of one term with the weight one, the same to the bit as it was (6600 random groups against the function before the split, in Float64, ComplexF64, BigFloat and complex BigFloat: none differs in a bit of $\mathbf{W}$, $\mathbf{f}$ or the constant).
+
+*The sum of the terms is not the stored quadratic's core.* The sum that makes a slot's quadratic rounds each entry of the core in the working precision, $`\mathrm{fl}(\alpha_{t}c)`$ for $\alpha_{t}c$, and the terms' sum in the extended type has no such rounding: the two cores differ by up to half of $\varepsilon$ of an entry's terms (measured: 0.12 to 0.26 $\varepsilon$ of the largest entry of $\mathbf{W}$), which a stiff term carries far above what is left where its terms cancel.
+A solve that took the terms' sum would solve another quadratic than the one that its certificates are measured on, by that much.
+So the rounding is a term of its own (`_roundingTerm`): $`\mathbf{C} - \sum_{t}\alpha_{t}\mathbf{C}_{t}`$ in the extended type, where it is exact to that type's rounding, with its products formed as whole matrices in the working type, whose rounding of them is the extended type's of the core's own.
+With it at the weight one the sum is the stored group's core as `_wideCore` forms it whole (apart by 0.2 to 1.6 $\varepsilon^{2}$ of the largest entry), and the function refuses terms whose sum is further from the stored core than a sum's rounding, which is how terms or weights that are not the stored quadratic's show.
+
+What a point costs, as one product with the summed core and as the sum (milliseconds, the least of the repetitions on a machine at work, so indications; half of the columns kept and half folded on all of them, dense cores on consecutive blocks of the columns; in brackets, how many times faster than the product):
+
+| columns, terms | Float64: one product | the terms' sum | with the rounding's term | ComplexF64: one product | the terms' sum | with the rounding's term |
+|---|---|---|---|---|---|---|
+| 8, 2 | 0.0034 | 0.0006 (5.9) | 0.0045 (0.8) | 0.014 | 0.0011 (13) | 0.0059 (2.4) |
+| 32, 2 | 0.073 | 0.0045 (16) | 0.022 (3.3) | 0.53 | 0.014 (39) | 0.067 (7.8) |
+| 32, 8 | 0.063 | 0.055 (1.1) | 0.051 (1.2) | 0.33 | 0.058 (5.6) | 0.095 (3.4) |
+| 128, 2 | 2.1 | 0.059 (35) | 0.34 (6.0) | 29 | 0.19 (153) | 1.1 (26) |
+| 128, 8 | 1.4 | 0.32 (4.3) | 0.59 (2.3) | 18 | 0.81 (23) | 1.5 (12) |
+
+The terms are made once at the cost of a product each ($`\tilde{\mathbf{R}}`$'s own columns of a term, so the more terms the less each costs).
+With the rounding's term the point costs a product in the working type beside the sum: nothing is gained at eight columns in Float64, and 2 to 6 times from 32 to 128; a complex core gains more, its product in the extended type being the dearer.
+Nothing in the package calls the two parts yet beyond the one-term sum: the terms are a slot's to keep with its basis and to read off the sum's plan (`SumPlan`'s groups and merges), which is the port of the merged solve (the plan, `restructure.md`, §4).
+
 **What a coefficient's rounding lost** (2026-12-28; `_projectedOff`, `_isShort`, `_remainders`).
 The correction gives what the rounding of $\mathbf{r}$ lost only above what it rounds itself, $100\varepsilon$ times `_leftRounding` of the column ($`4\times 10^{-20}`$ of a coefficient of 1 on four columns, in double precision): below that it is noise, which an exact coefficient must not have beside it (above).
 That cut is absolute, and a rounding's lost part lies anywhere in half a last place, so that an ordinary coefficient lost its correction whenever its lost part happened to be small: one near 0.03 one time in forty, one near a third one time in 700.
