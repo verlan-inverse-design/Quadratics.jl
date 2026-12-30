@@ -75,38 +75,6 @@ function realified(q::Quadratic{T})::Quadratic where {T}
 end
 
 # =============================================================================
-# Construction
-# =============================================================================
-
-# The parts of a new mixed quadratic (`Quadratic{T}(n; fields, …)`,
-# src/types/), checked against each other and stored in their fields, on
-# one device, as `_quadraticParts` stores those of a quadratic of one field:
-# a vector or diagonal part given per coordinate or on the realified rows,
-# which its length tells apart (they coincide only without complex blocks,
-# where the two readings agree); factor groups and couplings in the fields
-# of their data and blocks (`_mixedGroups`, `_placeMixedCoupling`).
-function _mixedParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes, fields,
-                     couplings, labels, rules)::NamedTuple where {T}
-    T <: Real || throw(ArgumentError(
-        "a mixed quadratic has a real element type, its vectors being " *
-        "realified; got $T (give $(real(T)))"))
-    n >= 0 || throw(ArgumentError("the dimension n must be nonnegative"))
-    layout = _mixedLayout(n, blockSizes, fields)
-    labels = _checkLabels(labels, blockCount(layout))
-    like = _meetingArray("Quadratic", b, D, lowRank, couplings, rules)
-    b === nothing || (b = _rowsVector(T, layout, b, like, "b"))
-    D, offsets = _mixedDiagonal(T, layout, D, like)
-    lowRank = _mixedGroups(T, layout, lowRank, like)
-    couplings = _resolveCouplings(T, layout, couplings, like;
-                                  place = _placeMixedCoupling)
-    rules = _resolveRules(T, layout, rules, like)
-    (; pointwise, ruleStructure) =
-        _quadraticStructures(layout, labels, lowRank, couplings, rules, like)
-    return (; layout, labels, b, D, offsets, lowRank, couplings, pointwise,
-            rules, ruleStructure)
-end
-
-# =============================================================================
 # The realification
 # =============================================================================
 
@@ -168,7 +136,9 @@ end
 
 # A vector part (b, or an offset's centre) on the realified rows, as T on the
 # device of `like`: given per coordinate, complex values on complex blocks and
-# real ones on real blocks, or on the realified rows, real.
+# real ones on real blocks, or on the realified rows, real. Its length tells
+# them apart (they coincide only without complex blocks, where the two
+# readings agree), as it does for the weights below.
 function _rowsVector(::Type{T}, layout::BlockLayout, v::AbstractVector, like,
                      name::String)::AbstractVector where {T}
     v = _movedTo(like, v)
@@ -201,67 +171,17 @@ function _rowsWeights(::Type{T}, layout::BlockLayout, d::AbstractVector, like,
     return _copyAs(T, real.(d))
 end
 
-# The diagonal part of a mixed quadratic, as (D, offsets) are stored for one
-# field: a real vector or Diagonal, or OffsetDiagonals, whose entries and
-# offsets are each given per coordinate (offsets complex on complex blocks)
-# or on the realified rows, then checked and merged as for one field.
-function _mixedDiagonal(::Type{T}, layout::BlockLayout, D,
-                        like)::Tuple where {T}
-    D === nothing && return nothing, nothing
-    D isa AbstractVector{<:OffsetDiagonal} && isempty(D) &&
-        return nothing, nothing
-    if D isa OffsetDiagonal || D isa AbstractVector{<:OffsetDiagonal}
-        parts = [OffsetDiagonal(
-                     _rowsWeights(T, layout, part.d, like,
-                                  "an OffsetDiagonal's entries"),
-                     _rowsVector(T, layout, part.o, like,
-                                 "an OffsetDiagonal's offsets"),
-                     part.support)
-                 for part in (D isa OffsetDiagonal ? [D] : D)]
-        return _diagonalParts(T, layout, parts, like)
-    end
-    d = D isa Diagonal ? D.diag : D
-    d isa AbstractVector || throw(ArgumentError(
-        "D must be the vector of the diagonal entries, a Diagonal, or " *
-        "OffsetDiagonals; got a $(typeof(D))"))
-    return Diagonal(_rowsWeights(T, layout, d, like, "D")), nothing
-end
-
 # -----------------------------------------------------------------------------
 # Factor groups and couplings in their fields
 # -----------------------------------------------------------------------------
 
-# The factor groups of a mixed quadratic, each in a field: complex data are a
-# complex group on the coordinates of their support, and so are real data
-# given there when the support has a complex block (a proper group with real
-# coefficients); real data on the realified rows of their support are a real
-# group there (improper on its complex blocks). Converted (copies, on the
-# device of `like`), groups without columns dropped, and groups with one
-# support and one field merged, in order of first appearance.
-function _mixedGroups(::Type{T}, layout::BlockLayout, lowRank, like
-                      )::Union{Nothing, Vector{<:LowRank}} where {T}
-    lowRank === nothing && return nothing
-    _eltype(lowRank, LowRank, "lowRank")           # checks the argument
-    terms = lowRank isa LowRank ? [lowRank] : lowRank
-    K = blockCount(layout)
-    groups = map(terms) do group
-        support = group.support === nothing ? collect(1:K) : group.support
-        isempty(support) || last(support) <= K || throw(ArgumentError(
-            "a factor group has the support $support, but there are only " *
-            "$K blocks"))
-        S = _groupField(T, layout, group, support)
-        _groupLike(S, group, _movedTo(like, group.U), _movedTo(like, group.β),
-                   _movedTo(like, group.C), support)
-    end
-    filter!(group -> _rank(group) > 0, groups)
-    isempty(groups) && return nothing
-    return _groupVector(_mergeGroups(
-        group -> (group.support, eltype(group), group.hard), groups))
-end
-
-# The element type of a mixed quadratic's factor group: Complex{T} on the
-# coordinates of its support, for complex data or a support with a complex
-# block, and T on its realified rows; the rows of U tell them apart.
+# The element type of a mixed quadratic's factor group, by the field that it
+# is in (its groups: `_resolveGroups` of src/quadratic/construct.jl). Complex
+# data are a complex group on the coordinates of their support, and so are
+# real data given there when the support has a complex block (a proper group
+# with real coefficients): Complex{T}. Real data on the realified rows of
+# their support are a real group there (improper on its complex blocks): T.
+# The rows of U tell them apart.
 function _groupField(::Type{T}, layout::BlockLayout, group::LowRank,
                      support::Vector{Int})::Type where {T}
     m = size(group.U, 1)

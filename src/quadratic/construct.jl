@@ -388,18 +388,24 @@ end
 
 # The parts of a new quadratic (`Quadratic{T}(n; …)`, src/types/), checked
 # against each other and copied as T, on one device: that of the parts, or a
-# GPU when some are there and others on the host (with a warning).
+# GPU when some are there and others on the host (with a warning). With
+# `fields`, those of a mixed quadratic, stored in their fields
+# (src/mixed.jl): its layout, its vector and diagonal parts on the realified
+# rows, its factor groups and couplings on the rows or coordinates of theirs.
 # `planned` is a quadratic that holds these couplings already, the same
 # objects on the same layout (`_withCouplingsOf`): the couplings' structure
 # is then its own with closures for the new groups (`_regrouped`,
 # src/pointwise.jl), and not planned again.
 function _quadraticParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes,
-                         couplings, labels, rules = nothing,
-                         planned::Union{Nothing, Quadratic} = nothing
+                         fields, couplings, labels, rules,
+                         planned::Union{Nothing, Quadratic}
                          )::NamedTuple where {T}
-    RealT = real(T)
+    fields === nothing || T <: Real || throw(ArgumentError(
+        "a mixed quadratic has a real element type, its vectors being " *
+        "realified; got $T (give $(real(T)))"))
     n >= 0 || throw(ArgumentError("the dimension n must be nonnegative"))
-    layout = BlockLayout(blockSizes === nothing ? _defaultSizes(n) :
+    layout = fields !== nothing ? _mixedLayout(n, blockSizes, fields) :
+             BlockLayout(blockSizes === nothing ? _defaultSizes(n) :
                                                   blockSizes)
     _dimension(layout) == n || throw(DimensionMismatch(
         "the block sizes $(layout.sizes) sum to $(_dimension(layout)); " *
@@ -407,35 +413,22 @@ function _quadraticParts(::Type{T}, n::Integer, b, D, lowRank, blockSizes,
     labels = _checkLabels(labels, blockCount(layout))
     # Where the parts meet.
     like = _meetingArray("Quadratic", b, D, lowRank, couplings, rules)
-    if b !== nothing
+    if b !== nothing && fields !== nothing
+        b = _rowsVector(T, layout, b, like, "b")
+    elseif b !== nothing
         length(b) == n || throw(DimensionMismatch(
             "b has length $(length(b)); expected n = $n"))
         b = _copyAs(T, b, like)
     end
-    offsets = nothing
-    # No parts, as no factor groups or couplings, is no diagonal.
-    D isa AbstractVector{<:OffsetDiagonal} && isempty(D) && (D = nothing)
-    if D isa OffsetDiagonal || D isa AbstractVector{<:OffsetDiagonal}
-        D, offsets = _diagonalParts(T, layout,
-                                    D isa OffsetDiagonal ? [D] : collect(D),
-                                    like)
-    elseif D !== nothing
-        d = D isa Diagonal ? D.diag : D
-        d isa AbstractVector || throw(ArgumentError(
-            "D must be the vector of the diagonal entries, a Diagonal, or " *
-            "OffsetDiagonals; got a $(typeof(D))"))
-        length(d) == n || throw(DimensionMismatch(
-            "D has $(length(d)) diagonal entries; expected n = $n"))
-        all(isreal, d) || throw(ArgumentError(
-            "D must be real (the form is Hermitian)"))
-        D = Diagonal(_copyAs(RealT, real.(d), like))
-    end
+    D, offsets = _resolveDiagonal(T, layout, D, like)
     lowRank = _resolveGroups(T, layout, lowRank, like)
     shared = planned !== nothing && couplings !== nothing &&
              couplings === planned.couplings && rules === nothing &&
              planned.pointwise isa PointwiseStructure &&
              layout.sizes == planned.layout.sizes && !isMixed(layout)
-    couplings = _resolveCouplings(T, layout, couplings, like)
+    couplings = _resolveCouplings(T, layout, couplings, like;
+                                  place = fields === nothing ?
+                                      _placeCoupling : _placeMixedCoupling)
     rules = _resolveRules(T, layout, rules, like)
     regrouped = shared && couplings !== nothing ?
         _regrouped(planned.pointwise, layout,
@@ -517,6 +510,41 @@ function _quadraticStructures(layout::BlockLayout, labels::_RuleLabels,
     return (; pointwise = _packagePointwise(layout, couplings, lowRank,
                                             ruleStructure),
             ruleStructure)
+end
+
+# The diagonal part as a quadratic stores it, (D, offsets), from the `D` a
+# constructor takes: a real vector or Diagonal, or OffsetDiagonals (merged,
+# `_diagonalParts`), checked and copied as T on the device of `like`; a mixed
+# quadratic's on the realified rows (`_rowsWeights`, `_rowsVector`,
+# src/mixed.jl), its entries and offsets each given per coordinate or there.
+function _resolveDiagonal(::Type{T}, layout::BlockLayout, D,
+                          like)::Tuple where {T}
+    # No parts, as no factor groups or couplings, is no diagonal.
+    (D === nothing || (D isa AbstractVector{<:OffsetDiagonal} &&
+                       isempty(D))) && return nothing, nothing
+    if D isa OffsetDiagonal || D isa AbstractVector{<:OffsetDiagonal}
+        parts = D isa OffsetDiagonal ? [D] : collect(D)
+        isMixed(layout) &&
+            (parts = [OffsetDiagonal(
+                          _rowsWeights(T, layout, part.d, like,
+                                       "an OffsetDiagonal's entries"),
+                          _rowsVector(T, layout, part.o, like,
+                                      "an OffsetDiagonal's offsets"),
+                          part.support) for part in parts])
+        return _diagonalParts(T, layout, parts, like)
+    end
+    d = D isa Diagonal ? D.diag : D
+    d isa AbstractVector || throw(ArgumentError(
+        "D must be the vector of the diagonal entries, a Diagonal, or " *
+        "OffsetDiagonals; got a $(typeof(D))"))
+    isMixed(layout) &&
+        return Diagonal(_rowsWeights(T, layout, d, like, "D")), nothing
+    n = _dimension(layout)
+    length(d) == n || throw(DimensionMismatch(
+        "D has $(length(d)) diagonal entries; expected n = $n"))
+    all(isreal, d) || throw(ArgumentError(
+        "D must be real (the form is Hermitian)"))
+    return Diagonal(_copyAs(real(T), real.(d), like)), nothing
 end
 
 # The diagonal given as parts with offsets: each part checked and copied as T
@@ -734,13 +762,15 @@ function _mergeCouplings(placed::Vector)::Vector
 end
 
 # The factored part as groups: supports resolved (nothing is every block) and
-# checked against the layout, each group converted to T (a copy, on the
-# device of `like`), groups without columns dropped, and groups with equal
-# supports merged, the equality groups among themselves. Returns nothing or
-# a vector of LowRank{T}.
+# checked against the layout, each group converted to T, or in a mixed
+# quadratic to its field (`_groupField`, src/mixed.jl; a copy, on the device
+# of `like`), groups without columns dropped, and groups with equal supports
+# merged, the equality groups among themselves and so those of each field.
+# Returns nothing or a vector of LowRank{T}, a mixed quadratic's typed by
+# its fields (`_groupVector`).
 function _resolveGroups(::Type{T}, layout::BlockLayout, lowRank,
                         like = nothing
-                        )::Union{Nothing, Vector{<:LowRank{T}}} where {T}
+                        )::Union{Nothing, Vector{<:LowRank}} where {T}
     lowRank === nothing && return nothing
     _eltype(lowRank, LowRank, "lowRank")           # checks the argument
     terms = lowRank isa LowRank ? [lowRank] : lowRank
@@ -750,17 +780,23 @@ function _resolveGroups(::Type{T}, layout::BlockLayout, lowRank,
         isempty(support) || last(support) <= K || throw(ArgumentError(
             "a factor group has the support $support, but there are only " *
             "$K blocks"))
-        rows = _supportSize(layout, support)
-        size(group.U, 1) == rows || throw(DimensionMismatch(
-            "a factor group on blocks $support has $(size(group.U, 1)) " *
-            "rows; expected $rows (the sizes of its blocks, " *
-            "$(layout.sizes[support]))"))
-        _groupLike(T, group, _movedTo(like, group.U), _movedTo(like, group.β),
+        S, rows = T, _supportSize(layout, support)
+        if isMixed(layout)
+            S = _groupField(T, layout, group, support)
+        elseif size(group.U, 1) != rows
+            throw(DimensionMismatch(
+                "a factor group on blocks $support has $(size(group.U, 1)) " *
+                "rows; expected $rows (the sizes of its blocks, " *
+                "$(layout.sizes[support]))"))
+        end
+        _groupLike(S, group, _movedTo(like, group.U), _movedTo(like, group.β),
                    _movedTo(like, group.C), support)
     end
     filter!(group -> _rank(group) > 0, groups)
     isempty(groups) && return nothing
-    return _mergeGroups(group -> (group.support, group.hard), groups)
+    groups = _mergeGroups(
+        group -> (group.support, eltype(group), group.hard), groups)
+    return isMixed(layout) ? _groupVector(groups) : groups
 end
 
 # A coupling with its values on the device of `like`: itself when they are
