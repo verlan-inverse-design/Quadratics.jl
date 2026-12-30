@@ -36,8 +36,8 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
         schur.ρ² * sum(abs2, schur.V) <=
         (eps(RealT) * minimum(abs, schur.λ))^2
     schur = _wallRefined(span, heldSolve, XW,
-                              _wallSchur(span, XW, zero(RealT)),
-                              zero(RealT), settled)
+                         _wallSchur(span, XW, zero(RealT)),
+                         zero(RealT), settled)
     schur === nothing && return :singular
     # (As `_wallDiagonalized`, the span's vectors, values and coefficients
     # left in the extended precision: a caller's columns are measured
@@ -101,10 +101,10 @@ end
 # complement (the package's `_wallParts`, in the extended precision, with
 # the allowance of its rounding): S̃'s eigenvalues are counted below zero
 # and below that bound either way (`_spanBelow`). The widest gap of a
-# ladder down to the direct methods' resolution is taken, by the inner
-# point's own certificate alone, and where none is certified the count is
-# bounded by interlacing, the held quadratic's count and the span's
-# dimension more.
+# ladder down to the direct methods' resolution is taken (`_GAP_LADDER`),
+# by the inner point's own certificate alone, and where none is certified
+# the count is bounded by interlacing, the held quadratic's count and the
+# span's dimension more.
 function _pointCounter(point::_SpanPoint, q::Quadratic; o...)::Function
     (; inner, held, span) = point
     below = _pointCounter(inner, held; o...)
@@ -113,7 +113,7 @@ function _pointCounter(point::_SpanPoint, q::Quadratic; o...)::Function
     scale = _windowScale(held)
     function counted(μ::Real; escalate::Bool = true)::_Count
         least = max(eps(RealT) * max(abs(RealT(μ)), scale), floatmin(RealT))
-        δ, b = scale / 4, nothing
+        δ, b = _GAP_LADDER.widest * scale, nothing
         while b === nothing && δ >= least
             above, under = below(μ + δ; escalate = false),
                            below(μ - δ; escalate = false)
@@ -121,7 +121,7 @@ function _pointCounter(point::_SpanPoint, q::Quadratic; o...)::Function
                above.value == under.value
                 b = above.value
             else
-                δ /= 64
+                δ *= _GAP_LADDER.step
             end
         end
         if b === nothing
@@ -141,3 +141,9 @@ function _pointCounter(point::_SpanPoint, q::Quadratic; o...)::Function
     end
     return counted
 end
+
+# The gaps about a shift that a span's count tries for the held quadratic,
+# as parts of the window's scale: from a quarter of it down by factors of
+# 64, two counts a rung, so that the direct methods' resolution is reached
+# in nine rungs in double precision and four in single.
+const _GAP_LADDER = (; widest = 1 / 4, step = 1 / 64)

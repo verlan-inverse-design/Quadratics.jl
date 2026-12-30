@@ -65,8 +65,8 @@ function _rulePoint(q::Quadratic{T};
     x₀, Y = zeros(T, n), zeros(T, n, k)
     package = try
         last(_solveKeepingSetup!(x₀, k == 0 ? nothing : Y, bare,
-                                      k == 0 ? nothing : setup.QE, method,
-                                      workspace, Workspace()))
+                                 k == 0 ? nothing : setup.QE, method,
+                                 workspace, Workspace()))
     catch err
         (declines && err isa Union{RuleUnsupportedError, RuleCouplingError,
                                    ArgumentError}) || rethrow()
@@ -122,7 +122,7 @@ function _throughPackage(point::_RulePoint{T}, rhs::Vector{T}
                          )::Vector{T} where {T}
     X = zeros(T, length(rhs), 1)
     _directSolve!(X, point.package, point.method, point.bare,
-                       reshape(rhs, :, 1), point.workspace)
+                  reshape(rhs, :, 1), point.workspace)
     return vec(X)
 end
 
@@ -229,7 +229,8 @@ end
 # the point's bound; those kept after them, of the rounds asked for, on the
 # errors of the quadratic as stored (`_ruleStoredSplit`), which near a wall
 # is not the form on the basis to a rounding of the solution, as at the
-# other points; the last estimate; and what the step cancelled.
+# other points; the last estimate; what the step cancelled; and the errors
+# formed for the rounds.
 #
 # The stored quadratic's errors are taken at x moved onto the equalities'
 # set in the wide type (`_ontoSet`; `held`: the setup's equalities there),
@@ -245,26 +246,29 @@ function _ruleSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
         own ? point.f : nothing, own ? point.setup.φ : nothing)
     take = cancelled > point.bound ? max(rounds, 1) : rounds
     (take > 0 && all(isfinite, start)) ||
-        return start, 0, 0, Inf, cancelled
+        return start, 0, 0, Inf, cancelled, 0
     through(ρ₀, force, errors)::AbstractVector =
         first(_throughRules(point, _throughPackage(point, ρ₀), force, errors))
-    x, kept, estimate = _refinedRounds(
+    x, kept, estimate, formed = _refinedRounds(
         z -> through(_ruleErrors(point, rhs, z)...), start, _unitRoundoff(T),
         take)
-    rounds > 0 || return x, kept, 0, estimate, cancelled
+    rounds > 0 || return x, kept, 0, estimate, cancelled, formed
     function onStored(z::AbstractVector)::AbstractVector
         back = _ontoSet(held, TW.(z), own)
         return T.((back .- TW.(z)) .+
                   through(_ruleStoredSplit(point, q, rhs, back)...))
     end
-    y, stored, later = _refinedRounds(onStored, x, _unitRoundoff(T), rounds)
-    return y, kept, stored, stored > 0 ? later : estimate, cancelled
+    y, stored, later, more = _refinedRounds(onStored, x, _unitRoundoff(T),
+                                            rounds)
+    return y, kept, stored, stored > 0 ? later : estimate, cancelled,
+           formed + more
 end
 
 # x at a rule point (or A⁻¹w on the equalities' directions for a column, or
 # a matrix's columns), with the rounds (`_ruleSolve`). `rounds`, `stored`:
 # the rounds kept of each kind (the fewest of the columns);
-# `cancellation`: the most that a column's step cancelled.
+# `cancellation`: the most that a column's step cancelled; `products`: the
+# errors formed for the rounds, over all the columns.
 function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false
@@ -272,24 +276,24 @@ function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
     stored = _workingQuadratic(q)
     held = rounds > 0 ? _factorEqualities(point.setup) : nothing
     if w === nothing
-        x, kept, later, estimate, cancellation =
+        x, kept, later, estimate, cancellation, products =
             _ruleSolve(point, stored, nothing, rounds, held)
     else
         columns = Matrix{T}(reshape(w, size(w, 1), :))
         X = similar(columns)
-        kept, later = typemax(Int), typemax(Int)
+        kept, later, products = typemax(Int), typemax(Int), 0
         estimate, cancellation = 0.0, 0.0
         for j in axes(columns, 2)
-            y, k, k₂, e, c = _ruleSolve(point, stored, columns[:, j], rounds,
-                                        held)
+            y, k, k₂, e, c, m = _ruleSolve(point, stored, columns[:, j],
+                                           rounds, held)
             X[:, j] .= y
-            kept, later = min(kept, k), min(later, k₂)
+            kept, later, products = min(kept, k), min(later, k₂), products + m
             estimate, cancellation = max(estimate, e), max(cancellation, c)
         end
         x = w isa AbstractMatrix ? X : vec(X)
     end
     return x, (; rounds = kept, stored = later, estimate, cancellation,
-               steps = 0, widened = 1)
+               products, steps = 0, widened = 1)
 end
 
 # The count at a rule point (on the equalities' subspace), from the
@@ -372,7 +376,7 @@ function _ownEqualities(q::Quadratic{T}
     projector = _equalityProjector(q)
     projector === nothing && return nothing
     return _extended(() -> _projectorIn(extendedType(T), projector),
-                          T)
+                     T)
 end
 
 # X, in the wide type, moved onto the directions of the equalities `own`,
@@ -411,7 +415,8 @@ end
 # moved onto the directions of q's own equalities in the wide type
 # (`_ownEqualities`), where a V orthogonal to F in the working precision
 # alone left ε‖μ‖ in the fluxes, for Θ⁻¹ to multiply. What the rule's
-# term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
+# term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall. The
+# corrections of V end as `_RULE_SPAN` says.
 function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                         amplification::Real = 16,
                         method::Union{Nothing, DirectSolve} = nothing
@@ -420,7 +425,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     n = q.n
     columns = Matrix{T}(reshape(wall, size(wall, 1), :))
     Z = Matrix{T}(Array(_wallBasis(q, columns,
-                                        _equalityProjector(q))))
+                                   _equalityProjector(q))))
     K = size(Z, 2)
     held = _heldToSpan(q, Z)
     inner = _rulePoint(held; amplification, method, declines = false)
@@ -436,11 +441,11 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     own = _ownEqualities(q)
     V = _onOwn(own, TW.(Z))
     left = Inf
-    for round in 1:5
+    for round in 1:_RULE_SPAN.rounds
         Δ = onComplement(products(V))
         Δ === nothing && return :singular
         moved = Float64(norm(Δ))
-        round > 1 && moved >= left / 4 && break
+        round > 1 && moved >= _RULE_SPAN.contraction * left && break
         V = _onOwn(own, V .- TW.(Δ))
         left = moved
         moved <= eps(RealT)^2 * Float64(norm(V)) && break
@@ -448,7 +453,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     Θ = multiply(V', products(V))
     θ, VQ = _extended(RealT) do
         values, vectors = _wallVectors((; λ = nothing,
-                                             S = (Θ .+ Θ') ./ 2))
+                                        S = (Θ .+ Θ') ./ 2))
         values, multiply(V, vectors)
     end
     all(x -> isfinite(x) && !iszero(x), θ) || return :singular
@@ -457,6 +462,13 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     return _SpanPoint(inner, held, (; Z, own), Matrix(VQ), Vector(θ), TW[],
                       done)
 end
+
+# The corrections of a rule's span, V ← V − B⁺(AV): at most `rounds` of
+# them, ended by one that is not below `contraction` times the one before
+# it (the held solves' own rounding is reached, or the span is not coupled
+# to its complement by them), and by one below the wide type's rounding of
+# V (ε² of its norm).
+const _RULE_SPAN = (; rounds = 5, contraction = 1 / 4)
 
 # B⁺r taken off the span with the span's part of it, VΘ⁻¹Vᴴr, in the wide
 # type, for a column r in that type or in the working precision; with what
@@ -473,8 +485,9 @@ function _ruleSpanColumn(point::_SpanPoint, r::AbstractVector, ::Type{T}
 end
 
 # One right-hand side at a rule's span point (nothing: q's own): x, the
-# rounds kept, their estimate and what the held quadratic's solve
-# cancelled. The first pass is the complement's part from the held
+# rounds kept, their estimate, what the held quadratic's solve cancelled,
+# and the errors formed (the fluxes' at the first pass among them). The
+# first pass is the complement's part from the held
 # quadratic's point with the span's from its fluxes there, Vᴴ(h − Ax_B)/θ;
 # a column's is B⁺w + VΘ⁻¹Vᴴw. The rounds are on the whole of it. A
 # solution rounded to the working precision leaves the equalities' set by
@@ -509,7 +522,9 @@ function _ruleSpanOne(point::_SpanPoint, q::Quadratic{T},
         wide, cancelled = _ruleSpanColumn(point, rhs, T)
         start = T.(wide)
     end
-    (rounds > 0 && all(isfinite, start)) || return start, 0, Inf, cancelled
+    fluxed = rhs === nothing ? 1 : 0
+    (rounds > 0 && all(isfinite, start)) ||
+        return start, 0, Inf, cancelled, fluxed
     function correction(z::AbstractVector)::Union{Nothing, AbstractVector}
         back = _onOwn(span.own, TW.(z), rhs === nothing)
         errors = _onOwn(span.own, _ruleStoredErrors(q, back, rhs;
@@ -517,9 +532,9 @@ function _ruleSpanOne(point::_SpanPoint, q::Quadratic{T},
         δ = T.((back .- TW.(z)) .+ first(_ruleSpanColumn(point, errors, T)))
         return all(isfinite, δ) ? δ : nothing
     end
-    x, kept, estimate = _refinedRounds(correction, start, _unitRoundoff(T),
-                                       rounds)
-    return x, kept, estimate, cancelled
+    x, kept, estimate, formed = _refinedRounds(correction, start,
+                                               _unitRoundoff(T), rounds)
+    return x, kept, estimate, cancelled, fluxed + formed
 end
 
 # x at a rule's span point (or A⁻¹w on the equalities' directions for a
@@ -528,20 +543,20 @@ function _ruleSpanSolve(point::_SpanPoint, q::Quadratic{T},
                         w::Union{Nothing, AbstractVecOrMat};
                         rounds::Integer = 0)::Tuple where {T}
     if w === nothing
-        x, kept, estimate, cancellation = _ruleSpanOne(point, q, nothing,
-                                                       rounds)
+        x, kept, estimate, cancellation, products =
+            _ruleSpanOne(point, q, nothing, rounds)
     else
         columns = Matrix{T}(reshape(w, size(w, 1), :))
         X = similar(columns)
-        kept, estimate, cancellation = typemax(Int), 0.0, 0.0
+        kept, estimate, cancellation, products = typemax(Int), 0.0, 0.0, 0
         for j in axes(columns, 2)
-            y, k, e, c = _ruleSpanOne(point, q, columns[:, j], rounds)
+            y, k, e, c, m = _ruleSpanOne(point, q, columns[:, j], rounds)
             X[:, j] .= y
             kept, estimate = min(kept, k), max(estimate, e)
-            cancellation = max(cancellation, c)
+            cancellation, products = max(cancellation, c), products + m
         end
         x = w isa AbstractMatrix ? X : vec(X)
     end
     return x, (; rounds = kept, stored = kept, estimate, cancellation,
-               steps = 0, widened = 1)
+               products, steps = 0, widened = 1)
 end

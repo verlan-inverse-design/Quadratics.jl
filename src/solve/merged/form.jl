@@ -82,7 +82,8 @@ end
 
 # The groups `of` as one: their columns side by side on `total` rows, each
 # group's on the rows `at(g)` and zero elsewhere, where q's arrays are, with
-# the offsets and the cores block by block (U, β, C).
+# the offsets and the cores block by block (U, β, C). (The cores are read
+# on the host here: finite, or refused, `_checkFiniteForm`.)
 function _stackedGroups(q::Quadratic{T}, of::Vector, total::Int, at::Function
                         )::Tuple where {T}
     like = _prototype(q)
@@ -97,6 +98,7 @@ function _stackedGroups(q::Quadratic{T}, of::Vector, total::Int, at::Function
         β[columns] .= _onHost(g.β)
         last += size(g.U, 2)
     end
+    _checkFiniteForm(C)
     return U, _movedTo(like, β), _movedTo(like, C)
 end
 
@@ -141,7 +143,7 @@ function _setQuadratic(q::Quadratic{T}, set::Vector{Int}
         F, φ, _ = stacked([g for g in groups if g.hard])
         push!(lowRank, Equalities(F, φ))
     end
-    within(v::AbstractVector) = v[_indexSet(v, rows)]
+    within(v::AbstractVector)::AbstractVector = v[_indexSet(v, rows)]
     return Quadratic{T}(length(rows);
                         b = q.b === nothing ? nothing : within(q.b),
                         D = within(_rowsDiagonal(q)), lowRank,
@@ -240,13 +242,13 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
     # The equalities beside the group, for a solve on S: their columns on
     # the group's rows and their offsets (nothing for none), and the basis
     # that has them (`full`, with its unit columns where asked for).
-    rowsArray(X) = host ? _onHost(X) : X
+    rowsArray(X::AbstractMatrix)::AbstractMatrix = host ? _onHost(X) : X
     F = isempty(beside) ? nothing :
         rowsArray(_equalityColumns(qe, group, beside))
     φ = Vector(part[end][size(C, 1)+1:end])
     if found === nothing
         keep = [j for j in axes(group.U, 2) if !iszero(gram[j, j])]
-        units = inv.(2 .* _columnScales(gram))[keep]
+        units = _unitScales(gram)[keep]
         U′ = host ? Matrix(group.U[:, keep]) .* transpose(units) :
              group.U[:, _indexSet(group.U, keep)] .*
              _deviceRow(group.U, units)
@@ -267,7 +269,7 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
     rounding = _leftRounding(T, length(basis.own))
     # (On the host the columns are the package's own array, which nothing
     # writes: no copy.)
-    fullColumns() = rowsArray(_unitColumns(group.U, basis))
+    fullColumns()::AbstractMatrix = rowsArray(_unitColumns(group.U, basis))
     return (; U′ = !host || U′ isa Matrix ? U′ : Matrix(U′), R̃, β̃, C, rows,
             left, rounding, basis = alone, columns = U′, gram, full = basis,
             fullColumns, F, φ, stored = group.U)

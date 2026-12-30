@@ -180,7 +180,8 @@ function _mergedPoint(q::Quadratic{T};
     pointwise === nothing || (setup = _inFactorBasis(setup, pointwise))
     point = _factoredPoint(setup, d, W, f; amplification, from, form,
                            pointwise)
-    densely() = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
+    densely()::Union{Nothing, Symbol, _DensePoint, _HostPoint} =
+        _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
     if point === :dense
         point = free <= _DENSE_ROWS ? densely() : nothing
         point === nothing &&
@@ -269,8 +270,9 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
                                                       (held.served += 1)
     end
     dones = [part.point.done for part in made]
-    most(key, none) = maximum(get(done, key, none) for done in dones)
-    total(key) = sum(get(done, key, 0) for done in dones)
+    most(key::Symbol, none::Real)::Real =
+        maximum(get(done, key, none) for done in dones)
+    total(key::Symbol)::Int = sum(get(done, key, 0) for done in dones)
     return _SplitPoint(q.n, made,
                        (; grams = most(:grams, 0), sweeps = most(:sweeps, 0),
                         raised = total(:raised), left = most(:left, 1.0),
@@ -278,9 +280,14 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
                         coupling = most(:coupling, 0.0), parts = dones))
 end
 
+# The share of a span's column under which its piece in one part of a
+# quadratic is left out, √ε: a piece that small names no direction that the
+# column's own rounding does not, and a span's basis made of it would be of
+# that rounding (`_spanWithin`).
+(_spanPiece(::Type{RealT})::RealT) where {RealT<:Real} = sqrt(eps(RealT))
+
 # A span's part in the rows of one part of a quadratic: the columns' rows
-# there, those left out that hold less than √ε of their column (a piece
-# that small names no direction that the column's own rounding does not),
+# there, those left out that hold less than `_spanPiece` of their column,
 # moved onto the directions of the part's equalities (those left out that
 # the equalities' columns span, to the same measure), and of what is left
 # an orthonormal basis of the independent ones (the package's
@@ -290,7 +297,7 @@ function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
                      )::Union{Nothing, Matrix}
     q = _workingQuadratic(quadratic)
     T = eltype(q)
-    least = sqrt(eps(real(T)))
+    least = _spanPiece(real(T))
     lengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
     keep = findall(norm.(eachcol(view(columns, rows, :))) .>
                    least .* lengths(columns))
@@ -309,7 +316,8 @@ function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
 end
 
 # x of a quadratic in parts: each part's own, on its rows; what the solves
-# took, the least of the rounds kept and the most of the rest.
+# took, the least of the rounds kept, the most of the estimate and of the
+# cancellation, and the sums of the rest.
 function _pointSolve(point::_SplitPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false)::Tuple
@@ -333,6 +341,7 @@ function _pointSolve(point::_SplitPoint, q::Quadratic,
                stored = minimum(t -> t.stored, takens),
                estimate = maximum(t -> t.estimate, takens),
                cancellation = maximum(t -> t.cancellation, takens),
+               products = sum(t -> t.products, takens),
                steps = sum(t -> t.steps, takens),
                widened = sum(t -> t.widened, takens))
 end
@@ -421,12 +430,13 @@ _pointwiseOptions(method::Union{DirectSolve, InertiaCount}
 _toFactorBasis(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
     _inKind(X, _transform(pointwise.factor, pointwise.structure, X,
-                              :inverse))
+                          :inverse))
 _fromFactorBasis(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
     _inKind(X, _transform(pointwise.factor, pointwise.structure, X,
-                              :inverseAdjoint))
-# (A host array as an Array, as the records were made; a device's as it is.)
+                          :inverseAdjoint))
+# (A host array as an Array, whatever the transformation returns; a
+# device's as it is.)
 _inKind(X::AbstractArray, Y::AbstractArray)::AbstractArray =
     _isOnDevice(X) ? Y : Array(Y)
 
@@ -436,7 +446,8 @@ _inKind(X::AbstractArray, Y::AbstractArray)::AbstractArray =
 function _inFactorBasis(setup::_ColumnFactor{T, RealT, TW},
                         pointwise::NamedTuple
                         )::_ColumnFactor{T, RealT, TW} where {T, RealT, TW}
-    inT(X) = _isOnDevice(X) ? X : Matrix{T}(X)
+    inT(X::AbstractMatrix)::AbstractMatrix =
+        _isOnDevice(X) ? X : Matrix{T}(X)
     QE = inT(_toFactorBasis(pointwise, setup.QE))
     U = inT(_toFactorBasis(pointwise, setup.U))
     return _ColumnFactor{T, RealT, TW}(

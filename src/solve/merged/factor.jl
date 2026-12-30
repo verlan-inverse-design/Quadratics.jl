@@ -174,11 +174,11 @@ function _basisFactor(form::NamedTuple, ::Type{T}
                        _columnWeights(own, form.C[keep, keep]), own);
                             rev = true)
         taken = _takeApart(G, lengths, Int[], zeros(T, 0, 0),
-                                [1:p; p .+ stiffest])
+                           [1:p; p .+ stiffest])
         order, L = taken.order, taken.L
         (isempty(taken.folded) && length(order) == p + m &&
          all(<=(p), order[1:p])) || return nothing
-        scales = inv.(2 .* _columnScales(G))
+        scales = _unitScales(G)
         norms = lengths .* scales
         stacked = p == 0 ? form.U′ :
                   hcat(form.F .* _deviceRow(form.F, scales[1:p]), form.U′)

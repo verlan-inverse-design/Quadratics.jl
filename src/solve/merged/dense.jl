@@ -16,7 +16,10 @@
 # norm, exceeds ε/(64 ε_w): beyond that the wide type's own rounding shows
 # in the working precision's digits (stiff families and a wall at once),
 # and the factored form, which rounds each at its own size, is the solve.
-# Nothing too where the equalities' columns are dependent. `conditioned`:
+# Nothing too where the equalities' columns are dependent to the type's
+# resolution, as the package measures it of a Gram matrix (`gramRange`,
+# `_dependenceThreshold`): the bordered systems refuse those, by name.
+# `conditioned`:
 # false for the matrix whatever its condition number, which the count's
 # certificate reads where the factored form's does not hold: the signs of
 # the eigenvalues ask less of the matrix than the solution does.
@@ -56,10 +59,11 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
             φ[columns] .= Array(g.β)
             at = last(columns)
         end
+        independent = last(gramRange(
+            multiply(F', F); tolerance = _dependenceThreshold(RealT)))
+        size(independent, 2) == p || return nothing
         Q, R = columnQR(TW.(F); full = true)
         R = R[1:p, :]
-        sizeR = Float64.(abs.(diag(R)))
-        all(>(sqrt(eps(RealT)) * maximum(sizeR)), sizeR) || return nothing
         interval = _basisTilt(F, R, n)
         interval === nothing && return nothing
         N = Q[:, p+1:n]
@@ -78,7 +82,7 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         _applyCouplings!(d .* X, couplings, X)
     magnitudes(X::AbstractVecOrMat)::AbstractVecOrMat =
         _applyCouplings!(Float64.(abs.(d)) .* X,
-                              [(abs.(ξ), rows, cols)
+                         [(abs.(ξ), rows, cols)
                                for (ξ, rows, cols) in couplings], X)
     basis = N === nothing ? Matrix{TW}(I, n, n) : N
     A = onN(pointwise(basis))
@@ -109,7 +113,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     F.info == 0 || return nothing
     inverse = _luSolution(F, Matrix{TW}(I, k, k))
     κ = Float64(opnorm(A, 1)) * Float64(opnorm(inverse, 1))
-    (!conditioned || κ <= eps(RealT) / (64 * eps(real(TW)))) || return nothing
+    (!conditioned || κ <= eps(RealT) / (_DENSE_GROWTH * eps(real(TW)))) ||
+        return nothing
     h = _explicitLinear!(zeros(TW, n), q; on = _onHost)
     for (rows, U, C, β) in soft
         along = multiply(C, β)
@@ -127,6 +132,12 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κ,
          factor = :dense, setup = :dense))
 end
+
+# What a dense solve in the wide type may lose beside the condition number
+# of its matrix, in that type's roundings: the solve is taken where
+# κ·`_DENSE_GROWTH`·ε_w ≤ ε, so that the working precision's digits are
+# its own (`_densePoint`).
+const _DENSE_GROWTH = 64
 
 # What the reflections' rounding may change of the quadratic on the
 # equalities' directions, as a part of ‖A‖ (`_densePoint`): 2ν + ν² + 2ζ +
@@ -157,7 +168,7 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
                         multiply(N, reshape(Y, size(Y, 1), :))
     taken = (; rounds = 0, stored = 0, estimate = Inf, cancellation = NaN,
-             steps = 0, widened = 1)
+             products = 0, steps = 0, widened = 1)
     if w === nothing
         x = vec(lifted(_luSolution(F, point.force)))
         origin === nothing || (x .+= origin)

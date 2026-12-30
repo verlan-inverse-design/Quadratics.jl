@@ -93,9 +93,8 @@ function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
         quadratic, X, Wmatrix, setup.projector, setup.normA, workspace,
         :mergedErrors)
     status = _residualStatus(setup, method, residual, setup.status)
-    kept = taken.rounds + taken.stored
-    return SolveResult(Xout, status, residual, kept,
-                       size(X, 2) * (1 + 2 * kept), nothing, negativeCount,
+    return SolveResult(Xout, status, residual, taken.rounds + taken.stored,
+                       size(X, 2) + taken.products, nothing, negativeCount,
                        _setupFactorizationError(setup),
                        _setupCoreRank(setup), equalityError,
                        _setupReformations(setup),
@@ -128,11 +127,10 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
     _, residual, equalityError = _solutionCertificates(
         quadratic, Z, columns, setup.projector, setup.normA, workspace,
         :mergedErrors)
-    kept = taken.rounds + taken.stored
     status = correction ? (isfinite(residual) ? :converged : :singular) :
              _residualStatus(setup, method, residual, :converged)
-    return SolveResult(Z, status, residual, kept,
-                       size(Z, 2) * (1 + 2 * kept), nothing,
+    return SolveResult(Z, status, residual, taken.rounds + taken.stored,
+                       size(Z, 2) + taken.products, nothing,
                        nothing, _setupZeroShiftError(setup), nothing,
                        equalityError, 0,
                        (; merged = merge(point.done, taken)))
@@ -316,19 +314,26 @@ _setupInexact(setup::_MergedSetup)::Bool = _isInexact(setup.point)
 _isResolved(setup::_MergedSetup)::Bool = true
 _setupReformations(setup::_MergedSetup)::Int = setup.reformations
 # (With couplings, the backward error of the pointwise part's
-# factorization, in whose basis the point is made.)
+# factorization, in whose basis the point is made; with rule parts, what
+# the package's setup of the quadratic without its factor groups says of
+# its own, `of` the two verbs: the rule's solves among them, so that a rule
+# block whose iterations were starved shows in it.)
 _setupFactorizationError(setup::_MergedSetup)::Float64 =
-    _pointwiseError(setup.point)
+    _pointwiseError(setup.point, _setupFactorizationError)
 _setupZeroShiftError(setup::_MergedSetup)::Float64 =
-    _pointwiseError(setup.point)
-_pointwiseError(point::_FactoredPoint)::Float64 =
+    _pointwiseError(setup.point, _setupZeroShiftError)
+_pointwiseError(point::_FactoredPoint, of::Function)::Float64 =
     point.pointwise === nothing ? 0.0 :
     Float64(point.pointwise.factor.backwardError)
-_pointwiseError(point::_HostPoint)::Float64 = _pointwiseError(point.point)
-_pointwiseError(point::_SplitPoint)::Float64 =
-    maximum(_pointwiseError(part.point) for part in point.parts)
-_pointwiseError(point::_SpanPoint)::Float64 = _pointwiseError(point.inner)
-_pointwiseError(point)::Float64 = 0.0
+_pointwiseError(point::_RulePoint, of::Function)::Float64 =
+    of(point.package)
+_pointwiseError(point::_HostPoint, of::Function)::Float64 =
+    _pointwiseError(point.point, of)
+_pointwiseError(point::_SplitPoint, of::Function)::Float64 =
+    maximum(_pointwiseError(part.point, of) for part in point.parts)
+_pointwiseError(point::_SpanPoint, of::Function)::Float64 =
+    _pointwiseError(point.inner, of)
+_pointwiseError(point, of::Function)::Float64 = 0.0
 # (The rank of the factor groups' columns, the equalities' among them and
 # a wall's span's beside them, as the bordered systems' compressed core
 # has it where the cores are of full rank: the columns of the point's

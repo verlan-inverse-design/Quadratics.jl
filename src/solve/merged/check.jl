@@ -60,7 +60,8 @@ function _countedVerdict(method::InertiaCount, point,
         _inertiaVerdict(counted, _countShifts(method, scale))
     status === :singular && !all(isfinite, bracket) && return nothing
     return EigenResult(nothing, nothing, NaN, status, counts, 0,
-                       negativeCount, _pointwiseError(point),
+                       negativeCount,
+                       _pointwiseError(point, _setupFactorizationError),
                        _factorColumns(point, working), bracket,
                        (; merged = point.done), taken[])
 end

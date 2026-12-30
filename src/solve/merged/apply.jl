@@ -6,10 +6,12 @@
 # rounds are taken column by column (`_refinedRounds`): on the errors of
 # the form on the basis, in factored form (`_factoredErrors`), and then as
 # many on those of the quadratic as stored (`_storedErrors`).
-# Returns x and (; rounds, stored, estimate, cancellation, steps, widened):
-# the rounds kept of each kind (the fewest of the columns), their estimate
-# of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum
-# that forms x cancels, and the small system's steps and solves in the wide
+# Returns x and (; rounds, stored, estimate, cancellation, products, steps,
+# widened): the rounds kept of each kind (the fewest of the columns), their
+# estimate of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what
+# the sum that forms x cancels, the errors that the rounds formed (each a
+# product with A, over all the columns: a result's `products` with the
+# certificate's own), and the small system's steps and solves in the wide
 # type so far.
 function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
@@ -29,36 +31,37 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     largest = maximum(abs, x)
     cancellation = iszero(largest) ? zero(RealT) :
                    maximum(abs, b ./ point.d̂) / largest
-    kept, stored, estimate = 0, 0, Inf
+    kept, stored, estimate, products = 0, 0, Inf, 0
     if rounds > 0 && (!_isOnDevice(setup.QE) || pointwise === nothing)
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)
-        x, kept, stored, estimate = _pointRounds(point, q, given, b, x, own;
-                                                 rounds)
+        x, kept, stored, estimate, products =
+            _pointRounds(point, q, given, b, x, own; rounds)
     elseif rounds > 0
         # With couplings the rounds are the host's (the package's own
         # refinement brings a device's quadratic there too): the point's
         # twin on the host, the solution refined there and brought back.
         there = _pointTwin(point, q)
-        refined, kept, stored, estimate = _pointRounds(
+        refined, kept, stored, estimate, products = _pointRounds(
             there.point, there.quadratic, _onHost(given),
             _onHost(b), _onHost(x), own; rounds)
         x = _movedTo(setup.QE, refined)
     end
     return _fromFactorBasis(pointwise, x),
-           (; rounds = kept, stored, estimate, cancellation,
+           (; rounds = kept, stored, estimate, cancellation, products,
             steps = point.small.steps, widened = point.small.widened)
 end
 
 # The rounds of a solve at a point, where its arrays are: x, in the basis of
 # the pointwise factorization where there is one, for the right-hand sides
 # `given` (b in that basis); with the rounds kept of each kind (the fewest
-# of the columns) and their estimate.
+# of the columns), their estimate, and the errors formed for them, over all
+# the columns.
 function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                       given::AbstractVecOrMat{T}, b::AbstractVecOrMat{T},
                       x::AbstractVecOrMat{T}, own::Bool; rounds::Integer
                       )::Tuple where {T, RealT, TW}
-    kept, stored, estimate = rounds, rounds, 0.0
+    kept, stored, estimate, formed = rounds, rounds, 0.0, 0
     through(errors)::AbstractVector = _applyPoint(point, errors...)
     held = _factorEqualities(point.setup)
     # (The stored quadratic's errors at the solution on the equalities' set
@@ -73,17 +76,17 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         rhs = b isa AbstractVector ? b : b[:, j]
         side = given isa AbstractVector ? given : given[:, j]
         y = x isa AbstractVector ? x : x[:, j]
-        y, k, e = _refinedRounds(
+        y, k, e, m = _refinedRounds(
             z -> through(_factoredErrors(point, rhs, z, own)), y,
             _unitRoundoff(T), rounds)
-        y, k₂, e₂ = _refinedRounds(z -> onStored(z, side), y,
-                                   _unitRoundoff(T), rounds)
+        y, k₂, e₂, m₂ = _refinedRounds(z -> onStored(z, side), y,
+                                       _unitRoundoff(T), rounds)
         k₂ > 0 && (e = e₂)
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
-        estimate = max(estimate, e)
+        estimate, formed = max(estimate, e), formed + m + m₂
     end
-    return x, kept, stored, estimate
+    return x, kept, stored, estimate, formed
 end
 
 # A point on a device as the same point on the host, with the quadratic
@@ -295,12 +298,13 @@ end
 # y through the same elimination (nothing where it cannot be formed), u the
 # working precision's unit roundoff. A round is kept where its correction
 # is below the rounding of what it corrects, or the next one is at most
-# half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept and
+# half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept,
 # the estimate (the last correction formed relative to ‖x‖; Inf where none
-# could be).
+# could be) and the corrections formed, each of the errors at a solution: a
+# product with A.
 function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
                         rounds::Integer)::Tuple
-    roundsTaken, remaining = 0, Inf
+    roundsTaken, remaining, formed = 0, Inf, 1
     relative(ν::Float64, y::AbstractVector)::Float64 =
         ν / max(Float64(norm(y)), floatmin(Float64))
     δ = correction(x)
@@ -316,10 +320,11 @@ function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
             break
         end
         next = correction(moved)
+        formed += 1
         (next !== nothing &&
          Float64(norm(next)) <= _SMALL_LIMITS.contraction * ν) || break
         x, roundsTaken, δ = moved, round, next
         remaining = relative(Float64(norm(next)), x)
     end
-    return x, roundsTaken, remaining
+    return x, roundsTaken, remaining, formed
 end

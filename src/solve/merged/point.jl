@@ -4,15 +4,16 @@
 # setup's columns (`_factorCore`); or :unsupported (no positive entry in the
 # diagonal), or :dense (more than `most` rows would be raised: half of
 # them unless the caller says otherwise).
-# `amplification`: the bound τ; `sweeps`: the most times rows are raised and
-# the factor made again; `from`: the point before it on the same setup,
-# whose raised rows start raised here where they still are far above their
-# entries. The diagonal and what is made of it stay over the rows, where the
+# `amplification`: the bound τ; `from`: the point before it on the same
+# setup, whose raised rows start raised here where they still are far above
+# their entries. Rows are raised and the factor is made again
+# `_GUARD_LIMITS.sweeps` times at the most. The diagonal and what is made of
+# it stay over the rows, where the
 # setup's arrays are: each step of the guard is a pass or a sum there, and
 # only the rows that it reads or raises come to the host.
 function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                         d::AbstractVector{RealT}, W::Matrix{TW}, f::Vector{TW};
-                        amplification::Real = 16, sweeps::Integer = 3,
+                        amplification::Real = 16,
                         from = nothing, form = nothing,
                         pointwise = nothing, most::Integer = length(d) ÷ 2
                         )::Union{Symbol, _FactoredPoint} where {T, RealT, TW}
@@ -35,6 +36,7 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
     end
     grams, swept, rung = 0, 0, :held
     small, ρ = nothing, RealT[]
+    (; sweeps) = _GUARD_LIMITS
     while true
         TD, rung = _pointGram(setup, d̂)
         grams += 1
@@ -482,8 +484,7 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
                      soft::Matrix{T}, d̂₀::AbstractVector{RealT},
                      ρ₀::AbstractVector{RealT}, read₀::AbstractVector{Bool},
                      left₀::AbstractVector{RealT}, lost::AbstractVector{Bool};
-                     amplification::Real = 16, rounds::Integer = 12,
-                     final::Bool = false
+                     amplification::Real = 16, final::Bool = false
                      )::AbstractVector{RealT} where {T, RealT}
     n, k, p, QE = setup.n, size(setup.QE, 2), small.p, setup.QE
     largest = maximum(d̂₀)
@@ -495,7 +496,7 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
     # them, Ĝ_SS, on the host.)
     S, V = Int[], zeros(T, k, 0)
     B, own = similar(QE, T, n, 0), zeros(T, 0, 0)
-    for _ in 1:rounds
+    for _ in 1:_GUARD_LIMITS.raises
         over = _hostIndices(abs.(ρ) .> amplification)
         isempty(over) && break
         higher = _entriesAt(d̂, over) .* _raisedBy.(_entriesAt(ρ, over))
@@ -531,6 +532,15 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
     end
     return d̂
 end
+
+# The limits of the guard. `sweeps`: the most times that rows are raised
+# and the point's factor is made again, so that a point takes four Gram
+# matrices at the most (two as a rule: developer notes §6, "The merged
+# solve"). `raises`: the most rounds in which one sweep's model raises the
+# rows still beyond the bound, each by the most a reading raises
+# (`_raisedBy`: twofold at the least); what they leave the next sweep
+# reads again.
+const _GUARD_LIMITS = (; sweeps = 3, raises = 12)
 
 # A row's entry where the sweep starts from: its own; and for a row that is
 # not read (`lost`) the largest entry where its leverage ℓ is within `held`

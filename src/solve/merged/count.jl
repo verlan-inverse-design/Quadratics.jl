@@ -435,10 +435,11 @@ end
 
 # One operation's relative error in the wide type: IEEE's half eps where the
 # wide type is an IEEE type (Float64 for Float32); for double words of
-# Float64, sums round by 3u², products by 7u², quotients by about 20u² with
-# u = 2^-53 (Joldes, Muller and Popescu 2017; developer notes §6 at 6279936,
-# "The elimination's constant"): 20u² covers each. Three times it for a
-# complex type, as `_boundRoundoff`: every use is a bound's.
+# Float64, a sum rounds by at most 2u²(1 + 2u), a product by 8u² and a
+# quotient by 20u² with u = 2^-53 (developer notes §6, "The elimination's
+# constant", and §8, "The extended type's arithmetic"): 20u² covers each.
+# Three times it for a complex type, as `_boundRoundoff`: every use is a
+# bound's.
 function _wideRoundoff(::Type{TW})::Float64 where {TW}
     parts = TW <: Complex ? 3 : 1
     real(TW) <: Base.IEEEFloat && return parts * Float64(eps(real(TW))) / 2

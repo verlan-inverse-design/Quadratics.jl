@@ -91,11 +91,11 @@ function _rightSolve(X::AbstractMatrix, R::AbstractMatrix)::AbstractMatrix
     for start in 1:block:m
         J = start:min(start + block - 1, m)
         start > 1 && multiply!(view(Q, :, J), view(Q, :, 1:start-1),
-                                    view(Rd, 1:start-1, J), -1, true)
+                               view(Rd, 1:start-1, J), -1, true)
         for j in J
             column = view(Q, :, j)
             j > start && multiply!(column, view(Q, :, start:j-1),
-                                        view(Rd, start:j-1, j), -1, true)
+                                   view(Rd, start:j-1, j), -1, true)
             column ./= R[j, j]
         end
     end
