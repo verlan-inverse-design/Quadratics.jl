@@ -176,7 +176,7 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve
         found = _pointCount(point)
         (found === nothing || found == 0) && return nothing, :converged, 0
     end
-    return first(_certifiedPointCount(point, working)), :converged, 0
+    return _certainValue(_pointCounter(point, working)(0)), :converged, 0
 end
 # A point's counter with the tally of the counts that it took again in the
 # wide type (`_Count.reformed`, as the bordered systems' counts carry

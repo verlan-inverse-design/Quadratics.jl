@@ -109,12 +109,7 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     inverse = _luSolution(F, Matrix{TW}(I, k, k))
     κ = Float64(opnorm(A, 1)) * Float64(opnorm(inverse, 1))
     (!conditioned || κ <= eps(RealT) / (64 * eps(real(TW)))) || return nothing
-    h = q.b === nothing ? zeros(TW, n) : TW.(Array(q.b))
-    if q.offsets !== nothing
-        for part in q.offsets
-            h .+= TW.(Array(part.d)) .* TW.(Array(part.o))
-        end
-    end
+    h = _explicitLinear!(zeros(TW, n), q; on = _onHost)
     for (rows, U, C, β) in soft
         along = multiply(C, β)
         origin === nothing ||
@@ -128,8 +123,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
     return _DensePoint{T, TW}(
         n, N, origin, A, F, vec(onN(h)), bound, interval,
         (1 + 1e-6) * maximum(scale; init = 0.0),
-        (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κN = NaN,
-         κK = κ, factor = :dense, setup = :dense))
+        (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κ,
+         factor = :dense, setup = :dense))
 end
 
 # What the reflections' rounding may change of the quadratic on the
@@ -154,8 +149,8 @@ end
 
 function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, residual::Symbol = :factored,
-                     complement::Bool = false)::Tuple where {T, TW}
+                     rounds::Integer = 0, complement::Bool = false
+                     )::Tuple where {T, TW}
     (; N, origin, F) = point
     lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
@@ -204,5 +199,3 @@ function _pointCounter(point::_DensePoint{T, TW},
     end
     return counted
 end
-_certifiedPointCount(point::_DensePoint)::Tuple =
-    (_certainValue(_pointCounter(point)(0)), 0.0)

@@ -1,13 +1,15 @@
 # The merged solve (developer notes §6, "The merged solve"): the direct
 # solve of a quadratic by the factor of its columns, which is read off the
 # columns' basis, so that the basis and the factor are one construction.
-# This file has the solve and the point that it is made at; the others of
-# this folder the groups on the basis (form.jl), the columns' factor
+# This file has the point that a solve is made at; the others of this
+# folder the groups on the basis (form.jl), the columns' factor
 # (factor.jl), the point at a diagonal with its small system and its guard
 # (point.jl), the solve at a point and its rounds (apply.jl), the count's
-# certificate (count.jl), the dense solve (dense.jl) and the solve's setup
-# (setup.jl); the wall's span is in span.jl, rule parts in
-# src/rules/merged.jl, and the arrays over the rows in src/linalg/rows.jl.
+# certificate (count.jl), the dense solve (dense.jl), the solve's setup,
+# which is how a direct method reaches all of it (setup.jl), and the
+# definite check by the counts (check.jl); the wall's span is in span.jl,
+# rule parts in src/rules/merged.jl, and the arrays over the rows in
+# src/linalg/rows.jl.
 #
 # The basis of the columns (developer notes §6, "The columns' basis") takes
 # its columns by a Cholesky factorization of their unit Gram matrix with
@@ -90,69 +92,6 @@
 # parts as a border of the direct method's own solve of the quadratic
 # without its factor groups, from one setup that is kept (`_rulePoint`).
 
-# The solve of q: (; x, status, negativeCount, done). `status`: :solved;
-# :converged or :notConcave where the count is certified
-# (`count = :certified`); or :unsupported (x nothing; `done.declined` says
-# why: :rules for a wall's span with rule parts and for what the package's
-# direct method refuses of them, :unsupported for no positive entry of the
-# diagonal beyond the dense solve's size, :singular). `negativeCount`: the
-# count of A's negative eigenvalues (on the equalities' subspace) by the
-# small systems' inertias; nothing without `count`, for
-# `count = :certified` where the certificate does not hold, and with a rule
-# that gives products alone (the package counts nothing there). A solve by
-# the direct method goes through the setup instead (setup.jl,
-# `_mergedSetup`), which takes the same point.
-#   held: what the caller keeps from point to point (`_HeldFactor`);
-#     nothing for a basis and a factor made of all the columns at this
-#     call.
-#   wall: the wall's span, a vector or an n × K matrix, to eliminate.
-#   amplification: the bound τ on what dividing a row by its diagonal entry
-#     may amplify before the row is raised (Inf: none is raised but those
-#     with dᵢ ≤ 0); with rule parts, on what the step through the rule
-#     block's solves may amplify before a round is taken unasked.
-#   rounds: rounds of refinement; `residual`: on the errors in factored
-#     form (:factored), or multiplied out by the package (:given, without
-#     equalities).
-#   passes: 2 for a second Gram matrix over the rows when the factor is
-#     made, after which Q_E is orthonormal to its rounding.
-#   dense: whether the dense solve in the wide type takes the quadratics
-#     that it suits (`_mergedPoint`); false for the factored form always.
-#   apart: whether groups in sets that share no row have a basis each
-#     (`_columnSets`); false for one basis of all the columns on every row.
-#   diagnose: whether N's and K's condition numbers are taken, for the
-#     record (two small eigenvalue problems a point).
-function _mergedSolve(q::Quadratic{T};
-                      held::Union{Nothing, _HeldFactor} = nothing,
-                      wall::Union{Nothing, AbstractVecOrMat} = nothing,
-                      amplification::Real = 16, rounds::Integer = 0,
-                      residual::Symbol = :factored, passes::Integer = 1,
-                      count::Union{Bool, Symbol} = true,
-                      dense::Bool = true,
-                      apart::Bool = true,
-                      diagnose::Bool = false)::NamedTuple where {T}
-    point = Base.inferencebarrier(_mergedPoint)(
-        q; held, wall, amplification, passes, dense, apart, diagnose)
-    point isa Symbol &&
-        return (; x = nothing, status = :unsupported, negativeCount = nothing,
-                done = (; declined = point))
-    q = _workingQuadratic(q)
-    x, taken = _pointSolve(point, q; rounds, residual)
-    counted, status = nothing, :solved
-    if count === :certified
-        counted, τ = _certifiedPointCount(point, q)
-        status = counted === nothing ? :uncertified :
-                 counted == 0 ? :converged : :notConcave
-        taken = merge(taken, (; τ))
-    elseif count === true
-        counted = _pointCount(point)
-    end
-    all(isfinite, x) ||
-        return (; x = nothing, status = :unsupported, negativeCount = nothing,
-                done = (; declined = :singular))
-    return (; x, status, negativeCount = counted,
-            done = merge(point.done, taken))
-end
-
 # The subspaces up to which a quadratic with as many stored columns as free
 # rows is solved densely before anything else (`_DENSE_FIRST`), and up to
 # which the dense solve takes one more than half of whose rows would be
@@ -179,6 +118,14 @@ const _DENSE_ROWS = 256
 # its factor groups (`_rulePoint`); the defaults without one. (A definite
 # check by the merged counts gives its own, and makes no point beside rule
 # parts: `_mergedCheck`.)
+#   held: what the caller keeps from point to point (`_HeldFactor`);
+#     nothing for a basis and a factor made of all the columns at this
+#     call.
+#   wall: the wall's span, a vector or an n × K matrix, to eliminate.
+#   amplification: the bound τ on what dividing a row by its diagonal entry
+#     may amplify before the row is raised (Inf: none is raised but those
+#     with dᵢ ≤ 0); with rule parts, on what the step through the rule
+#     block's solves may amplify before a round is taken unasked.
 #
 # The constructors of the points call each other (a quadratic in parts has
 # a point for each, a wall's span the point of the quadratic held to its
@@ -190,48 +137,38 @@ const _DENSE_ROWS = 256
 function _mergedPoint(q::Quadratic{T};
                       held::Union{Nothing, _HeldFactor} = nothing,
                       wall::Union{Nothing, AbstractVecOrMat} = nothing,
-                      amplification::Real = 16, passes::Integer = 1,
-                      dense::Bool = true,
-                      apart::Bool = true, diagnose::Bool = false,
+                      amplification::Real = 16,
                       method::Union{Nothing, DirectSolve, InertiaCount} =
                           nothing
                       )::Union{Symbol, _FactoredPoint, _DensePoint, _SpanPoint,
                           _RulePoint, _SplitPoint, _HostPoint} where {T}
     # (On a device: a wall's span on the host, whole.)
     _isOnDevice(q) && wall !== nothing &&
-        return _hostPoint(q, _mergedPoint; held, wall, amplification, passes,
-                          dense, apart, diagnose, method)
-    if apart
-        # (Blocks that nothing joins are quadratics of their own, a span
-        # beside them each one's own part of it.)
-        parts = _solveComponents(q)
-        length(parts) > 1 &&
-            return _splitPoint(q, parts; held, wall, amplification, passes,
-                               dense, diagnose, method)
-    end
+        return _hostPoint(q, _mergedPoint; held, wall, amplification, method)
+    # (Blocks that nothing joins are quadratics of their own, a span beside
+    # them each one's own part of it.)
+    parts = _solveComponents(q)
+    length(parts) > 1 &&
+        return _splitPoint(q, parts; held, wall, amplification, method)
     q = _workingQuadratic(q)
     # (On a device: rule parts on the host, whole.)
     _isOnDevice(q) && q.rules !== nothing &&
-        return _hostPoint(q, _mergedPoint; held, amplification, passes,
-                          dense, apart, diagnose, method)
+        return _hostPoint(q, _mergedPoint; held, amplification, method)
     if q.rules !== nothing
         # (With a wall's span, the rule's own span point: `_ruleSpanPoint`.)
         wall === nothing ||
-            return _ruleSpanPoint(q, wall; amplification, passes,
-                                  apart, method)
-        return _rulePoint(q; held, amplification, passes, apart, method)
+            return _ruleSpanPoint(q, wall; amplification, method)
+        return _rulePoint(q; held, amplification, method)
     end
     free = _directionCount(q)
     stored = _storedColumns(q)
-    if dense && free <= _DENSE_FIRST && 0 < free <= stored
+    if free <= _DENSE_FIRST && 0 < free <= stored
         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
         point === nothing || return point
     end
-    wall === nothing ||
-        return _spanPoint(q, wall; amplification, passes, dense,
-                          diagnose, method)
-    form, one = _basisForm(q, held; apart)
-    setup = _columnFactor(held, form, one; passes)
+    wall === nothing || return _spanPoint(q, wall; amplification, method)
+    form, one = _basisForm(q, held)
+    setup = _columnFactor(held, form, one)
     setup isa Symbol && return setup
     W, f = _factorCore(form, setup, T)
     from = held === nothing ? nothing : held.point
@@ -241,15 +178,15 @@ function _mergedPoint(q::Quadratic{T};
     d = pointwise === nothing ? _rowsDiagonal(q) :
         _overRows(q, pointwise.factor.d)
     pointwise === nothing || (setup = _inFactorBasis(setup, pointwise))
-    point = _factoredPoint(setup, d, W, f; amplification, from, diagnose, form,
+    point = _factoredPoint(setup, d, W, f; amplification, from, form,
                            pointwise)
     densely() = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
     if point === :dense
-        point = dense && free <= _DENSE_ROWS ? densely() : nothing
+        point = free <= _DENSE_ROWS ? densely() : nothing
         point === nothing &&
             (point = _factoredPoint(setup, d, W, f; amplification, from,
-                                    diagnose, form, pointwise, most = q.n))
-    elseif point === :unsupported && dense && 0 < free <= _DENSE_ROWS
+                                    form, pointwise, most = q.n))
+    elseif point === :unsupported && 0 < free <= _DENSE_ROWS
         # (No entry of the diagonal is positive: nothing to factor about.)
         point = something(densely(), :unsupported)
     end
@@ -278,33 +215,19 @@ end
 _pointCount(point::_HostPoint)::Union{Nothing, Int} = _pointCount(point.point)
 _pointCounter(point::_HostPoint, q::Quadratic; o...)::Function =
     _pointCounter(point.point, point.quadratic; o...)
-_certifiedPointCount(point::_HostPoint, q::Quadratic)::Tuple =
-    _certifiedPointCount(point.point, point.quadratic)
 
 # The sets of q's blocks that nothing joins: a factor group or an equality
 # joins the blocks of its support, a coupling its two blocks, a rule term
 # its fields. Blocks that nothing touches (a diagonal alone) are one set,
 # the last. A is these sets' own matrices side by side, so a solve, a count
-# and a span's elimination are each set's own.
+# and a span's elimination are each set's own. (The block plan's components,
+# `_blockComponents`, of the groups' supports and the rule terms' fields.)
 function _solveComponents(q::Quadratic)::Vector{Vector{Int}}
-    B = length(q.layout.sizes)
-    link, touched = collect(1:B), falses(B)
-    root(b::Int)::Int = (while link[b] != b; b = link[b]; end; b)
-    function join!(blocks)::Nothing
-        for b in blocks
-            touched[b] = true
-            a, c = root(first(blocks)), root(b)
-            a == c || (link[max(a, c)] = min(a, c))
-        end
-        return nothing
-    end
-    foreach(g -> join!(collect(something(g.support, 1:B))),
-            something(q.lowRank, ()))
-    foreach(x -> join!([x.k, x.l]), something(q.couplings, ()))
-    foreach(term -> join!(collect(term.blocks)), something(q.rules, ()))
-    sets = [[b for b in 1:B if touched[b] && root(b) == r]
-            for r in unique(root.(findall(touched)))]
-    all(touched) || push!(sets, findall(.!touched))
+    joins = Vector{Int}[
+        [_supportBlocks(q.layout, g.support) for g in something(q.lowRank, ())];
+        [collect(Int, term.blocks) for term in something(q.rules, ())]]
+    sets, loose = _blockComponents(q, joins; loose = false)
+    isempty(loose) || push!(sets, loose)
     return sets
 end
 
@@ -330,8 +253,7 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
               Matrix(reshape(wall, size(wall, 1), :))
     made = NamedTuple[]
     for (c, blocks) in enumerate(parts)
-        rows = reduce(vcat, [q.layout.offsets[b] .+ (1:q.layout.sizes[b])
-                             for b in blocks])
+        rows = _globalRows(q.layout, blocks)
         quadratic = retract(q, blocks)
         point = Base.inferencebarrier(_mergedPoint)(
             quadratic; o...,
@@ -352,7 +274,6 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
     return _SplitPoint(q.n, made,
                        (; grams = most(:grams, 0), sweeps = most(:sweeps, 0),
                         raised = total(:raised), left = most(:left, 1.0),
-                        κN = most(:κN, NaN), κK = most(:κK, NaN),
                         factor = :apart, setup = :apart, span = total(:span),
                         coupling = most(:coupling, 0.0), parts = dones))
 end
@@ -391,14 +312,13 @@ end
 # took, the least of the rounds kept and the most of the rest.
 function _pointSolve(point::_SplitPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, residual::Symbol = :factored,
-                     complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false)::Tuple
     solved = map(point.parts) do part
         there = w === nothing ? nothing : _indexSet(w, part.rows)
         _pointSolve(part.point, part.quadratic,
                     w === nothing ? nothing :
                     w isa AbstractVector ? w[there] : w[there, :];
-                    rounds, residual, complement)
+                    rounds, complement)
     end
     one = first(first(solved))
     x = fill!(w isa AbstractMatrix ?
@@ -429,12 +349,6 @@ function _pointCounter(point::_SplitPoint, q::Quadratic; o...)::Function
                 for part in point.parts]
     return (σ::Real; escalate::Bool = true) ->
         sum(counted -> counted(σ; escalate), counters)
-end
-function _certifiedPointCount(point::_SplitPoint, q::Quadratic)::Tuple
-    found = [_certifiedPointCount(part.point, part.quadratic)
-             for part in point.parts]
-    τ = maximum(last, found)
-    return any(isnothing, first.(found)) ? nothing : sum(first.(found)), τ
 end
 
 # =============================================================================
@@ -479,19 +393,12 @@ _workingQuadratic(q::Quadratic)::Quadratic = isMixed(q) ? _realification(q) : q
 # diagonal's parts, b + Σ_t D_t o_t, summed in the wide type and rounded
 # once. (The groups' offsets go by the force f, in the wide type.)
 function _ownSide(q::Quadratic{T})::AbstractVector{T} where {T}
-    TW = extendedType(T)
-    # (On a device without centres: b as it is, where it is.)
-    if _isOnDevice(q) && q.offsets === nothing
-        return q.b === nothing ? fill!(similar(_prototype(q), T, q.n), 0) :
-               eltype(q.b) === T ? q.b : T.(q.b)
-    end
-    h = q.b === nothing ? zeros(TW, q.n) : TW.(Array(q.b))
-    if q.offsets !== nothing
-        for part in q.offsets
-            h .+= TW.(Array(part.d)) .* TW.(Array(part.o))
-        end
-    end
-    return _movedTo(_prototype(q), T.(h))
+    like = _prototype(q)
+    # (On a device without centres: b where it is.)
+    _isOnDevice(q) && q.offsets === nothing &&
+        return _explicitLinear!(similar(like, T, q.n), q)
+    return _movedTo(like, T.(_explicitLinear!(zeros(extendedType(T), q.n), q;
+                                              on = _onHost)))
 end
 
 # The pointwise part of a quadratic with couplings, P = D + Ξ = T D_T Tᴴ, by
@@ -546,7 +453,7 @@ function _partsWithin(Q::AbstractMatrix,
                       )::Vector{Tuple{Vector{Int}, Vector{Int}}}
     isempty(parts) && return parts
     link = collect(eachindex(parts))
-    root(c::Int)::Int = (while link[c] != c; c = link[c]; end; c)
+    root(c::Int)::Int = _findRoot!(link, c)
     owner = zeros(Int, size(Q, 1))
     rows = Vector{Int}[]
     for (c, (_, columns)) in enumerate(parts)

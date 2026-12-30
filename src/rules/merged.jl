@@ -45,14 +45,13 @@
 # inexact (`_isInexact`), and the solve's status is then its residual's.
 function _rulePoint(q::Quadratic{T};
                     held::Union{Nothing, _HeldFactor} = nothing,
-                    amplification::Real = 16, passes::Integer = 1,
-                    apart::Bool = true,
+                    amplification::Real = 16,
                     method::Union{Nothing, DirectSolve} = nothing
                     )::Union{Symbol, _RulePoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
-    form, one = _basisForm(q, held; apart)
-    setup = _columnFactor(held, form, one; passes)
+    form, one = _basisForm(q, held)
+    setup = _columnFactor(held, form, one)
     setup isa Symbol && return setup
     W, f = _factorCore(form, setup, T)
     p, k = setup.p, size(setup.QE, 2)
@@ -89,8 +88,8 @@ function _rulePoint(q::Quadratic{T};
         bare, package, method, workspace, setup, Qt, Y,
         Float64[norm(view(Y, :, j)) for j in 1:k], N, W, f, F, x₀,
         package.negativeCount, Float64(amplification),
-        (; grams = 0, sweeps = 0, raised = 0, left = NaN, κN = NaN,
-         κK = NaN, factor = :rules, setup = setup.rung))
+        (; grams = 0, sweeps = 0, raised = 0, left = NaN, factor = :rules,
+         setup = setup.rung))
 end
 
 # The direct method of a rule point's solves of 𝒫: the caller's by the
@@ -264,8 +263,7 @@ end
 # `cancellation`: the most that a column's step cancelled.
 function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, residual::Symbol = :factored,
-                     complement::Bool = false
+                     rounds::Integer = 0, complement::Bool = false
                      )::Tuple where {T, RealT, TW}
     stored = _workingQuadratic(q)
     held = rounds > 0 ? _factorEqualities(point.setup) : nothing
@@ -322,7 +320,6 @@ end
 _pointCounter(point::_RulePoint, q::Quadratic; o...)::Function =
     (σ::Real; escalate::Bool = true) ->
         _Count(0, 0, _directionCount(_workingQuadratic(q)))
-_certifiedPointCount(point::_RulePoint, q::Quadratic)::Tuple = (nothing, Inf)
 
 # The errors of x for a quadratic with rule parts as stored, rhs − Ax
 # (nothing: its own right-hand side, the groups' offsets with it), in the
@@ -402,8 +399,7 @@ end
 # alone left ε‖μ‖ in the fluxes, for Θ⁻¹ to multiply. What the rule's
 # term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
 function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
-                        amplification::Real = 16, passes::Integer = 1,
-                        apart::Bool = true,
+                        amplification::Real = 16,
                         method::Union{Nothing, DirectSolve} = nothing
                         )::Union{Symbol, _SpanPoint} where {T}
     TW, RealT = extendedType(T), real(T)
@@ -413,7 +409,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                                         _equalityProjector(q))))
     K = size(Z, 2)
     held = _heldToSpan(q, Z)
-    inner = _rulePoint(held; amplification, passes, apart, method)
+    inner = _rulePoint(held; amplification, method)
     inner isa Symbol && return inner
     none = zeros(T, n)
     products(X::Matrix)::Matrix{TW} =

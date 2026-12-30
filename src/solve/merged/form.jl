@@ -7,14 +7,12 @@
 # row (`_columnSets`) each set has its form on its own rows, and the form is
 # the sets' (`sets`), with the blocks of R̃ and C that the count's
 # certificate reads. A held basis is for the equalities that it was made
-# beside: with others, the caller's bases are dropped. `apart` = false: all
-# the groups as one, on every row.
+# beside: with others, the caller's bases are dropped.
 function _basisForm(q::Quadratic{T},
-                    held::Union{Nothing, _HeldFactor} = nothing;
-                    apart::Bool = true
+                    held::Union{Nothing, _HeldFactor} = nothing
                     )::Tuple{NamedTuple, Quadratic{T}} where {T}
     _storedColumns(q) == 0 && return _bareForm(q), q
-    sets = apart ? _columnSets(q) : [collect(eachindex(q.lowRank))]
+    sets = _columnSets(q)
     if length(sets) == 1
         held === nothing || held.keys === nothing || _forget!(held, nothing)
         one = _asOneGroup(q)
@@ -101,11 +99,10 @@ end
 function _columnSets(q::Quadratic)::Vector{Vector{Int}}
     groups = q.lowRank
     link = collect(eachindex(groups))
-    root(g::Int)::Int = (while link[g] != g; g = link[g]; end; g)
+    root(g::Int)::Int = _findRoot!(link, g)
     first = Dict{Int, Int}()
-    every = 1:length(q.layout.sizes)
     for (g, group) in enumerate(groups),
-        block in something(group.support, every)
+        block in _supportBlocks(q.layout, group.support)
 
         a, b = root(g), root(get!(first, block, g))
         a == b || (link[max(a, b)] = min(a, b))

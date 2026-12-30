@@ -24,17 +24,12 @@ end
 # count open, the quadratic formed densely in the wide type where its
 # subspace is small enough (`_DENSE_ROWS`), or for a shift the point at the
 # shifted diagonal (`_shiftedCount`). `amplification`: the bound of a point
-# made for a shift; `interval`: where given, it takes what the certificate
-# kept clear of eigenvalues about zero, in the factor's scaled coordinates
-# (zero where the parts say it, and as it was where there is none).
+# made for a shift.
 function _pointCounter(point::_FactoredPoint, q::Quadratic;
-                       amplification::Real = 16,
-                       interval::Union{Nothing, Base.RefValue{Float64}} =
-                           nothing)::Function
+                       amplification::Real = 16)::Function
     q = _workingQuadratic(q)
     free = _directionCount(q)
     floor = _definiteFloor(point, q)
-    floor === nothing || interval === nothing || (interval[] = 0.0)
     model, dense = Ref{Any}(missing), Ref{Any}(missing)
     function densely(σ::Real)::Union{Nothing, _Count}
         free <= _DENSE_ROWS || return nothing
@@ -47,11 +42,7 @@ function _pointCounter(point::_FactoredPoint, q::Quadratic;
     end
     function counted(σ::Real; escalate::Bool = true)::_Count
         floor !== nothing && σ <= floor && return _Count(0)
-        if model[] === missing
-            model[] = _countModel(point)
-            model[] === nothing || interval === nothing ||
-                (interval[] = model[].c)
-        end
+        model[] === missing && (model[] = _countModel(point))
         found = model[] === nothing ? nothing : _modelCount(model[], σ)
         open = _Count(0, 0, free)
         found === nothing || !_decides(found, σ) || return found
@@ -72,25 +63,6 @@ end
 # itself, and at a shift whether any eigenvalue lies below it.
 _decides(count::_Count, σ::Real)::Bool =
     iszero(σ) ? _isCertain(count) : _noneBelow(count) || _someBelow(count)
-
-# The certified count of A's negative eigenvalues at a point of q, or
-# nothing where no certificate holds (`_pointCounter`'s count at zero), with
-# the interval that the point's own certificate kept clear of eigenvalues
-# about zero (Inf where it has none); and for a point in factored form, by
-# that certificate alone.
-function _certifiedPointCount(point::_FactoredPoint, q::Quadratic)::Tuple
-    interval = Ref(Inf)
-    counted = _pointCounter(point, q; interval)(0)
-    return _certainValue(counted), interval[]
-end
-function _certifiedPointCount(point::_FactoredPoint)::Tuple
-    model = _countModel(point)
-    model === nothing && return nothing, Inf
-    counted = _modelCount(model, 0)
-    return counted === nothing ? nothing : _certainValue(counted), model.c
-end
-_certifiedPointCount(point, q::Quadratic)::Tuple =
-    (_certainValue(_pointCounter(point, q)(0)), 0.0)
 
 # The least entry of the diagonal where the quadratic's parts say that A has
 # no eigenvalue below it: a diagonal alone (no couplings) whose entries are
@@ -153,8 +125,7 @@ end
 # for what it lacks). Entry by entry, so that a diagonal graded over many
 # decades costs the bound nothing. P is taken from the columns' lengths in
 # the factor, P_ab ≤ ‖x̃_a‖‖x̃_b‖ (Cauchy and Schwarz; zero between columns
-# that share no row), which costs nothing over the rows, and with `exact`
-# as the product itself, one pass over them, where the first does not reach.
+# that share no row), which costs nothing over the rows.
 #
 # The quadratic as given differs from A_h by what the basis left of its
 # columns and by what the core's formation rounded or took for zero. The
@@ -172,7 +143,7 @@ end
 # the basis as it is given (a folded one would tilt the subspace). The
 # norms are computed in floating point, with a margin of 1e-6.
 function _countModel(point::_FactoredPoint{T, RealT, TW};
-                     exact::Bool = false, extra::Float64 = 0.0
+                     extra::Float64 = 0.0
                      )::Union{Nothing, NamedTuple} where {T, RealT, TW}
     (; setup, d, d̂, raised, small, form) = point
     (setup.rung === :basis && form !== nothing &&
@@ -206,20 +177,15 @@ function _countModel(point::_FactoredPoint{T, RealT, TW};
     # M = |T_E||T_E⁻¹| on the columns of Q_E,
     # γ_k(MᴴP + PM) + γ_k²MᴴPM + γ_{n+4}P + (the factorization's)|Rᴴ||R|.
     P = zeros(k + s, k + s)
-    if exact
-        absX = abs.(setup.QE ./ sqrt.(d̂))
-        P[1:k, 1:k] .= Float64.(_onHost(multiply(absX', absX)))
-    else
-        lengths = [Float64(norm(view(small.TD, :, a))) for a in 1:k] .*
-                  sqrt((1 + factoring) / (1 - sums))
-        P[1:k, 1:k] .= lengths .* transpose(lengths)
-        if sum(part -> length(last(part)), setup.parts; init = 0) == k
-            together = falses(k, k)
-            for (_, columns) in setup.parts
-                together[columns, columns] .= true
-            end
-            P[1:k, 1:k] .*= together
+    lengths = [Float64(norm(view(small.TD, :, a))) for a in 1:k] .*
+              sqrt((1 + factoring) / (1 - sums))
+    P[1:k, 1:k] .= lengths .* transpose(lengths)
+    if sum(part -> length(last(part)), setup.parts; init = 0) == k
+        together = falses(k, k)
+        for (_, columns) in setup.parts
+            together[columns, columns] .= true
         end
+        P[1:k, 1:k] .*= together
     end
     P[1:k, k+1:end] .= Float64.(abs.(G))
     P[k+1:end, 1:k] .= Float64.(abs.(G))'

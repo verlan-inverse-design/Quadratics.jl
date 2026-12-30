@@ -3,11 +3,9 @@
 # x for q's own right-hand side, b with the force of the groups' offsets
 # and the equalities' own, at the point; or A⁻¹w on the equalities'
 # directions for a column w, or the columns of a matrix. With `rounds`, the
-# rounds are taken column by column (`_refinedRounds`):
-# on the errors of the form on the basis, in factored form
-# (`_factoredErrors`), and then as many on those of the quadratic as stored
-# (`_storedErrors`); or, `residual = :given` and no equalities, on the stored
-# quadratic's multiplied out and rounded by the package (`_givenErrors`).
+# rounds are taken column by column (`_refinedRounds`): on the errors of
+# the form on the basis, in factored form (`_factoredErrors`), and then as
+# many on those of the quadratic as stored (`_storedErrors`).
 # Returns x and (; rounds, stored, estimate, cancellation, steps, widened):
 # the rounds kept of each kind (the fewest of the columns), their estimate
 # of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum
@@ -15,8 +13,7 @@
 # type so far.
 function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, residual::Symbol = :factored,
-                     complement::Bool = false
+                     rounds::Integer = 0, complement::Bool = false
                      )::Tuple where {T, RealT, TW}
     q = _workingQuadratic(q)
     own = w === nothing
@@ -33,21 +30,19 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     cancellation = iszero(largest) ? zero(RealT) :
                    maximum(abs, b ./ point.d̂) / largest
     kept, stored, estimate = 0, 0, Inf
-    if rounds > 0 && (!_isOnDevice(setup.QE) ||
-                      (pointwise === nothing && residual === :factored))
+    if rounds > 0 && (!_isOnDevice(setup.QE) || pointwise === nothing)
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)
         x, kept, stored, estimate = _pointRounds(point, q, given, b, x, own;
-                                                 rounds, residual)
+                                                 rounds)
     elseif rounds > 0
-        # With couplings, and for the errors multiplied out by the package,
-        # the rounds are the host's (the package's own refinement brings a
-        # device's quadratic there too): the point's twin on the host, the
-        # solution refined there and brought back.
+        # With couplings the rounds are the host's (the package's own
+        # refinement brings a device's quadratic there too): the point's
+        # twin on the host, the solution refined there and brought back.
         there = _pointTwin(point, q)
         refined, kept, stored, estimate = _pointRounds(
             there.point, there.quadratic, _onHost(given),
-            _onHost(b), _onHost(x), own; rounds, residual)
+            _onHost(b), _onHost(x), own; rounds)
         x = _movedTo(setup.QE, refined)
     end
     return _fromFactorBasis(pointwise, x),
@@ -61,12 +56,8 @@ end
 # of the columns) and their estimate.
 function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                       given::AbstractVecOrMat{T}, b::AbstractVecOrMat{T},
-                      x::AbstractVecOrMat{T}, own::Bool;
-                      rounds::Integer, residual::Symbol = :factored
+                      x::AbstractVecOrMat{T}, own::Bool; rounds::Integer
                       )::Tuple where {T, RealT, TW}
-    (; pointwise) = point
-    multiplied = residual === :given && point.setup.p == 0 &&
-                 pointwise === nothing
     kept, stored, estimate = rounds, rounds, 0.0
     through(errors)::AbstractVector = _applyPoint(point, errors...)
     held = _factorEqualities(point.setup)
@@ -82,20 +73,12 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         rhs = b isa AbstractVector ? b : b[:, j]
         side = given isa AbstractVector ? given : given[:, j]
         y = x isa AbstractVector ? x : x[:, j]
-        if multiplied
-            y, k, e = _refinedRounds(
-                z -> _applyPoint(point, _givenErrors(
-                         q, z, own ? nothing : side), nothing, nothing),
-                y, _unitRoundoff(T), rounds)
-            k₂ = 0
-        else
-            y, k, e = _refinedRounds(
-                z -> through(_factoredErrors(point, rhs, z, own)), y,
-                _unitRoundoff(T), rounds)
-            y, k₂, e₂ = _refinedRounds(z -> onStored(z, side), y,
-                                       _unitRoundoff(T), rounds)
-            k₂ > 0 && (e = e₂)
-        end
+        y, k, e = _refinedRounds(
+            z -> through(_factoredErrors(point, rhs, z, own)), y,
+            _unitRoundoff(T), rounds)
+        y, k₂, e₂ = _refinedRounds(z -> onStored(z, side), y,
+                                   _unitRoundoff(T), rounds)
+        k₂ > 0 && (e = e₂)
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
         estimate = max(estimate, e)
@@ -308,24 +291,13 @@ function _errorsOver(q::Quadratic{T}, x::AbstractVector{TW},
     return r
 end
 
-# The errors b − Ax of q as given at x, in the wide type, rounded once: the
-# package's own (`_refinedErrors`, which the refinement of src/solve/
-# refinement.jl forms them by), on the host.
-function _givenErrors(q::Quadratic{T}, x::AbstractVector{T},
-                      w::Union{Nothing, AbstractVector} = nothing
-                      )::AbstractVector{T} where {T}
-    TW = extendedType(T)
-    wide(v::AbstractVector)::Matrix = reshape(TW.(_onHost(v)), :, 1)
-    E, _ = _refinedErrors(q, nothing, wide(x),
-                               w === nothing ? nothing : wide(w))
-    return _onDeviceOf(x, T.(vec(E)))
-end
-
-# The rounds of `columnSolveWith` on x: `correction(y)` is the solve of the
-# errors of the quadratic as given at y through the same elimination
-# (nothing where it cannot be formed), u the working precision's unit
-# roundoff. Returns x, the rounds kept and the estimate (the last correction
-# formed relative to ‖x‖; Inf where none could be).
+# The rounds of a solve on x: `correction(y)` is the solve of the errors at
+# y through the same elimination (nothing where it cannot be formed), u the
+# working precision's unit roundoff. A round is kept where its correction
+# is below the rounding of what it corrects, or the next one is at most
+# half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept and
+# the estimate (the last correction formed relative to ‖x‖; Inf where none
+# could be).
 function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
                         rounds::Integer)::Tuple
     roundsTaken, remaining = 0, Inf

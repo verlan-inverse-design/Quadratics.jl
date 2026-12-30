@@ -35,10 +35,6 @@ end
 _hostIndices(mask::AbstractVector{Bool})::Vector{Int} =
     _isOnDevice(mask) ? Vector{Int}(_onHost(findall(mask))) : findall(mask)
 
-# M with its columns scaled by the host vector v.
-_scaledColumns(M::AbstractMatrix, v::AbstractVector)::AbstractMatrix =
-    M isa Array ? M .* transpose(v) : M .* _deviceRow(M, v)
-
 # Columns on the rows `rows` of n as columns on every row, zeros elsewhere;
 # the columns themselves where their rows are all of them.
 function _onAllRows(columns::AbstractMatrix{T}, rows::Vector{Int}, n::Int
@@ -79,7 +75,7 @@ end
 # column's entry less a sum of products, divided by the diagonal's, so
 # that a row is backward stable as by any order of the substitution
 # (Higham, Accuracy and Stability, Lemma 8.4 and Theorem 8.5: the bound
-# that the count's certificate reads, `_certifiedPointCount`); a block's
+# that the count's certificate reads, `_countModel`); a block's
 # own part by its inverse, or the whole by R's, would be faster still and
 # has no such bound. On an RTX 3090 Ti, against a column at a time over
 # all the columns before it: 32 ms for 47 at 10⁶ rows of 100 columns in
@@ -108,10 +104,8 @@ end
 
 # The powers of two that bring X's columns to norms in [1/2, 1) (exact
 # scalings: they change no rounding), on the host.
-function _columnUnits(X::AbstractMatrix)::Vector
-    ν = _onHost(sqrt.(vec(sum(abs2, X; dims = 1))))
-    return [iszero(v) ? one(v) : ldexp(one(v), -exponent(v) - 1) for v in ν]
-end
+_columnUnits(X::AbstractMatrix)::Vector =
+    inv.(2 .* _powerOfTwo.(_columnNorms(X)))
 
 # QᴴD⁻¹Q on the host, for Q and the diagonal d over the rows (`roots`: its
 # square roots). On the host the Gram matrix of D^(-1/2)Q. On a device

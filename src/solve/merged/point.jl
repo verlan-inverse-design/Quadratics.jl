@@ -13,7 +13,7 @@
 function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                         d::AbstractVector{RealT}, W::Matrix{TW}, f::Vector{TW};
                         amplification::Real = 16, sweeps::Integer = 3,
-                        from = nothing, diagnose::Bool = false, form = nothing,
+                        from = nothing, form = nothing,
                         pointwise = nothing, most::Integer = length(d) ÷ 2
                         )::Union{Symbol, _FactoredPoint} where {T, RealT, TW}
     d = _movedTo(setup.QE, d)
@@ -33,10 +33,10 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                  for a in eachindex(rows)]
         _writeEntries!(d̂, rows[still], before[still])
     end
-    grams, swept, κN, rung = 0, 0, RealT(NaN), :held
+    grams, swept, rung = 0, 0, :held
     small, ρ = nothing, RealT[]
     while true
-        TD, κN, rung = _pointGram(setup, d̂; diagnose)
+        TD, rung = _pointGram(setup, d̂)
         grams += 1
         small = _smallSystem(TD, setup, W)
         H, soft = _heldAgainst(small)
@@ -54,9 +54,7 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
     correction = isempty(raised) ? nothing :
                  _raisedCorrection(setup, d, d̂, raised, small)
     done = (; grams, sweeps = swept, raised = length(raised),
-            left = isempty(ρ) ? one(RealT) : maximum(abs, ρ), κN,
-            κK = correction === nothing || !diagnose ? one(RealT) :
-                 _conditionNumber(RealT.(real.(correction.K))),
+            left = isempty(ρ) ? one(RealT) : maximum(abs, ρ),
             factor = rung, setup = setup.rung)
     return _FactoredPoint{T, RealT, TW}(setup, d, d̂, raised, small, f,
                                         correction, form, pointwise, done)
@@ -73,11 +71,11 @@ function _FactoredPoint{T, RealT, TW}(
 end
 
 # N = Q_EᴴD̂⁻¹Q_E, one Gram matrix over the rows, and its Cholesky factor
-# T_D (N = T_DᴴT_D), with N's condition number where asked. Where N is not
-# positive definite in the working precision the factor is made at the
-# point, of D̂^(-1/2)Q_E, by the column factor's rungs (`_factorOf`).
-function _pointGram(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT};
-                    diagnose::Bool = false)::Tuple where {T, RealT}
+# T_D (N = T_DᴴT_D), with the rung that made it. Where N is not positive
+# definite in the working precision the factor is made at the point, of
+# D̂^(-1/2)Q_E, by the column factor's rungs (`_factorOf`).
+function _pointGram(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT}
+                    )::Tuple where {T, RealT}
     QE = setup.QE
     roots = sqrt.(d̂)
     if isempty(setup.parts)
@@ -93,17 +91,12 @@ function _pointGram(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT};
                 roots[there])
         end
     end
-    κN = RealT(NaN)
-    if diagnose && !isempty(N)
-        values = hermitianEigenvalues(N)
-        κN = values[1] > 0 ? values[end] / values[1] : RealT(Inf)
-    end
     TD, definite = _upperCholesky(N)
-    definite && return TD, κN, :held
+    definite && return TD, :held
     _, TD, rung = _factorOf(QE ./ roots)
     size(TD, 1) == size(TD, 2) ||
         error("the factor at the point has fewer rows than columns")
-    return TD, κN, rung
+    return TD, rung
 end
 
 # The small system of a point: fl(I + Ŝ) of the columns' block, factored in
@@ -154,14 +147,6 @@ function _luSolution(F::LUFactorization, B::AbstractVecOrMat
         err isa SingularException || rethrow()
         return fill!(similar(B, eltype(F.factors)), NaN)
     end
-end
-
-# The condition number of a small matrix by its singular values (for the
-# record: `diagnose`).
-function _conditionNumber(A::Matrix{RealT})::RealT where {RealT<:Real}
-    isempty(A) && return one(RealT)
-    σ = singularValues(A)
-    return σ[end] > 0 ? σ[1] / σ[end] : RealT(Inf)
 end
 
 # T̂y = T_D(T_E y) and T̂ᴴy for y in the wide type: the two factors one

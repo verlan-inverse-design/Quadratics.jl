@@ -7,10 +7,10 @@
 # (`_changedColumns`), unless the package brought them to one by powers of
 # two first (`_evenColumns`, which reads the cores too).
 function _columnFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
-                       one::Quadratic{T}; passes::Integer = 1
+                       one::Quadratic{T}
                        )::Union{Symbol, _ColumnFactor} where {T}
-    hasproperty(form, :sets) && return _setsFactor(held, form, one.n, T; passes)
-    size(form.U′, 2) == 0 && return _madeFactor(form, one.n, T; passes)
+    hasproperty(form, :sets) && return _setsFactor(held, form, one.n, T)
+    size(form.U′, 2) == 0 && return _madeFactor(form, one.n, T)
     U = first(one.lowRank).U
     plain = form.columns === nothing && eltype(U) === T &&
             (U isa Matrix || _isOnDevice(U)) && _evenColumns(one) === one
@@ -22,7 +22,7 @@ function _columnFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
                !any(_changedColumns(U, setup.given))
         same && (held.served += 1; return setup)
     end
-    setup = _madeFactor(form, one.n, T; passes,
+    setup = _madeFactor(form, one.n, T;
                         given = held !== nothing && plain ? copy(U) : nothing)
     setup isa Symbol ||
         held === nothing || (held.setup = setup; held.made += 1)
@@ -36,7 +36,7 @@ end
 # the columns as `_madeFactor` would make it, at the sets' cost. The
 # caller's holds it while every set's own serves.
 function _setsFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
-                     n::Int, ::Type{T}; passes::Integer = 1
+                     n::Int, ::Type{T}
                      )::Union{Symbol, _ColumnFactor} where {T}
     TW, RealT = extendedType(T), real(T)
     made = NamedTuple[]
@@ -46,14 +46,14 @@ function _setsFactor(held::Union{Nothing, _HeldFactor}, form::NamedTuple,
             # (A set of equalities alone: its factor held while they stay,
             # `_oneForm`.)
             if own.setup === nothing
-                own.setup = _madeFactor(set.form, set.one.n, T; passes)
+                own.setup = _madeFactor(set.form, set.one.n, T)
                 own.made += 1
             else
                 own.served += 1
             end
             setup = own.setup
         else
-            setup = _columnFactor(own, set.form, set.one; passes)
+            setup = _columnFactor(own, set.form, set.one)
         end
         setup isa Symbol && return setup
         push!(made, (; setup, set.rows))
@@ -99,12 +99,10 @@ end
 
 # The factor of a form's unit columns, the equalities' first:
 # Q_E = [F′ U′]T_E⁻¹ with the basis's own order and factor (`_basisFactor`),
-# by one triangular solve over the rows (`_rightSolve`); with `passes` = 2, a
-# Gram matrix of Q_E and its Cholesky factor after it. Where the basis has
-# no factor: without equalities, Cholesky QR twice of the columns as they
-# stand, or Householder's reflections; with them, none (:equalities).
-function _madeFactor(form::NamedTuple, n::Int, ::Type{T};
-                     passes::Integer = 1, given = nothing
+# by one triangular solve over the rows (`_rightSolve`). Where the basis
+# has no factor: without equalities, Cholesky QR twice of the columns as
+# they stand, or Householder's reflections; with them, none (:equalities).
+function _madeFactor(form::NamedTuple, n::Int, ::Type{T}; given = nothing
                      )::Union{Symbol, _ColumnFactor} where {T}
     TW = extendedType(T)
     m = size(form.U′, 2)
@@ -120,7 +118,7 @@ function _madeFactor(form::NamedTuple, n::Int, ::Type{T};
         p == 0 || return :equalities
         order, φ = collect(1:m), zeros(TW, 0)
         U = _onAllRows(form.U′, form.rows, n)
-        made = _choleskyQR(U, 2)
+        made = _choleskyQR(U)
         QE, TE = made === nothing ? _householderQR(U) : made
         rung = made === nothing ? :householder : :cholQR2
         size(TE, 1) == size(TE, 2) ||
@@ -129,11 +127,6 @@ function _madeFactor(form::NamedTuple, n::Int, ::Type{T};
         columns, TE, order, φ = found
         U = _onAllRows(columns, form.rows, n)
         QE, rung = _rightSolve(U, TE), :basis
-        for _ in 2:passes
-            R, definite = _upperCholesky(_onHost(multiply(QE', QE)))
-            definite || break
-            QE, TE = _rightSolve(QE, R), multiply(R, TE)
-        end
     end
     return _ColumnFactor{T, real(T), TW}(
         n, p, order, U, QE, TE, TW.(TE), φ, vec(sum(abs2, QE; dims = 2)),
@@ -188,7 +181,7 @@ function _basisFactor(form::NamedTuple, ::Type{T}
         scales = inv.(2 .* _columnScales(G))
         norms = lengths .* scales
         stacked = p == 0 ? form.U′ :
-                  hcat(_scaledColumns(form.F, scales[1:p]), form.U′)
+                  hcat(form.F .* _deviceRow(form.F, scales[1:p]), form.U′)
         soft = order[p+1:end] .- p
         φ = TW.(scales[order[1:p]]) .* TW.(form.φ[order[1:p]])
     end
@@ -269,20 +262,20 @@ end
 _wideColumns(setup::_ColumnFactor)::NamedTuple =
     _isOnDevice(setup.QE) ? (; U = setup.U, Ut = nothing) : _hostColumns(setup)
 
-# Cholesky QR: `passes` Gram matrices, after one with the shift
+# Cholesky QR twice: two Gram matrices, after one with the shift
 # s = 11(nm + m(m+1))u‖X‖² where `shifted` (Fukaya et al. 2020, Theorem 3.2's
 # shift, with ‖X‖_F² ≥ ‖X‖₂² for ‖X‖₂²: a larger shift only costs the passes
 # after it more work, never the factor's accuracy). On the columns at unit
 # norms. Returns (Q, T̂), or nothing where a Gram matrix is not positive
 # definite in the working precision.
-function _choleskyQR(X::AbstractMatrix{T}, passes::Integer;
-                     shifted::Bool = false)::Union{Nothing, Tuple} where {T}
+function _choleskyQR(X::AbstractMatrix{T}; shifted::Bool = false
+                     )::Union{Nothing, Tuple} where {T}
     n, m = size(X)
     units = _columnUnits(X)
     Q = X .* transpose(_onDeviceOf(X, units))
     T̂ = Matrix{T}(I, m, m)
     u = _unitRoundoff(T)
-    for pass in (shifted ? 0 : 1):passes
+    for pass in (shifted ? 0 : 1):2
         G = _onHost(multiply(Q', Q))
         if pass == 0
             s = 11 * (n * m + m * (m + 1)) * u * real(tr(G))
@@ -305,16 +298,11 @@ function _householderQR(X::AbstractMatrix{T})::Tuple where {T}
     return _onDeviceOf(X, Q), R ./ transpose(units)
 end
 
-# The rungs in order: (Q, T̂, the rung's name). `from`: the rung to start
-# at (:cholQR2, :shiftedCholQR3, :householder), to force one.
-function _factorOf(X::AbstractMatrix; from::Symbol = :cholQR2)::Tuple
-    if from === :cholQR2
-        found = _choleskyQR(X, 2)
-        found === nothing || return (found..., :cholQR2)
-    end
-    if from in (:cholQR2, :shiftedCholQR3)
-        found = _choleskyQR(X, 2; shifted = true)
-        found === nothing || return (found..., :shiftedCholQR3)
-    end
+# The rungs in order: (Q, T̂, the rung's name).
+function _factorOf(X::AbstractMatrix)::Tuple
+    found = _choleskyQR(X)
+    found === nothing || return (found..., :cholQR2)
+    found = _choleskyQR(X; shifted = true)
+    found === nothing || return (found..., :shiftedCholQR3)
     return (_householderQR(X)..., :householder)
 end

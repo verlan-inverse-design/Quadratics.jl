@@ -12,9 +12,7 @@
 # quadratic's solves are not finite. (A quadratic that the dense solve
 # takes whole does not come here: `_mergedPoint`.)
 function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
-                    amplification::Real = 16, passes::Integer = 1,
-                    dense::Bool = true,
-                    diagnose::Bool = false,
+                    amplification::Real = 16,
                     method::Union{Nothing, DirectSolve, InertiaCount} =
                         nothing
                     )::Union{Symbol, _SpanPoint} where {T}
@@ -25,8 +23,7 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     held = _heldToSpan(q, span.Z)
     # (Compiled for the quadratic that arrives, and never inferred from
     # here: the points' constructors call each other, `_mergedPoint`.)
-    inner = Base.inferencebarrier(_mergedPoint)(held; amplification, passes,
-                                                dense, diagnose, method)
+    inner = Base.inferencebarrier(_mergedPoint)(held; amplification, method)
     inner isa Symbol && return inner
     function heldSolve(rhs::AbstractMatrix, again::Bool = false
                    )::Union{Nothing, Matrix}
@@ -69,23 +66,21 @@ end
 # the span as it is (a rule's span point solves the whole).
 function _pointSolve(point::_SpanPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, residual::Symbol = :factored,
-                     complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false)::Tuple
     q = _workingQuadratic(q)
     T = eltype(q)
     (; inner, held, span, V, θ) = point
     inner isa _RulePoint && return _ruleSpanSolve(point, q, w; rounds)
     TW = eltype(V)
     if w === nothing
-        x, taken = _pointSolve(inner, held; rounds, residual)
+        x, taken = _pointSolve(inner, held; rounds)
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
         return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
                taken
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z);
-                           rounds, residual)
+    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds)
     _offSpan!(X, span.Z)
     complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
     return w isa AbstractMatrix ? X : vec(X), taken
