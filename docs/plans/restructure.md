@@ -502,6 +502,8 @@ Built on 2026-12-28 (the notes' §9, "The interface completed, its first part"):
 
 The three share one re-measurement of the split certificate (the notes' tables of §7 and the playground's T2 to T6).
 
+**RS27, built on a branch** (2026-12-30; the notes' §7, "The bound's search", and §9, "The split's bound by a search"; decision 5 below is Sean's and stands as held). `_schurBound` is the two bounds' one search, and the bisection is a search between a point that is met and one that is not: the secant's point with the Illinois rule, taken on the margin times its distance to the pole, to the resolution of the margin's rounding, with midpoints after twenty such points; 7 evaluations at the median for 57. It is not the pencil that row 13 of §2.4 proposed: the condition and its margin are the ones that were there, a point is still read as met off the margin itself, and the bound moves by the search's resolution, a few ε of the cluster's scale, far inside the allowance that the split already carries. So it asks for no re-measurement of the split's tables; the harnesses' round measures what moves. Tried on the same bounds and not taken: the secant on the margin itself, the ITP method, and a schedule that holds every step to the bisection's count (the notes have the counts).
+
 ### Stage 7. Twice the working precision as a tier (**Q**, **P**; with W19)
 
 RS30 depends on stage 1 alone, RS36 and RS37 on RS30, and RS35 on nothing here: with Sean's direction for the supplier (§2.9) the stage can follow stage 2, ahead of the concepts, since it is where the measured time is.
