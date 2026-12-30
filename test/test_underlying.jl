@@ -196,6 +196,35 @@ end
                   tol .* reference[4])
     end
 
+    # Every family at once: each operation's rows family after family, the
+    # families' own calls to the bit, at the slot's factor and at a given
+    # one; on the Lagrangian's device; and the rows counted.
+    total = sum(family.count for family in L.families)
+    every(tail...) = B.to(zeros(RealT, total, tail...))
+    alone(f, tail...) = B.to(zeros(RealT, L.families[f].count, tail...))
+    each(call) = reduce(vcat, [Array(call(f)) for f in 1:F])
+    for (k, motion′, given) in (
+            (K, B.to(Z), (;)),
+            (3, B.to(motion), (; fields = B.to(fields), point = B.to(point))))
+        @test isequal(Array(errors!(every(1 + k), L, 1; given...)),
+                      each(f -> errors!(alone(f, 1 + k), L, 1, f; given...)))
+        @test isequal(
+            Array(pairings!(every(1 + k, 1 + k), L, 1; given...)),
+            each(f -> pairings!(alone(f, 1 + k, 1 + k), L, 1, f; given...)))
+        @test isequal(
+            Array(errorsAlong!(every(1 + k), L, 1, motion′; given...)),
+            each(f -> errorsAlong!(alone(f, 1 + k), L, 1, f, motion′;
+                                   given...)))
+        @test isequal(Array(gradientNorms!(every(1 + k), L, 1; given...)),
+                      each(f -> gradientNorms!(alone(f, 1 + k), L, 1, f;
+                                               given...)))
+    end
+    @test B.name == "CPU" || errors!(every(1 + K), L, 1) isa B.array
+    @test_throws DimensionMismatch errors!(
+        B.to(zeros(RealT, total + 1, 1 + K)), L, 1)
+    @test_throws DimensionMismatch errorsAlong!(
+        every(1 + K), L, 1, B.to(Z[:, 1:K]))
+
     # Sizes, the slot's stage, and the direction's shape.
     count = L.families[1].count
     @test_throws DimensionMismatch errorsAlong!(

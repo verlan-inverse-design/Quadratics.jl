@@ -479,6 +479,14 @@ counts.status, counts.λ                       # (:notConcave, nothing)
 
 The direct methods are the ground truth and work in $O(n)$ per count on diagonal-plus-factored quadratics; the iterative ones are for problems with no structure to factor (developer notes §6, §7).
 
+A method is a value, and `withFields(method; changes...)` is the method with the named options replaced and every other one as it is, for a program that was given a method and changes one option of it:
+
+```julia
+method = Quad.ConjugateGradient(; maxIterations = 500)
+loose = Quad.withFields(method; tolerance = 1e-6)
+(loose.tolerance, loose.maxIterations)           # (1.0e-6, 500)
+```
+
 ### 3.5 The linear algebra underneath
 
 The dense work that remains once the structure is used (small factorizations, products with the directions) goes through one interface: `multiply` and `multiply!`, `innerProduct`, `solveLU` and `factorLU`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues` (the eigenvalues alone, where the vectors are not needed) and `hermitianInertia`; `hermitianPart(H)` is $(\mathbf{H} + \mathbf{H}^{\dagger})/2$, which a product that is Hermitian but for its rounding is taken as before one of them.
@@ -859,7 +867,7 @@ A solved slot gives:
 
 - `certificates(L, k)`, a `DualCertificates`: the certified bound `dual` on $\mathtt{D}(\boldsymbol{\lambda})$, the raw dual `rawDual` $= q_{\boldsymbol{\lambda}}(\tilde{\mathbf{x}})$ at the computed point and the `dualCorrection` and `dualRounding` between them, the `dualScale` of the dual's terms, the wall-source energy `energy` $= \mathbf{R}$, the penalized dual, the Shor value, the gap term `gap` $= \boldsymbol{\lambda}^{\intercal}\mathbf{e}$ and the `gradient` that it is formed from (`gradient!`'s, below), the point errors `pointErrors` $= \lVert\mathbf{e}\rVert_{\infty}$, the `defect` of the identity that ties them, a bound on how far the computed point can be from the exact one of the slot's quadratic as assembled (`displacement`), the label, whether the multipliers are in the cone, `certified` (a bound only then), and the solve's, the refinement's (`refine = true`) and the check's certificates. With `errorBounds = true` it also bounds how far the fields can be from the exact ones and the errors of the gradient and of $\mathbf{R}$ (`fieldDisplacement`, `gradientError`, `energyError`), which are `nothing` otherwise: they take the fields' residuals and a norm bound of every constraint, and nothing else reads them;
 - `gradient!(g, L, k)`: the gradient of the penalized dual in the multipliers, in their layout ($M + M_{\nu}$ entries, $2F$ with one instance and one store per family);
-- `errors!(E, L, k, f)`: the point errors of family $f$'s underlying constraints, $n_{f}\times(1 + K)$; with `fields = Y′` ($n\times K'$), those of other fields in place of the slot's $\mathbf{Y}$, such as a recombination of the sources would give;
+- `errors!(E, L, k, f)`: the point errors of family $f$'s underlying constraints, $n_{f}\times(1 + K)$; with `fields = Y′` ($n\times K'$), those of other fields in place of the slot's $\mathbf{Y}$, such as a recombination of the sources would give; without `f`, `errors!(E, L, k)`, those of every family at once, the families' rows one after another in one array of $\sum_{f}n_{f}$ rows, each family's its own call's to the bit, and `pairings!`, `errorsAlong!` and `gradientNorms!` take every family the same way (one array to move for a program whose own algebra is on the host);
 - `crossPairings!(P, L, k, f)`: the $K\times K$ largest cross pairings $`\max_{i}\lvert\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})\rvert`$ of the fields with family $f$'s underlying constraints, half of what superposing sources $k$ and $l$ would move its point errors by;
 - `pairings!(P, L, k, f)`: the pairings of the moment's columns $`\hat{\mathbf{z}}_{0} = (1, \mathbf{x})`$ and $`\hat{\mathbf{z}}_{k} = (0, \mathbf{y}_{k})`$ with each of family $f$'s underlying constraints, $`P_{i,1+k,1+l} = \mathrm{Re}(\hat{\mathbf{z}}_{k}^{\dagger}\hat{\mathbf{Q}}_{f,i}\hat{\mathbf{z}}_{l})`$ for $k, l = 0, \dots, K$, into `P` ($n_{f}\times(1 + K)\times(1 + K)$, real, on the Lagrangian's device): symmetric in its last two indices, with the point errors of `errors!` on its diagonal, the point–wall pairings $`\mathrm{Re}((\mathbf{b}_{f,i} - \mathbf{A}_{f,i}\mathbf{x})^{\dagger}\mathbf{y}_{l})`$ in its first row and the wall–wall pairings $`-\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})`$ below it. The point errors of a moment $`\hat{\mathbf{V}}\hat{\mathbf{M}}\hat{\mathbf{V}}^{\dagger}`$ in the span of the factor $`\hat{\mathbf{V}} = [\hat{\mathbf{z}}_{0}\ \cdots\ \hat{\mathbf{z}}_{K}]`$, for a real symmetric $\hat{\mathbf{M}}$ with $`\hat{M}_{00} = 1`$, are then $`\sum_{k,l}P_{i,1+k,1+l}\hat{M}_{kl}`$, as a lock-in needs them; `fields` and `point` give the pairings at any factor, as for `errors!`. The built-in structures have closed forms, each pairing to rounding relative to its terms; other families polarize `errors!`, which resolves a pairing only to $\varepsilon$ times the constraints' terms at the points it evaluates, unless the family gives its own `pairings!` (developer notes §10, "Pairings per constraint");
 - `hessianColumns!(G, L, k; multipliers)`, `solve!(Z, L, k, G)` and `directionQuadratic!(L, d)`: the products a dual program builds its Hessian and its own step rules from (developer notes §10, "Products for a dual program").
@@ -1005,6 +1013,9 @@ dE = Quad.errorsAlong!(zeros(n, 2), L, 1, 1, [point μ[1] .* Ŷ[:, 1]])
 dE[:, 2] ≈ 2 .* P[:, 2, 2]                     # true: along the factor itself
 N = Quad.gradientNorms!(zeros(n, 2), L, 1, 1)  # ‖ĝᵢ,ₖ‖² for each xᵢ(1 − xᵢ)
 N[:, 1] ≈ (0.5 .- point) .^ 2                  # true: ĝᵢ,₀ = (½ − xᵢ)eᵢ
+every = n + lower.count + between.count        # the underlying constraints
+E = Quad.errors!(zeros(every, 2), L, 1)        # of every family at once
+E[1:n, :] == Quad.errors!(zeros(n, 2), L, 1, 1)   # true: family 1's rows first
 v = [zeros(family.count) for family in (binary, lower, between)]
 v[1][2] = 1.0                                  # x₂(1 − x₂) alone
 Qv = Quad.underlyingQuadratic!(L, v)
@@ -1656,7 +1667,7 @@ try Quad.evaluate(q, ones(4)) catch err; err isa DimensionMismatch end   # true
 | `weightedSum`, `weightedSum!`, `scale`, `scale!` | §2.6 |
 | `adapt` | §2.7 |
 | `Equalities`, `isEquality`, `equalityCount`, `equalityErrors`, `equalityProjector`, `ontoEqualities!`, `EqualityProjector` | §2.8 |
-| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient` | §3.1, §3.2 |
+| `solve`, `SolveResult`, `SolveMethod`, `DirectSolve`, `ConjugateGradient`, `withFields` | §3.1, §3.2, §3.4 |
 | `definiteCheck`, `EigenResult`, `EigenMethod`, `DirectEigen`, `PreconditionedLanczos`, `SplitLanczos`, `CarriedSplit`, `WallComplement`, `InertiaCount` | §3.3 |
 | `LinearAlgebraBackend`, `FaerBackend`, `LapackBackend`, `DeviceBackend`, `JuliaBackend`, `linearAlgebraBackend`, `setCPUBackend!`, `cpuBackend`, `multiply`, `multiply!`, `innerProduct`, `solveLU`, `factorLU`, `LUFactorization`, `choleskySolve`, `isPositiveDefinite`, `hermitianEigen`, `hermitianEigenvalues`, `hermitianInertia`, `hermitianPart`, `gramRange`, `hermitianPencil`, `Twice64`, `extendedType` | §3.5 |
 | `BlockLayout`, `blockCount`, `blockRange`, `blockView` | §4.1 |
