@@ -690,6 +690,30 @@ DEBUGGING &&
                                              support = [k]) for k in 1:2],
                           blockSizes = [20, 20])
     @test same(B.to(blocks); plan = blockPlan(B.to(blocks); path = :blocks))
+    # A warm start: the bordered systems', which read it.
+    host = mergedProgramAt(rng, T, n, 1e-3)
+    @test same(B.to(host); warmStart = B.to(rnd(rng, T, n)))
+    # Into a caller's vector, with the wall's span named and without it:
+    # the merged counts take the check as they take `definiteCheck`'s, with
+    # its status (and the least eigenvalue a thousandth from zero, they
+    # decide it without a span).
+    ref = heldReference(host)
+    method = InertiaCount(T; merged = true)
+    for wall in (nothing, B.to(T.(ref.vectors[:, 1:1])))
+        into = definiteCheck!(B.to(zeros(T, n)), B.to(host); method, wall)
+        check = definiteCheck(B.to(host); method, wall)
+        @test haskey(into.details, :merged) == haskey(check.details, :merged)
+        wall === nothing && @test haskey(into.details, :merged)
+        @test into.status === check.status === :definite
+    end
+    # (A warm start into a caller's vector: the bordered systems' too, as
+    # `definiteCheck`'s, of which `definiteCheck!`'s is a copy.)
+    warm = B.to(rnd(rng, T, n))
+    into = definiteCheck!(B.to(zeros(T, n)), B.to(host); method,
+                          warmStart = warm)
+    check = definiteCheck(B.to(host); method, warmStart = warm)
+    @test !haskey(into.details, :merged)
+    @test into.status === check.status && into.bracket == check.bracket
     @test_throws ArgumentError InertiaCount(T; amplification = 1)
     @test Quadratics._withoutMerged(
         InertiaCount(T; merged = true, above = 0.5)).above == 0.5
