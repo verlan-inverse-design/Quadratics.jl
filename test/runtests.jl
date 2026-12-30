@@ -88,6 +88,7 @@ const TEST_FILES = [
     "test_pointwise.jl",       # the pointwise part and its factorization
     "test_linalg.jl",          # the linear algebra backends
     "test_solve.jl",           # solve and definiteCheck
+    "test_setups.jl",          # the solves' setups, verb by verb
     "test_blockedSolve.jl",    # the solvers on blocks and couplings
     "test_runs.jl",            # the passes over the rows in runs
     "test_blockPlan.jl",       # block plans and the block path
@@ -116,7 +117,7 @@ const TEST_FILES = [
 const DEBUGGING_FILES = [
     "test_pointwise.jl", "test_runs.jl", "test_blockPlan.jl",
     "test_lagrangianNeeds.jl", "test_rules.jl", "test_ruleSolve.jl",
-    "test_ruleParameter.jl", "test_equalities.jl"]
+    "test_ruleParameter.jl", "test_equalities.jl", "test_setups.jl"]
 @assert DEBUGGING_FILES ⊆ TEST_FILES
 unknown = setdiff(ARGS, TEST_FILES)
 isempty(unknown) || error("no test file named $(join(unknown, ", ")); the " *

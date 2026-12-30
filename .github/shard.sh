@@ -18,7 +18,7 @@ set -euo pipefail
 
 A="test_lagrangian.jl test_blockedSolve.jl test_ruleFields.jl test_linalg.jl"
 B="test_stress.jl test_mixedRules.jl test_ruleFamily.jl test_underlying.jl"
-C="test_ruleSolve.jl test_lagrangianNeeds.jl test_runs.jl"
+C="test_ruleSolve.jl test_lagrangianNeeds.jl test_runs.jl test_setups.jl"
 D="test_equalities.jl test_lifted.jl"
 E="test_conformance.jl test_barrierModel.jl test_quadratic.jl test_rules.jl"
 F="test_columnBasis.jl test_mixed.jl"
