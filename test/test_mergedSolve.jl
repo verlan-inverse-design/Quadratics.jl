@@ -626,3 +626,54 @@ DEBUGGING &&
     solve!(L, 1; method = DirectSolve(T; statusCounts = false))
     @test Array(moments(L, 1)[1]) == x
 end
+
+DEBUGGING &&
+@testset "the merged solve: what a kept setup answers ($(B.name), $T)" for
+        B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(83)
+    merged = DirectSolve(T; merged = true, statusCounts = false)
+    L, v = wallLagrangian(rng, T, B.to; equalities = 2)
+    slot, setup = L.evalSlots[1], SolveSetup()
+    wall = B.to(reshape(copy(v), :, 1))
+    named = copy(Array(wall))
+    solve!(L, 1; method = merged, setup, wall)
+    kept = setup.setup
+    @test kept isa Quadratics._MergedSetup
+    # The span is kept in a copy: the caller's array may be written since.
+    fill!(wall, 0)
+    @test Array(Quadratics._setupSpan(kept)) == named
+    @test Quadratics._sameSpan(kept, B.to(named))
+    # Held to equalities the slot's bound of ‖A‖ is of the slot's quadratic
+    # itself, whatever setup the caller keeps: the merged setup's own is of
+    # the form on the equalities' directions.
+    ref = heldReference(slot.quadratic)
+    bound = Quadratics._slotNormBound(L, slot, setup)
+    @test bound == Quadratics._slotNormBound(L, slot)
+    @test bound >= (1 - 1e-12) * Float64(maximum(abs, hermitianEigenvalues(
+        JuliaBackend(), (ref.A .+ ref.A') ./ 2)))
+    # A check starts from the setup where its point would be the setup's:
+    # the check by the merged counts with the solve's options.
+    workspace = Workspace()
+    start(check) = Quadratics._setupCheckStart(kept, check, workspace)
+    @test start(InertiaCount(T; merged = true)) === kept
+    @test start(InertiaCount(T; merged = true, amplification = 32)) ===
+          nothing
+    @test start(InertiaCount(T)) === nothing
+    # Two merged methods share a setup with the options that make its
+    # point, which a bordered setup does not read.
+    same(a, b) = Quadratics._sameSetup(DirectSolve(T; a...),
+                                       DirectSolve(T; b...))
+    @test same((; merged = true), (; merged = true))
+    @test !same((; merged = true), (; merged = true, amplification = 32))
+    @test !same((; merged = true),
+                (; merged = true, ruleRefinementSteps = 0))
+    @test same((;), (; amplification = 32))
+    # A count that the point's certificate leaves open is formed again by
+    # the dense solve in the wide type, and the result says how many were:
+    # the least eigenvalue a rounding from zero, which no certificate made
+    # beforehand tells from one of the other sign.
+    host = mergedProgramAt(rng, T, 36, 1e-15)
+    result = solve(B.to(host); method = DirectSolve(T; merged = true))
+    @test haskey(result.details, :merged)
+    @test result.reformations >= 1
+end

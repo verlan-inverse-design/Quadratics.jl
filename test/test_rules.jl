@@ -167,6 +167,17 @@ end
                               labels, rules = RuleTerm(1, rule, ϑ))
         @test_throws RuleUndefinedError evaluate(undefined, ones(m + 3))
         @test_throws RuleUndefinedError solve(undefined)
+        # (By the merged solve and the check by its counts too, which make
+        # no solved form; and of a quadratic with the label alone, which
+        # has no rule part for either to decline.)
+        bare = Quadratic(m + 3; D = ones(m + 3), blockSizes = [m, 3],
+                         labels)
+        for q in (undefined, bare)
+            @test_throws RuleUndefinedError solve(
+                q; method = DirectSolve(Float64; merged = true))
+            @test_throws RuleUndefinedError definiteCheck(
+                q; method = InertiaCount(Float64; merged = true))
+        end
         @test occursin(":rule label without a rule term",
                        sprint(show, undefined))
     end
