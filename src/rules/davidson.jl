@@ -1149,7 +1149,7 @@ end
 # Rule term r's product with Xb, its complex block's rows, on the complex
 # coordinates at the rule's own parameter, and the values of its ports that
 # have couplings (a Dict by port): from one set of port values where the
-# package forms the product (`_portProductWith!`), and otherwise the rule's
+# package forms the product (`_portRuleProduct!`), and otherwise the rule's
 # own product and a product with each such port.
 function _productAndPortValues(q::Quadratic, r::Integer,
                                Xb::AbstractMatrix)::Tuple
@@ -1159,7 +1159,7 @@ function _productAndPortValues(q::Quadratic, r::Integer,
     X = _complexRows(Xb)
     values = Dict{Int, AbstractMatrix}()
     if _formsPortProduct(term, Xb, eltype(Xb))
-        Y = _portProductWith!(similar(X), rule, ϑ, nothing, X,
+        Y = _portRuleProduct!(similar(X), rule, ϑ, nothing, X, _newBuffer,
                               (j, W, Zj) -> (values[j] = Zj; nothing))
         return Y, values
     end

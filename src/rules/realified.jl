@@ -150,9 +150,9 @@ _isRealParameter(ϑ)::Bool = _parameterEltype(ϑ) <: Real
 # Y = R(ϑ)X for complex vectors X over a rule's block, with the improper part
 # of an ImproperParameter: the proper product, and Σⱼₗ Lⱼᴴ(conj(Kⱼₗ) ∘
 # conj(LₗX)). A port rule at a port parameter takes both from one set of
-# port values (`_improperPortProduct!`): the improper part costs no port
-# product of its own. The temporaries come from `buffer`, as for
-# `_portRuleProduct!`.
+# port values (`_portRuleProduct!`, given K): the improper part costs no
+# port product of its own. The temporaries come from `buffer`, as that
+# product's.
 function _widelyLinearProduct!(Y::AbstractVecOrMat, rule::RulePart, ϑ,
                                X::AbstractVecOrMat,
                                buffer = _newBuffer)::AbstractVecOrMat
@@ -160,7 +160,7 @@ function _widelyLinearProduct!(Y::AbstractVecOrMat, rule::RulePart, ϑ,
     proper = ϑ.proper
     isempty(ϑ.K) && return _properProduct!(Y, rule, proper, X, buffer)
     proper isa PortParameter && _packageProduct(Y, rule, proper, X) &&
-        return _improperPortProduct!(Y, rule, proper, ϑ.K, X, buffer)
+        return _portRuleProduct!(Y, rule, proper, ϑ.K, X, buffer)
     _properProduct!(Y, rule, proper, X, buffer)
     return _addImproperProduct!(Y, rule, ϑ.K, X)
 end
@@ -170,36 +170,8 @@ end
 function _properProduct!(Y::AbstractVecOrMat, rule::RulePart, ϑ,
                          X::AbstractVecOrMat, buffer)::AbstractVecOrMat
     _packageProduct(Y, rule, ϑ, X) &&
-        return _portRuleProduct!(Y, rule, ϑ, X, buffer)
+        return _portRuleProduct!(Y, rule, ϑ, nothing, X, buffer)
     return _applied(applyRule!, Y, rule, ϑ, X)
-end
-
-# Σⱼₗ Lⱼᴴ(ϑⱼₗ ∘ Zₗ + conj(Kⱼₗ) ∘ conj(Zₗ)), Zₗ = LₗX (Z₁ = X): the port
-# rule's product with the improper part, as `_portRuleProduct!` forms the
-# proper one.
-function _improperPortProduct!(Y::AbstractVecOrMat, rule::RulePart,
-                               ϑ::PortParameter, K::AbstractArray,
-                               X::AbstractVecOrMat,
-                               buffer)::AbstractVecOrMat
-    r = portCount(rule)
-    T = promote_type(eltype(ϑ.blocks), eltype(K), eltype(X))
-    Z = [buffer((:portValues, l), X, T) for l in 2:r]
-    for (l, Zₗ) in zip(2:r, Z)
-        applyPort!(Zₗ, rule, l, X)
-    end
-    _portCombination!(Y, ϑ, X, Z, 1)
-    _addImproperCombination!(Y, K, X, Z, 1)
-    if r > 1
-        W = buffer(:portCombination, Y, T)
-        product = buffer(:portProduct, Y, T)
-        for j in 2:r
-            _portCombination!(W, ϑ, X, Z, j)
-            _addImproperCombination!(W, K, X, Z, j)
-            applyPortAdjoint!(product, rule, j, W)
-            Y .+= product
-        end
-    end
-    return Y
 end
 
 # Y += Σⱼₗ Lⱼᴴ(conj(Kⱼₗ) ∘ conj(LₗX)) for any rule with ports (port 1 alone

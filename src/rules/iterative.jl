@@ -37,7 +37,8 @@ function LinearAlgebra.ldiv!(Y::AbstractVecOrMat, F::_KrylovRuleSolve,
         package[] === nothing &&
             (package[] = _packageProduct(out, F.rule, F.ϑ, Z))
         if package[]
-            _portRuleProduct!(out, F.rule, F.ϑ, Z, _scratchBuffer(F.workspace))
+            _portRuleProduct!(out, F.rule, F.ϑ, nothing, Z,
+                              _scratchBuffer(F.workspace))
         else
             applyRule!(out, F.rule, F.ϑ, Z)
         end
