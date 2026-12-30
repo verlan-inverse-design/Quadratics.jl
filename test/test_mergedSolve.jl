@@ -735,6 +735,10 @@ function mergedSlotChecks(L, T, B; wall = nothing, points = 2,
         stationary, _ = solve!(L, 1; method = merged, setup, wall)
         @test setup.setup isa Quadratics._MergedSetup
         @test haskey(stationary.details, :merged)
+        # The setup's bound of ‖A‖ is one: on S's directions the largest
+        # eigenvalue's size is at most ‖A‖.
+        @test big(Quadratics._setupNormA(setup.setup)) >=
+              maximum(abs, ref.values) * (1 - 1e-12)
         @test stationary.status === :converged
         @test mergedError(moments(L, 1)[1], onS(ref), T) <= 16
         @test Quadratics._keptSetup(slot, setup) === setup.setup
@@ -780,15 +784,45 @@ end
     setup = mergedSlotChecks(L, T, B; decided = true)
     # (The columns stay from one assembly to the next: the factor serves.)
     @test setup.factor.made == 1 && setup.factor.served >= 1
+    # The same setup given to another Lagrangian's slot, of the same shapes
+    # and other values: its columns are other, and the factor is made
+    # again.
+    other, _ = wallLagrangian(Xoshiro(72), T, B.to; target = 1e-3)
+    ref = heldReference(other.evalSlots[1].quadratic)
+    stationary, _ = solve!(other, 1; setup, method = DirectSolve(
+        T; merged = true, statusCounts = false))
+    @test haskey(stationary.details, :merged)
+    @test stationary.status === :converged
+    @test mergedError(moments(other, 1)[1], onS(ref), T) <= 16
+    @test setup.factor.made == 2
 end
 
 DEBUGGING &&
 @testset "the merged solve: slots with a span, equalities and chunks \
           ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(79)
+    # (Draws of its own for the columns: the instances stay those of
+    # before.)
+    own = Xoshiro(80)
     for equalities in (0, 2)
         L, v = wallLagrangian(rng, T, B.to; equalities)
-        mergedSlotChecks(L, T, B; wall = B.to(reshape(v, :, 1)))
+        wall = B.to(reshape(v, :, 1))
+        setup = mergedSlotChecks(L, T, B; wall)
+        # A kept setup that does not serve the call's method (another
+        # bound τ): the columns are solved by a setup of the call's own.
+        assemble!(L, 1)
+        ref = heldReference(L.evalSlots[1].quadratic)
+        G = B.to(rnd(own, T, L.objective.n, 3))
+        Z = similar(G)
+        columns = solve!(Z, L, 1, G; setup, method = DirectSolve(
+            T; merged = true, amplification = 32, statusCounts = false))
+        @test columns.status === :converged
+        @test mergedError(Z, fieldsOnS(ref, Array(G)), T) <= 16
+        # And the slot's solve without a setup, with its counts.
+        stationary, _ = solve!(L, 1; wall,
+                               method = DirectSolve(T; merged = true))
+        @test haskey(stationary.details, :merged)
+        @test mergedError(moments(L, 1)[1], onS(ref), T) <= 16
     end
     # A block plan's chunks are the bordered systems': the same results.
     merged = DirectSolve(T; merged = true, statusCounts = false)
