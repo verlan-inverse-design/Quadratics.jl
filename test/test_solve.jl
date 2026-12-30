@@ -1902,6 +1902,11 @@ DEBUGGING &&
               check.bracket[1] <= check.λ <= check.bracket[2]
         @test check.negativeCount == check₀.negativeCount
         @test definiteCheck(q; method = InertiaCount(T)).status === :notConcave
+        # By the merged solve and its counts, the same.
+        merged = solve(q; method = DirectSolve(T; merged = true))
+        @test merged.status === x.status && close(Array(merged.x), Array(x₀.x))
+        @test definiteCheck(q; method = InertiaCount(T; merged = true)
+                            ).status === :notConcave
         # A shift that a count is asked for is in q's scale too.
         raised = weightedSum([1, 1], [q, B.to(Quadratic{T}(
             n; D = Diagonal(fill(RealT(ldexp(-2 * check₀.λ, s)), n))))])
