@@ -772,7 +772,7 @@ The multipliers are laid out family by family and instance by instance, $\lambda
   Complex data, a `base` on complex blocks, lift by the complex lift, along the Hermitian moment: the field is $`\mathbf{y} = \mathbf{x}(\mathbf{x}^{\dagger}\mathbf{w})`$, its column $`(t, \mathbf{y})`$ with $`t = \mathbf{x}^{\dagger}\mathbf{w}`$, and the copy between the columns $`(t, \boldsymbol{\eta})`$ and $`(t', \boldsymbol{\eta}')`$ is $`\overline{t}c_{i}t' + \overline{t}\,\mathbf{b}_{i}^{\dagger}\boldsymbol{\eta}' + (\boldsymbol{\eta}^{\dagger}\mathbf{b}_{i})t' - \boldsymbol{\eta}^{\dagger}\mathbf{A}_{i}\boldsymbol{\eta}'`$, which is $`\overline{t}t'q_{i}(\mathbf{x})`$ at a lifted point. A field's column with itself gives the real $`\lvert t\rvert^{2}q_{i}(\mathbf{x})`$, one constraint for each $q_{i}$; between two different columns a copy is complex and its real and imaginary parts are two equalities, so the family holds $2n$ constraints, the real parts first, and its representative for $`\mathbf{r}\in\mathbb{R}^{2n}`$ is $`\mathrm{Re}\sum_{i}\overline{\rho_{i}}\,\mathrm{copy}_{i}`$ with $`\rho_{i} = r_{i} + \mathrm{i}r_{n+i}`$ (a copy of an inequality there has no sign, and is refused). The representative is a mixed quadratic on complex blocks (§4.6), its element type real, and the family goes into a mixed Lagrangian, a complex program's objective realified (developer notes §10, "Lifted copies", "The complex lift").
 - `DefinitionFamily(w; blockSizes, label = :equality, into, weights)`: the definition of a lift's variable field, $`y_{i} = x_{i}(\mathbf{w}^{\intercal}\mathbf{x})`$, one constraint per coordinate of $\mathbf{x}$, on $\mathbf{x}$'s blocks followed by their copies. For a complex `w`, or `DefinitionFamily{T}` with a complex `T`, it is the complex lift's, $`y_{i} = x_{i}(\mathbf{x}^{\dagger}\mathbf{w})`$, whose real and imaginary parts are two constraints: a complex family of $2n$ constraints, the real parts first.
 - `ScalarConstraint(q; label, into)`: one constraint as a family of one, with no compressed constraint.
-- `ConstraintFamily(representative, update!, combine!, errors!; count, label, into, fixedColumns, crossPairings, pairings, errorsAlong, gradientNorms)`: any other structure, from its three functions (§7.5 has an example), and optionally a fourth, `crossPairings!(P, x, Y)`, the largest cross pairing $`\max_{i}\lvert\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})\rvert`$ of the fields with the underlying constraints, which the barrier model packs by (§6.6), and a fifth, `pairings!(P, x, Y)`, the pairings $`\mathrm{Re}(\hat{\mathbf{z}}_{k}^{\dagger}\hat{\mathbf{Q}}_{f,i}\hat{\mathbf{z}}_{l})`$ of the moment's columns with each underlying constraint (§6.3), both given the rows of $\mathbf{x}$ and of the fields on the family's blocks, as `errors!` is; without them the pairings come from `errors!` (the cross pairings from the family's `pairings!` where it has one), and the built-in structures have closed forms.
+- `ConstraintFamily(representative, update!, combine!, errors!; count, label, into, fixedColumns, crossPairings, pairings, errorsAlong, gradientNorms)`: any other structure, from its three functions (§6.8 writes one out, and §7.5 has one with a rule term), and optionally a fourth, `crossPairings!(P, x, Y)`, the largest cross pairing $`\max_{i}\lvert\mathrm{Re}(\mathbf{y}_{k}^{\dagger}\mathbf{A}_{f,i}\mathbf{y}_{l})\rvert`$ of the fields with the underlying constraints, which the barrier model packs by (§6.6), and a fifth, `pairings!(P, x, Y)`, the pairings $`\mathrm{Re}(\hat{\mathbf{z}}_{k}^{\dagger}\hat{\mathbf{Q}}_{f,i}\hat{\mathbf{z}}_{l})`$ of the moment's columns with each underlying constraint (§6.3), both given the rows of $\mathbf{x}$ and of the fields on the family's blocks, as `errors!` is; without them the pairings come from `errors!` (the cross pairings from the family's `pairings!` where it has one), and the built-in structures have closed forms.
   Two more serve the full dual (§6.3): `errorsAlong!(dE, x, Y, Z)`, the derivative $`2\mathrm{Re}(\hat{\mathbf{g}}_{f,i,k}^{\dagger}\mathbf{z}_{k})`$ of the point errors along a motion $\mathbf{Z}$ of the factor, and `gradientNorms!(N, x, Y)`, the squared norms $`\lVert\hat{\mathbf{g}}_{f,i,k}\rVert^{2}`$; without them the derivative is the polarization of `errors!` and the norms an estimate from eight random motions.
 
 `label` is `:equality` or `:inequality`, and `into` places the family's blocks into the Lagrangian's (as `place` does).
@@ -1219,6 +1219,89 @@ A lift is `embed(L, blockSizes, into; objective, families)` with the lifted obje
 - **!** A source with no part on the directions of $\mathcal{S}$ is refused. `wallSources(L)` shows the sources as kept, not as given.
 - A mixed program (§4.6) holds its equalities on its rows, where a complex equality is two real ones: `equalityProjector(L)` is the rows' projector, and `equalityErrors(quadratic(L, k), x)` gives a complex equality's error as a complex number.
 - **!** `equalityErrors(quadratic(L, k), x)` is the equalities' error at a point, and the solves' `equalityError` (in `certificates(L, k).stationary` and `.fields`) the largest at the slot's point and fields.
+
+### 6.8 A structure of your own
+
+The built-in structures are the ones the package holds. A program with another writes it, from four things (`ConstraintFamily(representative, update!, combine!, errors!; count, label, …)`, §6.1):
+
+- *the representative* $R$, one quadratic of the structure on the family's own blocks, $\sum_{i}r_{i}q_{i}$ for the first $\mathbf{r}$. The Lagrangian copies it, for the compressed constraint and for each slot, and the structure of the copies never changes (supports, ranks, coupling patterns): the functions write values into parts that are there.
+- `update!(R, r)` writes $\sum_{i}r_{i}q_{i}$ into the parts of `R`.
+- `combine!(T, λ, R, ν, Q)` writes $\lambda R + \nu Q$ into `T`, part by part. `T` may be `Q`, so each part is read before it is written, as a broadcast in place does.
+- `errors!(E, x, Y)` writes the point errors, $E_{i,1} = q_{i}(\mathbf{x})$ and $`E_{i,1+k} = -\mathbf{y}_{k}^{\dagger}\mathbf{A}_{i}\mathbf{y}_{k}`$, given the rows of $\mathbf{x}$ and of the fields on the family's blocks.
+
+`fixedColumns` names the columns of the representative's factor groups that neither function writes (`:all` for every column), which a slot's assembly merges with equal columns of other terms.
+The arrays that the functions hold are theirs: nothing moves them to the Lagrangian's device or converts them to its precision, as it does a built-in structure's data, so they are made there; and on a device their arithmetic is the package's, broadcasts, reductions and products.
+
+The example bounds the power through two given directions, $`q_{i}(\mathbf{x}) = c_{i} - (\mathbf{a}_{i}^{\intercal}\mathbf{x})^{2} \geq 0`$. Its representative, $`\sum_{i}r_{i}q_{i} = \mathbf{r}^{\intercal}\mathbf{c} - \mathbf{x}^{\intercal}\mathbf{A}\,\mathrm{diag}(\mathbf{r})\,\mathbf{A}^{\intercal}\mathbf{x}`$, is one factor group whose columns $\mathbf{A}$ are fixed and whose core is written.
+
+```julia
+directions = [1.0 0.0; 1.0 1.0; 0.0 1.0; 0.0 2.0]   # a₁ and a₂, as columns
+caps = [1.0, 2.0]                             # qᵢ(x) = capsᵢ − (aᵢᵀx)² ≥ 0
+bounded = Quad.Quadratic(4; c = sum(caps), lowRank = Quad.LowRank(
+    directions, zeros(2), [1.0 0.0; 0.0 1.0]))    # Σᵢ qᵢ: r = (1, 1)
+function boundedUpdate!(R, r)                 # the constant and the core
+    R.c = sum(r .* caps)
+    only(R.lowRank).C .= Diagonal(r)
+    return R
+end
+function boundedCombine!(T, λ, R, ν, Q)       # the columns stay as they are
+    T.c = λ * R.c + ν * Q.c
+    only(T.lowRank).C .= λ .* only(R.lowRank).C .+ ν .* only(Q.lowRank).C
+    return T
+end
+function boundedErrors!(E, x, Y)
+    E[:, 1] .= caps .- abs2.(directions' * x)
+    E[:, 2:end] .= .-abs2.(directions' * Y)
+    return E
+end
+power = Quad.ConstraintFamily(bounded, boundedUpdate!, boundedCombine!,
+                              boundedErrors!; count = 2, label = :inequality,
+                              fixedColumns = :all)
+power isa Quad.ConstraintFamily, power isa Quad.DiagonalFamily   # (true, false)
+gain = Quad.Quadratic(4; b = [1.0, 0.5, -0.5, 0.25], D = fill(0.1, 4))
+Lp = Quad.Lagrangian(gain, power; multipliers = [1.5], wallCapacity = 1)
+Quad.updateRepresentative!(Lp, 1, [2.0, 0.5])       # r = (2, ½)
+Quad.assemble!(Lp, 1); Quad.solve!(Lp, 1); Quad.definiteCheck!(Lp, 1)
+Quad.definiteness(Lp, 1)                            # :verified
+Quad.applyA(Quad.quadratic(Lp, 1), [1.0 0 0 0; 0 1 0 0; 0 0 1 0; 0 0 0 1]) ≈
+    0.1I + 1.5 .* directions * Diagonal([2.0, 0.5]) * directions'   # true
+xp = Quad.moments(Lp, 1)[1]                         # the slot's point
+Quad.errors!(zeros(2, 1), Lp, 1, 1)[:, 1] ≈
+    caps .- (directions' * xp) .^ 2                 # true
+```
+
+Everything else comes from `errors!`: the pairings and the derivative along a motion by its polarization, the gradient norms from probes (§6.3).
+Where their rounding or their cost matters the structure gives its own (`pairings`, `crossPairings`, `errorsAlong`, `gradientNorms`); here the pairings, $`-\mathrm{Re}(\overline{\mathbf{a}_{i}^{\dagger}\mathbf{z}_{k}}\,\mathbf{a}_{i}^{\dagger}\mathbf{z}_{l})`$ over the factor's columns $`[\mathbf{x}\ \mathbf{Y}]`$, with $c_{i}$ at the point's own entry.
+
+```julia
+function boundedPairings!(P, x, Y)
+    V = directions' * [x Y]                   # aᵢᵀ of each column of the factor
+    for k in axes(V, 2), l in axes(V, 2)
+        P[:, k, l] .= .-V[:, k] .* V[:, l]
+    end
+    P[:, 1, 1] .+= caps
+    return P
+end
+closed = Quad.ConstraintFamily(bounded, boundedUpdate!, boundedCombine!,
+                               boundedErrors!; count = 2, label = :inequality,
+                               fixedColumns = :all,
+                               pairings = boundedPairings!)
+Lc = Quad.Lagrangian(gain, closed; multipliers = [1.5], wallCapacity = 1)
+Quad.updateRepresentative!(Lc, 1, [2.0, 0.5])       # Lp's r
+for M in (Lp, Lc)
+    Quad.addWallSource!(M, [1.0, 0.0, 0.0, 0.5]; μ = 0.2)
+    Quad.assemble!(M, 1); Quad.solve!(M, 1)
+end
+Pc = Quad.pairings!(zeros(2, 2, 2), Lc, 1, 1)       # the structure's own
+Pc ≈ Quad.pairings!(zeros(2, 2, 2), Lp, 1, 1)       # true: the polarization's
+Pc[:, 2, 2] ≈ Quad.errors!(zeros(2, 2), Lc, 1, 1)[:, 2]   # true: the errors
+```
+
+A family's functions are read off it as they were given, `power.update!`, `power.combine!`, `power.errors!`, and `closed.pairings!` (`nothing` where there is none).
+A built-in family's first three read the same way (`defined.errors!` and `copies.errors!` in §6.1's example), and given back to `ConstraintFamily` together, with another representative of the structure, they make a family of that structure again.
+
+- **!** `combine!` is called with `T === Q` at every fold: a rule that writes a part of `T` and then reads the same part of `Q` folds wrongly, without an error.
+- **!** A structure's own functions on a device: their arrays are not moved with the Lagrangian (`adapt`), and are not converted by `Lagrangian`'s element type.
 
 ## 7. Rule parts
 
