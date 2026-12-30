@@ -190,6 +190,41 @@ choleskySolve(A::AbstractMatrix, B::AbstractVecOrMat)::AbstractVecOrMat =
     choleskySolve(linearAlgebraBackend(A, B), A, B)
 
 """
+    factorCholesky(A; upper = false)
+    factorCholesky(backend, A; upper)
+
+The Cholesky factor of a Hermitian matrix `A`, of which only the lower
+triangle is read: `(L, definite)` with `A = LLᴴ`, `L` lower triangular with
+a positive diagonal and zeros above it; or, with `upper = true`,
+`(U, definite)` with `U = Lᴴ`, so that `A = UᴴU`. `definite` says whether
+the factorization went through, every pivot positive and the factor finite:
+where it is false the matrix is not numerically positive definite, and the
+array returned is no factor and is not to be read. Nothing is thrown for
+such a matrix ([`choleskySolve`](@ref) throws): a caller that keeps the
+factor, or falls back to another factorization, asks here.
+"""
+factorCholesky(A::AbstractMatrix; upper::Bool = false
+               )::Tuple{AbstractMatrix, Bool} =
+    factorCholesky(linearAlgebraBackend(A), A; upper)
+
+"""
+    columnQR(A; full = false)
+    columnQR(backend, A; full)
+
+The QR factorization `A = QR` of an m × n matrix by Householder
+reflections: `(Q, R)` with `Q` of orthonormal columns, m × min(m, n), and
+`R` upper trapezoidal, min(m, n) × n. With `full = true`, `Q` is the whole
+unitary factor, m × m, and `R` is m × n, its rows below the n-th zero: the
+columns of `Q` past the n-th are then an orthonormal basis of the
+complement of `A`'s columns. The diagonal of `R` is real and not negative,
+so that the factors of a matrix of full column rank are one pair, whichever
+backend made them. No column is pivoted, and no rank is estimated.
+"""
+columnQR(A::AbstractMatrix; full::Bool = false
+         )::Tuple{AbstractMatrix, AbstractMatrix} =
+    columnQR(linearAlgebraBackend(A), A; full)
+
+"""
     solveTriangular(A, B; upper = false, adjoint = false, unit = false)
     solveTriangular(backend, A, B; upper, adjoint, unit)
 
@@ -415,4 +450,28 @@ function _hermitianFromLower(A::AbstractMatrix)::Matrix
         end
     end
     return H
+end
+
+# The factor as the interface returns it: the lower one, or its adjoint.
+_choleskyFactor(L::Matrix, upper::Bool)::Matrix = upper ? Matrix(L') : L
+
+# The factors of a QR factorization as the interface returns them, from a
+# backend's Q (m × k or m × m) and its upper trapezoidal R (k × n): R with
+# zero rows below where Q is the whole factor, and the diagonal of R made
+# real and not negative, a column of Q and the row of R taking the phase
+# that the entry had (a sign for real numbers, which rounds nothing).
+function _qrFactors(Q::Matrix, R::Matrix)::Tuple{Matrix, Matrix}
+    k, n = size(R)
+    for j in 1:min(k, n)
+        r = R[j, j]
+        (iszero(r) || (isreal(r) && real(r) > 0)) && continue
+        phase = r / abs(r)
+        view(Q, :, j) .*= phase
+        view(R, j, :) .*= conj(phase)
+        R[j, j] = abs(r)
+    end
+    size(Q, 2) == k && return Q, R
+    whole = zeros(eltype(R), size(Q, 2), n)
+    copyto!(view(whole, 1:k, :), R)
+    return Q, whole
 end

@@ -130,6 +130,39 @@ function choleskySolve(::FaerBackend, A::AbstractMatrix,
     return X
 end
 
+function factorCholesky(::FaerBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    n = _checkSquare(A)
+    L = zeros(eltype(A), n, n)
+    n == 0 && return L, true
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A L _faerCholeskyFactor!(_faerView(A),
+                                                   _faerView(L))
+    status == _faerNotPositiveDefinite && return L, false
+    _checkFaerStatus(status, "factorCholesky")
+    # (faer leaves a rounding of an imaginary part on the diagonal of a
+    # complex factor, which is real)
+    for j in 1:n
+        L[j, j] = real(L[j, j])
+    end
+    return _choleskyFactor(L, upper), all(isfinite, L)
+end
+
+function columnQR(::FaerBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    k == 0 && return Matrix{T}(I, m, full ? m : 0), zeros(T, full ? m : 0, n)
+    Q, R = Matrix{T}(undef, m, full ? m : k), Matrix{T}(undef, k, n)
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A Q R _faerQr!(_faerView(A), _faerView(Q),
+                                         _faerView(R))
+    _checkFaerStatus(status, "columnQR")
+    return _qrFactors(Q, R)
+end
+
 function hermitianEigen(::FaerBackend, A::AbstractMatrix)::Tuple{Vector, Matrix}
     n = _checkSquare(A)
     _requireFaer()
@@ -299,6 +332,8 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
     unitLowerInverseName = Symbol("faerUnitLowerInverse", suffix)
     singularName = Symbol("faerSingular", suffix)
     singularValuesName = Symbol("faerSingularValues", suffix)
+    choleskyFactorName = Symbol("faerCholeskyFactor", suffix)
+    qrName = Symbol("faerQr", suffix)
     @eval begin
         function _faerMatmul!(C::_FaerView{$T}, A::_FaerView{$T},
                               B::_FaerView{$T}, α::$RealT,
@@ -355,6 +390,24 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
                   X.pointer, X.rowStride, X.colStride)
         end
 
+        function _faerCholeskyFactor!(A::_FaerView{$T},
+                                      L::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(choleskyFactorName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.rowStride, A.colStride,
+                  L.pointer, L.rowStride, L.colStride)
+        end
+        function _faerQr!(A::_FaerView{$T}, Q::_FaerView{$T},
+                          R::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(qrName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  Q.pointer, Q.cols, Q.rowStride, Q.colStride,
+                  R.pointer, R.rowStride, R.colStride)
+        end
         function _faerCholeskySolve!(A::_FaerView{$T},
                                      X::_FaerView{$T})::Cint
             ccall(($(QuoteNode(choleskyName)), _faerLibrary), Cint,
