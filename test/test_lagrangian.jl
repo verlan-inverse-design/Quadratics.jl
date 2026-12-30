@@ -155,21 +155,21 @@ DEBUGGING &&
     f32 = DiagonalFamily{Float32}(c₀, b₀, d₀; label = :inequality, weights = r)
     @test f32 isa DiagonalFamily{Float32} &&
           eltype(f32.representative) === Float32
-    @test f32.update!.c₀ isa Vector{Float32} &&
-          f32.update!.b₀ isa Vector{Float32} &&
-          f32.errors!.d₀ isa Vector{Float32}
+    @test f32.data.c₀ isa Vector{Float32} &&
+          f32.data.b₀ isa Vector{Float32} &&
+          f32.data.d₀ isa Vector{Float32}
     @test f32.representative.b == Float32.(r) .* Float32.(b₀)
     fc = DiagonalFamily{ComplexF64}(c₀, b₀, d₀; label = :inequality)
     @test eltype(fc.representative) === ComplexF64 &&
-          fc.update!.b₀ isa Vector{Float64}       # real data stay real
+          fc.data.b₀ isa Vector{Float64}       # real data stay real
     # The promotion.
     @test eltype(DiagonalFamily(
         1:n, 1:n, 1:n; label = :equality).representative) === Float64
     s, t, a = randn(rng, n), randn(rng, n), randn(rng, n)
     p32 = ProductFamily{Float32}(s, t, a, 0.3; label = :inequality)
     @test p32 isa ProductFamily{Float32} &&
-          p32.errors!.α isa Float32 &&
-          p32.update!.s isa Vector{Float32}
+          p32.data.α isa Float32 &&
+          p32.data.s isa Vector{Float32}
     q = Quadratic(n; b = randn(rng, n), D = rand(rng, n))
     @test eltype(ScalarConstraint{Float32}(
         q; label = :equality).representative) === Float32
@@ -190,9 +190,9 @@ DEBUGGING &&
                                wallCapacity = 1) for family in (host, native))
         family = L64.families[1]
         @test family isa DiagonalFamily{Float32} &&
-              eltype(family.update!.b₀) === Float32
-        @test eltype(family.errors!.c₀) === Float32 &&
-              Quadratics._isOnDevice(family.update!.b₀) == (B.name != "CPU")
+              eltype(family.data.b₀) === Float32
+        @test eltype(family.data.c₀) === Float32 &&
+              Quadratics._isOnDevice(family.data.b₀) == (B.name != "CPU")
         foreach(L -> addWallSource!(L, B.to(Float32.(randn(Xoshiro(1), n)))),
                 (L64, L32))
         c64, c32 = solved!(L64, 1), solved!(L32, 1)
@@ -220,7 +220,7 @@ DEBUGGING &&
     selector = DiagonalFamily{Float32}(zeros(Float32, m),
                                        0.5 .* ones(Float32, m),
                                        ones(Float32, m); label = :equality)
-    @test selector.update!.b₀ isa Vector{Float32}
+    @test selector.data.b₀ isa Vector{Float32}
     for B in REAL_BACKENDS
         L = Lagrangian(B.to(objective), [selector], multipliers = [1.0],
                        evalSlots = 2, workspaces = 1, wallCapacity = 5)
@@ -255,8 +255,7 @@ DEBUGGING &&
         R = family.representative
         r₁, r₂ = B.to(rnd(rng, RealT, n)), B.to(rnd(rng, RealT, n))
         # update! writes the vector: the representative of r₁ built afresh.
-        fresh(r) = (family isa ConstraintFamily &&
-                    family.combine! isa Quadratics._DiagonalCombine) ?
+        fresh(r) = family isa DiagonalFamily ?
                    DiagonalFamily(c₀, b₀, d₀; label = :inequality,
                                   weights = r).representative :
                    ProductFamily(s, t, a, α; label = :inequality,
@@ -291,7 +290,7 @@ DEBUGGING &&
             eᵢ = zeros(T, n)
             eᵢ[i] = 1
             qᵢ =
-                family.combine! isa Quadratics._DiagonalCombine ?
+                family isa DiagonalFamily ?
                 Quadratic{T}(
                     n;
                     c = Array(c₀)[i],
@@ -1031,15 +1030,17 @@ DEBUGGING &&
                          pair(reference[i], x, Y)) rtol = tol atol = tol
         end
         # The closed-form cross pairings against the polarization of the point
-        # errors.
+        # errors (the method of a structure without a closed form, on the
+        # same data).
         closed, polarized = zeros(RealT, 2, 2), zeros(RealT, 2, 2)
-        Quadratics._crossPairings!(closed, family.errors!, family,
+        Quadratics._crossPairings!(closed, family.data, family,
                                    B.to(x[rows]), B.to(Y[rows, :]),
                                    Workspace())
-        Quadratics._crossPairings!(polarized, (E, x, Y) ->
-                                   family.errors!(E, x, Y), family,
-                                   B.to(x[rows]), B.to(Y[rows, :]),
-                                   Workspace())
+        invoke(Quadratics._crossPairings!,
+               Tuple{AbstractMatrix, Any, Any, AbstractVector, AbstractMatrix,
+                     Workspace},
+               polarized, family.data, family, B.to(x[rows]),
+               B.to(Y[rows, :]), Workspace())
         @test closed ≈ polarized rtol = 1e3 * eps(RealT) atol =
             1e3 * eps(RealT) * maximum(closed)
         # The pairings of the columns of [x Y] with each underlying
@@ -1054,7 +1055,7 @@ DEBUGGING &&
         @test P == permutedims(P, (1, 3, 2)) &&
               all(k -> P[:, k, k] == Ehost[:, k], 1:3)
         polar = Quadratics._pairings!(B.to(zeros(RealT, M, 3, 3)),
-                                      (E, x, Y) -> family.errors!(E, x, Y),
+                                      errorsAlone(family),
                                       family, B.to(x[rows]), B.to(Y[rows, :]),
                                       Workspace())
         @test all(abs.(big.(Array(polar)) .- exact) .<=
