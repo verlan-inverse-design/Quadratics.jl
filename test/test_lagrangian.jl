@@ -2446,8 +2446,8 @@ end
                   for (a, b) in zip(again, (stationary, fields)))
         # A caller's columns, at the solve's tolerance and at a looser one.
         G = B.to(rnd(rng, T, n, 3))
-        loose = Quadratics._withFields(method;
-                                       tolerance = 1e3 * method.tolerance)
+        loose = Quadratics.withFields(method;
+                                      tolerance = 1e3 * method.tolerance)
         for solver in (method, loose)
             r = keptAgainstFresh(L, G, setup; method = solver)
             # (With the span a looser call of its own solves the span to
@@ -2474,7 +2474,7 @@ end
         served = keptAgainstFresh(L, G, setup; method, deflation)
         @test served.same && served.kept.products < r.kept.products
         @test keptAgainstFresh(L, G, setup; method).same
-        other = Quadratics._withFields(method; preconditioner = :none)
+        other = Quadratics.withFields(method; preconditioner = :none)
         r = keptAgainstFresh(L, G, setup; method = other)
         @test r.same && r.kept.products == r.fresh.products
         # An assembly leaves the set-up behind.

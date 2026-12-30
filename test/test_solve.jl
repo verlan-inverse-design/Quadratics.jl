@@ -382,6 +382,33 @@ end
     @test Quadratics._addedInPairs(i -> [i, 1], 1:11) == [66, 11]
 end
 
+@testset "a method with some of its options replaced (withFields)" begin
+    # The named options replaced, every other one kept, on every method;
+    # the constructor's checks; and a parametric method's type following
+    # its new field.
+    cg = ConjugateGradient(; maxIterations = 500)
+    loose = Quadratics.withFields(cg; tolerance = 1e-6)
+    @test loose.tolerance == 1e-6 && loose.maxIterations == 500
+    @test all(getfield(loose, f) == getfield(cg, f)
+              for f in fieldnames(ConjugateGradient) if f !== :tolerance)
+    split = Quadratics.SplitLanczos()
+    carried = Quadratics.CarriedSplit(split, nothing, 1.0, 0.0, 0.5, 0.02)
+    for method in (DirectSolve(), cg, DirectEigen(), PreconditionedLanczos(),
+                   split, InertiaCount(), Quadratics.TwoPathDavidson(),
+                   Quadratics.CertifiedDavidson(),
+                   Quadratics.ShiftInvertDavidson(),
+                   Quadratics.WallComplement(), carried)
+        copy = Quadratics.withFields(method)
+        @test typeof(copy) === typeof(method)
+        @test all(isequal(getfield(copy, f), getfield(method, f))
+                  for f in fieldnames(typeof(method)))
+    end
+    moved = Quadratics.withFields(carried; Q = zeros(3, 1))
+    @test moved isa Quadratics.CarriedSplit && moved.Q == zeros(3, 1)
+    @test_throws ArgumentError Quadratics.withFields(cg; tolerence = 1e-6)
+    @test_throws ArgumentError Quadratics.withFields(cg; tolerance = -1.0)
+end
+
 DEBUGGING &&
 @testset "direct solve: status and edge cases" begin
     # A = 0: singular, and the solve reports it instead of throwing.

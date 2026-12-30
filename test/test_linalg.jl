@@ -489,6 +489,73 @@ DEBUGGING &&
     @test isPositiveDefinite(backend, H)
     @test !isPositiveDefinite(backend, -H)
     @test_throws PosDefException choleskySolve(backend, -H, B)
+
+    # A triangular solve reads one triangle of its matrix, as it is or as
+    # its adjoint, with its diagonal or with ones in its place: each of the
+    # eight against the triangle multiplied back, with NaN wherever it is
+    # not to read.
+    A = rnd(rng, T, n, n) ./ n + 2I
+    for upper in (false, true), adjoint in (false, true), unit in (false, true)
+        marked = copy(A)
+        for j in 1:n, i in 1:n
+            (upper ? i > j : i < j) && (marked[i, j] = T(NaN))
+            unit && i == j && (marked[i, j] = T(NaN))
+        end
+        triangle = upper ? triu(A) : tril(A)
+        unit && (triangle[diagind(triangle)] .= one(T))
+        adjoint && (triangle = Matrix(triangle'))
+        X = solveTriangular(backend, marked, B; upper, adjoint, unit)
+        @test X isa Matrix{T} && size(X) == size(B)
+        @test norm(triangle * X - B) <= tol * norm(triangle) * norm(X)
+        # A vector is solved as a column is, to rounding: faer and BLAS
+        # take the columns of a right-hand side together.
+        x = solveTriangular(backend, marked, B[:, 1]; upper, adjoint, unit)
+        @test x isa Vector{T}
+        @test x ≈ X[:, 1] rtol = tol
+    end
+    # The adjoint as a wrapper is the same solve: A' has A's lower triangle,
+    # conjugated, as its upper one.
+    @test solveTriangular(backend, A', B; upper = true) ≈
+          solveTriangular(backend, A, B; adjoint = true) rtol = tol
+    # A leading block of a larger array, as the columns' basis hands its
+    # factor over (and rows and columns two apart): the block's own solve,
+    # and nothing written to the arguments.
+    wide, kept = rnd(rng, T, 2n, 2n) ./ n + 2I, copy(B)
+    held = copy(wide)
+    @test isequal(solveTriangular(backend, view(wide, 1:n, 1:n), B),
+                  solveTriangular(backend, wide[1:n, 1:n], B))
+    @test solveTriangular(backend, view(wide, 1:2:2n, 1:2:2n), B;
+                          upper = true) ≈
+          solveTriangular(backend, wide[1:2:2n, 1:2:2n], B; upper = true) rtol =
+              tol
+    @test isequal(wide, held) && isequal(B, kept)
+    # An exactly zero entry of the diagonal throws, with its place, unless
+    # ones stand in the diagonal's place; a solution that overflows comes
+    # back as it is.
+    singular = copy(A)
+    singular[4, 4] = 0
+    @test_throws SingularException(4) solveTriangular(backend, singular, B)
+    @test all(isfinite, solveTriangular(backend, singular, B; unit = true))
+    real(T) === BigFloat ||
+        @test !isfinite(solveTriangular(backend, T[1e-30 0; 0 1],
+                                        T[floatmax(real(T)), 1])[1])
+    @test size(solveTriangular(backend, A, zeros(T, n, 0))) == (n, 0)
+    @test size(solveTriangular(backend, zeros(T, 0, 0),
+                               zeros(T, 0, 2))) == (0, 2)
+    @test_throws DimensionMismatch solveTriangular(backend, A,
+                                                   rnd(rng, T, n + 1))
+    @test_throws DimensionMismatch solveTriangular(backend, A[:, 1:n-1], b)
+    # The inverse of a unit lower triangle, which the certificate of a
+    # count takes: unit lower triangular itself, exactly.
+    for order in (1, 2, n, 40)
+        L = Matrix(UnitLowerTriangular(rnd(rng, T, order, order) ./ order))
+        X = Quadratics._unitLowerInverse(backend, L)
+        @test X isa Matrix{T} && all(isone, diag(X)) &&
+              all(iszero, triu(X, 1))
+        @test norm(L * X - I) <= tol * norm(X)
+        backend == linearAlgebraBackend(L) &&
+            @test isequal(Quadratics._unitLowerInverse(L), X)
+    end
 end
 
 DEBUGGING &&
@@ -552,6 +619,149 @@ DEBUGGING &&
     huge, off = floatmax(real(T)) / 4, real(T)(0.1)
     values₂ = hermitianEigen(backend, huge .* T[1 off; off 1])[1]
     @test values₂ ≈ huge .* [1 - off, 1 + off] rtol = tol
+end
+
+DEBUGGING &&
+@testset "singular values: $(nameof(typeof(backend))), $T" for (backend, T) in
+         hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
+                    Complex{BigFloat}))
+    rng = Xoshiro(29)
+    tol = tolerance(T)
+    # A = UΣVᴴ with orthonormal columns and the values in order, on square,
+    # tall and wide matrices of full rank and short of it; the values alone;
+    # and the values against the roots of AᴴA's eigenvalues in BigFloat.
+    for (m, n) in ((1, 1), (6, 6), (9, 4), (4, 9), (5, 1), (1, 5)),
+        rank in unique((min(m, n), max(1, min(m, n) - 2)))
+        A = rnd(rng, T, m, rank) * rnd(rng, T, rank, n)
+        k = min(m, n)
+        U, σ, V = singularDecomposition(backend, A)
+        @test U isa Matrix{T} && V isa Matrix{T} && σ isa Vector{real(T)}
+        @test size(U) == (m, k) && size(V) == (n, k) && length(σ) == k
+        @test issorted(σ; rev = true) && all(>=(0), σ)
+        @test norm(U * Diagonal(σ) * V' - A) <= tol * norm(A)
+        @test norm(U' * U - I) <= tol && norm(V' * V - I) <= tol
+        alone = singularValues(backend, A)
+        @test alone isa Vector{real(T)} && norm(alone - σ) <= tol * σ[1]
+        backend isa JuliaBackend && @test isequal(alone, σ)
+        # (a reference for the types below its own precision: the Gram
+        # matrix's eigenvalues are the squares, to its rounding)
+        real(T) === BigFloat && continue
+        wide = Complex{BigFloat}.(A)
+        squares = reverse(hermitianEigenvalues(JuliaBackend(),
+                                               wide' * wide))[1:k]
+        @test norm(big.(σ) .- sqrt.(max.(squares, 0))) <= tol * σ[1]
+    end
+    # An adjoint is its conjugate transpose, and a block of a larger array
+    # is the block's own.
+    A = rnd(rng, T, 7, 4)
+    U, σ, V = singularDecomposition(backend, A')
+    @test norm(U * Diagonal(σ) * V' - A') <= tol * norm(A)
+    @test singularValues(backend, A') ≈ singularValues(backend, A) rtol = tol
+    held = rnd(rng, T, 9, 9)
+    @test isequal(singularDecomposition(backend, view(held, 2:8, 3:6)),
+                  singularDecomposition(backend, held[2:8, 3:6]))
+    # Nothing to decompose, and a matrix of zeros: orthonormal vectors all
+    # the same.
+    U, σ, V = singularDecomposition(backend, zeros(T, 0, 3))
+    @test size(U) == (0, 0) && isempty(σ) && size(V) == (3, 0)
+    @test isempty(singularValues(backend, zeros(T, 3, 0)))
+    U, σ, V = singularDecomposition(backend, zeros(T, 5, 3))
+    @test all(iszero, σ) && norm(U' * U - I) <= tol && norm(V' * V - I) <= tol
+    # Forms as those of the tight constraints of a dual solve's lock-in,
+    # with singular values of about 1/4 and of about 10⁻¹², on some of which
+    # LAPACK's divide and conquer does not converge: its backend falls to
+    # its QR iteration, whose vectors are 10⁻¹¹ off orthonormal; faer's and
+    # the reference's are to rounding.
+    if T === Float64
+        d = [0.2, 0.3, 0.2, 0.2, 0.3, 0.2, 0.2, 0.2, 0.2, 2e-4, 0.03, 0.2,
+             0.3, 9e-10, 8e-12, 1e-11, 7e-12, 6e-12, 3e-12, 8e-13, 3e-12,
+             5e-12, 5e-12, 7e-12, 7e-12, 2e-21]
+        e = [0.003, 0.04, 0.01, 0.01, 0.05, 0.01, 0.004, 0.002, 0.1, 0.2,
+             2e-5, 2e-7, 7e-5, 6e-12, 8e-12, 9e-13, 3e-13, 2e-12, 5e-12,
+             6e-12, 2e-12, 2e-12, 1e-13, 1e-14, 7e-17]
+        near(x) = x .* (1 .+ 0.05 .* randn(rng, length(x)))
+        orthonormal = backend isa LapackBackend ? 1e-9 : tol
+        for copy in 1:(backend isa JuliaBackend ? 4 : 40)
+            A = copy == 1 ? Matrix(Bidiagonal(d, e, :U)) :
+                            Matrix(Bidiagonal(near(d), near(e), :U))
+            U, σ, V = singularDecomposition(backend, A)
+            @test norm(U * Diagonal(σ) * V' - A) <= 100 * eps()
+            @test issorted(σ; rev = true) &&
+                  norm(U' * U - I) + norm(V' * V - I) <= orthonormal
+        end
+    end
+end
+
+DEBUGGING &&
+@testset "the Cholesky factor and the QR factorization: \
+          $(nameof(typeof(backend))), $T" for (backend, T) in
+         hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
+                    Complex{BigFloat}))
+    rng = Xoshiro(31)
+    tol = tolerance(T)
+    # A = LLᴴ from the lower triangle alone, L lower triangular with a
+    # real positive diagonal; the upper factor is its adjoint; a matrix
+    # that is not positive definite is told, and nothing is thrown.
+    for n in (1, 2, 5, 12)
+        G = rnd(rng, T, n + 3, n)
+        A = G' * G
+        L, definite = factorCholesky(backend, A)
+        @test definite && L isa Matrix{T} && istril(L)
+        @test all(>(0), real.(diag(L))) && all(iszero, imag.(diag(L)))
+        @test norm(L * L' - A) <= tol * norm(A)
+        U, alsoDefinite = factorCholesky(backend, A; upper = true)
+        @test alsoDefinite && U == L'
+        garbage = copy(A)
+        n > 1 && (garbage[1, end] = T(NaN))
+        @test isequal(factorCholesky(backend, garbage)[1], L)
+        held = rnd(rng, T, n + 2, n + 2)
+        view(held, 2:n+1, 2:n+1) .= A
+        @test isequal(factorCholesky(backend, view(held, 2:n+1, 2:n+1))[1], L)
+        indefinite = copy(A)
+        indefinite[end, end] = -abs(indefinite[end, end])
+        @test !factorCholesky(backend, indefinite)[2]
+        @test !factorCholesky(backend, zeros(T, n, n))[2]
+        notFinite = copy(A)
+        notFinite[end, end] = T(NaN)
+        @test !factorCholesky(backend, notFinite)[2]
+    end
+    L, definite = factorCholesky(backend, zeros(T, 0, 0))
+    @test size(L) == (0, 0) && definite
+    @test_throws DimensionMismatch factorCholesky(backend, zeros(T, 2, 3))
+    # A = QR with orthonormal columns and R upper trapezoidal, its diagonal
+    # real and not negative, thin and whole; R against the reference's in
+    # BigFloat, the factors of independent columns being one pair.
+    for (m, n) in ((1, 1), (6, 6), (9, 4), (4, 9), (5, 1), (1, 5)),
+        full in (false, true)
+        A = rnd(rng, T, m, n)
+        k, columns = min(m, n), full ? m : min(m, n)
+        Q, R = columnQR(backend, A; full)
+        @test Q isa Matrix{T} && R isa Matrix{T}
+        @test size(Q) == (m, columns) && size(R) == (columns, n)
+        @test istriu(R) && all(>=(0), real.(diag(R))) &&
+              all(iszero, imag.(diag(R)))
+        @test norm(Q * R - A) <= tol * norm(A)
+        @test norm(Q' * Q - I) <= tol
+        real(T) === BigFloat && continue
+        wide = columnQR(JuliaBackend(), Complex{BigFloat}.(A); full)[2]
+        @test norm(Complex{BigFloat}.(R) .- wide) <= tol * norm(A)
+    end
+    # The columns of the whole factor past the matrix's own are a basis of
+    # their complement; a block of a larger array is the block's own;
+    # nothing to factor, and columns of zeros.
+    A = rnd(rng, T, 9, 3)
+    Q, R = columnQR(backend, A; full = true)
+    @test norm(Q[:, 4:end]' * A) <= tol * norm(A)
+    @test all(iszero, R[4:end, :])
+    held = rnd(rng, T, 9, 9)
+    @test isequal(columnQR(backend, view(held, 2:8, 3:6)),
+                  columnQR(backend, held[2:8, 3:6]))
+    Q, R = columnQR(backend, zeros(T, 4, 0); full = true)
+    @test Q == I && size(Q) == (4, 4) && size(R) == (4, 0)
+    Q, R = columnQR(backend, zeros(T, 4, 0))
+    @test size(Q) == (4, 0) && size(R) == (0, 0)
+    Q, R = columnQR(backend, zeros(T, 5, 2))
+    @test all(iszero, R) && norm(Q' * Q - I) <= tol
 end
 
 DEBUGGING &&
@@ -644,6 +854,15 @@ end
               hermitianEigenvalues(JuliaBackend(), H) rtol = tol
         @test choleskySolve(backend, H, B) ≈
               choleskySolve(JuliaBackend(), H, B) rtol = tol
+        # (a Cholesky factor, and the R of independent columns with its
+        # diagonal positive, are one matrix whichever backend made them)
+        L, definite = factorCholesky(backend, H)
+        @test definite
+        @test L ≈ factorCholesky(JuliaBackend(), H)[1] rtol = tol
+        @test !factorCholesky(backend, -H)[2]
+        Q, R = columnQR(backend, B)
+        @test norm(Q * R - B) <= tol * norm(B) && norm(Q' * Q - I) <= tol
+        @test R ≈ columnQR(JuliaBackend(), B)[2] rtol = tol
         @test solveLU(backend, H, B) ≈ solveLU(JuliaBackend(), H, B) rtol = tol
     end
 end
@@ -857,6 +1076,20 @@ end
         end
         X = solveLU(factorLU(Hd), bd)
         @test X isa JLArray && isequal(Array(X), Array(solveLU(Hd, bd)))
+        Ud, σd, Vd = singularDecomposition(Ad)
+        @test Ud isa JLArray && σd isa JLArray && Vd isa JLArray
+        @test isequal(Array.((Ud, σd, Vd)), singularDecomposition(A))
+        @test isequal(Array(singularValues(Ad)), singularValues(A))
+        Ld, definite = factorCholesky(Hd)
+        @test Ld isa JLArray && definite
+        @test isequal(Array(Ld), factorCholesky(H)[1])
+        Qd, Rd = columnQR(Ad; full = true)
+        @test Qd isa JLArray && Rd isa JLArray
+        @test isequal(Array.((Qd, Rd)), columnQR(A; full = true))
+        X = solveTriangular(Hd, bd; upper = true, adjoint = true)
+        @test X isa JLArray
+        @test isequal(Array(X), solveTriangular(H, Array(bd); upper = true,
+                                                adjoint = true))
         values, V = hermitianEigen(Hd)
         @test values isa JLArray && V isa JLArray
         @test Array(values) ≈ hermitianEigen(H)[1] rtol = tol

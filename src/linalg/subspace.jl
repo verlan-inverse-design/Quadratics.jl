@@ -1,8 +1,9 @@
 # Subspaces of columns: orthonormalization with the dependent directions
 # dropped, a block made orthogonal to another, a span taken off columns,
-# Rayleigh–Ritz on a block, and the numerical range of a Gram matrix with
-# the Hermitian pencil on it. All of them safe on a GPU, the small matrices
-# on the host through the backend.
+# Rayleigh–Ritz on a block, the numerical range of a Gram matrix with
+# the Hermitian pencil on it, and a host block's columns made orthogonal by
+# rotations. All but the last safe on a GPU, the small matrices on the host
+# through the backend.
 
 # The rank-dropping threshold of the orthonormalizations: a precision
 # constant (the level at which directions are numerically dependent), not a
@@ -159,4 +160,75 @@ function _orthonormalColumns(Q::AbstractMatrix
             Q, vectors[:, keep] ./ transpose(sqrt.(values[keep]))))
     end
     return Q
+end
+
+# One-sided J-orthogonal Jacobi on the columns of the host matrix B with the
+# signs J (Veselić 1993; Slapničar 1998): each pair whose columns are not
+# orthogonal to the type's resolution, relative to their norms, is rotated,
+# trigonometrically where the signs agree and hyperbolically where they
+# differ, by a transformation T with TJTᴴ = J, so that BJBᴴ stays; in place.
+# A pair of opposite signs on equal columns (isotropic: it adds nothing to
+# BJBᴴ, and its hyperbolic rotation would be infinite) becomes two zero
+# columns. The columns of V, where one is given, are combined as B's are,
+# so that B is what it was times V; a pair made zero leaves V as it is.
+# Returns the number of sweeps, at most `sweeps`.
+function _hyperbolicJacobi!(B::Matrix, J::AbstractVector;
+                            sweeps::Integer = 30,
+                            V::Union{Nothing, Matrix} = nothing)::Int
+    p = size(B, 2)
+    RealT = real(eltype(B))
+    tolerance = p * eps(RealT)
+    for sweep in 1:sweeps
+        rotated = false
+        for i in 1:p-1, j in i+1:p
+            bi, bj = view(B, :, i), view(B, :, j)
+            a, b = real(dot(bi, bi)), real(dot(bj, bj))
+            c = dot(bi, bj)
+            κ = abs(c)
+            (a > 0 && b > 0 && κ > tolerance * sqrt(a) * sqrt(b)) || continue
+            rotated = true
+            # With bj's phase taken out, the pair's inner product is κ > 0.
+            phase = conj(c / κ)
+            if J[i] == J[j]
+                ζ = (b - a) / (2κ)
+                t = (ζ < 0 ? -one(RealT) : one(RealT)) /
+                    (abs(ζ) + sqrt(1 + ζ^2))
+                cs = inv(sqrt(1 + t^2))
+                rotation = (cs, -(cs * t), cs * t, cs)
+                _combineColumns!(B, i, j, phase, rotation)
+                V === nothing || _combineColumns!(V, i, j, phase, rotation)
+            else
+                # ζ = (a + b)/2κ ≥ 1, with ζ − 1 = ‖x − y‖²/2κ from the
+                # difference itself, which a + b − 2κ would lose to
+                # cancellation; the rotation's tanh is −1/(ζ + √(ζ² − 1)).
+                d² = real(sum(abs2, B[:, i] .- B[:, j] .* phase))
+                if iszero(d²)
+                    fill!(bi, 0)
+                    fill!(bj, 0)
+                    continue
+                end
+                ζ₋ = d² / (2κ)
+                ζ = 1 + ζ₋
+                s = sqrt(ζ₋ * (ζ + 1))
+                ch = sqrt((ζ + s) / (2s))
+                sh = -ch / (ζ + s)
+                rotation = (ch, sh, sh, ch)
+                _combineColumns!(B, i, j, phase, rotation)
+                V === nothing || _combineColumns!(V, i, j, phase, rotation)
+            end
+        end
+        rotated || return sweep
+    end
+    return sweeps
+end
+
+# The columns i and j of X, the second with a phase taken out, combined by
+# a rotation's coefficients (a, b, c, d): x ← ax + by and y ← cx + dy.
+function _combineColumns!(X::Matrix, i::Int, j::Int, phase::Number,
+                          rotation::NTuple{4, Real})::Nothing
+    a, b, c, d = rotation
+    x, y = X[:, i], X[:, j] .* phase
+    view(X, :, i) .= a .* x .+ b .* y
+    view(X, :, j) .= c .* x .+ d .* y
+    return nothing
 end

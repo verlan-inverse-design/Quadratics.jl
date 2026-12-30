@@ -214,3 +214,84 @@ end
         @test fields.residual <= 100 * ε(T)
     end
 end
+
+# =============================================================================
+# The columns' basis: its remainders a run of rows at a time
+# =============================================================================
+
+# The columns `J` less the multiples `r` of the columns `K`, as the basis
+# forms them (`_remainders`), on a basis that is the columns themselves.
+function remaindersOf(U::AbstractMatrix{T}, J, K, r) where {T}
+    count = size(U, 2)
+    basis = Quadratics._ColumnBasis{T, typeof(U)}(
+        collect(1:count), zeros(Int, count), nothing, zeros(T, count, count),
+        Matrix{T}(I, count, count), zeros(T, count, count), zeros(T, count),
+        zeros(T, count), Int[], zeros(T, 0, 0))
+    high, low = Quadratics._remainders(U, basis, nothing, collect(J),
+                                       collect(K), r)
+    return Array(high), Array(low)
+end
+
+@testset "the basis's remainders in runs, to the bit: $(B.name), $T" for
+        B in BACKENDS, T in precisionTypes(B)
+    # Every entry of u_J − U_K r, and of what its rounding lost, is its own
+    # row's and its own column's alone: taken a run of rows at a time, on
+    # however many tasks, the two are the whole arrays' to the bit, and
+    # together the difference to twice the working precision. On a device
+    # the pass goes by whole arrays, whatever the run length. Then a group
+    # on its basis, of columns of which a quarter are combinations of the
+    # others and of pairs of multiples whose cores nearly cancel: the same
+    # bits in runs (the solve's own passes sum a run at a time, and are held
+    # to the exact references above).
+    rng = Xoshiro(86)
+    RealT = real(T)
+    n, count = 61, 7
+    hosts = B.name == "CPU" && T === Float64 ? (T, ComplexF64) : (T,)
+    for S in hosts
+        to = S === T ? B.to : identity
+        U = rnd(rng, S, n, count)
+        J, K = 6:7, 1:5
+        r = rnd(rng, S, length(K), length(J))
+        r[3, :] .= 0                       # a kept column that takes nothing
+        whole = withRunRows(() -> remaindersOf(to(U), J, K, r), typemax(Int))
+        for runRows in (1, 7, 16, 60)
+            @test isequal(withRunRows(() -> remaindersOf(to(U), J, K, r),
+                                      runRows), whole)
+        end
+        exact = big.(U[:, J]) .- big.(U[:, K]) * big.(r)
+        terms = abs.(big.(U[:, J])) .+ abs.(big.(U[:, K])) * abs.(big.(r))
+        @test all(abs.(big.(whole[1]) .+ big.(whole[2]) .- exact) .<=
+                  64 * big(ε(S))^2 .* terms)
+        # The step to the basis.
+        free = 6
+        V = rnd(rng, S, n, free)
+        M = rnd(rng, S, free + 2, free + 2)
+        dependent = Quadratic{S}(
+            n; b = rnd(rng, S, n), D = Diagonal(RealT.(1 .+ rand(rng, n))),
+            lowRank = [LowRank{S}(hcat(V, V * rnd(rng, S, free, 2)),
+                                  zeros(S, free + 2), (M + M') / 2)])
+        weights = RealT.(2.0 .^ rand(rng, 0:20, free))
+        cancelling = Quadratic{S}(
+            n; b = rnd(rng, S, n), D = Diagonal(RealT.(1 .+ rand(rng, n))),
+            lowRank = [LowRank{S}(
+                hcat(V, V .* RealT.(1 .+ 2.0 .^ rand(rng, -2:2, 1, free))),
+                zeros(S, 2free),
+                Matrix{S}(Diagonal(vcat(weights, -weights .*
+                                        (1 .+ 8 .* ε(S) .* (1:free))))))])
+        for q in (to(dependent), to(cancelling))
+            onBasis() = [(Array(g.U), Array(g.β), Array(g.C))
+                         for g in Quadratics._onColumnBasis(q).lowRank]
+            whole = withRunRows(onBasis, typemax(Int))
+            for runRows in (3, 16)
+                @test isequal(withRunRows(onBasis, runRows), whole)
+            end
+        end
+    end
+    # The pieces: runs of the length asked, the last one shorter; none for
+    # an array of one run, and none on a device.
+    @test Quadratics._rowPieces(zeros(10, 2), 4) == [1:4, 5:8, 9:10]
+    @test Quadratics._rowPieces(zeros(10), 5) == [1:5, 6:10]
+    @test Quadratics._rowPieces(zeros(4, 2), 4) === nothing
+    @test (Quadratics._rowPieces(B.to(zeros(T, 10, 2)), 4) === nothing) ==
+          (B.name != "CPU")
+end

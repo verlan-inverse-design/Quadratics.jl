@@ -14,6 +14,8 @@ use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::lu::partial_pivoting::{factor as luFactor, solve as luSolve};
 use faer::linalg::matmul::matmul;
 use faer::linalg::solvers::Solve;
+use faer::linalg::triangular_inverse::invert_unit_lower_triangular;
+use faer::linalg::triangular_solve as triangular;
 use faer::perm::PermRef;
 use faer::{c32, c64, Accum, Conj, MatMut, MatRef, Par, Side};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -32,7 +34,10 @@ macro_rules! bridge {
     ($T:ty, $R:ty, $fromReal:expr, $realPart:expr,
      $matmulName:ident, $luFactorName:ident, $luSolveName:ident, $llt:ident,
      $eigName:ident, $eigvalsName:ident, $lbltName:ident,
-     $lbltFactorsName:ident) => {
+     $lbltFactorsName:ident, $triangularName:ident,
+     $unitLowerInverseName:ident, $singularName:ident,
+     $singularValuesName:ident, $choleskyFactorName:ident,
+     $qrName:ident) => {
         /// dst = alpha * op(lhs) * op(rhs), or dst += … when `accumulate`;
         /// op conjugates when the matching flag is set. lhs is m × k, rhs is
         /// k × n and dst is m × n.
@@ -121,6 +126,63 @@ macro_rules! bridge {
             })
         }
 
+        /// rhs = t⁻¹ rhs for the triangular t that the lower (`lower`) or
+        /// the upper triangle of a (n × n) describes, its diagonal taken
+        /// for ones when `unit`, its entries conjugated when `conjugate`.
+        /// The other triangle of a is not read, and a is not modified. An
+        /// adjoint is the caller's: the transposed view, the other
+        /// triangle and the conjugation. A zero on the diagonal is not
+        /// looked for (the caller does).
+        #[no_mangle]
+        pub unsafe extern "C" fn $triangularName(
+            a: *const $T, n: usize, aRowStride: isize, aColStride: isize,
+            lower: bool, unit: bool, conjugate: bool,
+            rhs: *mut $T, nrhs: usize, rhsRowStride: isize, rhsColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, n, n, aRowStride, aColStride);
+                let rhs = MatMut::<$T>::from_raw_parts_mut(
+                    rhs, n, nrhs, rhsRowStride, rhsColStride);
+                let conj = if conjugate { Conj::Yes } else { Conj::No };
+                let seq = Par::Seq;
+                match (lower, unit) {
+                    (true, false) =>
+                        triangular::solve_lower_triangular_in_place_with_conj(
+                            a, conj, rhs, seq),
+                    (true, true) => triangular::
+                        solve_unit_lower_triangular_in_place_with_conj(
+                            a, conj, rhs, seq),
+                    (false, false) =>
+                        triangular::solve_upper_triangular_in_place_with_conj(
+                            a, conj, rhs, seq),
+                    (false, true) => triangular::
+                        solve_unit_upper_triangular_in_place_with_conj(
+                            a, conj, rhs, seq),
+                }
+                OK
+            })
+        }
+
+        /// The inverse of the unit lower triangular matrix that a (n × n)
+        /// holds below its diagonal, into dst below its diagonal: the
+        /// diagonals and what stands above them are neither read nor
+        /// written.
+        #[no_mangle]
+        pub unsafe extern "C" fn $unitLowerInverseName(
+            a: *const $T, n: usize, aRowStride: isize, aColStride: isize,
+            dst: *mut $T, dstRowStride: isize, dstColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, n, n, aRowStride, aColStride);
+                let dst = MatMut::<$T>::from_raw_parts_mut(
+                    dst, n, n, dstRowStride, dstColStride);
+                invert_unit_lower_triangular(dst, a, Par::Seq);
+                OK
+            })
+        }
+
         /// rhs = a⁻¹ rhs by Cholesky, reading the lower triangle of a.
         #[no_mangle]
         pub unsafe extern "C" fn $llt(
@@ -192,6 +254,64 @@ macro_rules! bridge {
             })
         }
 
+        /// The thin singular value decomposition a = u s vᴴ of a (m × n),
+        /// k = min(m, n): the singular values in nonincreasing order into
+        /// `values` (length k), the left vectors as the columns of u
+        /// (m × k) and the right ones as those of v (n × k).
+        #[no_mangle]
+        pub unsafe extern "C" fn $singularName(
+            a: *const $T, m: usize, n: usize,
+            aRowStride: isize, aColStride: isize,
+            values: *mut $R,
+            u: *mut $T, uRowStride: isize, uColStride: isize,
+            v: *mut $T, vRowStride: isize, vColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, m, n, aRowStride, aColStride);
+                let k = m.min(n);
+                match a.thin_svd() {
+                    Ok(svd) => {
+                        let s = svd.S().column_vector();
+                        for i in 0..k {
+                            *values.add(i) = ($realPart)(s[i]);
+                        }
+                        let mut left = MatMut::<$T>::from_raw_parts_mut(
+                            u, m, k, uRowStride, uColStride);
+                        left.copy_from(svd.U());
+                        let mut right = MatMut::<$T>::from_raw_parts_mut(
+                            v, n, k, vRowStride, vColStride);
+                        right.copy_from(svd.V());
+                        OK
+                    }
+                    Err(_) => NO_CONVERGENCE,
+                }
+            })
+        }
+
+        /// The singular values of a (m × n) alone, in nonincreasing order
+        /// into `values` (length min(m, n)).
+        #[no_mangle]
+        pub unsafe extern "C" fn $singularValuesName(
+            a: *const $T, m: usize, n: usize,
+            aRowStride: isize, aColStride: isize,
+            values: *mut $R,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, m, n, aRowStride, aColStride);
+                match a.singular_values() {
+                    Ok(s) => {
+                        for i in 0..m.min(n) {
+                            *values.add(i) = s[i];
+                        }
+                        OK
+                    }
+                    Err(_) => NO_CONVERGENCE,
+                }
+            })
+        }
+
         /// Bunch–Kaufman factorization P a Pᵀ = L B Lᴴ of a self-adjoint a
         /// (lower triangle read), returning only the block diagonal B, which
         /// is all its inertia needs: its (real) diagonal into `diag` and its
@@ -249,6 +369,60 @@ macro_rules! bridge {
                 OK
             })
         }
+
+        /// dst = the lower triangular factor of the Cholesky factorization
+        /// a = L Lᴴ (lower triangle of a read), with zeros above its
+        /// diagonal; NOT_POSITIVE_DEFINITE, with dst as it was, where a
+        /// pivot is not positive.
+        #[no_mangle]
+        pub unsafe extern "C" fn $choleskyFactorName(
+            a: *const $T, n: usize, aRowStride: isize, aColStride: isize,
+            dst: *mut $T, dstRowStride: isize, dstColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, n, n, aRowStride, aColStride);
+                let mut dst = MatMut::<$T>::from_raw_parts_mut(
+                    dst, n, n, dstRowStride, dstColStride);
+                match a.llt(Side::Lower) {
+                    Ok(factor) => {
+                        dst.copy_from(factor.L());
+                        OK
+                    }
+                    Err(_) => NOT_POSITIVE_DEFINITE,
+                }
+            })
+        }
+
+        /// The Householder QR factorization a = q r of an m × n matrix:
+        /// r is min(m, n) × n, upper trapezoidal, and q has `qCols`
+        /// columns, min(m, n) for the thin factor and m for the whole
+        /// unitary one.
+        #[no_mangle]
+        pub unsafe extern "C" fn $qrName(
+            a: *const $T, m: usize, n: usize,
+            aRowStride: isize, aColStride: isize,
+            q: *mut $T, qCols: usize, qRowStride: isize, qColStride: isize,
+            r: *mut $T, rRowStride: isize, rColStride: isize,
+        ) -> i32 {
+            guard(|| {
+                let a = MatRef::<$T>::from_raw_parts(
+                    a, m, n, aRowStride, aColStride);
+                let k = m.min(n);
+                let factor = a.qr();
+                let mut qOut = MatMut::<$T>::from_raw_parts_mut(
+                    q, m, qCols, qRowStride, qColStride);
+                if qCols == k {
+                    qOut.copy_from(factor.compute_thin_Q());
+                } else {
+                    qOut.copy_from(factor.compute_Q());
+                }
+                let mut rOut = MatMut::<$T>::from_raw_parts_mut(
+                    r, k, n, rRowStride, rColStride);
+                rOut.copy_from(factor.thin_R());
+                OK
+            })
+        }
     };
 }
 
@@ -256,22 +430,34 @@ bridge!(f32, f32, |a: f32| a, |x: f32| x,
         faerMatmulF32, faerLuFactorF32, faerLuFactoredSolveF32,
         faerCholeskySolveF32, faerHermitianEigenF32,
         faerHermitianEigenvaluesF32, faerLbltF32,
-        faerLbltFactorsF32);
+        faerLbltFactorsF32, faerTriangularSolveF32,
+        faerUnitLowerInverseF32, faerSingularF32,
+        faerSingularValuesF32, faerCholeskyFactorF32,
+        faerQrF32);
 bridge!(f64, f64, |a: f64| a, |x: f64| x,
         faerMatmulF64, faerLuFactorF64, faerLuFactoredSolveF64,
         faerCholeskySolveF64, faerHermitianEigenF64,
         faerHermitianEigenvaluesF64, faerLbltF64,
-        faerLbltFactorsF64);
+        faerLbltFactorsF64, faerTriangularSolveF64,
+        faerUnitLowerInverseF64, faerSingularF64,
+        faerSingularValuesF64, faerCholeskyFactorF64,
+        faerQrF64);
 bridge!(c32, f32, |a: f32| c32::new(a, 0.0), |x: c32| x.re,
         faerMatmulC32, faerLuFactorC32, faerLuFactoredSolveC32,
         faerCholeskySolveC32, faerHermitianEigenC32,
         faerHermitianEigenvaluesC32, faerLbltC32,
-        faerLbltFactorsC32);
+        faerLbltFactorsC32, faerTriangularSolveC32,
+        faerUnitLowerInverseC32, faerSingularC32,
+        faerSingularValuesC32, faerCholeskyFactorC32,
+        faerQrC32);
 bridge!(c64, f64, |a: f64| c64::new(a, 0.0), |x: c64| x.re,
         faerMatmulC64, faerLuFactorC64, faerLuFactoredSolveC64,
         faerCholeskySolveC64, faerHermitianEigenC64,
         faerHermitianEigenvaluesC64, faerLbltC64,
-        faerLbltFactorsC64);
+        faerLbltFactorsC64, faerTriangularSolveC64,
+        faerUnitLowerInverseC64, faerSingularC64,
+        faerSingularValuesC64, faerCholeskyFactorC64,
+        faerQrC64);
 
 /// Approximate minimum degree ordering for the pattern of A + Aᵀ, where A is
 /// n × n in compressed sparse column form: 0-based column pointers (n + 1) and

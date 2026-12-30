@@ -86,6 +86,36 @@ function _substitute!(::FaerBackend, F::LUFactorization,
     return X
 end
 
+# faer's substitution on the triangle named, the adjoint as the transposed
+# and conjugated view of the same data, whose triangle is the other one.
+function solveTriangular(::FaerBackend, A::AbstractMatrix, B::AbstractVecOrMat;
+                         upper::Bool = false, adjoint::Bool = false,
+                         unit::Bool = false)::AbstractVecOrMat
+    X = _triangularSolution(eltype(A), A, B, unit)
+    isempty(X) && return X
+    _requireFaer()
+    status = GC.@preserve A X begin
+        triangle = _faerView(A)
+        adjoint && (triangle = _transposed(triangle, true))
+        _faerTriangularSolve!(triangle, upper == adjoint, unit, _faerView(X))
+    end
+    _checkFaerStatus(status, "solveTriangular")
+    return X
+end
+
+# faer's inverse of a unit triangle, written below the identity's diagonal.
+function _unitLowerInverse(::FaerBackend, L::AbstractMatrix)::Matrix
+    N = _checkSquare(L)
+    X = Matrix{eltype(L)}(I, N, N)
+    N <= 1 && return X
+    _requireFaer()
+    L = _factorizable(L)
+    status = GC.@preserve L X _faerUnitLowerInverse!(_faerView(L),
+                                                     _faerView(X))
+    _checkFaerStatus(status, "the inverse of a unit lower triangle")
+    return X
+end
+
 function choleskySolve(::FaerBackend, A::AbstractMatrix,
                        B::AbstractVecOrMat)::AbstractVecOrMat
     _checkSquare(A)
@@ -98,6 +128,39 @@ function choleskySolve(::FaerBackend, A::AbstractMatrix,
     status == _faerNotPositiveDefinite && throw(PosDefException(0))
     _checkFaerStatus(status, "choleskySolve")
     return X
+end
+
+function factorCholesky(::FaerBackend, A::AbstractMatrix;
+                        upper::Bool = false)::Tuple{Matrix, Bool}
+    n = _checkSquare(A)
+    L = zeros(eltype(A), n, n)
+    n == 0 && return L, true
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A L _faerCholeskyFactor!(_faerView(A),
+                                                   _faerView(L))
+    status == _faerNotPositiveDefinite && return L, false
+    _checkFaerStatus(status, "factorCholesky")
+    # (faer leaves a rounding of an imaginary part on the diagonal of a
+    # complex factor, which is real)
+    for j in 1:n
+        L[j, j] = real(L[j, j])
+    end
+    return _choleskyFactor(L, upper), all(isfinite, L)
+end
+
+function columnQR(::FaerBackend, A::AbstractMatrix; full::Bool = false
+                  )::Tuple{Matrix, Matrix}
+    T, (m, n) = eltype(A), size(A)
+    k = min(m, n)
+    k == 0 && return Matrix{T}(I, m, full ? m : 0), zeros(T, full ? m : 0, n)
+    Q, R = Matrix{T}(undef, m, full ? m : k), Matrix{T}(undef, k, n)
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A Q R _faerQr!(_faerView(A), _faerView(Q),
+                                         _faerView(R))
+    _checkFaerStatus(status, "columnQR")
+    return _qrFactors(Q, R)
 end
 
 function hermitianEigen(::FaerBackend, A::AbstractMatrix)::Tuple{Vector, Matrix}
@@ -127,6 +190,35 @@ function hermitianEigenvalues(::FaerBackend, A::AbstractMatrix)::Vector
         error("faer's Hermitian eigensolver did not converge")
     _checkFaerStatus(status, "hermitianEigenvalues")
     return issorted(values) ? values : sort!(values)
+end
+
+function singularDecomposition(::FaerBackend, A::AbstractMatrix
+                               )::Tuple{Matrix, Vector, Matrix}
+    m, n = size(A)
+    T, k = eltype(A), min(m, n)
+    U, σ, V = Matrix{T}(undef, m, k), Vector{real(T)}(undef, k),
+              Matrix{T}(undef, n, k)
+    k == 0 && return U, σ, V
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A U V _faerSingular!(_faerView(A), σ, _faerView(U),
+                                               _faerView(V))
+    status == _faerNoConvergence &&
+        error("faer's singular value decomposition did not converge")
+    _checkFaerStatus(status, "singularDecomposition")
+    return U, σ, V
+end
+
+function singularValues(::FaerBackend, A::AbstractMatrix)::Vector
+    σ = Vector{real(eltype(A))}(undef, min(size(A)...))
+    isempty(σ) && return σ
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A _faerSingularValues!(_faerView(A), σ)
+    status == _faerNoConvergence &&
+        error("faer's singular value decomposition did not converge")
+    _checkFaerStatus(status, "singularValues")
+    return σ
 end
 
 function hermitianInertia(::FaerBackend, A::AbstractMatrix)::NTuple{3, Int}
@@ -236,6 +328,12 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
     eigenvaluesName = Symbol("faerHermitianEigenvalues", suffix)
     lbltName = Symbol("faerLblt", suffix)
     lbltFactorsName = Symbol("faerLbltFactors", suffix)
+    triangularName = Symbol("faerTriangularSolve", suffix)
+    unitLowerInverseName = Symbol("faerUnitLowerInverse", suffix)
+    singularName = Symbol("faerSingular", suffix)
+    singularValuesName = Symbol("faerSingularValues", suffix)
+    choleskyFactorName = Symbol("faerCholeskyFactor", suffix)
+    qrName = Symbol("faerQr", suffix)
     @eval begin
         function _faerMatmul!(C::_FaerView{$T}, A::_FaerView{$T},
                               B::_FaerView{$T}, α::$RealT,
@@ -274,6 +372,42 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
                   inverse, X.pointer, X.cols, X.rowStride, X.colStride)
         end
 
+        function _faerTriangularSolve!(A::_FaerView{$T}, lower::Bool,
+                                       unit::Bool, X::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(triangularName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t, Bool, Bool, Bool,
+                   Ptr{$T}, Csize_t, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.rowStride, A.colStride, lower, unit,
+                  A.conjugate, X.pointer, X.cols, X.rowStride, X.colStride)
+        end
+
+        function _faerUnitLowerInverse!(L::_FaerView{$T},
+                                        X::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(unitLowerInverseName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  L.pointer, L.rows, L.rowStride, L.colStride,
+                  X.pointer, X.rowStride, X.colStride)
+        end
+
+        function _faerCholeskyFactor!(A::_FaerView{$T},
+                                      L::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(choleskyFactorName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.rowStride, A.colStride,
+                  L.pointer, L.rowStride, L.colStride)
+        end
+        function _faerQr!(A::_FaerView{$T}, Q::_FaerView{$T},
+                          R::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(qrName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  Q.pointer, Q.cols, Q.rowStride, Q.colStride,
+                  R.pointer, R.rowStride, R.colStride)
+        end
         function _faerCholeskySolve!(A::_FaerView{$T},
                                      X::_FaerView{$T})::Cint
             ccall(($(QuoteNode(choleskyName)), _faerLibrary), Cint,
@@ -297,6 +431,26 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
             ccall(($(QuoteNode(eigenvaluesName)), _faerLibrary), Cint,
                   (Ptr{$T}, Csize_t, Cssize_t, Cssize_t, Ptr{$RealT}),
                   A.pointer, A.rows, A.rowStride, A.colStride, values)
+        end
+
+        function _faerSingular!(A::_FaerView{$T}, values::Vector{$RealT},
+                                U::_FaerView{$T}, V::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(singularName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$RealT}, Ptr{$T}, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  values, U.pointer, U.rowStride, U.colStride,
+                  V.pointer, V.rowStride, V.colStride)
+        end
+
+        function _faerSingularValues!(A::_FaerView{$T},
+                                      values::Vector{$RealT})::Cint
+            ccall(($(QuoteNode(singularValuesName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$RealT}),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  values)
         end
 
         function _faerLblt!(A::_FaerView{$T}, diagonal::Vector{$RealT},
