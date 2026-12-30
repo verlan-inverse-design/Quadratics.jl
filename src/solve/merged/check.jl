@@ -34,6 +34,9 @@ function _mergedCheck(method::InertiaCount, q::Quadratic,
     _rangeExponent(q) === nothing || return nothing
     kept === nothing ||
         return _countedVerdict(method, kept.point, kept.quadratic)
+    # (A part that is not finite is refused as by the bordered systems:
+    # `_mergedSetup`.)
+    _checkFinite(_pointwiseNorm(q))
     # (The point's kind is known when it is made: what follows is compiled
     # for the point that arrives, `_mergedSetup`.)
     point = Base.inferencebarrier(_mergedPoint)(
@@ -58,7 +61,7 @@ function _countedVerdict(method::InertiaCount, point,
     status === :singular && !all(isfinite, bracket) && return nothing
     return EigenResult(nothing, nothing, NaN, status, counts, 0,
                        negativeCount, _pointwiseError(point),
-                       _factorColumns(point), bracket,
+                       _factorColumns(point, working), bracket,
                        (; merged = point.done), taken[])
 end
 

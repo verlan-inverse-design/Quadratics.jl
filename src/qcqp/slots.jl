@@ -155,15 +155,18 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     # factor that it keeps from point to point. What it declines goes on as
     # every direct solve.
     # (The checks are the direct solve's own: the rules' before it, as
-    # `_solveKeepingSetup!` makes it, and after a decline the refusal of
-    # rule parts beside equalities or a span, which the bordered systems
-    # do not hold: `_directSolves!`.)
+    # `_solveKeepingSetup!` makes it, and after a decline the refusal of a
+    # wall's span beside rule parts, which the bordered systems do not
+    # take: `_directSolves!`. A slot beyond the direct methods' range they
+    # refuse themselves, by name.)
     _takesMerged(method, s) && _checkRules(s.quadratic, "solve!")
-    merged = !_takesMerged(method, s) ? nothing :
+    merged = _takesMerged(method, s) ?
              _mergedSolves!(s.x, Ŷ, s.quadratic, Ŵ, method, ws; wall = span,
-                            held = setup === nothing ? nothing : setup.factor)
-    merged === nothing && _isMerged(method) &&
-        _declinedBesideRules(s.quadratic, span)
+                            held = setup === nothing ? nothing :
+                                   setup.factor) :
+             _isMerged(method) && _isChunked(s.blockPlan) ? :chunks : nothing
+    merged isa Symbol && _declinedSpan(s.quadratic, span, merged, "solve!")
+    merged isa Tuple || (merged = nothing)
     q = merged === nothing ? _structural(L, s, setup) : s.quadratic
     if merged !== nothing
         stationary, fields, made = merged
@@ -1204,7 +1207,8 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
     here = _sameDevice(Z, s.x) && _sameDevice(G, s.x)
     # By the merged solve, through the setup of the slot's solve or one
     # made here, of the slot's quadratic as it is assembled.
-    merged = here ? _mergedSlotSetup(s, method, wall, kept) : nothing
+    merged = here && _takesColumns(s.quadratic, G) ?
+             _mergedSlotSetup(s, method, wall, kept) : nothing
     if merged !== nothing
         _checkSolution(s.quadratic, Z, G, "Y")
         _checkUnaliased(s.quadratic, G, Z)

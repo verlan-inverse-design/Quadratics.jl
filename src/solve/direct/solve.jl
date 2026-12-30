@@ -98,13 +98,15 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
     # (src/solve/merged/setup.jl), unless the caller's block plan splits
     # the quadratic into chunks; where it declines, the bordered systems,
     # on the solved form, which the entries leave to be made here
-    # (`_solveEntry`).
+    # (`_solveEntry`): but for a wall's span beside rule parts, which they
+    # do not take (`_declinedSpan`).
     if method.merged
-        if plan === nothing || !_isChunked(plan)
-            merged = _mergedSolves!(x, Y, given, W, method, workspace; wall)
-            merged === nothing || return merged
-        end
-        _declinedBesideRules(given, wall)
+        merged = :chunks
+        (plan === nothing || !_isChunked(plan)) &&
+            (merged = _mergedSolves!(x, Y, given, W, method, workspace;
+                                     wall))
+        merged isa Symbol || return merged
+        _declinedSpan(given, wall, merged, "solve")
         if q === given
             q = _solvedForm(given)
             plan = _solvedPlan(given, q, plan, method)
@@ -126,18 +128,39 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
     return stationary, fields, setup
 end
 
-# A quadratic with rule parts that the merged solve declined beside
-# equalities or a wall's span is refused: the bordered systems of rule
-# parts hold neither.
-function _declinedBesideRules(q::Quadratic, wall)::Nothing
-    (q.rules !== nothing && (_hasEqualities(q) || wall !== nothing)) &&
-        throw(ArgumentError(
-            "solve: the direct solve does not take this quadratic's rule " *
-            "parts beside its equalities or a wall's span (a rule over " *
-            "variable fields, couplings that do not compose with it, or a " *
-            "singular system); ConjugateGradient does, by products"))
-    return nothing
+# A wall's span beside rule parts is the merged solve's alone among the
+# direct solves (`_ruleSpanPoint`): where it declines such a quadratic
+# (`declined`: why, as `_mergedSolves!` says it) the solve is refused, by
+# name and with the reason, as the bordered systems refuse the span there
+# (`_checkSpanRules`). Whatever else it declines the bordered systems
+# take: equalities beside rule parts too, which their systems hold with the
+# other columns of the compressed core (on 2026-12-30, of 189 quadratics
+# of the tests' rule shapes held to two equalities, in Float64, ComplexF64
+# and Twice64, every count exact and every solution within a few ε times
+# its condition number).
+function _declinedSpan(q::Quadratic, wall, declined::Symbol,
+                       operation::String)::Nothing
+    (q.rules !== nothing && wall !== nothing) || return nothing
+    throw(ArgumentError(
+        "$operation: the merged solve does not take this quadratic " *
+        "($(_declineName(q, declined))), and the bordered systems do not " *
+        "eliminate the wall's span with rule parts; ConjugateGradient and " *
+        "WallComplement do, by products"))
 end
+# What the merged solve declines, for a refusal's message.
+_declineName(q::Quadratic, declined::Symbol)::String =
+    declined === :eltype ?
+        "the element type $(eltype(q)) is beyond the machine's floats" :
+    declined === :columns ?
+        "columns of a wider element type than the quadratic's" :
+    declined === :chunks ? "a block plan's chunks" :
+    declined === :rules ?
+        "the direct solve of the quadratic without its factor groups " *
+        "does not solve it" :
+    declined === :singular ? "a singular system" :
+    declined === :equalities ?
+        "equalities beside columns whose basis has no factor" :
+    "no entry of the diagonal is positive"
 
 # What every right-hand side of a direct solve shares, at σ = 0 (with
 # couplings, in the factor basis of P = T D_T Tᴴ): the shifted systems, the

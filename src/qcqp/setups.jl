@@ -92,23 +92,28 @@ end
 # caller holds of the slot's solve where it serves (the same options, the
 # status counts aside, and the same span), and otherwise a new one, without
 # the counts of the status, from what the caller's `SolveSetup` keeps of the
-# columns' factor from point to point. Nothing for another method, on a
-# block plan's chunks, where the caller holds a setup of the bordered
-# systems for the slot as it is (the merged solve declined it then), and
-# where the merged solve declines.
+# columns' factor from point to point: also where the caller holds a merged
+# setup that does not serve (other options, another span), or the set-up of
+# a method by products. Nothing for another method, on a block plan's
+# chunks, where the caller holds a direct setup of the bordered systems for
+# the slot as it is (the merged solve declined the slot at its solve, or
+# the caller solved without the option: the bordered systems go on from
+# theirs), and where the merged solve declines.
 function _mergedSlotSetup(s::_EvalSlot, method,
                           wall::Union{Nothing, AbstractMatrix} = nothing,
                           setup::Union{Nothing, SolveSetup} = nothing
                           )::Union{Nothing, _MergedSetup}
     _takesMerged(method, s) || return nothing
     kept = _keptSetup(s, setup)
-    if kept !== nothing
-        return kept isa _MergedSetup &&
-               _sameSetup(_setupMethod(kept), method) &&
-               _sameSpan(kept, wall) ? kept : nothing
+    if kept isa _MergedSetup
+        _sameSetup(_setupMethod(kept), method) && _sameSpan(kept, wall) &&
+            return kept
+    elseif kept !== nothing && _setupMethod(kept) isa DirectSolve
+        return nothing
     end
-    return _mergedSetup(_withoutStatusCounts(method), s.quadratic; wall,
+    made = _mergedSetup(_withoutStatusCounts(method), s.quadratic; wall,
                         held = setup === nothing ? nothing : setup.factor)
+    return made isa _MergedSetup ? made : nothing
 end
 
 # Whether a slot's solve by `method` is the merged solve's to try: its

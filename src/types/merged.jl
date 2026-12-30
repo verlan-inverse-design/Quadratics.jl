@@ -206,8 +206,9 @@ end
 # realification of a mixed one), the method, the bound of ‖A‖, the
 # projector of that quadratic's equalities, the wall's span as it was
 # named (a copy; nothing without one), the count of A's negative
-# eigenvalues with the status that it gives, and how many of the status's
-# counts were taken again in the wide type.
+# eigenvalues with the status that it gives, how many of the status's
+# counts were taken again in the wide type, and the rank of the columns
+# that the point holds (`_factorColumns`).
 struct _MergedSetup{TP, TQ<:Quadratic, TE, TS}
     point::TP
     quadratic::TQ
@@ -218,6 +219,7 @@ struct _MergedSetup{TP, TQ<:Quadratic, TE, TS}
     negativeCount::Union{Nothing, Int}
     status::Symbol
     reformations::Int
+    coreRank::Int
 end
 
 # The term of a column's sum in the wide type TW, conj(u)x of an entry u of

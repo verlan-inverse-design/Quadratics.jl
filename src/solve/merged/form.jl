@@ -58,6 +58,16 @@ function _forget!(held::_HeldFactor, keys)::Nothing
     return nothing
 end
 
+# The direct methods' refusal of a part of A that is not finite
+# (`_checkFinite`) for the columns and the cores of a form, where their
+# Gram matrix and core are read on the host (`arrays`): the merged solve
+# forms no bound of ‖A‖ before its point, and this costs no pass over the
+# rows. (The pointwise part's is `_mergedSetup`'s, before a point is made.)
+function _checkFiniteForm(arrays...)::Nothing
+    all(A -> all(isfinite, A), arrays) || _checkFinite(NaN)
+    return nothing
+end
+
 # The matrices as the diagonal blocks of one, in the element type S.
 function _blockDiagonal(::Type{S}, parts::Vector)::Matrix{S} where {S}
     M = zeros(S, sum(A -> size(A, 1), parts; init = 0),
@@ -148,10 +158,12 @@ function _bareForm(q::Quadratic{T})::NamedTuple where {T}
     p = sum(g -> size(g.U, 2), hard; init = 0)
     F, φ, _ = _stackedGroups(
         q, hard, n, g -> _supportRows(collect(1:n), q.layout, g.support))
+    gram = Matrix(_onHost(multiply(F', F)))
+    _checkFiniteForm(gram)
     return (; U′ = similar(F, T, n, 0), R̃ = zeros(TW, 0, 0),
             β̃ = zeros(TW, 0), C = zeros(T, 0, 0), rows = collect(1:n),
             left = falses(0), rounding = 0, basis = nothing,
-            columns = nothing, gram = Matrix(_onHost(multiply(F', F))),
+            columns = nothing, gram,
             full = nothing, fullColumns = () -> nothing,
             F = p == 0 ? nothing : F, φ = Vector{T}(_onHost(φ)),
             stored = nothing)
@@ -215,6 +227,9 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
     part = Tuple(a isa AbstractArray ? _onHost(a) : a
                  for a in _basisParts(qe, g, beside, hold, nothing))
     C = Matrix(part[end-1])
+    # (The Gram matrix, or of a held basis the products of the columns that
+    # changed, and the core: finite, or refused.)
+    _checkFiniteForm(part[1], C)
     β = Vector(part[end][axes(C, 1)])
     # (As `_onColumnBasis` chooses the groups it reads: one column alone is
     # read where equalities stand beside it.)

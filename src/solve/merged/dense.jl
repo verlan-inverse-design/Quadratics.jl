@@ -104,6 +104,7 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         sizes .+= multiply(absY', multiply(Float64.(abs.(C)), absY))
     end
     A = (A .+ A') ./ 2
+    all(isfinite, A) || return nothing
     F = factorLU(A)
     F.info == 0 || return nothing
     inverse = _luSolution(F, Matrix{TW}(I, k, k))

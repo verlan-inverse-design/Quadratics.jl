@@ -35,7 +35,10 @@
 # in factored form (`_ruleErrors`), asked for or not.
 # :rules where the package's direct method refuses the bare quadratic (a
 # rule over variable fields, couplings that do not compose) or does not
-# solve it for the columns; :singular where the small system is.
+# solve it for the columns; :singular where the small system is. With
+# `declines = false` what that method throws is thrown on, for a caller
+# whose quadratic the bordered systems will not be asked for, so that the
+# refusal reaches its caller by name (a wall's span: `_ruleSpanPoint`).
 #
 # `method`: the caller's direct method. The solves of 𝒫 are its own by the
 # bordered systems (`_ruleMethod`): its factorization of the pointwise
@@ -46,7 +49,8 @@
 function _rulePoint(q::Quadratic{T};
                     held::Union{Nothing, _HeldFactor} = nothing,
                     amplification::Real = 16,
-                    method::Union{Nothing, DirectSolve} = nothing
+                    method::Union{Nothing, DirectSolve} = nothing,
+                    declines::Bool = true
                     )::Union{Symbol, _RulePoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
@@ -64,8 +68,8 @@ function _rulePoint(q::Quadratic{T};
                                       k == 0 ? nothing : setup.QE, method,
                                       workspace, Workspace()))
     catch err
-        err isa Union{RuleUnsupportedError, RuleCouplingError,
-                      ArgumentError} || rethrow()
+        (declines && err isa Union{RuleUnsupportedError, RuleCouplingError,
+                                   ArgumentError}) || rethrow()
         return :rules
     end
     (all(isfinite, x₀) && all(isfinite, Y)) || return :rules
@@ -297,23 +301,33 @@ end
 #
 #     i₋(A on the subspace) = i₋(𝒫) + i₊(Γ) − i₊(W) − p,
 #
-# with Γ's inertia read after the congruence by diag(W, I), for a core W
-# that is not singular (nothing otherwise). Not certified.
+# for a core W that is not singular, with Γ's inertia read after the
+# congruence by diag(W, I). A core holds only its range: with W = VΛVᴴ on
+# it (the eigenvalues beyond the wide type's resolution of the largest,
+# `_dependenceThreshold`), U′WU′ᴴ = (U′V)Λ(U′V)ᴴ, and the formula is that of
+# the columns U′V with the core Λ, so that a direction which the core does
+# not hold (a column without a core) is left out, as it adds nothing to A.
+# Not certified.
 function _pointCount(point::_RulePoint{T, RealT, TW}
                      )::Union{Nothing, Int} where {T, RealT, TW}
     point.count === nothing && return nothing
     (; setup, W) = point
     p, k = setup.p, size(setup.QE, 2)
     k == 0 && return point.count
-    core = hermitianInertia(W)
-    core[3] == 0 || return nothing
     G = multiply(multiply(setup.TEw', point.N), setup.TEw)
     hard, soft = 1:p, p+1:k
-    WG = multiply(W, G[soft, :])
-    Γ = [W .+ multiply(WG[:, soft], W)   WG[:, hard];
-         multiply(G[hard, soft], W)      G[hard, hard]]
-    return point.count + hermitianInertia((Γ .+ Γ') ./ 2)[1] -
-           core[1] - p
+    λ, V = isempty(soft) ? (real(TW)[], zeros(TW, 0, 0)) :
+           hermitianEigen(hermitianPart(W))
+    held = findall(>(_dependenceThreshold(real(TW)) *
+                     maximum(abs, λ; init = zero(real(TW)))), abs.(λ))
+    isempty(held) && p == 0 && return point.count
+    Λ = λ[held]
+    VΛ = V[:, held] .* transpose(Λ)
+    ΛG = multiply(Matrix(VΛ'), G[soft, :])
+    Γ = [Diagonal(Λ) .+ multiply(ΛG[:, soft], VΛ)   ΛG[:, hard];
+         multiply(G[hard, soft], VΛ)                 G[hard, hard]]
+    return point.count + hermitianInertia(hermitianPart(Γ))[1] -
+           count(>(0), Λ) - p
 end
 # (No certificate with rule parts: every count is open, and a solve's
 # status is read from the count above, `_mergedStatus`.)
@@ -409,7 +423,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                                         _equalityProjector(q))))
     K = size(Z, 2)
     held = _heldToSpan(q, Z)
-    inner = _rulePoint(held; amplification, method)
+    inner = _rulePoint(held; amplification, method, declines = false)
     inner isa Symbol && return inner
     none = zeros(T, n)
     products(X::Matrix)::Matrix{TW} =
