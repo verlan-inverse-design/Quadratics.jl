@@ -1902,8 +1902,10 @@ DEBUGGING &&
               check.bracket[1] <= check.λ <= check.bracket[2]
         @test check.negativeCount == check₀.negativeCount
         @test definiteCheck(q; method = InertiaCount(T)).status === :notConcave
-        # By the merged solve and its counts, the same.
+        # By the merged solve, which takes the rescaled quadratic, and its
+        # counts, the same.
         merged = solve(q; method = DirectSolve(T; merged = true))
+        @test haskey(merged.details, :merged)
         @test merged.status === x.status && close(Array(merged.x), Array(x₀.x))
         @test definiteCheck(q; method = InertiaCount(T; merged = true)
                             ).status === :notConcave
