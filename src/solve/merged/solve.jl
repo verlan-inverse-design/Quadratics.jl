@@ -142,8 +142,11 @@ function _mergedPoint(q::Quadratic{T};
                           nothing
                       )::Union{Symbol, _FactoredPoint, _DensePoint, _SpanPoint,
                           _RulePoint, _SplitPoint, _HostPoint} where {T}
-    # (On a device: a wall's span on the host, whole.)
-    _isOnDevice(q) && wall !== nothing &&
+    # (On a device: a wall's span and rule parts on the host, whole, the
+    # quadratic as it was given. A mixed one is realified there: its
+    # realification's rule parts keep their parameters in the complex
+    # type, and moved by `adapt` it would come out a complex quadratic.)
+    _isOnDevice(q) && (wall !== nothing || q.rules !== nothing) &&
         return _hostPoint(q, _mergedPoint; held, wall, amplification, method)
     # (Blocks that nothing joins are quadratics of their own, a span beside
     # them each one's own part of it.)
@@ -151,9 +154,6 @@ function _mergedPoint(q::Quadratic{T};
     length(parts) > 1 &&
         return _splitPoint(q, parts; held, wall, amplification, method)
     q = _workingQuadratic(q)
-    # (On a device: rule parts on the host, whole.)
-    _isOnDevice(q) && q.rules !== nothing &&
-        return _hostPoint(q, _mergedPoint; held, amplification, method)
     if q.rules !== nothing
         # (With a wall's span, the rule's own span point: `_ruleSpanPoint`.)
         wall === nothing ||

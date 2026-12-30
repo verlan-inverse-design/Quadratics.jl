@@ -231,6 +231,16 @@ function _ruleStatus(found::Int, point, working::Quadratic,
     (below === nothing || below == 0) && return nothing, :singular
     return below == found ? found : nothing, :notConcave
 end
+# (A device's quadratic with rule parts has its point on the host, with the
+# quadratic as it was given: the points at the window's ends are made
+# there, of that one's working quadratic.)
+_ruleStatus(found::Int, point::_HostPoint, working::Quadratic,
+            method::DirectSolve; wall = nothing,
+            held::Union{Nothing, _HeldFactor} = nothing
+            )::Tuple{Union{Nothing, Int}, Symbol} =
+    _ruleStatus(found, point.point, _workingQuadratic(point.quadratic),
+                method; wall = wall === nothing ? nothing : _onHost(wall),
+                held)
 
 # A point's counter with the tally of the counts that it took again in the
 # wide type (`_Count.reformed`, as the bordered systems' counts carry
