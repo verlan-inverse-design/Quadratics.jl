@@ -121,7 +121,7 @@ include("solve/direct/range.jl")     # the range by powers of two
 include("solve/splitSolve.jl")       # and the solve of given columns
 
 # The merged solve: the columns' basis and their factor as one.
-include("solve/merged/solve.jl")     # a quadratic's point and its solve,
+include("solve/merged/solve.jl")     # a quadratic's point,
 include("solve/merged/form.jl")      # the groups on the basis,
 include("solve/merged/factor.jl")    # the columns' factor,
 include("solve/merged/point.jl")     # the point at a diagonal, its guard,
