@@ -206,7 +206,7 @@ Errors of $\mathbf{x}$ in $\varepsilon$ against BigFloat solutions (320 bits) of
 
 ## What it costs
 
-`cost.jl`, the least of five calls; the package's backend is faer, sequential. The machine was shared with another session (a load of 1 to 4 beside these runs), so the figures move by about a tenth. Times in ms. The sizes' and the parts' tables are of 2026-12-30 (`b88346d`, the wide core summed over its entries); the points' table and the dual solves' are of the day before, when the core was formed by whole products unless a row says by its entries.
+`cost.jl`, the least of five calls; the package's backend is faer, sequential. The machine was shared with another session (a load of 1 to 4 beside these runs), so the figures move by about a tenth. Times in ms. The tables are of 2026-12-30: the sizes' and the parts' at `b88346d` (the wide core summed over its entries), the points' and the dual solves' at `b17d9c5` (the device's code in).
 
 One Julia thread and one BLAS thread, on a performance core:
 
@@ -251,14 +251,30 @@ At the points of dual solves (`cost.jl points`, 319 points of 20 dual solves, ea
 
 | | joint, n = 12 | own, n = 12 | joint, n = 20 | own, n = 20 |
 |---|---|---|---|---|
-| `solve(q)` (ms) | 0.19 | 0.24 | 0.16 | 0.19 |
-| `columnSolve`, its rounds | 0.84 | 0.58 | 0.89 | 0.66 |
-| factored form, all made at the call | 0.87 | 0.67 | 0.91 | 0.69 |
-| factored form, held, core by its entries | 0.79 | 0.60 | 0.78 | 0.57 |
-| the same with one round | 0.93 | 0.72 | 0.96 | 0.71 |
-| merged as it chooses | 0.53 | 0.35 | 0.90 | 0.67 |
+| `solve(q)` (ms) | 0.20 | 0.24 | 0.16 | 0.19 |
+| the package at a point, its bases held | 1.06 | 1.00 | 1.02 | 0.97 |
+| `columnSolve`, its rounds | 0.85 | 0.58 | 0.89 | 0.68 |
+| factored form, all made at the call | 0.96 | 0.79 | 1.12 | 0.84 |
+| factored form, basis and factor held | 0.94 | 0.78 | 1.04 | 0.76 |
+| the same with one round | 1.17 | 0.98 | 1.33 | 1.00 |
+| merged as it chooses | 0.55 | 0.40 | 1.07 | 0.81 |
 
-As it chooses, the solve is the dense one at 12 variables (22 stored columns) and the factored form at 20 (the records' label says "dense here" for both). Holding gains little there: the columns change between outer steps, and the factor was made again at 306 of 319 points. The package's own held point costs what its fresh solve does (0.95 to 1.04). Four threads change none of these by more than 0.04.
+As it chooses, the solve is the dense one at 12 variables (22 stored columns) and the factored form at 20. Holding gains little there: the columns change between outer steps, and the factor was made again at 306 of 319 points. Four threads change none of these by more than 0.08 (`results/cost-points-4threads.txt`).
+
+*These points cost the factored form more than they did the day before.* The table of 2026-12-29 (`c4181fb`) had 0.79, 0.60, 0.78 and 0.57 for the held point and 0.93, 0.72, 0.96 and 0.71 with a round, and 0.53, 0.35, 0.90 and 0.67 as the solve chooses: it was taken before the parts beyond a diagonal and groups, the sets of groups and the device's code were built, and a point of twenty rows, where a solve is 0.16 ms, paid for each. The same record (`joint`, $n = 20$, 65 points) at eight commits of this branch, the folder as it stood at each on the same package (`results/points-by-commit.txt`; ms a point):
+
+| commit | held point (ms) | with one round (ms) | `solve(q)` (ms) |
+|---|---|---|---|
+| `c4181fb` | 0.125 | 0.154 | 0.162 |
+| `264e870` | 0.128 | 0.163 | 0.163 |
+| `02adbf3` | 0.143 | 0.178 | 0.167 |
+| `b88346d` | 0.147 | 0.189 | 0.161 |
+| `6613958` | 0.151 | 0.187 | 0.164 |
+| `2c42545` | 0.158 | 0.206 | 0.164 |
+| `1d41b5e` | 0.163 | 0.210 | 0.160 |
+| `b17d9c5` | 0.165 | 0.213 | 0.166 |
+
+A basis for each set of groups (`02adbf3`) added 0.015 ms to a held point, the arrays over the rows as the host's or a device's (`2c42545`, `1d41b5e`) 0.012 ms, and a round adds 0.048 ms to a held point where it added 0.029 at first and 0.036 before the device's code; `solve(q)` did not move. The device's code changed no record of this folder on the host by a bit, so its part is not arithmetic: it is what the code does around the passes over the rows, which at twenty rows is most of a point. It has not been profiled here, and is the port's to take back (*What is open*).
 
 Where the dense solve is the faster (`crossover.jl`; fractions of `solve(q)`):
 
@@ -320,10 +336,10 @@ Each part costs about what `solve(q)` costs. Three lines had stood apart, and tw
 
 | | per dual solve, median | range | summed |
 |---|---|---|---|
-| `joint` | 0.27 | 0.19 to 0.68 | 0.30 |
-| `own` | 0.14 | 0.08 to 0.94 | 0.20 |
+| `joint` | 0.29 | 0.16 to 0.65 | 0.34 |
+| `own` | 0.15 | 0.08 to 1.09 | 0.21 |
 
-(Left out of `own`: its first solve, in which the package's path compiles for 51 s, and one in which the merged solve's factored path with a span compiles for 7 s. With `MERGED_ROUNDS=0` the figures are the same to 0.01. At one BLAS thread on both sides, which the restructuring session asked for since OpenBLAS's threads wait on each other in the basis's small triangular solves: medians 0.30 and 0.15, summed 0.32 and 0.20, the package's seconds unchanged; so these are not those waits.) The column factor's solves cost 3.6 to 4.3 times the package's there. Three cautions on reading these.
+(Left out of `own`: its first solve, in which the package's path compiles for 52 s, and one in which the merged solve's factored path with a span compiles for 8 s. The record is of 2026-12-30 at `b17d9c5`; on 2026-12-29 (`c4181fb`) the medians were 0.27 and 0.14 and the sums 0.29 and 0.19, the slots' points costing the merged solve a tenth less then, as above. With `MERGED_ROUNDS=0` the figures of that day were the same to 0.01. At one BLAS thread on both sides, which the restructuring session asked for since OpenBLAS's threads wait on each other in the basis's small triangular solves (`results/dual-walled-rounds1-blas1.tsv`, of 2026-12-29): medians 0.30 and 0.15, summed 0.32 and 0.20, the package's seconds unchanged; so these are not those waits.) The column factor's solves cost 3.6 to 4.3 times the package's there. Three cautions on reading these.
 
 - *The slots are small.* A slot has 12 variables and 22 stored columns, and 3785 of the 3921 slot solves of `own` took the dense solve (the others, 136, the factored form with the span); so this is mostly the dense solve in the wide type against the package's direct method on a dozen rows. What the factored form costs is in the tables above.
 - *The work is not the same.* The package's slot solves also certify their counts, which the merged solve was not asked for there.
@@ -441,6 +457,7 @@ A held point is some forty launches, most of them the guard's sums, each of whic
 - **The wide core** is summed over the entries that are not zero (`coreByEntries`), 2 to 2.5 times faster than the whole products on real columns and fifty times on complex ones; the package's `_wideCore` (its pull request 56) is that sum and takes both copies' place once it is merged. In a dual solve the core is linear in the multipliers, so the families' wide cores on the basis could be formed with the basis and only added at a point.
 - **As many independent columns as rows, on 17 to 256 free rows.** The default makes the basis and a point, finds more than half the rows raised, and only then goes to the dense solve: 1.8 to 6.3 times `solve(q)` at 20 to 64 rows, where the dense solve alone is 0.8 to 4.3. The columns' rank could be told from their Gram matrix before the basis is made. (The stored columns' number does not tell it: at the dual solves' points of 20 variables there are 38 and no row is raised.)
 - **A written column** makes the package's basis join it behind the held columns, whose part of `L` stays. The factor is made again whole here; only the new columns need the triangular solve.
+- **Points of a dozen or twenty rows** cost the factored form a third more than they did before the parts beyond a diagonal and groups, the sets of groups and the device's code were built: 0.165 ms for a held point of twenty rows where it was 0.125, and 0.213 with a round for 0.154 (*What it costs*, the table by commits). The dual solves' slots are of that size. Where it goes has not been profiled.
 - **The rounds' cost.** A round is two residuals of each kind, each a few products over the rows in the wide type. One residual would do where the first correction is known to contract.
 - **A row with a tiny entry that the cores leave soft** makes $\kappa(\mathbf{N})$ large without being amplified. Four such programs ($\kappa(\mathbf{N})$ of $10^{9}$ and $10^{12}$) solved to under $\varepsilon$; no bound says they must.
 

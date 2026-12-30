@@ -1,0 +1,17 @@
+The points of dual solves at eight commits of claude/merged-basis-factor (2026-12-30):
+experimental/mergedFactor and experimental/columnFactor as they stood at each commit, on the
+same package (the branch's, unchanged between them), `cost.jl points` on joint-1e-4-n20.jls
+(65 points of 4 dual solves, n = 20), one Julia thread and one BLAS thread on a performance
+core, the least of a few calls a point. The held point is the factored form with the basis and
+the factor held and the wide core by its entries.
+
+| commit | held point (ms) | with one round (ms) | `solve(q)` (ms) |
+|---|---|---|---|
+| `c4181fb` | 0.125 | 0.154 | 0.162 |
+| `264e870` | 0.128 | 0.163 | 0.163 |
+| `02adbf3` | 0.143 | 0.178 | 0.167 |
+| `b88346d` | 0.147 | 0.189 | 0.161 |
+| `6613958` | 0.151 | 0.187 | 0.164 |
+| `2c42545` | 0.158 | 0.206 | 0.164 |
+| `1d41b5e` | 0.163 | 0.210 | 0.160 |
+| `b17d9c5` | 0.165 | 0.213 | 0.166 |
