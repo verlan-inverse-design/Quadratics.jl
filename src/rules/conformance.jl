@@ -337,54 +337,80 @@ function _checkCoupled!(record, guarded, rule::RulePart, ϑ, ::Type{T}, dense,
             A[m + (g - 1) * m + i, 1:m] .+= conj.(column)
         end
     end
-    product = Array(applyA(q, _identityOn(like, T, n)))
-    record(:coupledProducts, norm(product - A) / norm(A), tolerance,
-           "the quadratic's products against its dense form")
-    reference = A \ (b .- U * (C * β))
-    values = sort(real.(eigvals(Hermitian(ComplexF64.(A)))))
-    condition = _denseCondition(A)
-    guarded(:coupledSolve, tolerance * condition, () -> begin
+    names = (products = :coupledProducts, solve = :coupledSolve,
+             counts = :coupledCounts, eigen = :coupledEigen,
+             shiftInvert = :shiftInvertEigen)
+    dense = (; A, reference = A \ (b .- U * (C * β)),
+             values = sort(real.(eigvals(Hermitian(ComplexF64.(A))))),
+             condition = _denseCondition(A), scale)
+    return _checkMethods!(record, guarded, names, q, withheld, () -> q, T,
+                          hasRuleFactorization(rule), dense,
+                          _identityOn(like, T, n), tolerance, "quadratic",
+                          "")
+end
+
+# What the coupled checks share once each has its quadratic and its dense
+# form: the products against the dense form, the direct solve by each route
+# against the dense one, the counts against the dense eigenvalues where the
+# rule factors, and the two Davidson methods against the dense λ_min. The
+# records are named by `names` (products, solve, counts, eigen,
+# shiftInvert). `q` holds the rule and `withheld` the rule with its
+# factorization withheld, so that its methods go by products; `counted()`
+# is the quadratic whose counts are compared (a mixed quadratic's
+# realification), S the element type of the methods, and `factored` whether
+# the rule's factorization serves q. `dense` holds the dense form A, the
+# dense solution `reference`, the eigenvalues `values`, `condition` and the
+# form's `scale`; `identity` is the identity on q's device, and `subject`
+# and `dimensions` word the records.
+function _checkMethods!(record, guarded, names::NamedTuple, q::Quadratic,
+                        withheld::Quadratic, counted, ::Type{S},
+                        factored::Bool, dense::NamedTuple, identity,
+                        tolerance, subject::String,
+                        dimensions::String)::Nothing where {S}
+    RealT = real(S)
+    (; A, reference, values, condition, scale) = dense
+    product = Array(applyA(q, identity))
+    record(names.products, norm(product - A) / norm(A), tolerance,
+           "the $subject's products against its dense form")
+    guarded(names.solve, tolerance * condition, () -> begin
         worst = zero(RealT)
-        for route in (hasRuleFactorization(rule) ? (q, withheld) :
-                                                   (withheld,))
+        for route in (factored ? (q, withheld) : (withheld,))
             x = Array(solve(route).x)
             worst = max(worst, norm(x - reference) / norm(reference))
         end
-        record(:coupledSolve, worst, tolerance * condition,
-               "the direct solve" * (hasRuleFactorization(rule) ?
-                                     " (factored and by MINRES)" :
-                                     " (by MINRES)") *
+        record(names.solve, worst, tolerance * condition,
+               "the direct solve" * (factored ? " (factored and by MINRES)" :
+                                                " (by MINRES)") *
                " against the dense one; threshold scaled by cond(A)")
     end)
-    hasRuleFactorization(rule) && guarded(:coupledCounts, 0, () -> begin
-        systems = _ShiftedSystems(q, DirectEigen(T), Workspace())
+    factored && guarded(names.counts, 0, () -> begin
+        systems = _ShiftedSystems(counted(), DirectEigen(S), Workspace())
         spread = maximum(abs, values) + 1
         shifts = vcat(values[1] - spread,
                       (values[1:end-1] .+ values[2:end]) ./ 2)
         wrong = count(σ -> _countBelow(systems, RealT(σ)).value !=
                            count(<(σ), values), shifts)
-        record(:coupledCounts, wrong, 0,
+        record(names.counts, wrong, 0,
                "shifts with a count other than the dense one, of " *
-               "$(length(shifts))")
+               "$(length(shifts))" * dimensions)
     end)
     eigen = _eigenCheckTolerances(RealT)
-    guarded(:coupledEigen, eigen.threshold, () -> begin
+    guarded(names.eigen, eigen.threshold, () -> begin
         check = definiteCheck(withheld; method = TwoPathDavidson(
-            T; tolerance = eigen.tolerance))
-        record(:coupledEigen, abs(check.λ - values[1]) /
-                              max(abs(values[1]), scale), eigen.threshold,
+            S; tolerance = eigen.tolerance))
+        record(names.eigen, abs(check.λ - values[1]) /
+                            max(abs(values[1]), scale), eigen.threshold,
                "TwoPathDavidson against the dense λ_min")
     end)
     # Shift-and-invert Davidson: the elimination with MINRES on the rule
     # block at its reduced parameter (the rule's preconditioner there, the
     # border and the coupled solve at shifts below λ_min), and with a
     # factorization exact, its bracket certified by counts.
-    guarded(:shiftInvertEigen, eigen.threshold, () -> begin
-        method = ShiftInvertDavidson(T; tolerance = eigen.tolerance)
+    guarded(names.shiftInvert, eigen.threshold, () -> begin
+        method = ShiftInvertDavidson(S; tolerance = eigen.tolerance)
         worst = zero(RealT)
         detail = "ShiftInvertDavidson against the dense λ_min"
-        for route in (hasRuleFactorization(rule) ? (withheld, q) :
-                                                   (withheld,))
+        for route in (factored ? (withheld, q) : (withheld,))
             check = definiteCheck(route; method)
             worst = max(worst, abs(check.λ - values[1]) /
                                max(abs(values[1]), scale))
@@ -398,9 +424,9 @@ function _checkCoupled!(record, guarded, rule::RulePart, ϑ, ::Type{T}, dense,
                 (worst = RealT(Inf);
                  detail *= "; the counted bracket misses it")
         end
-        record(:shiftInvertEigen, worst, eigen.threshold,
-               detail * (hasRuleFactorization(rule) ?
-                         " (by MINRES and factored)" : " (by MINRES)"))
+        record(names.shiftInvert, worst, eigen.threshold,
+               detail * (factored ? " (by MINRES and factored)" :
+                                    " (by MINRES)"))
     end)
     return nothing
 end
@@ -587,64 +613,19 @@ function _checkMixedCoupled!(record, guarded, rule::RulePart, ϑ, K,
     keep = vcat(1:2m, 2m .+ 2 .* (1:auxiliary) .- 1)
     A = _realifiedDense(Ac, zeros(T, nc, nc))[keep, keep]
     A[1:2m, 1:2m] .+= _realifiedDense(zeros(T, m, m), B)
-    product = Array(applyA(q, _identityOn(realLike, RealT, n)))
-    record(:mixedProducts, norm(product - A) / norm(A), tolerance,
-           "the mixed quadratic's products against its dense form")
     v = U * (C * β)
-    reference = A \ (b .- vcat(_realifiedDense(v[1:m]), real.(v[m+1:end])))
-    values = sort(eigvals(Symmetric(Matrix{Float64}(A))))
-    factored = hasImproperFactorization(rule)
-    guarded(:mixedSolve, tolerance * cond(Matrix{Float64}(A)), () -> begin
-        worst = zero(RealT)
-        for route in (factored ? (q, withheld) : (withheld,))
-            x = Array(solve(route).x)
-            worst = max(worst, norm(x - reference) / norm(reference))
-        end
-        record(:mixedSolve, worst, tolerance * cond(Matrix{Float64}(A)),
-               "the direct solve" * (factored ? " (factored and by MINRES)" :
-                                                " (by MINRES)") *
-               " against the dense one; threshold scaled by cond(A)")
-    end)
-    factored && guarded(:mixedCounts, 0, () -> begin
-        systems = _ShiftedSystems(_realification(q), DirectEigen(RealT),
-                                  Workspace())
-        spread = maximum(abs, values) + 1
-        shifts = vcat(values[1] - spread,
-                      (values[1:end-1] .+ values[2:end]) ./ 2)
-        wrong = count(σ -> _countBelow(systems, RealT(σ)).value !=
-                           count(<(σ), values), shifts)
-        record(:mixedCounts, wrong, 0,
-               "shifts with a count other than the dense one, of " *
-               "$(length(shifts)) (real dimensions)")
-    end)
-    eigen = _eigenCheckTolerances(RealT)
-    guarded(:mixedEigen, eigen.threshold, () -> begin
-        check = definiteCheck(withheld; method = TwoPathDavidson(
-            RealT; tolerance = eigen.tolerance))
-        record(:mixedEigen, abs(check.λ - values[1]) /
-                            max(abs(values[1]), scale), eigen.threshold,
-               "TwoPathDavidson against the dense λ_min")
-    end)
-    guarded(:mixedShiftInvert, eigen.threshold, () -> begin
-        method = ShiftInvertDavidson(RealT; tolerance = eigen.tolerance)
-        worst = zero(RealT)
-        detail = "ShiftInvertDavidson against the dense λ_min"
-        for route in (factored ? (withheld, q) : (withheld,))
-            check = definiteCheck(route; method)
-            worst = max(worst, abs(check.λ - values[1]) /
-                               max(abs(values[1]), scale))
-            lower, upper = check.bracket
-            slack = 1e3 * max(eps(RealT), eps(Float64)) * scale
-            isfinite(lower) &&
-                !(lower <= values[1] + slack && upper >= values[1] - slack) &&
-                (worst = RealT(Inf);
-                 detail *= "; the counted bracket misses it")
-        end
-        record(:mixedShiftInvert, worst, eigen.threshold,
-               detail * (factored ? " (by MINRES and factored)" :
-                                    " (by MINRES)"))
-    end)
-    return nothing
+    names = (products = :mixedProducts, solve = :mixedSolve,
+             counts = :mixedCounts, eigen = :mixedEigen,
+             shiftInvert = :mixedShiftInvert)
+    dense = (; A, reference = A \ (b .- vcat(_realifiedDense(v[1:m]),
+                                             real.(v[m+1:end]))),
+             values = sort(eigvals(Symmetric(Matrix{Float64}(A)))),
+             condition = cond(Matrix{Float64}(A)), scale)
+    return _checkMethods!(record, guarded, names, q, withheld,
+                          () -> _realification(q), RealT,
+                          hasImproperFactorization(rule), dense,
+                          _identityOn(realLike, RealT, n), tolerance,
+                          "mixed quadratic", " (real dimensions)")
 end
 
 # The eigenvalue checks' precision constants: the methods' tolerance (on
