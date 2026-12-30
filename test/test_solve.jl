@@ -2739,6 +2739,61 @@ DEBUGGING &&
         @test bound ≈ eigmin(Symmetric(M)) atol = 1e-12
     end
     @test Quadratics._splitBound([1.0], ones(1, 1), zeros(1, 1), -Inf) == -Inf
+    # The search (`_schurBound`, `_bracketedBound`): every point returned
+    # is met, and it ends within the resolution of a point that is not. A
+    # split of one column has its bound in closed form, the root of the
+    # 2 × 2 norms: the search starts there and ends in a few evaluations,
+    # far from the pole γ, beside it and with γ below θ₁.
+    counted(margin, count) = x -> (count[] += 1; margin(x))
+    for RealT in (Float64, BigFloat), (θ, γ, b²) in
+        ((1.0, 3.0, 0.25), (1.0, 1.0 + 1e-9, 1e-12), (2.0, 1.0, 1e-20))
+        θ, γ, b² = RealT(θ), RealT(γ), RealT(b²)
+        root = ((θ + γ) - sqrt((γ - θ)^2 + 4b²)) / 2
+        resolution = 2 * eps(RealT) * max(θ, γ)
+        count = Ref(0)
+        margin = counted(ℓ -> ℓ >= γ ? RealT(-Inf) :
+                              (θ - ℓ) - b² / (γ - ℓ), count)
+        bound = Quadratics._schurBound(margin, θ, γ, b², max(θ, γ))
+        evaluations = count[]
+        @test margin(bound) >= 0
+        @test within(bound, root; atol = 8 * resolution)
+        @test evaluations <= 8
+        # From a guess far below, the same bound.
+        far = Quadratics._bracketedBound(margin, min(θ, γ) - 4, min(θ, γ),
+                                         resolution, γ)
+        @test margin(far) >= 0 && within(far, root; atol = 8 * resolution)
+    end
+    # Whatever the margin, the bisection's count of evaluations at the
+    # most, beyond the secant's steps: on a step, which no secant reads.
+    for edge in (0.3, 1 - 1e-13, 1e-9 - 1), secantSteps in (0, 20)
+        count = Ref(0)
+        step = counted(x -> x <= edge ? 1.0 : -1e200, count)
+        resolution = 2 * eps()
+        bound = Quadratics._bracketedBound(step, -1.0, 1.0, resolution, 1.0;
+                                           secantSteps)
+        @test bound <= edge && edge - bound <= resolution
+        @test count[] <= secantSteps + ceil(Int, log2(2 / resolution)) + 3
+    end
+    # A margin that is met in pieces: the point returned is met.
+    pieces(x) = isodd(floor(Int, 8x)) ? 1.0 : -1.0
+    bound = Quadratics._bracketedBound(pieces, 0.2, 0.8, 2 * eps(), 1.0)
+    @test pieces(bound) >= 0
+    # The guess lowered until it is met, from a point where the margin is
+    # short and from the pole, where it is not finite; hi itself where it
+    # is met; the guess where hi is not above it; nothing where no point is
+    # met.
+    lowered = Quadratics._bracketedBound(x -> -1.0 - x, 5.0, 6.0, 2 * eps(),
+                                         7.0)
+    @test lowered <= -1 && -1 - lowered <= 2 * eps()
+    beside = Quadratics._bracketedBound(x -> x < 1 ? 2.0 - x : -Inf, 1.0,
+                                        1.0, 2 * eps(), 1.0)
+    @test beside < 1 && 1 - beside <= 2 * eps()
+    @test Quadratics._bracketedBound(x -> 1.0, 0.0, 2.0, 2 * eps(), 3.0) ==
+          2.0
+    @test Quadratics._bracketedBound(x -> 1.0 - x, 0.5, 0.25, 2 * eps(),
+                                     3.0) == 0.5
+    @test Quadratics._bracketedBound(x -> -1.0, 0.0, 2.0, 2 * eps(), 3.0) ==
+          -Inf
     # The correction bounds rᴴA⁻¹r, against the exact value in BigFloat, for
     # residuals across the cluster, along it and both.
     q, (values, vectors) = wallQuadratic(rng, Float64, 40, 3, 1e-7)

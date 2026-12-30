@@ -1945,11 +1945,9 @@ end
                   result.bracket[2] + 1e3 * ε(T) * scale
         end
         # The split's bound is tight here, to its allowance for the
-        # products' rounding and to its bisection's resolution: 200
-        # steps at most on an interval of θ₁'s size, which leave the
-        # last bits of BigFloat's 256 (`_bisectedBound`).
-        @test values[1] - split.bracket[1] <=
-              1e3 * ε(T) * scale + ldexp(Float64(values[1]), -198)
+        # products' rounding: its search ends at the rounding of its
+        # matrices (`_schurBound`).
+        @test values[1] - split.bracket[1] <= 1e3 * ε(T) * scale
         # The direct methods, whose systems of rule parts do not hold the
         # columns, refuse by name.
         @test_throws "the Lanczos checks hold them" solve(
