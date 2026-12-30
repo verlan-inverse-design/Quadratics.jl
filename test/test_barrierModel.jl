@@ -380,16 +380,16 @@ DEBUGGING &&
     ones_ = ones(T, n)
     function parts(f)
         family = L.families[f]
-        errors = family.errors!
+        data = family.data
         if family isa DiagonalFamily
-            return [Matrix(Diagonal(RealT.(Array(errors.d₀) .* (1:n .== i))))
+            return [Matrix(Diagonal(RealT.(Array(data.d₀) .* (1:n .== i))))
                     for i in 1:n]
         elseif family isa ProductFamily
-            s, a = Array(errors.s), Array(errors.a)
+            s, a = Array(data.s), Array(data.a)
             return [(Bᵢ = conj(s[i]) * (1:n .== i) * a'; -(Bᵢ + Bᵢ') / 2)
                     for i in 1:n]
         else
-            return [denseA(L, 1) * 0 + Matrix(applyA(adapt(Array, errors.q),
+            return [denseA(L, 1) * 0 + Matrix(applyA(adapt(Array, data.q),
                                                      Matrix{T}(I, n, n)))]
         end
     end
@@ -405,7 +405,7 @@ DEBUGGING &&
         polarized = invoke(Quadratics._crossPairings!,
                            Tuple{AbstractMatrix, Any, Any, AbstractVector,
                                  AbstractMatrix, Quadratics.Workspace},
-                           zeros(RealT, 3, 3), family.errors!, family, xf, Yf,
+                           zeros(RealT, 3, 3), family.data, family, xf, Yf,
                            L.workspaces[1])
         @test polarized ≈ dense rtol = 1e-8 atol = 1e-8 * maximum(dense)
     end
@@ -531,7 +531,7 @@ DEBUGGING &&
                                         B.to(Matrix{T}(Y)), L.workspaces[1])
         polarized = Array(Quadratics._pairings!(
             B.to(zeros(RealT, count, 1 + K, 1 + K)),
-            (E, x, Y) -> family.errors!(E, x, Y), family, xf, Yf,
+            errorsAlone(family), family, xf, Yf,
             Workspace()))
         @test all(abs.(big.(polarized) .- reference) .<=
                   1e3 * eps(RealT) .* maximum(terms; dims = (2, 3)))
@@ -546,7 +546,7 @@ DEBUGGING &&
                                         L.workspaces[1])
         tiny = Array(Quadratics._pairings!(
             B.to(zeros(RealT, count, 1 + K, 1 + K)),
-            (E, x, Y) -> family.errors!(E, x, Y), family, xs, Ys,
+            errorsAlone(family), family, xs, Ys,
             Workspace()))
         reference, terms = exactly(
             () -> densePairings(underlyingConstraints(family), x, small), T)
