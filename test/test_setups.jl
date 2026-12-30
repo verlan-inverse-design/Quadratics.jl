@@ -126,7 +126,7 @@ end
 # A quadratic held to equalities, definite on S's directions and not off
 # them: a diagonal of both signs, a factor group, and the two coordinates
 # of the negative entries held.
-function heldQuadratic(rng, T; n = 20)
+function equalityHeld(rng, T; n = 20)
     RealT = real(T)
     d = RealT.(1 .+ rand(rng, n))
     d[1:2] .= RealT[-3, -2]
@@ -145,7 +145,7 @@ wholeCases(rng, T) =
     [placedCases(rng, T);
      setupCase("with couplings", coupledQuadratic(rng, T, 8.0));
      setupCase("with couplings, indefinite", coupledQuadratic(rng, T, -1.0));
-     setupCase("held to equalities", heldQuadratic(rng, T))]
+     setupCase("held to equalities", equalityHeld(rng, T))]
 
 # A quadratic that a block plan splits into two chunks: six blocks of five
 # coordinates in two clusters of three, a factor group on every block and
@@ -283,7 +283,7 @@ end
 
 # Whether two methods have the same options, the status counts aside
 # (which a setup made for a caller that keeps it leaves out).
-sameOptions(a, b)::Bool =
+sameMethod(a, b)::Bool =
     typeof(a) === typeof(b) &&
     all(name === :statusCounts ||
         isequal(getfield(a, name), getfield(b, name))
@@ -574,7 +574,7 @@ end
         # span as its columns were named, and whether a later call names
         # the same span.
         if asks(:_setupMethod)
-            @test sameOptions(Quadratics._setupMethod(setup), method)
+            @test sameMethod(Quadratics._setupMethod(setup), method)
         end
         if asks(:_setupSpan)
             span = Quadratics._setupSpan(setup)
