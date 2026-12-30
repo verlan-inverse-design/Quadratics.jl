@@ -187,6 +187,11 @@ DEBUGGING &&
         fields = solve(B.to(host), B.to(W); method = merged)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 32
     end
+    # The caller's options of the pointwise factorization reach the point.
+    options = Quadratics.PointwiseFactorization(; pivotThreshold = 0.5)
+    setup = Quadratics._mergedSetup(
+        DirectSolve(T; merged = true, pointwise = options), first(programs))
+    @test setup.point.pointwise.options === options
 end
 
 DEBUGGING &&
@@ -241,6 +246,49 @@ DEBUGGING &&
                                          method = DirectSolve(T))
         result = solve(B.to(held); method = merged)
         @test haskey(result.details, :merged)
+        @test mergedError(result.x, onS(ref), T) <= 64
+    end
+end
+
+DEBUGGING &&
+@testset "the merged solve: a rule block solved by iterations \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # A rule without a factorization: the direct solve of the quadratic
+    # without its factor groups, inside the point, takes the rule block by
+    # MINRES with the caller's rule options; there is no count, and the
+    # status is the residual's, as the bordered systems' is.
+    rng = Xoshiro(67)
+    tolerance = DirectSolve(T).ruleTolerance
+    short = (; ruleIterations = 1, ruleRefinementSteps = 0)
+    for kind in (:operator, :ports)
+        shape = (; kind, factorization = false, preconditioner = :identity,
+                 shift = 6.0)
+        host = ruleQuadratic(rng, T; shape...)
+        ref = heldReference(host)
+        result = solve(B.to(host); method = DirectSolve(T; merged = true))
+        @test haskey(result.details, :merged)
+        @test result.status === :converged
+        @test result.negativeCount === nothing
+        @test result.residual <= tolerance
+        @test mergedError(result.x, onS(ref), T) <= 64
+        # One iteration and no refinement of it: neither path has solved
+        # the rule block, and each says so.
+        bordered = solve(B.to(host); method = DirectSolve(T; short...))
+        @test bordered.status === :maxIterations
+        cut = solve(B.to(host);
+                    method = DirectSolve(T; merged = true, short...))
+        @test haskey(cut.details, :merged)
+        @test cut.status === :maxIterations
+        @test cut.residual > tolerance
+        # Held to equalities, where the package's default is conjugate
+        # gradients on the restricted quadratic.
+        held = ruleQuadratic(rng, T; shape..., extra = sizes ->
+            [Quadratics.Equalities(rnd(rng, T, sum(sizes), 2),
+                                   rnd(rng, T, 2))])
+        ref = heldReference(held)
+        result = solve(B.to(held); method = DirectSolve(T; merged = true))
+        @test haskey(result.details, :merged)
+        @test result.status === :converged
         @test mergedError(result.x, onS(ref), T) <= 64
     end
 end

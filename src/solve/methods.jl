@@ -126,7 +126,11 @@ system.
   number of rounds on the solution's errors in factored form, and
   `statusCounts` whether the count is certified and the status taken from
   it. It holds equalities beside rule parts and eliminates the wall's span
-  beside them, which the bordered systems refuse. Where it declines (a
+  beside them, which the bordered systems refuse. With rule parts the
+  pointwise part and the rule blocks are solved inside it as above, with
+  `pointwise` and the rule options: a rule block solved by MINRES leaves
+  no count, and the status is then `:converged` once the residual is at
+  most `ruleTolerance`, `:maxIterations` otherwise. Where it declines (a
   block plan's chunks, a diagonal without a positive entry beyond what its
   dense solve takes, what the direct method refuses of rule parts) the
   bordered systems take the solve.

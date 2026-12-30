@@ -14,7 +14,8 @@
 function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                     amplification::Real = 16, passes::Integer = 1,
                     dense::Bool = true,
-                    diagnose::Bool = false
+                    diagnose::Bool = false,
+                    method::Union{Nothing, DirectSolve} = nothing
                     )::Union{Symbol, _SpanPoint} where {T}
     q = _workingQuadratic(q)
     RealT = real(T)
@@ -24,7 +25,7 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
     # (Compiled for the quadratic that arrives, and never inferred from
     # here: the points' constructors call each other, `_mergedPoint`.)
     inner = Base.inferencebarrier(_mergedPoint)(held; amplification, passes,
-                                                dense, diagnose)
+                                                dense, diagnose, method)
     inner isa Symbol && return inner
     function heldSolve(rhs::AbstractMatrix, again::Bool = false
                    )::Union{Nothing, Matrix}

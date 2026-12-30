@@ -173,6 +173,10 @@ const _DENSE_ROWS = 256
 # well enough conditioned (`_densePoint`); with a wall, the wall's
 # (`_spanPoint`); else the form on the package's basis, the factor (held or
 # made), the core, and the point at q's diagonal; or why there is none.
+# `method`: the caller's direct method, whose options the package's own
+# parts take here, the factorization of a pointwise part with couplings
+# (`pointwise`) and, with rule parts, the solve of the quadratic without
+# its factor groups (`_rulePoint`); the defaults without one.
 #
 # The constructors of the points call each other (a quadratic in parts has
 # a point for each, a wall's span the point of the quadratic held to its
@@ -186,32 +190,33 @@ function _mergedPoint(q::Quadratic{T};
                       wall::Union{Nothing, AbstractVecOrMat} = nothing,
                       amplification::Real = 16, passes::Integer = 1,
                       dense::Bool = true,
-                      apart::Bool = true, diagnose::Bool = false
+                      apart::Bool = true, diagnose::Bool = false,
+                      method::Union{Nothing, DirectSolve} = nothing
                       )::Union{Symbol, _FactoredPoint, _DensePoint, _SpanPoint,
                           _RulePoint, _SplitPoint, _HostPoint} where {T}
     # (On a device: a wall's span on the host, whole.)
     _isOnDevice(q) && wall !== nothing &&
         return _hostPoint(q, _mergedPoint; held, wall, amplification, passes,
-                          dense, apart, diagnose)
+                          dense, apart, diagnose, method)
     if apart
         # (Blocks that nothing joins are quadratics of their own, a span
         # beside them each one's own part of it.)
         parts = _solveComponents(q)
         length(parts) > 1 &&
             return _splitPoint(q, parts; held, wall, amplification, passes,
-                               dense, diagnose)
+                               dense, diagnose, method)
     end
     q = _workingQuadratic(q)
     # (On a device: rule parts on the host, whole.)
     _isOnDevice(q) && q.rules !== nothing &&
         return _hostPoint(q, _mergedPoint; held, amplification, passes,
-                          dense, apart, diagnose)
+                          dense, apart, diagnose, method)
     if q.rules !== nothing
         # (With a wall's span, the rule's own span point: `_ruleSpanPoint`.)
         wall === nothing ||
             return _ruleSpanPoint(q, wall; amplification, passes,
-                                  apart)
-        return _rulePoint(q; held, amplification, passes, apart)
+                                  apart, method)
+        return _rulePoint(q; held, amplification, passes, apart, method)
     end
     free = _freeRows(q)
     stored = _storedColumns(q)
@@ -221,7 +226,7 @@ function _mergedPoint(q::Quadratic{T};
     end
     wall === nothing ||
         return _spanPoint(q, wall; amplification, passes, dense,
-                          diagnose)
+                          diagnose, method)
     form, one = _basisForm(q, held; apart)
     setup = _columnFactor(held, form, one; passes)
     setup isa Symbol && return setup
@@ -229,7 +234,7 @@ function _mergedPoint(q::Quadratic{T};
     from = held === nothing ? nothing : held.point
     # With couplings the pointwise part is P = D + Ξ = T D_T Tᴴ, and the
     # point is that of D_T with the columns in T's basis.
-    pointwise = _pointwiseAt(q)
+    pointwise = _pointwiseAt(q, _pointwiseOptions(method))
     d = pointwise === nothing ? _rowsDiagonal(q) :
         _overRows(q, pointwise.factor.d)
     pointwise === nothing || (setup = _inFactorBasis(setup, pointwise))
@@ -494,11 +499,18 @@ end
 # closed form, T unitary on them; larger components by its sparse
 # factorization), or nothing without couplings. In T's basis the quadratic
 # is D_T with the columns T⁻¹U: `_toFactorBasis` is T⁻¹ on rows and
-# `_fromFactorBasis` T⁻ᴴ, the package's `_transform`.
-_pointwiseAt(q::Quadratic)::Union{Nothing, NamedTuple} =
+# `_fromFactorBasis` T⁻ᴴ, the package's `_transform`. `options`: the
+# factorization's, a direct method's `pointwise` (`_pointwiseOptions`),
+# kept with the factor for the point's twin on the host.
+_pointwiseAt(q::Quadratic, options::PointwiseFactorization
+             )::Union{Nothing, NamedTuple} =
     q.couplings === nothing ? nothing :
-    (; factor = _factorPointwise(q, 0, PointwiseFactorization()),
-     structure = q.pointwise)
+    (; factor = _factorPointwise(q, 0, options), structure = q.pointwise,
+     options)
+_pointwiseOptions(::Nothing)::PointwiseFactorization =
+    PointwiseFactorization()
+_pointwiseOptions(method::DirectSolve)::PointwiseFactorization =
+    method.pointwise
 _toFactorBasis(pointwise, X::AbstractVecOrMat)::AbstractVecOrMat =
     pointwise === nothing ? X :
     _inKind(X, _transform(pointwise.factor, pointwise.structure, X,

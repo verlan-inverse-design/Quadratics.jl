@@ -36,10 +36,18 @@
 # :rules where the package's direct method refuses the bare quadratic (a
 # rule over variable fields, couplings that do not compose) or does not
 # solve it for the columns; :singular where the small system is.
+#
+# `method`: the caller's direct method. The solves of 𝒫 are its own by the
+# bordered systems (`_ruleMethod`): its factorization of the pointwise
+# part, its tolerance, iterations and refinement for a rule block that is
+# solved by MINRES, and its `statusCounts`, without which 𝒫 has no count
+# and the point none. A rule block solved so makes the point's solves
+# inexact (`_isInexact`), and the solve's status is then its residual's.
 function _rulePoint(q::Quadratic{T};
                     held::Union{Nothing, _HeldFactor} = nothing,
                     amplification::Real = 16, passes::Integer = 1,
-                    apart::Bool = true
+                    apart::Bool = true,
+                    method::Union{Nothing, DirectSolve} = nothing
                     )::Union{Symbol, _RulePoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
@@ -49,7 +57,7 @@ function _rulePoint(q::Quadratic{T};
     W, f = _factorCore(form, setup, T)
     p, k = setup.p, size(setup.QE, 2)
     bare = _explicitPart(q)
-    method = DirectSolve(T)
+    method = _ruleMethod(T, method)
     workspace = Workspace()
     x₀, Y = zeros(T, n), zeros(T, n, k)
     package = try
@@ -84,6 +92,26 @@ function _rulePoint(q::Quadratic{T};
         (; grams = 0, sweeps = 0, raised = 0, left = NaN, κN = NaN,
          κK = NaN, factor = :rules, setup = setup.rung))
 end
+
+# The direct method of a rule point's solves of 𝒫: the caller's by the
+# bordered systems, or the defaults. Its `refinementSteps` are the
+# default's in either case, the caller's being the merged solve's rounds:
+# with none of them the solves of 𝒫 still refine as the direct method's
+# do, which the border's small system is formed from.
+(_ruleMethod(::Type{T}, ::Nothing)::DirectSolve) where {T} = DirectSolve(T)
+(_ruleMethod(::Type{T}, method::DirectSolve)::DirectSolve) where {T} =
+    _withFields(_withoutMerged(method);
+                refinementSteps = DirectSolve(T).refinementSteps)
+
+# Whether a point's solves are inexact: those of a rule point whose
+# package setup solves a rule block by iterations (`_setupInexact`), and
+# of a point that holds one.
+_isInexact(point)::Bool = false
+_isInexact(point::_RulePoint)::Bool = _setupInexact(point.package)
+_isInexact(point::_HostPoint)::Bool = _isInexact(point.point)
+_isInexact(point::_SpanPoint)::Bool = _isInexact(point.inner)
+_isInexact(point::_SplitPoint)::Bool =
+    any(part -> _isInexact(part.point), point.parts)
 
 # 𝒫⁻¹rhs by the point's kept setup, the package's solve with its own
 # refinement (not finite where it breaks down).
@@ -375,7 +403,8 @@ end
 # term rounds, ε|R||x|, is what is left: through Θ⁻¹ near a wall.
 function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                         amplification::Real = 16, passes::Integer = 1,
-                        apart::Bool = true
+                        apart::Bool = true,
+                        method::Union{Nothing, DirectSolve} = nothing
                         )::Union{Symbol, _SpanPoint} where {T}
     TW, RealT = extendedType(T), real(T)
     n = q.n
@@ -384,7 +413,7 @@ function _ruleSpanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                                         _equalityProjector(q))))
     K = size(Z, 2)
     held = _heldToSpan(q, Z)
-    inner = _rulePoint(held; amplification, passes, apart)
+    inner = _rulePoint(held; amplification, passes, apart, method)
     inner isa Symbol && return inner
     none = zeros(T, n)
     products(X::Matrix)::Matrix{TW} =

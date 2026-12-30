@@ -36,7 +36,7 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
     # (The point's kind is known when it is made: what follows is compiled
     # for the point that arrives.)
     point = Base.inferencebarrier(_mergedPoint)(
-        q; held, wall, amplification = method.amplification)
+        q; held, wall, amplification = method.amplification, method)
     point isa Symbol && return nothing
     working = _workingQuadratic(q)
     negativeCount, status = _mergedStatus(point, working, method)
@@ -50,8 +50,10 @@ end
 # for x⊛ or a vector W, otherwise a matrix): the solve at the point with the
 # method's rounds (`refinementSteps`), and the certificates of what it
 # returns, taken as every solve's are, from the quadratic's own parts
-# (`_solutionCertificates`). The status is the setup's, from its count, and
-# :singular where the solution is not finite. `q`: the quadratic as given.
+# (`_solutionCertificates`). The status is the setup's, from its count;
+# where a rule block is solved by iterations it is the residual's, as the
+# bordered systems' is (`_residualStatus`); and :singular where the
+# solution is not finite. `q`: the quadratic as given.
 function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
                        method::DirectSolve, q::Quadratic, W,
                        workspace::Workspace; projector = nothing,
@@ -67,7 +69,7 @@ function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
     residuals, residual, equalityError = _solutionCertificates(
         quadratic, X, Wmatrix, setup.projector, setup.normA, workspace,
         :mergedErrors)
-    status = isfinite(residual) ? setup.status : :singular
+    status = _residualStatus(setup, method, residual, setup.status)
     kept = taken.rounds + taken.stored
     return SolveResult(Xout, status, residual, kept,
                        size(X, 2) * (1 + 2 * kept), nothing, negativeCount,
@@ -79,11 +81,14 @@ end
 # The solve of a caller's columns from a merged setup, AZ = G (a Lagrangian's
 # evaluation slot's, src/qcqp/slots.jl), reported as the split solve of the
 # bordered systems reports its own (`_splitSolveCertified!`): the status
-# :converged, or :singular where the solution is not finite, and no count,
-# the setup's being its own solve's. For a refinement's `correction`, G the
-# errors of solutions, no round is taken, and with the wall's span the
-# complement's part alone is solved (`_pointSolve`'s `complement`), as the
-# bordered systems' correction is.
+# :converged (the residual's where a rule block is solved by iterations,
+# `_residualStatus`), or :singular where the solution is not finite, and
+# no count, the setup's being its own solve's. For a refinement's
+# `correction`, G the errors of solutions, no round is taken, and with the
+# wall's span the complement's part alone is solved (`_pointSolve`'s
+# `complement`), as the bordered systems' correction is; its residual is
+# then not that of a solve, and its status is :converged where it is
+# finite.
 function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
                          method::DirectSolve, G::AbstractMatrix,
                          workspace::Workspace; correction::Bool = false
@@ -100,11 +105,27 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
         quadratic, Z, columns, setup.projector, setup.normA, workspace,
         :mergedErrors)
     kept = taken.rounds + taken.stored
-    return SolveResult(Z, isfinite(residual) ? :converged : :singular,
-                       residual, kept, size(Z, 2) * (1 + 2 * kept), nothing,
+    status = correction ? (isfinite(residual) ? :converged : :singular) :
+             _residualStatus(setup, method, residual, :converged)
+    return SolveResult(Z, status, residual, kept,
+                       size(Z, 2) * (1 + 2 * kept), nothing,
                        nothing, _setupZeroShiftError(setup), nothing,
                        equalityError, 0,
                        (; merged = merge(point.done, taken)))
+end
+
+# The status of a solve from a merged setup whose largest residual is
+# `residual`: :singular where that is not finite; where the setup's solves
+# are inexact, a rule block being solved by iterations, :converged for a
+# residual of at most the method's `ruleTolerance` and :maxIterations
+# beyond it, as the direct solve of the bordered systems reports such a
+# solve (`_directSolve!`, src/solve/direct/solve.jl); `otherwise` for any
+# other setup.
+function _residualStatus(setup::_MergedSetup, method::DirectSolve,
+                         residual::Real, otherwise::Symbol)::Symbol
+    isfinite(residual) || return :singular
+    _setupInexact(setup) || return otherwise
+    return residual <= method.ruleTolerance ? :converged : :maxIterations
 end
 
 # The count of A's negative eigenvalues (on the equalities' subspace) that
@@ -197,7 +218,7 @@ _pointNormBound(point, q::Quadratic)::Real = normBound(q)
 
 _setupNormA(setup::_MergedSetup)::Real = setup.normA
 _setupMethod(setup::_MergedSetup)::DirectSolve = setup.method
-_setupInexact(setup::_MergedSetup)::Bool = false
+_setupInexact(setup::_MergedSetup)::Bool = _isInexact(setup.point)
 _isResolved(setup::_MergedSetup)::Bool = true
 _setupReformations(setup::_MergedSetup)::Int = 0
 # (With couplings, the backward error of the pointwise part's

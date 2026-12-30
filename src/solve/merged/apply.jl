@@ -113,7 +113,8 @@ function _pointTwin(point::_FactoredPoint{T, RealT, TW}, q::Quadratic
     twin = _FactoredPoint{T, RealT, TW}(
         _hostTwin(point.setup), _onHost(point.d), _onHost(point.d̂),
         point.raised, point.small, point.f, point.correction, point.form,
-        point.pointwise === nothing ? nothing : _pointwiseAt(quadratic),
+        point.pointwise === nothing ? nothing :
+        _pointwiseAt(quadratic, point.pointwise.options),
         point.done)
     return (; point = twin, quadratic)
 end
