@@ -202,8 +202,10 @@ before changing any solver, and keep both documents in step with the code.
   batteries in every element type on the CPU, and in Float64 and ComplexF64 on
   JLArrays, with the full precision grids and the conformance kit's checks of
   itself. CI runs it nightly, in the eight shards of `.github/shard.sh` (a
-  job's limit is six hours; a new test file goes in a shard, or every job
-  fails at the check of the shards); before merging a change to how the code
+  job's limit is six hours), and the standard tier on a push or a pull
+  request in the three of the same script, side by side: a new test file
+  goes in a shard of each kind that runs it, or every job fails at the
+  check of the shards. Before merging a change to how the code
   dispatches on element types or devices, run the files it touches in this
   tier.
 - CI also runs the debugging tier nightly without Rust, so on LAPACK with no
