@@ -258,6 +258,32 @@ hermitianEigenvalues(A::AbstractMatrix)::AbstractVector =
     hermitianEigenvalues(linearAlgebraBackend(A), A)
 
 """
+    singularDecomposition(A)
+    singularDecomposition(backend, A)
+
+The thin singular value decomposition of `A` (m × n): `(U, σ, V)` with
+`A = U·Diagonal(σ)·V'`, where `U` (m × k) and `V` (n × k) have orthonormal
+columns, k = min(m, n), and the singular values `σ` are real, nonnegative
+and in nonincreasing order.
+"""
+singularDecomposition(A::AbstractMatrix
+                      )::Tuple{AbstractMatrix, AbstractVector,
+                               AbstractMatrix} =
+    singularDecomposition(linearAlgebraBackend(A), A)
+
+"""
+    singularValues(A)
+    singularValues(backend, A)
+
+The singular values of `A` alone, in nonincreasing order, without the
+vectors that [`singularDecomposition`](@ref) forms. In the Julia pipeline
+they are its values bit for bit; faer and LAPACK take routines of their own,
+which agree with it to rounding.
+"""
+singularValues(A::AbstractMatrix)::AbstractVector =
+    singularValues(linearAlgebraBackend(A), A)
+
+"""
     hermitianInertia(A)
     hermitianInertia(backend, A)
 

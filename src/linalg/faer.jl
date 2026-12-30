@@ -159,6 +159,35 @@ function hermitianEigenvalues(::FaerBackend, A::AbstractMatrix)::Vector
     return issorted(values) ? values : sort!(values)
 end
 
+function singularDecomposition(::FaerBackend, A::AbstractMatrix
+                               )::Tuple{Matrix, Vector, Matrix}
+    m, n = size(A)
+    T, k = eltype(A), min(m, n)
+    U, σ, V = Matrix{T}(undef, m, k), Vector{real(T)}(undef, k),
+              Matrix{T}(undef, n, k)
+    k == 0 && return U, σ, V
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A U V _faerSingular!(_faerView(A), σ, _faerView(U),
+                                               _faerView(V))
+    status == _faerNoConvergence &&
+        error("faer's singular value decomposition did not converge")
+    _checkFaerStatus(status, "singularDecomposition")
+    return U, σ, V
+end
+
+function singularValues(::FaerBackend, A::AbstractMatrix)::Vector
+    σ = Vector{real(eltype(A))}(undef, min(size(A)...))
+    isempty(σ) && return σ
+    _requireFaer()
+    A = _factorizable(A)
+    status = GC.@preserve A _faerSingularValues!(_faerView(A), σ)
+    status == _faerNoConvergence &&
+        error("faer's singular value decomposition did not converge")
+    _checkFaerStatus(status, "singularValues")
+    return σ
+end
+
 function hermitianInertia(::FaerBackend, A::AbstractMatrix)::NTuple{3, Int}
     n = _checkSquare(A)
     n == 0 && return (0, 0, 0)
@@ -268,6 +297,8 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
     lbltFactorsName = Symbol("faerLbltFactors", suffix)
     triangularName = Symbol("faerTriangularSolve", suffix)
     unitLowerInverseName = Symbol("faerUnitLowerInverse", suffix)
+    singularName = Symbol("faerSingular", suffix)
+    singularValuesName = Symbol("faerSingularValues", suffix)
     @eval begin
         function _faerMatmul!(C::_FaerView{$T}, A::_FaerView{$T},
                               B::_FaerView{$T}, α::$RealT,
@@ -347,6 +378,26 @@ for (T, suffix) in ((Float32, "F32"), (Float64, "F64"), (ComplexF32, "C32"),
             ccall(($(QuoteNode(eigenvaluesName)), _faerLibrary), Cint,
                   (Ptr{$T}, Csize_t, Cssize_t, Cssize_t, Ptr{$RealT}),
                   A.pointer, A.rows, A.rowStride, A.colStride, values)
+        end
+
+        function _faerSingular!(A::_FaerView{$T}, values::Vector{$RealT},
+                                U::_FaerView{$T}, V::_FaerView{$T})::Cint
+            ccall(($(QuoteNode(singularName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$RealT}, Ptr{$T}, Cssize_t, Cssize_t,
+                   Ptr{$T}, Cssize_t, Cssize_t),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  values, U.pointer, U.rowStride, U.colStride,
+                  V.pointer, V.rowStride, V.colStride)
+        end
+
+        function _faerSingularValues!(A::_FaerView{$T},
+                                      values::Vector{$RealT})::Cint
+            ccall(($(QuoteNode(singularValuesName)), _faerLibrary), Cint,
+                  (Ptr{$T}, Csize_t, Csize_t, Cssize_t, Cssize_t,
+                   Ptr{$RealT}),
+                  A.pointer, A.rows, A.cols, A.rowStride, A.colStride,
+                  values)
         end
 
         function _faerLblt!(A::_FaerView{$T}, diagonal::Vector{$RealT},

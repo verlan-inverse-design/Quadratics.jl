@@ -392,6 +392,60 @@ function _jacobi!(H::AbstractMatrix, V::Union{Nothing, AbstractMatrix},
     return nothing
 end
 
+# One-sided Jacobi (Hestenes 1958): the columns of A, or those of Aᴴ where
+# A has more columns than rows, rotated in pairs until they are orthogonal
+# to the type's resolution relative to their norms (`_hyperbolicJacobi!`
+# with equal signs, the rotations accumulated). The columns' norms are then
+# the singular values and their directions the vectors of that side; a
+# column that is zero gets a unit vector made orthogonal to the others.
+function singularDecomposition(::JuliaBackend, A::AbstractMatrix;
+                               maxSweeps::Integer = 100
+                               )::Tuple{Matrix, Vector, Matrix}
+    if size(A, 1) < size(A, 2)
+        V, σ, U = singularDecomposition(JuliaBackend(), Matrix(A'); maxSweeps)
+        return U, σ, V
+    end
+    G = Matrix(A)
+    V = Matrix{eltype(G)}(I, size(G, 2), size(G, 2))
+    σ = _rotatedNorms!(G, V, maxSweeps)
+    order = sortperm(σ; rev = true)
+    σ, U, V = σ[order], G[:, order], V[:, order]
+    for (j, norm) in enumerate(σ)
+        iszero(norm) || (view(U, :, j) ./= norm)
+    end
+    # The zero columns come last: each takes the unit vector that the
+    # columns before it leave most of.
+    for j in findall(iszero, σ)
+        Q = U[:, 1:j-1]
+        left = 1 .- vec(sum(abs2, Q; dims = 2))
+        e = zeros(eltype(U), size(U, 1), 1)
+        e[argmax(left)] = 1
+        e = _projectOut(e, Q)
+        view(U, :, j) .= e ./ sqrt(real(sum(abs2, e)))
+    end
+    return U, σ, V
+end
+
+# The singular values alone: the same rotations without their product, so
+# that they are `singularDecomposition`'s bit for bit.
+function singularValues(::JuliaBackend, A::AbstractMatrix;
+                        maxSweeps::Integer = 100)::Vector
+    G = size(A, 1) < size(A, 2) ? Matrix(A') : Matrix(A)
+    return sort!(_rotatedNorms!(G, nothing, maxSweeps); rev = true)
+end
+
+# The norms of G's columns once they are rotated to be orthogonal, in place,
+# with the rotations' product in V where one is given.
+function _rotatedNorms!(G::Matrix, V::Union{Nothing, Matrix},
+                        maxSweeps::Integer)::Vector
+    p = size(G, 2)
+    swept = _hyperbolicJacobi!(G, ones(Int, p); sweeps = maxSweeps, V)
+    (swept < maxSweeps || p <= 1) || error(
+        "the Jacobi singular value method did not converge in " *
+        "$maxSweeps sweeps")
+    return [sqrt(real(sum(abs2, view(G, :, j)))) for j in 1:p]
+end
+
 # Bunch–Kaufman with partial pivoting (Bunch and Kaufman 1977), eliminating
 # in place on a full copy of the Hermitian matrix that the lower triangle of
 # A describes (`_bunchKaufman`); the inertia reads B alone. At step k,

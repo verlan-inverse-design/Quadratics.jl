@@ -57,6 +57,16 @@ end
 hermitianEigenvalues(::DeviceBackend, A::AbstractMatrix)::AbstractVector =
     _onDeviceOf(A, hermitianEigenvalues(Array(A)))
 
+function singularDecomposition(::DeviceBackend, A::AbstractMatrix
+                               )::Tuple{AbstractMatrix, AbstractVector,
+                                        AbstractMatrix}
+    U, σ, V = singularDecomposition(Array(A))
+    return _onDeviceOf(A, U), _onDeviceOf(A, σ), _onDeviceOf(A, V)
+end
+
+singularValues(::DeviceBackend, A::AbstractMatrix)::AbstractVector =
+    _onDeviceOf(A, singularValues(Array(A)))
+
 # =============================================================================
 # Helpers: copies between host and device
 # =============================================================================

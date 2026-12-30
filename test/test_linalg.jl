@@ -622,6 +622,77 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "singular values: $(nameof(typeof(backend))), $T" for (backend, T) in
+         hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
+                    Complex{BigFloat}))
+    rng = Xoshiro(29)
+    tol = tolerance(T)
+    # A = UΣVᴴ with orthonormal columns and the values in order, on square,
+    # tall and wide matrices of full rank and short of it; the values alone;
+    # and the values against the roots of AᴴA's eigenvalues in BigFloat.
+    for (m, n) in ((1, 1), (6, 6), (9, 4), (4, 9), (5, 1), (1, 5)),
+        rank in unique((min(m, n), max(1, min(m, n) - 2)))
+        A = rnd(rng, T, m, rank) * rnd(rng, T, rank, n)
+        k = min(m, n)
+        U, σ, V = singularDecomposition(backend, A)
+        @test U isa Matrix{T} && V isa Matrix{T} && σ isa Vector{real(T)}
+        @test size(U) == (m, k) && size(V) == (n, k) && length(σ) == k
+        @test issorted(σ; rev = true) && all(>=(0), σ)
+        @test norm(U * Diagonal(σ) * V' - A) <= tol * norm(A)
+        @test norm(U' * U - I) <= tol && norm(V' * V - I) <= tol
+        alone = singularValues(backend, A)
+        @test alone isa Vector{real(T)} && norm(alone - σ) <= tol * σ[1]
+        backend isa JuliaBackend && @test isequal(alone, σ)
+        # (a reference for the types below its own precision: the Gram
+        # matrix's eigenvalues are the squares, to its rounding)
+        real(T) === BigFloat && continue
+        wide = Complex{BigFloat}.(A)
+        squares = reverse(hermitianEigenvalues(JuliaBackend(),
+                                               wide' * wide))[1:k]
+        @test norm(big.(σ) .- sqrt.(max.(squares, 0))) <= tol * σ[1]
+    end
+    # An adjoint is its conjugate transpose, and a block of a larger array
+    # is the block's own.
+    A = rnd(rng, T, 7, 4)
+    U, σ, V = singularDecomposition(backend, A')
+    @test norm(U * Diagonal(σ) * V' - A') <= tol * norm(A)
+    @test singularValues(backend, A') ≈ singularValues(backend, A) rtol = tol
+    held = rnd(rng, T, 9, 9)
+    @test isequal(singularDecomposition(backend, view(held, 2:8, 3:6)),
+                  singularDecomposition(backend, held[2:8, 3:6]))
+    # Nothing to decompose, and a matrix of zeros: orthonormal vectors all
+    # the same.
+    U, σ, V = singularDecomposition(backend, zeros(T, 0, 3))
+    @test size(U) == (0, 0) && isempty(σ) && size(V) == (3, 0)
+    @test isempty(singularValues(backend, zeros(T, 3, 0)))
+    U, σ, V = singularDecomposition(backend, zeros(T, 5, 3))
+    @test all(iszero, σ) && norm(U' * U - I) <= tol && norm(V' * V - I) <= tol
+    # Forms as those of the tight constraints of a dual solve's lock-in,
+    # with singular values of about 1/4 and of about 10⁻¹², on some of which
+    # LAPACK's divide and conquer does not converge: its backend falls to
+    # its QR iteration, whose vectors are 10⁻¹¹ off orthonormal; faer's and
+    # the reference's are to rounding.
+    if T === Float64
+        d = [0.2, 0.3, 0.2, 0.2, 0.3, 0.2, 0.2, 0.2, 0.2, 2e-4, 0.03, 0.2,
+             0.3, 9e-10, 8e-12, 1e-11, 7e-12, 6e-12, 3e-12, 8e-13, 3e-12,
+             5e-12, 5e-12, 7e-12, 7e-12, 2e-21]
+        e = [0.003, 0.04, 0.01, 0.01, 0.05, 0.01, 0.004, 0.002, 0.1, 0.2,
+             2e-5, 2e-7, 7e-5, 6e-12, 8e-12, 9e-13, 3e-13, 2e-12, 5e-12,
+             6e-12, 2e-12, 2e-12, 1e-13, 1e-14, 7e-17]
+        near(x) = x .* (1 .+ 0.05 .* randn(rng, length(x)))
+        orthonormal = backend isa LapackBackend ? 1e-9 : tol
+        for copy in 1:(backend isa JuliaBackend ? 4 : 40)
+            A = copy == 1 ? Matrix(Bidiagonal(d, e, :U)) :
+                            Matrix(Bidiagonal(near(d), near(e), :U))
+            U, σ, V = singularDecomposition(backend, A)
+            @test norm(U * Diagonal(σ) * V' - A) <= 100 * eps()
+            @test issorted(σ; rev = true) &&
+                  norm(U' * U - I) + norm(V' * V - I) <= orthonormal
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "Hermitian inertia: $(nameof(typeof(backend))), $T" for (backend, T) in
          hostCases((MACHINE_TYPES..., DOUBLE_TYPES..., BigFloat,
                     Complex{BigFloat}))
@@ -924,6 +995,10 @@ end
         end
         X = solveLU(factorLU(Hd), bd)
         @test X isa JLArray && isequal(Array(X), Array(solveLU(Hd, bd)))
+        Ud, σd, Vd = singularDecomposition(Ad)
+        @test Ud isa JLArray && σd isa JLArray && Vd isa JLArray
+        @test isequal(Array.((Ud, σd, Vd)), singularDecomposition(A))
+        @test isequal(Array(singularValues(Ad)), singularValues(A))
         X = solveTriangular(Hd, bd; upper = true, adjoint = true)
         @test X isa JLArray
         @test isequal(Array(X), solveTriangular(H, Array(bd); upper = true,
