@@ -48,6 +48,62 @@ mergedError(x, reference, T)::Float64 =
 # reference.
 exactCount(ref)::Int = count(<(0), ref.values)
 
+# A program of the merged solve's with its least eigenvalue on S's
+# directions at `least`: its diagonal shifted in BigFloat by the
+# reference's.
+function mergedProgramAt(rng, T, n, least; options...)
+    start = mergedProgram(rng, T, n; decades = 0, stiffness = 1e4,
+                          negative = 1, options...)
+    shift = big(least) - first(heldReference(start).values)
+    return Quadratic{T}(n; b = start.b,
+                        D = Diagonal(real(T).(big.(start.D.diag) .+ shift)),
+                        lowRank = start.lowRank, completeSquares = false)
+end
+
+# The status that a direct solve's counts give, from the reference: none
+# below the window's upper end, some below its lower one, or neither (at a
+# window of zero, by the count of negative eigenvalues alone).
+exactStatus(ref, window) =
+    count(<(big(window)), ref.values) == 0 ? :converged :
+    count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
+
+# The verdict of a definite check by inertia counts, from the reference:
+# none below the upper shift (the window's end, or `above` where that is
+# more), some below the lower one, or neither.
+exactVerdict(ref, window; above = window) =
+    count(<(big(max(window, above))), ref.values) == 0 ? :definite :
+    count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
+
+# What a definite check by the merged counts must say of q (`host` on a
+# device or not): the exact verdict where those counts decide, with a
+# bracket that holds the least eigenvalue, and otherwise what the bordered
+# systems say, which take the check. Returns whether the merged counts
+# decided.
+function mergedVerdictChecks(q, host, T; options...)
+    method = InertiaCount(T; merged = true, options...)
+    bordered = Quadratics._withoutMerged(method)
+    ref = heldReference(host)
+    window = real(T)(method.singularTolerance) * Quadratics._windowScale(q)
+    exact = exactVerdict(ref, window; above = real(T)(method.above))
+    check = definiteCheck(q; method)
+    @test check.λ === nothing && check.w === nothing
+    @test check.status in (exact, :singular)
+    @test big(check.bracket[1]) <= first(ref.values) <= big(check.bracket[2])
+    decided = haskey(check.details, :merged)
+    if decided
+        @test check.status === exact
+        check.status === :singular ||
+            @test check.negativeCount ==
+                  count(<(-big(window)), ref.values)
+    else
+        other = definiteCheck(q; method = bordered)
+        @test check.status === other.status
+        @test check.bracket == other.bracket
+        @test check.negativeCount == other.negativeCount
+    end
+    return decided
+end
+
 @testset "the merged solve: the solve, its fields and its count \
           ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(20261230)
@@ -62,8 +118,7 @@ exactCount(ref)::Int = count(<(0), ref.values)
         @test haskey(result.details, :merged)
         @test mergedError(result.x, onS(ref), T) <= 16
         @test result.negativeCount == exactCount(ref)
-        @test result.status ===
-              (exactCount(ref) == 0 ? :converged : :notConcave)
+        @test result.status === exactStatus(ref, 0)
         @test result.residual <= tolerance(T)
         # (The equalities hold to the rounding of a solution of this
         # length.)
@@ -92,8 +147,7 @@ exactCount(ref)::Int = count(<(0), ref.values)
         # The definite check by the same counts, without an eigenpair.
         check = definiteCheck(q; method = InertiaCount(T; merged = true))
         @test haskey(check.details, :merged)
-        @test check.status ===
-              (exactCount(ref) == 0 ? :definite : :notConcave)
+        @test check.status === exactVerdict(ref, 0)
         @test check.negativeCount == exactCount(ref)
         @test check.λ === nothing && check.w === nothing
     end
@@ -342,61 +396,6 @@ DEBUGGING &&
     d = real(T).(1 .+ rand(rng, n))
     N = Quadratics._weightedColumnsGram(B.to(X), B.to(d), B.to(sqrt.(d)))
     @test within(N, Matrix(X' * (X ./ d)); rtol = tolerance(T))
-end
-
-# A program of the merged solve's with its least eigenvalue on S's
-# directions at `least`: its diagonal shifted in BigFloat by the
-# reference's.
-function mergedProgramAt(rng, T, n, least; options...)
-    start = mergedProgram(rng, T, n; decades = 0, stiffness = 1e4,
-                          negative = 1, options...)
-    shift = big(least) - first(heldReference(start).values)
-    return Quadratic{T}(n; b = start.b,
-                        D = Diagonal(real(T).(big.(start.D.diag) .+ shift)),
-                        lowRank = start.lowRank, completeSquares = false)
-end
-
-# The status that a direct solve's counts give, from the reference: none
-# below the window's upper end, some below its lower one, or neither.
-exactStatus(ref, window) =
-    count(<(big(window)), ref.values) == 0 ? :converged :
-    count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
-
-# The verdict of a definite check by inertia counts, from the reference:
-# none below the upper shift (the window's end, or `above` where that is
-# more), some below the lower one, or neither.
-exactVerdict(ref, window; above = window) =
-    count(<(big(max(window, above))), ref.values) == 0 ? :definite :
-    count(<(-big(window)), ref.values) > 0 ? :notConcave : :singular
-
-# What a definite check by the merged counts must say of q (`host` on a
-# device or not): the exact verdict where those counts decide, with a
-# bracket that holds the least eigenvalue, and otherwise what the bordered
-# systems say, which take the check. Returns whether the merged counts
-# decided.
-function mergedVerdictChecks(q, host, T; options...)
-    method = InertiaCount(T; merged = true, options...)
-    bordered = Quadratics._withoutMerged(method)
-    ref = heldReference(host)
-    window = real(T)(method.singularTolerance) * Quadratics._windowScale(q)
-    exact = exactVerdict(ref, window; above = real(T)(method.above))
-    check = definiteCheck(q; method)
-    @test check.λ === nothing && check.w === nothing
-    @test check.status in (exact, :singular)
-    @test big(check.bracket[1]) <= first(ref.values) <= big(check.bracket[2])
-    decided = haskey(check.details, :merged)
-    if decided
-        @test check.status === exact
-        check.status === :singular ||
-            @test check.negativeCount ==
-                  count(<(-big(window)), ref.values)
-    else
-        other = definiteCheck(q; method = bordered)
-        @test check.status === other.status
-        @test check.bracket == other.bracket
-        @test check.negativeCount == other.negativeCount
-    end
-    return decided
 end
 
 DEBUGGING &&
