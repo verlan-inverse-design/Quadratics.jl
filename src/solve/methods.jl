@@ -484,6 +484,31 @@ InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
                  ruleSchurLimit, smallPivot, above)
 
+"""
+    withFields(method; changes...)
+
+The method of a solve or of a definite check with the named options
+replaced and every other one as it is:
+`withFields(ConjugateGradient(); tolerance = 1e-6)`. The options are the
+method's fields, and the new values are checked as its constructor checks
+them; a name that is none of them is an `ArgumentError`. For a caller that
+changes one option of a method it was given, whatever options the method
+has.
+"""
+function withFields(method::Union{SolveMethod, EigenMethod};
+                    changes...)::Union{SolveMethod, EigenMethod}
+    M = typeof(method)
+    unknown = setdiff(keys(changes), fieldnames(M))
+    isempty(unknown) || throw(ArgumentError(
+        "$(nameof(M)) has no option $(join(unknown, ", ")); its options " *
+        "are $(join(fieldnames(M), ", "))"))
+    # By the type's own constructor, without its parameters: they follow
+    # the new fields (a method that holds another method, or an array).
+    build = Base.typename(M).wrapper
+    return build((get(changes, name, getfield(method, name))
+                  for name in fieldnames(M))...)
+end
+
 # The result of a method without counts of its own beyond its fields: the
 # details empty.
 EigenResult(λ, w, residual::Real, status::Symbol, iterations::Integer,
