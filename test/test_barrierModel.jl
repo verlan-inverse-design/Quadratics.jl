@@ -254,7 +254,8 @@ DEBUGGING &&
         Ŵ = Array(wallSources(L)[1])
         return [norm(Ŵ[:, k] - A * Ŷ[:, k]) for k in axes(Ŵ, 2)]
     end
-    for method in (DirectSolve(T), ConjugateGradient(T))
+    for method in (DirectSolve(T), ConjugateGradient(T),
+                   DirectSolve(T; merged = true, statusCounts = false))
         make() = Lagrangian(B.to(objective), families;
                             multipliers = [3.0, 0.02, 0.01, 0.03, 0.01,
                                            0.001],
