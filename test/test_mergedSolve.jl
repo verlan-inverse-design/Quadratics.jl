@@ -60,6 +60,42 @@ function mergedProgramAt(rng, T, n, least; options...)
                         lowRank = start.lowRank, completeSquares = false)
 end
 
+# A quadratic whose basis folds two columns a rounding apart under cores
+# of opposite signs, 10^16 of the diagonal: the form that the solve holds
+# has a norm of order ten, and the stored quadratic's terms one of 10^16.
+function foldedStiffProgram(rng, T, n)
+    RealT = real(T)
+    u, v = rnd(rng, T, n), rnd(rng, T, n)
+    U = hcat(u, u .+ RealT(1e-15) .* v, rnd(rng, T, n, 2))
+    C = Matrix{T}(Diagonal(RealT.([1e16, -1e16, 3, 2])))
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(RealT.(1 .+ rand(rng, n))),
+                        lowRank = [LowRank(U, rnd(rng, T, 4), C)],
+                        completeSquares = false)
+end
+
+# A quadratic with rule parts (`ruleQuadratic`) whose least eigenvalue on
+# S's directions is `least` to the rounding of its diagonal: the diagonal
+# shifted by the reference's.
+function ruleQuadraticAt(rng, T, least; options...)
+    start = ruleQuadratic(rng, T; shift = 6.0, options...)
+    by = real(T)(first(heldReference(start).values) - big(least))
+    return Quadratic{T}(start.n; c = start.c, b = start.b,
+                        D = start.D.diag .- by, lowRank = start.lowRank,
+                        blockSizes = start.layout.sizes,
+                        couplings = start.couplings, labels = start.labels,
+                        rules = start.rules, completeSquares = false)
+end
+
+# What makes a part of a quadratic of `mergedProgram`'s, held to
+# equalities, not finite: an entry of the diagonal, of a column, of a core,
+# of an equality's column.
+notFinite() = (q -> (q.D.diag[5] = NaN), q -> (q.D.diag[5] = Inf),
+               q -> (q.lowRank[1].U[3, 1] = NaN),
+               q -> (q.lowRank[1].C[1, 1] = Inf),
+               q -> (q.lowRank[1].C[1, 1] = NaN),
+               q -> (q.lowRank[end].U[2, 1] = NaN))
+
 # The status that a direct solve's counts give, from the reference: none
 # below the window's upper end, some below its lower one, or neither (at a
 # window of zero, by the count of negative eigenvalues alone).
@@ -189,6 +225,66 @@ end
     method = DirectSolve(T; merged = true, amplification = 32)
     quiet = Quadratics._withoutStatusCounts(method)
     @test quiet.merged && quiet.amplification == 32 && !quiet.statusCounts
+end
+
+@testset "the merged solve: what a result says (CPU, Float64)" begin
+    T = Float64
+    rng = Xoshiro(20261231)
+    merged = DirectSolve(T; merged = true)
+    # The residual is the stored quadratic's, by its own norm.
+    q = foldedStiffProgram(rng, T, 24)
+    ref = heldReference(q)
+    result = solve(q; method = merged)
+    @test haskey(result.details, :merged)
+    @test mergedError(result.x, onS(ref), T) <= 64
+    @test result.residual <= tolerance(T)
+    @test Quadratics._mergedSetup(merged, q).normA ≈ normBound(q)
+    # The core's rank is that of the columns, the equalities' among them.
+    for (n, equalities) in ((40, 0), (40, 2), (12, 2))
+        q = mergedProgram(rng, T, n; equalities)
+        columns = reduce(hcat, [Array(g.U) for g in q.lowRank])
+        result = solve(q; method = merged)
+        @test haskey(result.details, :merged)
+        @test result.coreRank == rank(columns)
+    end
+    # Beside rule parts, a core with a null direction (a column without a
+    # core): the count is that of the quadratic, and the status follows it.
+    for shift in (0.0, 6.0)
+        rng = Xoshiro(13)
+        q = ruleQuadratic(rng, T; kind = :operator, shift, extra = sizes ->
+            [LowRank(rnd(rng, T, sum(sizes), 2), rnd(rng, T, 2),
+                     T[0 0; 0 2])])
+        ref = heldReference(q)
+        result = solve(q; method = merged)
+        @test haskey(result.details, :merged)
+        @test result.negativeCount == exactCount(ref)
+        @test result.status === exactStatus(ref, 0)
+        @test mergedError(result.x, onS(ref), T) <= 64
+    end
+    # The status's window there: an eigenvalue within it is :singular,
+    # whatever its sign, and leaves no count (none is certified beside rule
+    # parts, and an eigenvalue within a rounding of zero is counted on
+    # either side); one a million windows from it is not, and the count is
+    # the exact one.
+    for (least, status) in ((1e-16, :singular), (-1e-15, :singular),
+                            (1e-6, :converged), (-1e-6, :notConcave))
+        q = ruleQuadraticAt(Xoshiro(14), T, least; kind = :operator)
+        ref = heldReference(q)
+        result = solve(q; method = merged)
+        @test haskey(result.details, :merged)
+        @test result.status === status
+        @test result.negativeCount ===
+              (status === :singular ? nothing : exactCount(ref))
+    end
+    # A part of A that is not finite is refused, as by the bordered
+    # systems.
+    for spoil in notFinite()[[1, 4]]
+        q = mergedProgram(Xoshiro(3), T, 40; equalities = 2)
+        spoil(q)
+        @test_throws ArgumentError solve(q; method = merged)
+        @test_throws ArgumentError definiteCheck(
+            q; method = InertiaCount(T; merged = true))
+    end
 end
 
 DEBUGGING &&
@@ -884,4 +980,171 @@ DEBUGGING &&
     result = solve(B.to(host); method = DirectSolve(T; merged = true))
     @test haskey(result.details, :merged)
     @test result.reformations >= 1
+end
+
+DEBUGGING &&
+@testset "the merged solve: what a result says, on every backend \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(20261231)
+    merged, bordered = DirectSolve(T; merged = true), DirectSolve(T)
+    host = foldedStiffProgram(rng, T, 24)
+    q, ref = B.to(host), heldReference(host)
+    result = solve(q; method = merged)
+    @test haskey(result.details, :merged)
+    @test mergedError(result.x, onS(ref), T) <= 64
+    @test result.residual <= tolerance(T)
+    @test Quadratics._mergedSetup(merged, q).normA ≈ normBound(q)
+    # The products are the certificate's and the errors that the rounds
+    # formed, two at the least for each kind of round and column.
+    W = B.to(rnd(rng, T, 24, 3))
+    fields = solve(q, W; method = merged)
+    @test fields.products >= 3 * (1 + 2)
+    plain = solve(q, W; method = DirectSolve(T; merged = true,
+                                             refinementSteps = 0))
+    @test plain.products == 3 && plain.iterations == 0
+    # The core's rank with a wall's span: the span's columns beside the
+    # groups'. (A graded diagonal: under a flat one the least eigenvector
+    # is in the columns' span.)
+    for equalities in (0, 2)
+        start = mergedProgram(rng, T, 36; decades = 2, stiffness = 1e4,
+                              negative = 1, equalities)
+        least = first(heldReference(start).values)
+        host = Quadratic{T}(36; b = start.b,
+                            D = Diagonal(real(T).(big.(start.D.diag) .+
+                                                  (big(1e-6) - least))),
+                            lowRank = start.lowRank,
+                            completeSquares = false)
+        ref = heldReference(host)
+        wall = T.(ref.vectors[:, 1:1])
+        columns = [reduce(hcat, [Array(g.U) for g in host.lowRank]) wall]
+        result = solve(B.to(host); method = merged, wall = B.to(wall))
+        @test result.details.merged.span == 1
+        @test result.coreRank == rank(columns)
+    end
+    # A part of A that is not finite is refused, as by the bordered
+    # systems, from the factored form and from the dense solve.
+    for spoil in notFinite(), n in (40, 12)
+        host = mergedProgram(Xoshiro(3), T, n; equalities = 2)
+        spoil(host)
+        @test_throws ArgumentError solve(B.to(host); method = bordered)
+        @test_throws ArgumentError solve(B.to(host); method = merged)
+        @test_throws ArgumentError definiteCheck(
+            B.to(host); method = InertiaCount(T; merged = true))
+    end
+end
+
+DEBUGGING &&
+@testset "the merged solve: columns of another element type" begin
+    # Columns that the merged solve does not take go to the bordered
+    # systems, in the type that those solve in: complex ones of a real
+    # quadratic, and those of a wider precision. A narrower precision's are
+    # its own, in the quadratic's type.
+    T = Float64
+    rng = Xoshiro(20261232)
+    merged, bordered = DirectSolve(T; merged = true), DirectSolve(T)
+    q = mergedProgram(rng, T, 30)
+    ref = heldReference(q)
+    for W in (rnd(rng, ComplexF64, 30, 2), Twice64.(rnd(rng, T, 30, 2)))
+        fields = solve(q, W; method = merged)
+        @test !haskey(fields.details, :merged)
+        @test eltype(fields.x) === eltype(W)
+        @test fields.x == solve(q, W; method = bordered).x
+    end
+    W = rnd(rng, Float32, 30, 2)
+    fields = solve(q, W; method = merged)
+    @test haskey(fields.details, :merged) && eltype(fields.x) === T
+    @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 16
+end
+
+DEBUGGING &&
+@testset "the merged solve: rule parts, the count, the status and the \
+          certificates ($(B.name), $T)" for B in BACKENDS,
+                                            T in machineTypes(B)
+    merged = DirectSolve(T; merged = true)
+    # A core with a null direction (a column without a core): the count is
+    # that of the quadratic, and the status follows it.
+    for kind in (:operator, :ports), shift in (0.0, 6.0)
+        rng = Xoshiro(13)
+        host = ruleQuadratic(rng, T; kind, shift, extra = sizes ->
+            [LowRank(rnd(rng, T, sum(sizes), 2), rnd(rng, T, 2),
+                     T[0 0; 0 2])])
+        ref = heldReference(host)
+        result = solve(B.to(host); method = merged)
+        @test haskey(result.details, :merged)
+        @test result.negativeCount == exactCount(ref)
+        @test result.status === exactStatus(ref, 0)
+    end
+    # The status's window, held to equalities too: an eigenvalue within it
+    # is :singular, whatever its sign, and leaves no count; one a million
+    # windows from it is not, and the count is the exact one.
+    for kind in (:operator, :ports),
+        (least, status) in ((1e-16, :singular), (-1e-15, :singular),
+                            (1e-6, :converged), (-1e-6, :notConcave)),
+        equalities in (0, 2)
+
+        rng = Xoshiro(14)
+        extra = sizes -> equalities == 0 ? [] :
+            [Quadratics.Equalities(rnd(rng, T, sum(sizes), equalities),
+                                   rnd(rng, T, equalities))]
+        host = ruleQuadraticAt(rng, T, least; kind, extra)
+        ref = heldReference(host)
+        result = solve(B.to(host); method = merged)
+        @test haskey(result.details, :merged)
+        @test result.status === status
+        @test result.negativeCount ===
+              (status === :singular ? nothing : exactCount(ref))
+        # Without the status's counts there is none, and no window.
+        quiet = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                       statusCounts = false))
+        @test quiet.status === :converged && quiet.negativeCount === nothing
+    end
+    # A rule block whose iterations are starved shows in the result's
+    # factorization error, as in the bordered systems'.
+    rng = Xoshiro(15)
+    host = ruleQuadratic(rng, T; kind = :operator, m = 20,
+                         factorization = false, preconditioner = :identity)
+    short = (; ruleIterations = 1, ruleRefinementSteps = 1)
+    starved = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                     short...))
+    @test haskey(starved.details, :merged)
+    @test starved.status === :maxIterations
+    @test starved.factorizationError > DirectSolve(T).ruleTolerance
+    full = solve(B.to(ruleQuadratic(rng, T; kind = :operator, shift = 6.0));
+                 method = merged)
+    @test full.factorizationError <= 64 * eps(real(T))
+end
+
+DEBUGGING &&
+@testset "the merged solve: after a decline beside rule parts" begin
+    # An element type that the merged solve declines: equalities beside
+    # rule parts go on to the bordered systems, which hold them; a wall's
+    # span beside rule parts is refused, by name and with the reason.
+    T = Twice64
+    merged = DirectSolve(T; merged = true)
+    for shape in RULE_SHAPES, shift in (0.0, 6.0)
+        rng = Xoshiro(53)
+        held = ruleQuadratic(rng, T; shape..., shift, extra = sizes ->
+            [Quadratics.Equalities(rnd(rng, T, sum(sizes), 2),
+                                   rnd(rng, T, 2))])
+        ref = heldReference(held)
+        result = solve(held; method = merged)
+        @test !haskey(result.details, :merged)
+        condition = Float64(maximum(abs, ref.values) /
+                            minimum(abs, ref.values))
+        @test mergedError(result.x, onS(ref), T) <= 64 * condition
+        @test result.negativeCount == exactCount(ref)
+        @test result.equalityError <=
+              tolerance(T) * Float64(norm(ref.F) * norm(onS(ref)))
+        W = rnd(rng, T, held.n, 2)
+        fields = solve(held, W; method = merged)
+        @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64 * condition
+        wall = T.(ref.vectors[:, 1:1])
+        refusal = try
+            solve(held; method = merged, wall)
+        catch err
+            err
+        end
+        @test refusal isa ArgumentError &&
+              occursin("Twice64", sprint(showerror, refusal))
+    end
 end

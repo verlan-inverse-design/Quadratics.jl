@@ -1922,6 +1922,9 @@ DEBUGGING &&
                               multipliers = [1.0])
     Quadratics.assemble!(L, 1)
     @test_throws ArgumentError Quadratics.solve!(L, 1)
+    # With the merged solve asked for too: it leaves such a slot to them.
+    @test_throws "rescale the objective" Quadratics.solve!(
+        L, 1; method = DirectSolve(T; merged = true))
 end
 
 @testset "a quadratic without factor groups beyond the direct methods' range \
