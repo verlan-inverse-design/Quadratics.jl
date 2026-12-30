@@ -266,34 +266,12 @@ function _sharedPortProduct!(out::AbstractVecOrMat, q::Quadratic,
     X = realified ? _complexRows(Vb) : Vb
     T = promote_type(eltype(proper.blocks), eltype(X),
                      K === nothing ? Bool : eltype(K))
-    Y = _portProductWith!(similar(X, T), rule, proper, K, X,
+    Y = _portRuleProduct!(similar(X, T), rule, proper, K, X, _newBuffer,
                           (j, W, Zj) -> _addSharedCouplings!(
                               out, W, q, r, j, Zj, V, α, realified))
     rows = blockRange(layout, _termBlock(term, "port couplings"))
     _rowView(out, rows) .+= α .* (realified ? _realifiedRows(Y) : Y)
     return out
-end
-
-# Y = R(ϑ)X for a port rule whose product the package forms, at its own
-# parameter `proper` with the improper part K (nothing for none): each
-# port's values Zₗ = LₗX formed once, and port j's combination Wⱼ through one
-# product with its adjoint after `atPort(j, Wⱼ, Zⱼ)`, which may read the
-# values and add to Wⱼ (a term's couplings, `_sharedPortProduct!`).
-function _portProductWith!(Y::AbstractVecOrMat, rule::RulePart,
-                           proper::PortParameter, K, X::AbstractVecOrMat,
-                           atPort)::AbstractVecOrMat
-    Z = [_applied(applyPort!, similar(X, eltype(Y)), rule, l, X)
-         for l in 2:portCount(rule)]
-    _portCombination!(Y, proper, X, Z, 1)
-    K === nothing || _addImproperCombination!(Y, K, X, Z, 1)
-    W = similar(Y)
-    for j in 2:portCount(rule)
-        _portCombination!(W, proper, X, Z, j)
-        K === nothing || _addImproperCombination!(W, K, X, Z, j)
-        atPort(j, W, Z[j - 1])
-        Y .+= _applied(applyPortAdjoint!, similar(W), rule, j, W)
-    end
-    return Y
 end
 
 # The port couplings of rule r on port j, with the port's values Zⱼ: their
