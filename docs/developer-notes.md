@@ -991,6 +991,7 @@ Timed with half of the columns kept and half folded on all of them, a dense core
 | 128 | 31 → 3.1 | 6.7 → 1.1 | 88 → 44 | 78 → 15 |
 
 A sum over the pairs of the core's entries and then over the pairs of their rows, the first form tried here, after the prototype's, takes the square of this on a dense core (164 ms at 128 columns in Float64, where the products took 31): it suits cores in small blocks alone.
+On the package's own programs nothing moves: the four harnesses give `main`'s records to the bit (3 519, 1 394 and 1 464 results, and the campaign's 165 solves). A complex core's last bits of the extended type, where Julia 1.13's product associated otherwise, reach none of their results.
 
 **What a coefficient's rounding lost** (2026-12-28; `_projectedOff`, `_isShort`, `_remainders`).
 The correction gives what the rounding of $\mathbf{r}$ lost only above what it rounds itself, $100\varepsilon$ times `_leftRounding` of the column ($`4\times 10^{-20}`$ of a coefficient of 1 on four columns, in double precision): below that it is noise, which an exact coefficient must not have beside it (above).
