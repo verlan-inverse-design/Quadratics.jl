@@ -29,6 +29,20 @@ include("instances.jl")
     end
 end
 
+@testset "the other readings: $options" for options in
+        ((; reading = :growth), (; positive = true))
+    for q in smallQuadratics(Float64, 3506)
+        bare = Quad._explicitPart(q)
+        point = ruleBlockPoint(bare; options...)
+        point isa Symbol && continue
+        x, _ = pointSolve(point)
+        exact = denseRuleA(bare; W = BigFloat) \ denseLinear(bare; W = BigFloat)
+        @test roundings(x, exact, Float64) < 4
+        count = pointCount(point)
+        @test count.low <= Base.count(<(0), exactValues(bare)) <= count.high
+    end
+end
+
 @testset "the whole solve with the columns: $T" for T in (Float64,
                                                           ComplexF64)
     for q in [testQuadratics(T, 3503); smallQuadratics(T, 3504)]

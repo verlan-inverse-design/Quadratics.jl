@@ -107,6 +107,12 @@ Quad._ruleEltype(rule::TallyRule)::Type = Quad._ruleEltype(rule.inner)
 denseRule(rule::TallyRule, ϑ, W = nothing) = denseRule(rule.inner, ϑ, W)
 portMatrix(rule::TallyRule, j, W = nothing) = portMatrix(rule.inner, j, W)
 
+# The dense form of a rule without its factorization, or with one that
+# reports a perturbed pivot, is its inner rule's.
+denseRule(rule::PerturbingRule, ϑ, W = nothing) = denseRule(rule.inner, ϑ, W)
+denseRule(rule::Quad._WithoutFactorization, ϑ, W = nothing) =
+    denseRule(rule.rule, ϑ, W)
+
 # q with its rules tallied, and the tally that they share.
 function withTally(q::Quadratic{T})::Tuple{Quadratic, Tally} where {T}
     tally = Tally()
@@ -161,9 +167,9 @@ function smallQuadratics(T, seed::Integer)::Vector
 end
 
 # The spectrum of 𝒫 or of A in BigFloat, from the stored parts.
-exactValues(q)::Vector{BigFloat} =
-    (A = denseRuleA(q; W = BigFloat);
-     sort(real.(hermitianEigen(JuliaBackend(), (A + A') / 2)[1])))
+spectrum(A::AbstractMatrix)::Vector{BigFloat} =
+    sort(real.(hermitianEigen(JuliaBackend(), (A + A') / 2)[1]))
+exactValues(q)::Vector{BigFloat} = spectrum(denseRuleA(q; W = BigFloat))
 
 # ‖x − x★‖ in units of ε‖x★‖.
 roundings(x, exact, T)::Float64 =
