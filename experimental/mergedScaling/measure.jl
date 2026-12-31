@@ -1,0 +1,175 @@
+# The merged solve's scaling, measured (README.md of this folder): what a
+# solve takes and allocates as one size grows and the others stay, beside
+# the bordered systems' whole path and their block path.
+#
+#     julia --project=ENV --threads=4 experimental/mergedScaling/measure.jl \
+#         STUDY [SIZE...]
+#
+# from the repository's root, ENV an environment with Quadratics by this
+# tree's path (and CUDA for `device`). STUDY is one of
+#
+#   blocks   K blocks of 16 rows with 2 columns each, nothing joining them;
+#            SIZE: the numbers of blocks (64 128 256 512).
+#   joined   the same with one more column over all the rows.
+#   held     the same with one equality over all the rows.
+#   rows     one block of n rows under 6 columns; SIZE: the rows
+#            (1000 10000 100000 1000000).
+#   raised   100 000 rows under 6 columns, s of them with an entry that is
+#            not positive, which the merged solve raises; SIZE: the numbers
+#            of such rows (0 30 100 300 1000 3000).
+#   sides    m right-hand sides of one solve, at 21, 81 and 10 000 rows;
+#            SIZE: the numbers of right-hand sides (1 8 40).
+#   device   `rows` on a device beside the host (CuArrays where CUDA is in
+#            the environment and works, else JLArrays).
+#
+# Each line is the second call's seconds (the least of TURNS calls, 3
+# unless the environment says otherwise), what one call allocates, the
+# status, whether the merged solve ran (`details` has `merged`) and the
+# result's residual. One BLAS thread unless BLAS_THREADS says otherwise: a
+# machine at work makes a threaded BLAS call wait. A timing is a
+# measurement only with nothing else running beside it.
+using Quadratics, LinearAlgebra, Random, Printf
+const Quad = Quadratics
+BLAS.set_num_threads(parse(Int, get(ENV, "BLAS_THREADS", "1")))
+const TURNS = parse(Int, get(ENV, "TURNS", "3"))
+
+# The paths compared: a name, and the solve of q (with the right-hand sides
+# W, or nothing for q's own). The plans are made outside the call: they are
+# of the structure, and a caller keeps one.
+function paths(q::Quad.Quadratic{T})::Vector{Pair{String, Function}} where {T}
+    merged = Quad.DirectSolve(T; merged = true)
+    bordered = Quad.DirectSolve(T)
+    solved(method, plan)::Function = W ->
+        W === nothing ? Quad.solve(q; method, plan) :
+                        Quad.solve(q, W; method, plan)
+    whole = Quad.blockPlan(q; path = :whole)
+    auto = Quad.blockPlan(q)
+    return ["merged, no plan" => solved(merged, nothing),
+            "merged, the package's plan" => solved(merged, auto),
+            "bordered, whole path" => solved(bordered, whole),
+            "bordered, the package's plan" => solved(bordered, auto)]
+end
+
+# One path's line: the least seconds of the calls after the first, what a
+# call allocates, and what the result says.
+function measured(solve::Function, W)::NamedTuple
+    solve(W)
+    runs = [@timed(solve(W)) for _ in 1:TURNS]
+    best = runs[argmin([run.time for run in runs])]
+    result = best.value
+    return (; seconds = best.time, mebibytes = best.bytes / 2^20,
+            status = result.status,
+            merged = haskey(result.details, :merged),
+            residual = result.residual)
+end
+
+function report(label::String, q::Quad.Quadratic, W = nothing;
+                only::Union{Nothing, Vector{String}} = nothing)::Nothing
+    for (name, solve) in paths(q)
+        only === nothing || name in only || continue
+        m = measured(solve, W)
+        @printf("%-34s %-30s %10.4f s %10.1f MiB  %-10s %-7s residual %.1e\n",
+                label, name, m.seconds, m.mebibytes, m.status,
+                m.merged ? "merged" : "other", m.residual)
+        flush(stdout)
+    end
+    return nothing
+end
+
+# K blocks of `rows` rows, each with a positive diagonal and a group of r
+# columns with a positive core; `joined` columns more over all the rows,
+# `held` equalities over all the rows.
+function blocksQuadratic(::Type{T}, K::Integer; rows::Integer = 16,
+                         r::Integer = 2, joined::Integer = 0,
+                         held::Integer = 0, seed::Integer = 1
+                         )::Quad.Quadratic{T} where {T}
+    rng = Xoshiro(seed)
+    n = K * rows
+    lowRank = Quad.LowRank[
+        Quad.LowRank(T.(randn(rng, rows, r)), T.(randn(rng, r)),
+                     Matrix{T}(I, r, r); support = [k]) for k in 1:K]
+    joined > 0 && push!(lowRank, Quad.LowRank(
+        T.(randn(rng, n, joined)), T.(randn(rng, joined)),
+        Matrix{T}(I, joined, joined); support = collect(1:K)))
+    held > 0 && push!(lowRank, Quad.Equalities(
+        T.(randn(rng, n, held)), T.(randn(rng, held));
+        support = collect(1:K)))
+    return Quad.Quadratic{T}(n; b = T.(randn(rng, n)),
+                             D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                             blockSizes = fill(rows, K), lowRank)
+end
+
+# One block of n rows under k columns with a positive core; `low` of the
+# rows with an entry that is not positive.
+function rowsQuadratic(::Type{T}, n::Integer; k::Integer = 6,
+                       low::Integer = 0, seed::Integer = 1
+                       )::Quad.Quadratic{T} where {T}
+    rng = Xoshiro(seed)
+    d = real(T).(1 .+ rand(rng, n))
+    d[randperm(rng, n)[1:low]] .= -real(T)(1) / 2
+    return Quad.Quadratic{T}(n; b = T.(randn(rng, n)), D = Diagonal(d),
+                             lowRank = Quad.LowRank(
+                                 T.(randn(rng, n, k)), T.(randn(rng, k)),
+                                 Matrix{T}(I, k, k)))
+end
+
+sizes(default)::Vector{Int} =
+    length(ARGS) > 1 ? parse.(Int, ARGS[2:end]) : collect(default)
+
+function main()::Nothing
+    study = isempty(ARGS) ? "blocks" : ARGS[1]
+    T = Float64
+    println(study, ": ", Threads.nthreads(), " Julia threads, ",
+            BLAS.get_num_threads(), " of BLAS, the least of ", TURNS,
+            " calls; load ", readchomp("/proc/loadavg"))
+    if study in ("blocks", "joined", "held")
+        for K in sizes((64, 128, 256, 512))
+            q = blocksQuadratic(T, K; joined = study == "joined" ? 1 : 0,
+                                held = study == "held" ? 1 : 0)
+            report(@sprintf("%s: %d blocks, %d rows", study, K, q.n), q)
+        end
+    elseif study == "rows"
+        for n in sizes((1000, 10_000, 100_000, 1_000_000))
+            report(@sprintf("rows: %d", n), rowsQuadratic(T, n))
+        end
+    elseif study == "raised"
+        for low in sizes((0, 30, 100, 300, 1000, 3000))
+            report(@sprintf("raised: %d of 100000 rows", low),
+                   rowsQuadratic(T, 100_000; low);
+                   only = ["merged, no plan", "bordered, whole path"])
+        end
+    elseif study == "sides"
+        for n in (21, 81, 10_000), m in sizes((1, 8, 40))
+            q = rowsQuadratic(T, n; k = n <= 81 ? max(1, n ÷ 10) : 6)
+            W = T.(randn(Xoshiro(2), n, m))
+            report(@sprintf("sides: %d rows, %d sides", n, m), q, W;
+                   only = ["merged, no plan", "bordered, whole path"])
+        end
+    elseif study == "device"
+        to = deviceArray()
+        for n in sizes((10_000, 100_000, 1_000_000))
+            q = rowsQuadratic(T, n)
+            report(@sprintf("device: %d rows, host", n), q;
+                   only = ["merged, no plan", "bordered, whole path"])
+            report(@sprintf("device: %d rows, %s", n, nameof(to)),
+                   Quad.Adapt.adapt(to, q);
+                   only = ["merged, no plan", "bordered, whole path"])
+        end
+    else
+        error("no such study: $study")
+    end
+    return nothing
+end
+
+# The device's array type: CuArray where CUDA is in the environment and
+# works, else JLArray.
+function deviceArray()::Type
+    try
+        cuda = Base.require(Main, :CUDA)
+        Base.invokelatest(cuda.functional) && return cuda.CuArray
+    catch
+    end
+    return Base.require(Main, :JLArrays).JLArray
+end
+
+main()
