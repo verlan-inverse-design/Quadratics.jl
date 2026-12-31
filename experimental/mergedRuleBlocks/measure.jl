@@ -3,7 +3,7 @@
 # to the directory OUT and prints it. Every seed is in the calls below.
 include("instances.jl")
 
-const OUT = get(ARGS, 1, mktempdir())
+const OUT = mkpath(get(ARGS, 1, mktempdir()))
 const SECTIONS = length(ARGS) > 1 ? ARGS[2:end] :
                  ["smallSet", "solves", "columns", "counts", "closest",
                   "limits", "cost"]
