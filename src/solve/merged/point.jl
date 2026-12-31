@@ -527,10 +527,12 @@ end
 # The largest over the rows of ‖q_Eᵢ‖² · by / d̂ᵢ, a row's leverage in the
 # held factor against a small matrix's norm (`_amplified`'s `share`, each
 # row's as it is computed there), on the host: a reduction of the
-# broadcast, on a device too (`_columnMaxima`).
+# broadcast, on a device too (`_columnMaxima`, of the two vectors as one
+# column each: on a device it reduces along a first dimension).
 (_largestShare(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT},
                by::RealT)::RealT) where {T, RealT} =
-    only(_onHost(_columnMaxima((ℓ, d) -> ℓ * by / d, setup.leverage, d̂)))
+    only(_onHost(_columnMaxima((ℓ, d) -> ℓ * by / d,
+                               _asMatrix(setup.leverage), _asMatrix(d̂))))
 
 # The norm of H with the cores taken out, P = diag(I, 0): its one block
 # that is not zero is N₁₁⁻¹ = T₁₁⁻¹T₁₁⁻ᴴ, of the equalities' columns (T_D's
