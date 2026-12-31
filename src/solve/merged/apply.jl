@@ -34,18 +34,17 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     q = _workingQuadratic(q)
     own = w === nothing
     (; pointwise, setup) = point
+    # (The caller's columns as they are where they are the solve's kind of
+    # array: they are read, never written.)
     given = own ? _ownSide(q) :
             _isOnDevice(setup.QE) ?
-            _movedTo(setup.QE, eltype(w) === T ? w : T.(w)) : Array{T}(w)
+            _movedTo(setup.QE, eltype(w) === T ? w : T.(w)) :
+            w isa Array{T} ? w : Array{T}(w)
     # (In the basis of the pointwise factorization where there is one: the
     # right-hand sides brought in by T⁻¹, the solutions out by T⁻ᴴ.)
     b = _toFactorBasis(pointwise, given)
     arrays = _roundArrays(workspace, b, TW; rounds = rounds > 0)
-    x = _applyPoint(point, b, own ? point.f : nothing,
-                    own ? point.setup.φ : nothing, arrays)
-    scaled = _scratch(workspace, (:merged, :reach), b, T, size(b)...)
-    scaled .= b ./ point.d̂
-    reach = _columnTops(scaled)
+    x, reach = _firstSolve(point, b, own, arrays)
     vanished = Int[]
     if rounds > 0
         early = _sumsCancelled(reach, x)
@@ -93,9 +92,14 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
 end
 
 # The largest |entry| of each column of y (of a vector, its own), on the
-# host.
-_columnTops(y::AbstractVecOrMat)::Vector{<:Real} =
-    vec(_onHost(maximum(abs, _asMatrix(y); dims = 1)))
+# host: there column by column, each one reduction of its own (a third of
+# the time of one over the matrix's first dimension), and on a device one
+# reduction of them all.
+function _columnTops(y::AbstractVecOrMat)::Vector{<:Real}
+    _isOnDevice(y) &&
+        return vec(_onHost(maximum(abs, _asMatrix(y); dims = 1)))
+    return real(eltype(y))[maximum(abs, view(y, :, j)) for j in axes(y, 2)]
+end
 
 # For each column of x, max|rhsᵢ/d̂ᵢ| / max|xᵢ| with `reach` the first of
 # them (`_columnTops` of the right-hand sides over the point's diagonal):
@@ -369,12 +373,15 @@ end
              arrays::NamedTuple = _roundArrays(Workspace(), rhs, TW)
              )::AbstractVector{T}) where {T, RealT, TW} =
     _applyPoint!(similar(rhs), point, rhs, force, offsets, arrays)
+# (`product`: the array that Q_E's product over the rows is formed in, x
+# itself unless x is a part of a larger array.)
 function _applyPoint!(x::AbstractVector{T},
                       point::_FactoredPoint{T, RealT, TW},
                       rhs::AbstractVector{T},
                       force::Union{Nothing, AbstractVector{TW}},
                       offsets::Union{Nothing, AbstractVector{TW}},
-                      arrays::NamedTuple
+                      arrays::NamedTuple;
+                      product::AbstractVector{T} = x
                       )::AbstractVector{T} where {T, RealT, TW}
     (; setup, raised, small, correction, d̂) = point
     QE = setup.QE
@@ -385,8 +392,8 @@ function _applyPoint!(x::AbstractVector{T},
                           tight = correction !== nothing)
     if correction === nothing
         along = solveTriangular(small.TD, T.(z); upper = true)
-        multiply!(x, QE, _movedTo(QE, along))
-        x .= (rhs .+ x) ./ d̂
+        multiply!(product, QE, _movedTo(QE, along))
+        x .= (rhs .+ product) ./ d̂
         return x
     end
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
@@ -396,26 +403,42 @@ function _applyPoint!(x::AbstractVector{T},
          correction.d̂S
     y = _luSolution(correction.F, x⁰)
     along = T.(lift .+ multiply(correction.M, y))
-    multiply!(x, QE, _movedTo(QE, along))
-    x .= (rhs .+ x) ./ d̂
+    multiply!(product, QE, _movedTo(QE, along))
+    x .= (rhs .+ product) ./ d̂
     x[there] = _movedTo(QE, T.(y ./ correction.δ))
     return x
 end
-function _applyPoint(point::_FactoredPoint{T, RealT, TW},
-                     rhs::AbstractMatrix{T}, force::Nothing,
-                     offsets::Nothing,
-                     arrays::NamedTuple = _roundArrays(Workspace(), rhs, TW)
-                     )::AbstractMatrix{T} where {T, RealT, TW}
-    X = similar(rhs)
-    # (A column where it is on the host, each solution formed in one of the
-    # solve's arrays and written to its place.)
-    hosted = !_isOnDevice(rhs)
-    for j in axes(rhs, 2)
-        X[:, j] = _applyPoint!(first(arrays.answers), point,
-                               hosted ? view(rhs, :, j) : rhs[:, j],
-                               nothing, nothing, arrays)
+
+# The point's first solve of the right-hand sides b, a vector (`own`: the
+# quadratic's own, with the force and the offsets) or the columns of a
+# matrix: x, a new array, and each column's reach, max|rhsᵢ/d̂ᵢ|, read from
+# the array that the solve leaves the right-hand side over the diagonal in
+# (no other pass divides it, and no array of all the columns holds it). On
+# the host a column is solved in its place, its product in one of the
+# solve's arrays; on a device in that array, and written to its place.
+function _firstSolve(point::_FactoredPoint{T, RealT, TW},
+                     b::AbstractVecOrMat{T}, own::Bool, arrays::NamedTuple
+                     )::Tuple where {T, RealT, TW}
+    x = similar(b)
+    reached()::RealT = only(_columnTops(arrays.scaled))
+    if b isa AbstractVector
+        _applyPoint!(x, point, b, own ? point.f : nothing,
+                     own ? point.setup.φ : nothing, arrays)
+        return x, [reached()]
     end
-    return X
+    hosted = !_isOnDevice(b)
+    reach = zeros(RealT, size(b, 2))
+    for j in axes(b, 2)
+        if hosted
+            _applyPoint!(view(x, :, j), point, view(b, :, j), nothing,
+                         nothing, arrays; product = first(arrays.answers))
+        else
+            x[:, j] = _applyPoint!(first(arrays.answers), point, b[:, j],
+                                   nothing, nothing, arrays)
+        end
+        reach[j] = reached()
+    end
+    return x, reach
 end
 
 # The errors of a solution x of the form on the basis, for the right-hand
@@ -482,10 +505,10 @@ function _factorEqualities(setup::_ColumnFactor{T, RealT, TW}
     p == 0 && return nothing
     (; U, Ut) = _wideColumns(setup)
     F = U[:, 1:p]
-    Ft = Ut === nothing ? nothing : Ut[1:p, :]
+    Ft = Ut === nothing ? nothing : _laidAdjoint(F)
     G = Ft === nothing ?
         reduce(hcat, [_adjointWide(F, nothing, F[:, j], TW) for j in 1:p]) :
-        _wideTimes(Ft, TW.(F))
+        _wideTimes(Ft, TW.(F))[1:p, :]
     return (; F, Ft, gram = factorLU((G .+ G') ./ 2), φ = setup.φ)
 end
 

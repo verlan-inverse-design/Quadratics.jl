@@ -249,14 +249,34 @@ function _wideColumn(x::AbstractVector, ::Type{TW},
     return column
 end
 
+# Mᴴ laid out for the host's products in the wide type (`_adjointWide`).
+# In double precision with rows of zeros below it, to a multiple of four:
+# the kernel's innermost loop is over those rows, four at a time, and what
+# is left of a number that four does not divide goes one row at a time
+# (six rows: 1.5 ns a term as they are, 1.1 with two rows of zeros). The
+# sums of M's own columns are the same to the bit, each being its own.
+_laidAdjoint(M::AbstractMatrix)::Matrix = Matrix(M')
+function _laidAdjoint(M::Matrix{Float64})::Matrix{Float64}
+    n, k = size(M)
+    Mt = zeros(4 * cld(k, 4), n)
+    @inbounds for j in 1:k, i in 1:n
+        Mt[j, i] = M[i, j]
+    end
+    return Mt
+end
+
 # Mᴴx on the host, for x over the rows in the working precision or the wide
 # type (`column`: where a vector of the working precision is converted,
-# `_wideColumn`).
+# `_wideColumn`), with `Mt` as `_laidAdjoint` makes it (the sums of its
+# rows of zeros are left out).
 function _adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
                       x::AbstractVector, ::Type{TW},
                       column::Union{Nothing, Matrix{TW}} = nothing
                       )::Vector{TW} where {T, TW}
-    _isOnDevice(M) || return vec(_wideTimes(Mt, _wideColumn(x, TW, column)))
+    if !_isOnDevice(M)
+        sums = vec(_wideTimes(Mt, _wideColumn(x, TW, column)))
+        return length(sums) == size(M, 2) ? sums : sums[1:size(M, 2)]
+    end
     isempty(M) && return zeros(TW, size(M, 2))
     term = _WideTerm{TW}()
     real(TW) <: Base.IEEEFloat &&
