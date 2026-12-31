@@ -1,0 +1,37 @@
+rows:100000: 100000 rows
+39.82 MiB a solve; recorded 39.80 MiB, of the rows' order 33.57
+       6.10 MiB    1 arrays, the largest   8.0 n  _laidAdjoint (linalg/rows.jl:261)
+       4.58 MiB    1 arrays, the largest   6.0 n  _rightSolve (linalg/rows.jl:89)
+       4.58 MiB    1 arrays, the largest   6.0 n  _basisFactor (solve/merged/factor.jl:189)
+       4.58 MiB    1 arrays, the largest   6.0 n  _weightedColumnsGram (linalg/rows.jl:118)
+       4.58 MiB    1 arrays, the largest   6.0 n  _scaledColumns (solve/merged/form.jl:281)
+       1.53 MiB    2 arrays, the largest   1.0 n  _addTwiceTimes! (linalg/julia.jl:53)
+       0.76 MiB    1 arrays, the largest   1.0 n  _pointGram (solve/merged/point.jl:94)
+       0.76 MiB    1 arrays, the largest   1.0 n  _ownSide (solve/merged/solve.jl:522)
+       0.76 MiB    1 arrays, the largest   1.0 n  _reducedForm (solve/merged/form.jl:241)
+       0.76 MiB    1 arrays, the largest   1.0 n  _factoredPoint (solve/merged/point.jl:32)
+       0.76 MiB    1 arrays, the largest   1.0 n  _addTwiceTimes! (linalg/julia.jl:54)
+       0.76 MiB    1 arrays, the largest   1.0 n  _drowningRows (solve/merged/point.jl:416)
+       0.76 MiB    1 arrays, the largest   1.0 n  _firstSolve (solve/merged/apply.jl:422)
+       0.76 MiB    1 arrays, the largest   1.0 n  _hostDiagonal (solve/merged/solve.jl:495)
+       0.76 MiB    1 arrays, the largest   1.0 n  _madeFactor (solve/merged/factor.jl:131)
+       0.76 MiB    1 arrays, the largest   1.0 n  _solveEntry (solve/interface.jl:385)
+
+rows:100000:8: 100000 rows
+108.84 MiB a solve; recorded 108.79 MiB, of the rows' order 59.51
+      12.21 MiB   16 arrays, the largest   1.0 n  _addTwiceTimes! (linalg/julia.jl:53)
+       6.10 MiB    1 arrays, the largest   8.0 n  _laidAdjoint (linalg/rows.jl:261)
+       6.10 MiB    8 arrays, the largest   1.0 n  _addTwiceTimes! (linalg/julia.jl:54)
+       6.10 MiB    1 arrays, the largest   8.0 n  _firstSolve (solve/merged/apply.jl:422)
+       6.10 MiB    1 arrays, the largest   8.0 n  _solveEntry (solve/interface.jl:385)
+       4.58 MiB    1 arrays, the largest   6.0 n  _rightSolve (linalg/rows.jl:89)
+       4.58 MiB    1 arrays, the largest   6.0 n  _basisFactor (solve/merged/factor.jl:189)
+       4.58 MiB    1 arrays, the largest   6.0 n  _weightedColumnsGram (linalg/rows.jl:118)
+       4.58 MiB    1 arrays, the largest   6.0 n  _scaledColumns (solve/merged/form.jl:281)
+       0.76 MiB    1 arrays, the largest   1.0 n  _pointGram (solve/merged/point.jl:94)
+       0.76 MiB    1 arrays, the largest   1.0 n  _reducedForm (solve/merged/form.jl:241)
+       0.76 MiB    1 arrays, the largest   1.0 n  _factoredPoint (solve/merged/point.jl:32)
+       0.76 MiB    1 arrays, the largest   1.0 n  _drowningRows (solve/merged/point.jl:416)
+       0.76 MiB    1 arrays, the largest   1.0 n  _hostDiagonal (solve/merged/solve.jl:495)
+       0.76 MiB    1 arrays, the largest   1.0 n  _madeFactor (solve/merged/factor.jl:131)
+

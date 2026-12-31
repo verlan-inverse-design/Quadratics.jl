@@ -105,7 +105,8 @@
 # which the dense solve takes one more than half of whose rows would be
 # raised (`_DENSE_ROWS`). The dense point forms its matrix in the wide
 # type, of the order of the cube of the subspace's dimension, and solves
-# by refinement on its factorization in the working precision. On one
+# by its factorization there up to `_DENSE_WIDE` rows and by refinement on
+# its factorization in the working precision beyond. On one
 # block of n rows under n columns with a positive core, the merged solve
 # with one right-hand side took 0.15 ms by the dense point against 0.22 by
 # the factored one at 12 rows, 0.96 against 1.35 at 32, 2.5 against 2.5 at

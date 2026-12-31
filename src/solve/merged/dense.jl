@@ -12,11 +12,12 @@
 # NᴴAN = NᴴDN + Σ (U_gᴴN)ᴴC_g(U_gᴴN) formed from the quadratic as stored, in
 # the wide type throughout (the products by the package's kernel, of the
 # working precision's matrices or of a wide one's words, `_wordsOf`, with
-# the wide ones), and y solved in that type by refinement on the
-# factorization of NᴴAN rounded to the working precision, as a point's
-# small system is (`_solveSmall!`): the residuals by products in the wide
-# type, then GMRES, then NᴴAN's LU factorization in the wide type where
-# neither settles; x rounded once. Nothing where its condition number, by
+# the wide ones), and y solved in that type: by NᴴAN's LU factorization
+# there where it is of at most `_DENSE_WIDE` rows, and else by refinement
+# on the factorization of NᴴAN rounded to the working precision, as a
+# point's small system is (`_solveSmall!`): the residuals by products in
+# the wide type, then GMRES, then the LU factorization in the wide type
+# where neither settles; x rounded once. Nothing where its condition number, by
 # the one norm, exceeds ε/(64 ε_w): beyond that the wide type's own
 # rounding shows in the working precision's digits (stiff families and a
 # wall at once), and the factored form, which rounds each at its own size,
