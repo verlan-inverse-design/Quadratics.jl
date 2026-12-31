@@ -756,6 +756,38 @@ DEBUGGING &&
     result = solve(B.to(host); method = merged)
     @test result.details.merged.raised >= 1
     @test mergedError(result.x, onS(ref), T) <= 64
+    # More rows raised in one pass than the factor has columns: a column
+    # with a core of the other sign, −c, and equal entries on m rows of a
+    # flat diagonal holds each of them alike, λ = c/((c − 1)m) of its
+    # entry, and amplifies them 25 times at these numbers. The pass's
+    # readings are then one product of the factor's size (`_droppedBy`),
+    # where up to as many rows as columns they are read off the rows' own
+    # columns over all the rows.
+    R = real(T)
+    m = 12
+    u = zeros(T, n, 1)
+    u[1:m] .= 1 / sqrt(R(m))
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(ones(R, n)),
+                        lowRank = LowRank(u, rnd(rng, T, 1), R[-1.095;;]),
+                        completeSquares = false)
+    ref = heldReference(host)
+    result = solve(B.to(host); method = merged)
+    @test result.details.merged.raised >= m
+    @test mergedError(result.x, onS(ref), T) <= 64
+    @test result.negativeCount == exactCount(ref) == 1
+    # That product against the columns formed: the diagonal of
+    # B·inner⁻¹·Bᴴ for B = −D̂₀^(-1/2)Q_E Y with the rows S set to `own`.
+    k, s = 3, 7
+    QE, d̂₀ = rnd(rng, T, n, k), R.(1 .+ rand(rng, n))
+    Y, S = rnd(rng, T, k, s), sort(randperm(rng, n)[1:s])
+    own = rnd(rng, T, s, s)
+    own = (own .+ own') ./ 2
+    inner = own + (s + 1) * I
+    columns = .-(QE * Y) ./ sqrt.(d̂₀)
+    columns[S, :] .= own
+    formed = real.(diag(columns * (inner \ Matrix(columns'))))
+    product = Quadratics._droppedBy(B.to(QE), B.to(d̂₀), Y, own, inner, S)
+    @test Array(product) ≈ formed rtol = 1e3 * ε(T)
     # The dense point as the solve's: as many stored columns as rows (the
     # dense solve before anything else), held to equalities too, and no
     # positive entry of the diagonal (nothing to factor about); with the
@@ -795,6 +827,30 @@ DEBUGGING &&
         @test !haskey(declined.details, :merged)
         @test declined.x == bordered.x
         @test declined.status === bordered.status
+        # A point raises `_GUARD_LIMITS.raised` rows at the most, whatever
+        # the rows: the raised rows' own systems are of their order, and
+        # their work its cube. On more than twice as many rows, a diagonal
+        # with more entries that are not positive is declined in the same
+        # way; with fewer it is the merged solve's, which agrees with the
+        # bordered systems' (cores of order one: both are right to a few
+        # roundings there).
+        most = Quadratics._GUARD_LIMITS.raised
+        rows = 2 * most + 40
+        for (low, taken) in ((most + 1, false), (most - 20, true))
+            host = mergedProgram(rng, T, rows; decades = 0, stiffness = 1,
+                                 nonpositive = collect(1:low))
+            result = solve(host; method = merged)
+            bordered = solve(host; method = DirectSolve(T))
+            @test haskey(result.details, :merged) == taken
+            @test result.status === bordered.status === :notConcave
+            if taken
+                @test low <= result.details.merged.raised <= most
+                @test norm(result.x - bordered.x) <=
+                      1e3 * ε(T) * norm(bordered.x)
+            else
+                @test result.x == bordered.x
+            end
+        end
     end
 end
 

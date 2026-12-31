@@ -3,7 +3,7 @@
 # profiler, and the shares of the samples by the package's functions.
 #
 #     julia --project=ENV --threads=1 experimental/mergedScaling/profile.jl \
-#         KIND SIZE [SIDES] [bordered]
+#         KIND:SIZE[:SIDES[:bordered]] ...
 #
 # KIND: `rows` (one block of SIZE rows under 6 columns), `small` (SIZE
 # rows under a tenth as many columns), `raised` (100 000 rows under 6
@@ -11,7 +11,8 @@
 # blocks of 16 rows with 2 columns each) or `joined` (the same with one
 # column more over all the rows). SIDES: the number of right-hand sides (0,
 # the default: the quadratic's own). `bordered`: the bordered systems'
-# solve in place of the merged one.
+# solve in place of the merged one. One profile after another, each of its
+# own solve.
 #
 # Two lists, in per cent of the samples that hold a frame of the package:
 # `own`, by the innermost frame of the package (where the time is spent, a
@@ -76,22 +77,26 @@ function shares(solve::Function; seconds::Real = 8, most::Integer = 28
     return nothing
 end
 
-function profiled()::Nothing
-    kind, size = ARGS[1], parse(Int, ARGS[2])
-    sides = length(ARGS) > 2 ? parse(Int, ARGS[3]) : 0
+function profiled(spec::String)::Nothing
+    parts = split(spec, ":")
+    kind, size = parts[1], parse(Int, parts[2])
+    sides = length(parts) > 2 && !isempty(parts[3]) ? parse(Int, parts[3]) : 0
+    bordered = "bordered" in parts
     T = Float64
     q = kind == "rows" ? rowsQuadratic(T, size) :
         kind == "small" ? rowsQuadratic(T, size; k = max(1, size ÷ 10)) :
         kind == "raised" ? rowsQuadratic(T, 100_000; low = size) :
         blocksQuadratic(T, size; joined = kind == "joined" ? 1 : 0)
     W = sides == 0 ? nothing : T.(randn(Xoshiro(2), q.n, sides))
-    method = Quad.DirectSolve(T; merged = !("bordered" in ARGS))
-    plan = "bordered" in ARGS ? Quad.blockPlan(q) : nothing
-    println(join(ARGS, " "), ": ", Threads.nthreads(), " Julia threads, ",
+    method = Quad.DirectSolve(T; merged = !bordered)
+    plan = bordered ? Quad.blockPlan(q) : nothing
+    println(spec, ": ", Threads.nthreads(), " Julia threads, ",
             BLAS.get_num_threads(), " of BLAS")
     shares(() -> W === nothing ? Quad.solve(q; method, plan) :
                                  Quad.solve(q, W; method, plan))
+    println()
+    flush(stdout)
     return nothing
 end
 
-profiled()
+foreach(profiled, ARGS)

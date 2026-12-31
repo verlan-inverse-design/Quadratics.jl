@@ -1,0 +1,146 @@
+# What a change of the merged solve's speed must leave as it is (README.md
+# of this folder): the results of a few hundred solves to the bit, the
+# solutions, the statuses, the counts and what `details` reports.
+#
+#     julia --project=ENV --threads=2 experimental/mergedScaling/bits.jl OUT
+#     julia experimental/mergedScaling/bits.jl compare OUT OTHER
+#
+# from the repository's root, ENV an environment with the package by this
+# tree's path and the tests' dependencies. The first writes OUT/bits.txt, a
+# line a solve (its name, a hash of the solution's bits and what the result
+# says), and OUT/solutions.jls, the solutions themselves up to 4096 rows.
+# The second names the solves whose lines differ between two such folders,
+# each with the largest difference of the two solutions in roundings of
+# their size.
+#
+# The quadratics are the batteries' own (test/test_mergedSolve.jl's
+# programs, read from that file without its testsets), in the four machine
+# types, with the quadratic's own right-hand side and with columns, at the
+# method's rounds, without rounds and with three, with and without the
+# status's counts, and a few of many rows, where the products in the wide
+# type run in pieces on the threads.
+using Serialization
+
+if get(ARGS, 1, "") == "compare"
+    lines(folder)::Dict{String, String} = Dict(
+        String(first(split(line, " | "))) => String(line)
+        for line in eachline(joinpath(folder, "bits.txt")))
+    one, other = lines(ARGS[2]), lines(ARGS[3])
+    solved(folder)::Dict = deserialize(joinpath(folder, "solutions.jls"))
+    X, Y = solved(ARGS[2]), solved(ARGS[3])
+    differing = 0
+    for name in sort!(collect(union(keys(one), keys(other))))
+        get(one, name, "") == get(other, name, "") && continue
+        global differing += 1
+        println(get(one, name, name * " | absent"))
+        println(get(other, name, name * " | absent"))
+        if haskey(X, name) && haskey(Y, name) && size(X[name]) == size(Y[name])
+            x, y = X[name], Y[name]
+            top = maximum(abs, x; init = zero(real(eltype(x))))
+            println("    the solutions differ by ",
+                    Float64(maximum(abs, x .- y; init = zero(top)) /
+                            (eps(real(eltype(x))) * max(top, floatmin(top)))),
+                    " roundings of the largest entry")
+        end
+    end
+    println(differing, " of ", length(union(keys(one), keys(other))),
+            " solves differ")
+    exit()
+end
+
+let preamble = read(joinpath(pwd(), "test", "runtests.jl"), String)
+    include_string(Main, first(split(preamble, "include(\"helpers.jl\")")))
+end
+include(joinpath(pwd(), "test", "helpers.jl"))
+include(ex -> occursin("@testset", string(ex)) ? nothing : ex,
+        joinpath(pwd(), "test", "test_mergedSolve.jl"))
+BLAS.set_num_threads(4)
+
+const OUT = ARGS[1]
+const SOLUTIONS = Dict{String, Array}()
+const LINES = String[]
+
+bitsOf(x::AbstractArray)::String =
+    string(hash(collect(reinterpret(UInt8, vec(collect(x))))); base = 16)
+
+# One solve's line: what the result says, and a hash of its solution.
+function record(name::String, solve::Function)::Nothing
+    line = try
+        result = solve()
+        x = Array(result.x)
+        size(x, 1) <= 4096 && (SOLUTIONS[name] = x)
+        merged = get(result.details, :merged, nothing)
+        said = merged === nothing ? "declined" :
+               join(("$key=$(getproperty(merged, key))"
+                     for key in (:rounds, :stored, :estimate, :cancellation,
+                                 :open, :products, :steps, :widened, :raised,
+                                 :grams, :factor) if haskey(merged, key)), " ")
+        join((name, bitsOf(x), result.status, result.negativeCount,
+              result.residual, result.equalityError, result.iterations,
+              said), " | ")
+    catch err
+        name * " | threw " * first(sprint(showerror, err), 80)
+    end
+    push!(LINES, line)
+    return nothing
+end
+
+# The solves of one quadratic: its own right-hand side and five columns, at
+# the method's rounds, without rounds and with three, and without the
+# status's counts.
+function solves(name::String, q, ::Type{T})::Nothing where {T}
+    W = rnd(Xoshiro(77), T, q.n, 5)
+    for (tag, options) in (("", (;)), (" r0", (; refinementSteps = 0)),
+                           (" r3", (; refinementSteps = 3)),
+                           (" quiet", (; statusCounts = false)))
+        method = DirectSolve(T; merged = true, options...)
+        record(name * tag, () -> solve(q; method))
+        record(name * tag * " W", () -> solve(q, W; method))
+    end
+    return nothing
+end
+
+for T in (Float64, ComplexF64, Float32, ComplexF32)
+    R = real(T)
+    stiff = R === Float32 ? 1e4 : 1e8
+    for seed in 1:6, n in (12, 40, 200)
+        rng = Xoshiro(seed)
+        options = ((;), (; decades = 0), (; equalities = 2),
+                   (; negative = 1), (; nonpositive = [3, n - 1]),
+                   (; dependent = 1), (; families = 1, width = 1),
+                   (; decades = 0, stiffness = 1e12, equalities = 1))[seed]
+        solves("program $T n=$n seed=$seed",
+               mergedProgram(rng, T, n; stiffness = stiff, options...), T)
+    end
+    for seed in (HELD_SEEDS..., UNREFINED_SEEDS..., 401:430...)
+        solves("held $T seed=$seed", heldDraw(Xoshiro(seed), T), T)
+    end
+    for (name, q) in (
+            ("tied", tiedProgram(Xoshiro(6), T)),
+            ("tied entry", tiedProgram(Xoshiro(6), T; entry = 1e-6)),
+            ("tied stiff", tiedProgram(Xoshiro(6), T; stiff = 1e6,
+                                       offsets = true)),
+            ("pinned", pinnedProgram(Xoshiro(2), T)),
+            ("pinned lever", pinnedProgram(Xoshiro(2), T; η = 1e-3)),
+            ("folded", foldedStiffProgram(Xoshiro(3), T, 30)),
+            ("unguarded", unguardedProgram(T)))
+        solves("$name $T", q, T)
+    end
+end
+# Many rows: the products in the wide type in pieces, on the threads.
+for (T, n) in ((Float64, 200_000), (Float64, 30_000), (ComplexF64, 30_000),
+               (Float32, 30_000))
+    q = mergedProgram(Xoshiro(9), T, n; decades = 2,
+                      stiffness = real(T) === Float32 ? 1e3 : 1e6,
+                      equalities = 1, nonpositive = [5])
+    method = DirectSolve(T; merged = true)
+    record("rows $T n=$n", () -> solve(q; method))
+    record("rows $T n=$n W", () -> solve(q, rnd(Xoshiro(78), T, n, 3); method))
+end
+
+mkpath(OUT)
+write(joinpath(OUT, "bits.txt"), join(LINES, "\n") * "\n")
+serialize(joinpath(OUT, "solutions.jls"), SOLUTIONS)
+println(length(LINES), " solves; ",
+        count(line -> occursin("| threw ", line), LINES), " threw, ",
+        count(line -> occursin("| declined", line), LINES), " declined")
