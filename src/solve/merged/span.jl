@@ -1,5 +1,22 @@
 # The merged solve with the wall's span eliminated.
 
+# The refusals of a wall's span, the bordered systems' own (`_wallBasis`):
+# a complex span of a real quadratic, a column that the equalities' columns
+# span, columns that are not independent in the working precision. The
+# span's point makes them where it makes the span (`_spanPoint`,
+# `_wallSpan`); a quadratic in parts takes each part's own piece of the
+# span (`_spanWithin`), which may well be dependent there, and the dense
+# solve takes a small quadratic whole, the span unread: so the span as it
+# was given is checked once, where a setup or a definite check is made
+# with it.
+function _checkSpan(q::Quadratic, wall)::Nothing
+    wall === nothing && return nothing
+    working = _workingQuadratic(q)
+    _wallBasis(working, reshape(wall, size(wall, 1), :),
+               _equalityProjector(working))
+    return nothing
+end
+
 # The point of q with the span of `wall`'s columns eliminated, by the
 # package's parts (src/solve/wall.jl): the span (`_wallSpan`: its
 # orthonormal basis Z, on the equalities' directions where q has any, and

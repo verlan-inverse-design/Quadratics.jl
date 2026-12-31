@@ -74,6 +74,228 @@ function foldedStiffProgram(rng, T, n)
                         completeSquares = false)
 end
 
+# A program of the merged solve's with one entry of a flat diagonal far
+# below what the stiff columns hold its row by: with the guard turned off
+# (`amplification = Inf`) the terms of its solution cancel there by 10^13.
+function unguardedProgram(T)
+    start = mergedProgram(Xoshiro(41), T, 40; decades = 0, stiffness = 1e10)
+    d = Array(start.D.diag)
+    d[7] = real(T)(1e-13)
+    return Quadratic{T}(40; b = start.b, D = Diagonal(d),
+                        lowRank = start.lowRank, completeSquares = false)
+end
+
+# What a merged solve says of a solution that its residual shows to be
+# lost (`unguardedProgram` with the guard off; `host` on a device or not):
+# without rounds the status is :unsettled; with the method's one the
+# rounds go on while they contract, to the working precision.
+function unsettledChecks(q, host, T)
+    x = onS(heldReference(host))
+    loose = solve(q; method = DirectSolve(T; merged = true,
+                                          amplification = Inf,
+                                          refinementSteps = 0))
+    @test loose.status === :unsettled
+    @test loose.residual > 16ε(T) && loose.iterations == 0
+    settled = solve(q; method = DirectSolve(T; merged = true,
+                                            amplification = Inf))
+    @test settled.status === :converged
+    @test settled.residual <= 16ε(T) && settled.iterations > 2
+    @test mergedError(settled.x, x, T) <= 16
+end
+
+# subSetSum-playground's graded subset sum with an auxiliary block
+# (experiments/bitIdentity.jl, `gradedLagrangian` at κ = 1 with multipliers
+# of the order 1e-6): forty integers up to 2^40 as one column, a diagonal
+# 1e-31 of its square beside it, and an entrywise-coupled copy of the
+# block. A is definite, its least eigenvalue 6e-32 of its largest entry.
+function gradedAuxiliary(T)
+    rng = Xoshiro(11)
+    n = 40
+    s = Float64.(rand(rng, 1:2^40, n))
+    λ = 1e-6 .* (0.5 .+ rand(rng, n))
+    objective = Quadratic{T}(n; lowRank = LowRank(s, -(floor(sum(s) / 2) + 1)))
+    constraints = Quadratic{T}(n; b = λ ./ 2, D = Diagonal(λ))
+    μ = 1e-6 .* (0.5 .+ rand(rng, n))
+    ξ = 0.9 .* sqrt.(λ .* μ) .* sign.(randn(rng, n))
+    coupling = Quadratic{T}(2n; D = Diagonal(vcat(zeros(n), μ)),
+                            couplings = PointwiseCoupling(1, 2, ξ),
+                            blockSizes = [n, n])
+    return weightedSum([1, 1, 1], [place(objective, [1]),
+                                   place(constraints, [1]), coupling])
+end
+
+# Rows that equalities tie (the "chain" of subSetSum-playground's
+# experiments/heldIdentity.jl, which `Xoshiro(6)` draws at the defaults): K
+# blocks of three rows, a group of rank one on each and one of rank two on
+# the first two, and the blocks' first rows tied in a chain by K − 1
+# equalities, each row equal to the next, which leave those K rows one
+# direction. `entry`: the diagonal's entry at the first row of the fifth
+# block (nothing: as drawn, in [2, 3] as all the others); `stiff`: the
+# weight of one more core, on the tied direction; `offsets`: whether the
+# equalities have them.
+function tiedProgram(rng, T; K = 12, entry = nothing, stiff = nothing,
+                     offsets = false)
+    RealT = real(T)
+    n = 3K
+    groups = LowRank[LowRank(rnd(rng, T, 3, 1), rnd(rng, T, 1),
+                             RealT[1//2;;]; support = [k]) for k in 1:K]
+    push!(groups, LowRank(rnd(rng, T, 6, 2), rnd(rng, T, 2),
+                          RealT[1 1//4; 1//4 1]; support = [1, 2]))
+    if stiff !== nothing
+        u = zeros(T, n, 1)
+        u[1:3:n] .= 1
+        push!(groups, LowRank(u, rnd(rng, T, 1), RealT[stiff;;]))
+    end
+    for e in 1:K-1
+        push!(groups, Quadratics.Equalities(
+            T[1, 0, 0, -1, 0, 0], offsets ? rnd(rng, T, 1)[1] : zero(T);
+            support = [e, e + 1]))
+    end
+    d = RealT.(2 .+ rand(rng, n))
+    entry === nothing || (d[13] = entry)
+    return Quadratic{T}(n; blockSizes = fill(3, K), D = d,
+                        b = rnd(rng, T, n), lowRank = groups)
+end
+
+# A row that an equality pins (that file's "threeBlocks, no couplings",
+# which `Xoshiro(2)` draws at the defaults): nine rows in blocks of three,
+# two and four, a diagonal in [2, 3] with the entry `entry` at the second
+# row, two factor groups, and four equalities, the last of them the
+# column (η, 1, η) on the first block, which holds the second row alone
+# for η = 0 and through a lever's arm otherwise.
+function pinnedProgram(rng, T; entry = -30, η = 0, offsets = true)
+    RealT = real(T)
+    sizes, n = [3, 2, 4], 9
+    d = RealT.(2 .+ rand(rng, n))
+    d[2] = entry
+    soft = [LowRank(rnd(rng, T, n, 2), rnd(rng, T, 2),
+                    RealT[1 1//5; 1//5 1//2]),
+            LowRank(rnd(rng, T, 2), T(3 // 10); support = [2])]
+    offset(k) = offsets ? rnd(rng, T, k) : zeros(T, k)
+    held = [Quadratics.Equalities(rnd(rng, T, 5, 2), offset(2);
+                                  support = [1, 2]),
+            Quadratics.Equalities(rnd(rng, T, n, 1), offset(1)),
+            Quadratics.Equalities(T[η, 1, η], only(offset(1));
+                                  support = [1])]
+    return Quadratic{T}(n; c = randn(rng), b = rnd(rng, T, n), D = d,
+                        blockSizes = sizes, lowRank = [soft; held])
+end
+
+# What a merged solve of a quadratic with rows that equalities hold must
+# return (`host` on a device or not, by the method's rounds or without):
+# the status and the count of the reference, the solution to 16ε with a
+# round and to 64ε without, as many rows raised and Gram matrices taken as
+# named, and the cores' part of every row's amplification within the
+# bound. Returns what the point took.
+function heldRowsChecks(q, host, T, method; raised, grams)
+    ref = heldReference(host)
+    result = solve(q; method)
+    taken = result.details.merged
+    @test result.status === :converged
+    @test result.negativeCount == exactCount(ref)
+    @test (taken.raised, taken.grams) == (raised, grams)
+    @test taken.left <= method.amplification
+    @test mergedError(result.x, onS(ref), T) <=
+          (method.refinementSteps > 0 ? 16 : 64)
+    return taken
+end
+
+# A drawn quadratic held to equalities, a mix of what `tiedProgram` and
+# `pinnedProgram` have one of at a time: three to twelve blocks of two to
+# four rows, a group of rank one on each and one of rank two on the first
+# two, a diagonal in [2, 3] or spread over three to fourteen decades, and,
+# each by its own draw: a chain that ties the first rows of the first
+# blocks (weighted or not), one of its entries 1e-10 to 1e10, a stiff core
+# on the tied direction, a pin of a tied row; on any block a pin of its
+# second row or a column a lever's arm of 1e-3 to 1e-9 from one, under an
+# entry that is not positive, far below or far above the others; a dense
+# equality on two blocks; a stiff column on a lever's arm of 1e-4; and
+# offsets for all the equalities or for none.
+function heldDraw(rng, T)
+    RealT = real(T)
+    K, nb = rand(rng, 3:12), rand(rng, 2:4)
+    n = K * nb
+    decades = rand(rng, (0, 0, 3, 8, 14))
+    d = (2 .+ rand(rng, n)) .* 10.0 .^ (decades .* (rand(rng, n) .- 0.5))
+    groups = LowRank[LowRank(rnd(rng, T, nb, 1), rnd(rng, T, 1),
+                             RealT[1//2;;]; support = [k]) for k in 1:K]
+    push!(groups, LowRank(rnd(rng, T, 2nb, 2), rnd(rng, T, 2),
+                          RealT[1 1//4; 1//4 1]; support = [1, 2]))
+    offsets = rand(rng, Bool)
+    φ() = offsets ? rnd(rng, T, 1)[1] : zero(T)
+    held(column, blocks) =
+        push!(groups, Quadratics.Equalities(column, φ(); support = blocks))
+    stiff(u, weight) =
+        push!(groups, LowRank(reshape(u, n, 1), rnd(rng, T, 1),
+                              RealT[weight;;]))
+    at(e, j = 1) = (e - 1) * nb + j
+    if rand(rng) < 0.7
+        tied = rand(rng, 2:K)
+        weighted = rand(rng) < 0.3
+        for e in 1:tied-1
+            column = zeros(T, 2nb)
+            column[1] = 1
+            column[nb + 1] = weighted ? -(1 + rand(rng)) : -1
+            held(column, [e, e + 1])
+        end
+        if rand(rng) < 0.4
+            entry = rand(rng, (1e-10, 1e-6, 1e6, 1e10))
+            d[at(rand(rng, 1:tied))] = entry
+        end
+        if rand(rng) < 0.3
+            u = zeros(T, n)
+            u[1:nb:at(tied)] .= 1
+            stiff(u, rand(rng, (1e6, 1e12, -1e8)))
+        end
+        if rand(rng) < 0.15
+            column, offset = zeros(T, nb), φ()
+            column[1] = 1
+            push!(groups, Quadratics.Equalities(
+                column, offset; support = [rand(rng, 1:tied)]))
+        end
+    end
+    for e in 1:K
+        rand(rng) < 0.25 || continue
+        column = fill(T(rand(rng, (0.0, 0.0, 1e-3, 1e-6, 1e-9))), nb)
+        column[2] = 1
+        held(column, [e])
+        rand(rng) < 0.6 || continue
+        d[at(e, 2)] = rand(rng, (-30.0, 1e-10, 1e10, 2.5))
+    end
+    if rand(rng) < 0.4
+        e = rand(rng, 1:K-1)
+        held(rnd(rng, T, 2nb, 1)[:, 1], [e, e + 1])
+    end
+    if rand(rng) < 0.2
+        u = RealT(1e-4) .* rnd(rng, T, n)
+        u[rand(rng, 1:n)] = 1
+        stiff(u, 1e12)
+    end
+    return Quadratic{T}(n; blockSizes = fill(nb, K), D = RealT.(d),
+                        b = rnd(rng, T, n), lowRank = groups)
+end
+
+# The seeds of `heldDraw` that the batteries take: in Float64 and in
+# ComplexF64 each draws a quadratic with no eigenvalue on S's directions
+# within 1e-10 of zero on the diagonal's scale, far outside a status's
+# window. (Before the equalities' hold was read apart, the first six came
+# back wrong and :converged in Float64, by 5e4 to 1e18ε, and the next five
+# in ComplexF64, by 1e15 to 1e23ε.)
+const HELD_SEEDS = (55, 82, 97, 148, 188, 335, 67, 131, 208, 219, 381, 2,
+                    5, 21)
+
+# What a merged solve of such a quadratic must return, at the method's
+# defaults (`host` on a device or not): the reference's status and count,
+# its own solve, and the solution to 16ε.
+function heldDrawChecks(q, host, T)
+    ref = heldReference(host)
+    result = solve(q; method = DirectSolve(T; merged = true))
+    @test haskey(result.details, :merged)
+    @test result.status === exactStatus(ref, 0)
+    @test result.negativeCount == exactCount(ref)
+    @test mergedError(result.x, onS(ref), T) <= 16
+end
+
 # A quadratic with rule parts (`ruleQuadratic`) whose least eigenvalue on
 # S's directions is `least` to the rounding of its diagonal: the diagonal
 # shifted by the reference's.
@@ -220,11 +442,73 @@ end
     chunked = solve(blocks; method = DirectSolve(T; merged = true), plan)
     @test !haskey(chunked.details, :merged)
     @test chunked.x == solve(blocks; plan).x
+    # A status that the counts leave open (:singular with no eigenvalue
+    # certified within the window) is the bordered systems' to decide.
+    # With couplings a point has no certificate for its counts, which are
+    # then the dense solve's in the wide type: beyond the 256 directions
+    # that it takes there is none; beside a wall's span the span's count
+    # has none of the held quadratic to stand on; and where the diagonal is
+    # further below the norm than twice the working precision resolves, the
+    # dense solve's own is open (`gradedAuxiliary`). A solve that is not
+    # asked for the status's counts is taken.
+    merged = DirectSolve(T; merged = true)
+    quiet = DirectSolve(T; merged = true, statusCounts = false)
+    small = sparseCoupledQuadratic(Xoshiro(5), T, 8.0)
+    span = rnd(rng, T, small.n)
+    # (The first has one negative eigenvalue, its core of negative sign on
+    # 270 rows.)
+    for (q, wall, status, negative) in (
+            (sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90), nothing,
+             :notConcave, 1),
+            (small, span, :converged, 0),
+            (gradedAuxiliary(T), nothing, :converged, 0))
+        bordered = solve(q; method = DirectSolve(T), wall)
+        declined = solve(q; method = merged, wall)
+        @test !haskey(declined.details, :merged)
+        @test declined.x == bordered.x
+        @test declined.status === bordered.status === status
+        @test declined.negativeCount == bordered.negativeCount == negative
+    end
+    for (q, wall) in ((sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90),
+                       nothing), (small, span))
+        taken = solve(q; method = quiet, wall)
+        A, b = exactSystem(q)
+        @test haskey(taken.details, :merged) && taken.status === :converged
+        @test mergedError(taken.x, A \ b, T) <= 64
+    end
+    # (Without a span the small one's counts are the dense solve's, and the
+    # solve the merged solve's.)
+    counted = solve(small; method = merged)
+    @test haskey(counted.details, :merged) && counted.reformations > 0
+    @test counted.status === :converged && counted.negativeCount == 0
+    # A wall's span is refused as the bordered systems refuse it: columns
+    # that are not independent, a complex span of a real quadratic, a
+    # column that the equalities' columns span. Whatever the point: of
+    # blocks that nothing joins, each of which takes its own piece of the
+    # span; dense from the start, the span unread; or factored whole.
+    check = InertiaCount(T; merged = true)
+    F = rnd(rng, T, 40, 2)
+    held = Quadratic{T}(40; b = rnd(rng, T, 40),
+                        D = Diagonal(1 .+ rand(rng, 40)),
+                        lowRank = [LowRank(rnd(rng, T, 40, 2),
+                                           Matrix{T}(I, 2, 2)),
+                                   Quadratics.Equalities(F, rnd(rng, T, 2))])
+    for q in (blocks, mergedProgram(rng, T, 12; families = 3, width = 4),
+              mergedProgram(rng, T, 40), held)
+        v = rnd(rng, T, q.n)
+        for wall in ([v v], [v zero(v)], complex.(v))
+            @test_throws ArgumentError solve(q; method = merged, wall)
+            @test_throws ArgumentError solve(q; method = quiet, wall)
+            @test_throws ArgumentError definiteCheck(q; method = check, wall)
+        end
+        @test haskey(solve(q; method = merged, wall = v).details, :merged)
+    end
+    @test_throws ArgumentError solve(held; method = merged, wall = F[:, 1])
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)
-    quiet = Quadratics._withoutStatusCounts(method)
-    @test quiet.merged && quiet.amplification == 32 && !quiet.statusCounts
+    kept = Quadratics._withoutStatusCounts(method)
+    @test kept.merged && kept.amplification == 32 && !kept.statusCounts
 end
 
 @testset "the merged solve: what a result says (CPU, Float64)" begin
@@ -284,6 +568,97 @@ end
         @test_throws ArgumentError solve(q; method = merged)
         @test_throws ArgumentError definiteCheck(
             q; method = InertiaCount(T; merged = true))
+    end
+    # A residual above sixteen roundings shows a solution lost: the status
+    # is :unsettled where it would be :converged, and no other status
+    # changes by it.
+    q = unguardedProgram(T)
+    unsettledChecks(q, q, T)
+    setup = Quadratics._mergedSetup(merged, q)
+    status(residual, otherwise) =
+        Quadratics._residualStatus(setup, merged, residual, otherwise)
+    @test status(17ε(T), :converged) === :unsettled
+    @test status(16ε(T), :converged) === :converged
+    @test status(17ε(T), :notConcave) === :notConcave
+    @test status(Inf, :converged) === :singular
+end
+
+# The guard beside equalities (developer notes §6, "The merged solve", *The
+# guard*): their hold is read apart from the cores', and raised against
+# only to bring a row level with the others.
+@testset "the merged solve: rows that equalities hold (CPU, Float64)" begin
+    T = Float64
+    methods = (DirectSolve(T; merged = true),
+               DirectSolve(T; merged = true, refinementSteps = 0))
+    for method in methods
+        # The rows of a chain are amplified by its size at the least, which
+        # no entry changes: none is raised, and one Gram matrix is taken.
+        for K in (12, 40)
+            q = tiedProgram(Xoshiro(6), T; K)
+            taken = heldRowsChecks(q, q, T, method; raised = 0, grams = 1)
+            @test K <= taken.tied <= 2K
+        end
+        # One of them far below the others is brought level with them; and
+        # where a core holds the tie, its rows are raised together to what
+        # the core holds them by, once.
+        q = tiedProgram(Xoshiro(6), T; entry = 1e-10)
+        heldRowsChecks(q, q, T, method; raised = 1, grams = 2)
+        q = tiedProgram(Xoshiro(6), T; K = 20, stiff = 1e12)
+        heldRowsChecks(q, q, T, method; raised = 20, grams = 2)
+        # A row that an equality pins has no reading at any entry: its
+        # entry, not positive here, stays where it started, at the largest;
+        # so does that of a row held through a lever's arm.
+        for η in (0, 1e-5)
+            q = pinnedProgram(Xoshiro(2), T; η)
+            heldRowsChecks(q, q, T, method; raised = 1, grams = 1)
+        end
+    end
+    # Drawn mixes of these.
+    for seed in HELD_SEEDS[2:4]
+        q = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(q, q, T)
+    end
+end
+
+DEBUGGING &&
+@testset "the merged solve: rows that equalities hold, on every backend \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    methods = (DirectSolve(T; merged = true),
+               DirectSolve(T; merged = true, refinementSteps = 0))
+    # Each with the rows raised and the Gram matrices taken: chains of
+    # twelve, twenty and forty rows; an entry far below the others and one
+    # far above (the other eleven are raised to it); a core on the tied
+    # direction.
+    tied = [((;), 0, 1), ((; offsets = true), 0, 1), ((; K = 20), 0, 1),
+            ((; K = 40), 0, 1), ((; entry = 1e-10), 1, 2),
+            ((; entry = 1e-10, offsets = true), 1, 2),
+            ((; entry = 1e10), 11, 2), ((; stiff = 1e12), 12, 2),
+            ((; K = 20, stiff = 1e12), 20, 2)]
+    # A pin and the rows near one (a lever's arm of 1e-3 to 1e-7), under an
+    # entry that is not positive, one as the others, and one far below.
+    pinned = [((;), 1, 1), ((; offsets = false), 1, 1),
+              ((; entry = 2.5), 0, 1), ((; entry = 1e-12), 1, 2),
+              ((; η = 1e-3), 1, 1), ((; η = 1e-5), 1, 1),
+              ((; η = 1e-7), 1, 1), ((; η = 1e-5, entry = 2.5), 0, 1),
+              ((; η = 1e-5, entry = 2.5, offsets = false), 0, 1),
+              ((; η = 1e-5, entry = 1e-12), 1, 2)]
+    for method in methods
+        for (options, raised, grams) in tied
+            host = tiedProgram(Xoshiro(6), T; options...)
+            taken = heldRowsChecks(B.to(host), host, T, method;
+                                   raised, grams)
+            K = get(options, :K, 12)
+            @test K - 1 <= taken.tied <= 2K
+        end
+        for (options, raised, grams) in pinned
+            host = pinnedProgram(Xoshiro(2), T; options...)
+            heldRowsChecks(B.to(host), host, T, method; raised, grams)
+        end
+    end
+    # Drawn mixes of these.
+    for seed in HELD_SEEDS
+        host = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(B.to(host), host, T)
     end
 end
 
@@ -600,6 +975,18 @@ DEBUGGING &&
         @test result.status === exactStatus(ref, 0)
         @test (exactCount(ref) > 0) == (negative > 0)
         mergedVerdictChecks(B.to(host), host, T)
+    end
+    # Scales beyond single precision (drawn quadratics whose diagonal and
+    # stiff cores span more decades than it holds), where the columns'
+    # factor at a point can lose a column: the solve is then the bordered
+    # systems', and where the factor keeps its columns the merged solve's
+    # status is theirs. (The point's triangular solves threw.)
+    for seed in (124, 351)
+        host = heldDraw(Xoshiro(seed), Float32)
+        bordered = solve(B.to(host); method = DirectSolve(Float32))
+        result = solve(B.to(host);
+                       method = DirectSolve(Float32; merged = true))
+        @test result.status === bordered.status !== :converged
     end
 end
 
@@ -1002,6 +1389,9 @@ DEBUGGING &&
     plain = solve(q, W; method = DirectSolve(T; merged = true,
                                              refinementSteps = 0))
     @test plain.products == 3 && plain.iterations == 0
+    # A solution that its residual shows to be lost.
+    loose = unguardedProgram(T)
+    unsettledChecks(B.to(loose), loose, T)
     # The core's rank with a wall's span: the span's columns beside the
     # groups'. (A graded diagonal: under a flat one the least eigenvector
     # is in the columns' span.)

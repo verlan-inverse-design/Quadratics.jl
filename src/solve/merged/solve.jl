@@ -63,6 +63,14 @@
 # factored; `_unread`, where the reading is within its own rounding of
 # zero), so D̂ ≻ 0 always and the small system is I + Ŝ always.
 #
+# The hold has two parts, and the raise is for one. The cores hold a row
+# by a stiffness, which a raised entry shares the row's response with. The
+# equalities hold it by prescription: z₁ is given, and the rows that they
+# tie have one response among them whatever their entries. So the bound is
+# on what the cores amplify of what the equalities leave of a row,
+# ρᵢ(1 − ‖vᵢ,hi‖²), and a row is raised against the equalities only to
+# bring it level with the others (`_guardReading`, `_raisedDiagonal`).
+#
 # Where nearly every row would be raised (as many columns as rows) the
 # factored form has nothing to gain: there the quadratic is solved on the
 # equalities' subspace as a dense matrix in the wide type (`_densePoint`),
@@ -276,6 +284,7 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
     return _SplitPoint(q.n, made,
                        (; grams = most(:grams, 0), sweeps = most(:sweeps, 0),
                         raised = total(:raised), left = most(:left, 1.0),
+                        tied = most(:tied, 1.0),
                         factor = :apart, setup = :apart, span = total(:span),
                         coupling = most(:coupling, 0.0), parts = dones))
 end
