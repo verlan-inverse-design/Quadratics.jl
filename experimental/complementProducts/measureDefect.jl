@@ -3,10 +3,13 @@
 # and two equalities, 56 at each set of cores, by the package's conjugate
 # gradients as they are (`solve(q)`), the port's rule point and the solve
 # on the columns' complement. The seeds are those of the script that found
-# the defect. `large` for an argument: the same on blocks of 60, 40, 30
-# (and 20) rows, where the complement is not a handful of directions.
+# the defect. `large` for an argument: the same on blocks of 30, 20, 16
+# (and 10) rows, where the complement is not a handful of directions; and
+# `alone`: those large ones with a rule known by its products alone, without
+# a factorization or a preconditioner of its own.
 include(joinpath(@__DIR__, "common.jl"))
-const LARGE = "large" in ARGS
+const LARGE = "large" in ARGS || "alone" in ARGS
+const ALONE = "alone" in ARGS
 
 function defectCases(cores)
     cases = NamedTuple[]
@@ -14,7 +17,9 @@ function defectCases(cores)
         shift in (LARGE ? (20.0,) : (3.0, 0.0)), seed in 1:2
 
         sizes = !LARGE ? (;) :
-                (; m = 60, n₂ = 40, n₃ = 30, n₄ = shape.n₄ > 0 ? 20 : 0)
+                (; m = 30, n₂ = 20, n₃ = 16, n₄ = shape.n₄ > 0 ? 10 : 0)
+        ALONE && (sizes = merge(sizes, (; factorization = false,
+                                        preconditioner = :identity)))
         extra = sizes -> [
             LowRank(rnd(MersenneTwister(77), T, sum(sizes), 3),
                     rnd(MersenneTwister(78), T, 3),
@@ -36,7 +41,7 @@ ways(q, T) = [
     "complement, no rounds" => () -> complementSolve(
         q; method = ConjugateGradient(T), storedRounds = 0)]
 
-name = LARGE ? "defectLarge" : "defect"
+name = ALONE ? "defectAlone" : LARGE ? "defectLarge" : "defect"
 open(joinpath(OUTPUT, "$name.txt"), "w") do io
     for cores in ([1e10, 1e5, 1.0], [1e5, 1e2, 1.0], [1.0, 1.0, 1.0])
         say(io, "== cores $cores")
@@ -52,7 +57,8 @@ open(joinpath(OUTPUT, "$name.txt"), "w") do io
                 push!(rows, (; name, way, least, r.status, err, estimate,
                              r.residual, r.iterations, r.products))
                 println(io, @sprintf(
-                    "%-38s %-22s λ %9.2e  %-18s err %8.2e est %8.2e res %7.1e it %4d prod %4d",
+                    "%-38s %-22s λ %9.2e  %-18s err %8.2e \
+                     est %8.2e res %7.1e it %4d prod %4d",
                     name, way, least, r.status, err, estimate, r.residual,
                     r.iterations, r.products))
             end
@@ -64,7 +70,8 @@ open(joinpath(OUTPUT, "$name.txt"), "w") do io
                 for status in unique(row.status for row in these)
                     some = filter(row -> row.status === status, these)
                     say(io, @sprintf(
-                        "%-22s A %-10s %3d %-18s error/ε %-28s residual %-28s iterations %-14s products %s",
+                        "%-22s A %-10s %3d %-18s error/ε %-28s \
+                         residual %-28s iterations %-14s products %s",
                         way, definite ? "definite" : "indefinite",
                         length(some), status, three([r.err for r in some]),
                         three([r.residual for r in some]),
