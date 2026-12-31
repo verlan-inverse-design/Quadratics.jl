@@ -700,6 +700,26 @@ DEBUGGING &&
         host = heldDraw(Xoshiro(seed), T)
         heldDrawChecks(B.to(host), host, T; refinementSteps = 0)
     end
+    # A solution whose squares leave the type's range. The rounds on the
+    # stored errors run on a solution of the wide type, whose length they
+    # take in the working precision: where the squares are under the range
+    # a device's reduction asks for the entries' own lengths, and a complex
+    # wide type's do not compile there (the solve threw).
+    R = real(T)
+    tiny = ldexp(one(R), -(exponent(floatmax(R)) ÷ 2 + 40))
+    scaled(by) = Quadratic{T}(
+        12; b = rnd(Xoshiro(8), T, 12) .* by,
+        D = Diagonal(R.(1 .+ rand(Xoshiro(9), 12))),
+        lowRank = [LowRank(rnd(Xoshiro(10), T, 12, 2), zeros(T, 2),
+                           Matrix{T}(I, 2, 2)),
+                   Quadratics.Equalities(rnd(Xoshiro(11), T, 12, 1),
+                                         zeros(T, 1))])
+    merged = DirectSolve(T; merged = true)
+    unit = solve(B.to(scaled(one(R))); method = merged)
+    small = solve(B.to(scaled(tiny)); method = merged)
+    @test haskey(small.details, :merged) && small.details.merged.stored == 1
+    @test small.status === unit.status === :converged
+    @test mergedError(small.x, big.(Array(unit.x)) .* tiny, T) <= 16
 end
 
 DEBUGGING &&

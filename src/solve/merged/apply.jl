@@ -86,7 +86,7 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         # multiplier's worth; rounded in between, it would lie off them by
         # ε again and the corrections would not fall below that.)
         wide, k₂, e₂, m₂ = _refinedRounds(z -> onStored(z, side), TW.(y),
-                                          _unitRoundoff(T), rounds)
+                                          _unitRoundoff(T), rounds, T)
         k₂ > 0 && ((y, e) = (T.(wide), e₂))
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
@@ -356,20 +356,28 @@ end
 # half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept,
 # the estimate (the last correction formed relative to ‖x‖; Inf where none
 # could be) and the corrections formed, each of the errors at a solution: a
-# product with A.
+# product with A. `T`: the working precision's element type, in which the
+# lengths are taken, of an iterate in the wide type by its rounding: they
+# are compared to a factor of two, and a device's reduction takes that
+# type's where it does not take the wide type's own (a complex one's `abs`
+# does not compile there, which a length asks for where the squares leave
+# the range).
 function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
-                        rounds::Integer)::Tuple
+                        rounds::Integer, ::Type{T} = eltype(x)
+                        )::Tuple where {T}
     roundsTaken, remaining, formed = 0, Inf, 1
+    long(y::AbstractVector)::Float64 =
+        Float64(norm(eltype(y) === T ? y : T.(y)))
     relative(ν::Float64, y::AbstractVector)::Float64 =
-        ν / max(Float64(norm(y)), floatmin(Float64))
+        ν / max(long(y), floatmin(Float64))
     δ = correction(x)
     for round in 1:rounds
         δ === nothing && break
-        ν = Float64(norm(δ))
+        ν = long(δ)
         isfinite(ν) || break
         remaining = relative(ν, x)
         moved = x .+ δ
-        if ν <= u / 2 * Float64(norm(moved))
+        if ν <= u / 2 * long(moved)
             x, roundsTaken = moved, round
             remaining = relative(ν, x)
             break
@@ -377,9 +385,9 @@ function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
         next = correction(moved)
         formed += 1
         (next !== nothing &&
-         Float64(norm(next)) <= _SMALL_LIMITS.contraction * ν) || break
+         long(next) <= _SMALL_LIMITS.contraction * ν) || break
         x, roundsTaken, δ = moved, round, next
-        remaining = relative(Float64(norm(next)), x)
+        remaining = relative(long(next), x)
     end
     return x, roundsTaken, remaining, formed
 end
