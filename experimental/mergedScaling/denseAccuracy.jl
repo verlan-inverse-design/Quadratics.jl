@@ -1,5 +1,5 @@
 # The dense point's accuracy (README.md of this folder): its solutions of
-# a few hundred drawn quadratics against references in BigFloat, to compare
+# a thousand drawn quadratics against references in BigFloat, to compare
 # two versions of the point.
 #
 #     julia --project=ENV --threads=2 \
@@ -12,15 +12,19 @@
 # none, else its condition number κ, the steps of refinement and the solves
 # in the wide type), and the errors of its solutions, of q's own right-hand
 # side and of three columns, each in roundings of T relative to the
-# reference's length (`mergedError` of the tests). The second prints the
+# reference's length (`mergedError` of the tests), and the merged solve's
+# point and error for q's own right-hand side. The second prints the
 # largest errors of each element type in both files, and the quadratics
-# whose errors grew by more than two roundings or whose point declined in
-# one file only.
+# whose errors grew by more than two roundings, whose point declined in
+# one file only, or whose merged solve took another point or came to
+# another error.
 #
 # The quadratics are the tests' `mergedProgram`s: 4 to 64 rows, as many
 # columns as rows and twice as many, with and without two equalities, cores
 # up to 10² and 10⁸ (10⁴ in single precision), a diagonal over eight
-# decades, the second seed's with a group of the other sign; the point is
+# decades and a flat one (where the factored point raises no row, so that
+# the merged solve takes the dense point by `_DENSE_FIRST` alone), the
+# second seed's with a group of the other sign; the point is
 # made and solved directly (`_densePoint`, `_pointSolve`), whatever rows
 # the merged solve takes it at.
 if get(ARGS, 1, "") == "compare"
@@ -48,6 +52,10 @@ if get(ARGS, 1, "") == "compare"
     end
     for name in sort!(collect(intersect(keys(one), keys(other))))
         a, b = errorsOf(one[name]), errorsOf(other[name])
+        solved(fields) = length(fields) > 2 ? fields[3] : ""
+        solved(one[name]) == solved(other[name]) ||
+            println("the merged solve: ", name, " | ", solved(one[name]),
+                    " | ", solved(other[name]))
         if isempty(a) != isempty(b)
             println("declined in one only: ", name, " | ", one[name][1],
                     " | ", other[name][1])
@@ -83,14 +91,14 @@ const LINES = String[]
 for T in (Float64, ComplexF64, Float32, ComplexF32)
     stiffest = real(T) === Float32 ? 1e4 : 1e8
     for seed in 1:2, n in (4, 8, 12, 16, 24, 32, 48, 64), wide in (1, 2),
-        equalities in (0, 2), stiffness in (1e2, stiffest)
+        equalities in (0, 2), stiffness in (1e2, stiffest), decades in (8, 0)
         rng = Xoshiro(1000 * seed + n)
         q = mergedProgram(rng, T, n; families = 4, width = wide * n ÷ 4,
-                          decades = 8, stiffness, equalities,
+                          decades, stiffness, equalities,
                           negative = seed == 2 ? 1 : 0)
         W = rnd(rng, T, n, 3)
         name = "$T seed=$seed n=$n columns=$(wide * n) " *
-               "equalities=$equalities stiffness=$stiffness"
+               "equalities=$equalities stiffness=$stiffness decades=$decades"
         point = Quadratics._densePoint(q)
         if point === nothing
             push!(LINES, name * " | declined")
@@ -101,9 +109,14 @@ for T in (Float64, ComplexF64, Float32, ComplexF32)
         own, fields = references(q, W)
         errors = [mergedError(x, own, T);
                   [mergedError(X[:, j], fields[:, j], T) for j in 1:3]]
+        result = solve(q; method = DirectSolve(T; merged = true))
+        merged = get(result.details, :merged, (; factor = :declined))
         push!(LINES, join((name, "κ=$(point.done.κ) steps=$(taken.steps) " *
                                  "widened=$(taken.widened)",
-                           join(round.(errors; digits = 4), " ")), " | "))
+                           join(round.(errors; digits = 4), " "),
+                           "solve factor=$(merged.factor) error=" *
+                           string(round(mergedError(result.x, own, T);
+                                        digits = 4))), " | "))
     end
 end
 write(ARGS[1], join(LINES, "\n") * "\n")

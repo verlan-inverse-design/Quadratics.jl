@@ -158,12 +158,14 @@ end
 # κ = ‖A‖₁‖A⁻¹‖₁ of the dense point's matrix A, or nothing where it exceeds
 # ε/(`_DENSE_GROWTH` ε_w), or, `conditioned` false, where A is singular
 # alone. Read off the inverse of fl(A) in the working precision where that
-# decides: within the limit that inverse is A⁻¹'s to a few per cent, and
-# beyond it its norm is near 1/ε of ‖A‖'s inverse or more, so that a κ
-# more than 2^10 from the limit either way is on the side of it that A's
-# own is. Nearer the limit, and where the working precision's
-# factorization broke down, by A's LU factorization in the wide type, which
-# its solves keep.
+# decides: where A's κ is within the limit, far below 1/ε, that inverse is
+# A⁻¹ to a few per cent, and where it is beyond, that inverse's norm is of
+# the order of 1/(kε‖A‖) or more (it is the inverse of a matrix within
+# about kε‖A‖ of A, whose least singular value is at most that much more
+# than A's), so that a κ read more than 2^10 from the limit either way is
+# on the side of it where A's own is. Nearer the limit, and where the working
+# precision's factorization broke down, by A's LU factorization in the
+# wide type, which its solves keep.
 function _denseCondition(system::_DenseSystem{T, TW}; conditioned::Bool
                          )::Union{Nothing, Float64} where {T, TW}
     A = system.A

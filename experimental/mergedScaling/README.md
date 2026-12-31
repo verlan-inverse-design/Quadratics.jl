@@ -61,3 +61,21 @@ Sampled with the merged default: sum21 allocates 957 MiB a dual solve (311 with 
 ### By the sizes, on `main`
 
 (The baseline of `measure.jl`, to be filled.)
+
+### The dense point by refinement (item 8)
+
+The dense point (`src/solve/merged/dense.jl`) keeps NᴴAN in the wide type, factors its rounding to the working precision and solves each right-hand side by the small system's rungs (`_solveSmall!`: refinement with residuals in the wide type, GMRES, the wide factorization where neither settles); its condition number is read in the wide type only within $2^{10}$ of the limit.
+`measure.jl dense` (one block of $n$ rows under $n$ columns with a positive core), milliseconds, the least of three calls, on four efficiency cores of a machine at work (indications; the two versions back to back, each beside the same test run):
+
+| rows | sides | dense first, before | dense first, after | factored | bordered | point, before | point, after | solves, before | solves, after | count |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 12 | 1 | 0.177 | 0.176 | 0.235 | 0.088 | 0.071 | 0.043 | 0.001 | 0.004 | 0.012 |
+| 12 | 40 | 0.237 | 0.342 | 3.180 | 0.128 | 0.071 | 0.044 | 0.050 | 0.154 | 0.012 |
+| 32 | 1 | 1.731 | 0.974 | 1.464 | 0.979 | 0.963 | 0.315 | 0.009 | 0.016 | 0.115 |
+| 32 | 8 | 1.727 | 1.144 | 3.927 | 1.021 | 0.949 | 0.309 | 0.067 | 0.129 | 0.116 |
+| 32 | 40 | 2.087 | 1.688 | 14.959 | 1.087 | 0.967 | 0.317 | 0.336 | 0.651 | 0.115 |
+| 64 | 1 | 10.633 | 5.503 | 5.195 | 3.054 | 6.911 | 2.004 | 0.035 | 0.054 | 0.784 |
+| 64 | 40 | 12.005 | 7.778 | 54.043 | 3.083 | 6.873 | 1.872 | 1.316 | 2.150 | 0.780 |
+
+The point is three to four times cheaper; a right-hand side costs about twice what the two triangular solves in the wide type did, since refinement takes two products in the wide type a right-hand side (each of the kernel's three-word sums on A's two words) where those took one pass. With one right-hand side the dense point is the faster up to 48 rows (2.48 against 2.50 ms), with 8 or 40 up to 96 rows at least; with half or a quarter as many columns as rows the factored point is the faster with one right-hand side at every size measured (16 to 96 rows), so `_DENSE_FIRST` is 48 and the condition stays `free <= stored`. Beside the point, the status's counts (`_pointCounter`, two certified counts in the wide type) and the setup's `_factorColumns` and `_pointNormBound` take about as much again: at 64 rows and one right-hand side the counts are 44 % of the solve, the point 37 %, those two 17 %.
+The solutions are those of the wide factorization rounded once: on 502 drawn quadratics (`denseAccuracy.jl`) every error against BigFloat is what it was (at most 0.36 roundings in each of the four machine types), and `bits.jl` finds the same solutions to the bit, the details' steps and solves in the wide type apart.
