@@ -710,14 +710,9 @@ function _weightedSum(α, plan::SumPlan)::Quadratic
     lowRank = _sumGroups(α, plan, T)
     couplings = _sumCouplings(α, plan, T)
     rules = _sumRules(α, plan, T)
-    labels = _checkLabels(nothing, blockCount(plan.layout))
-    (; pointwise, ruleStructure) = _quadraticStructures(
-        plan.layout, labels, lowRank, couplings, rules,
+    return _plannedQuadratic(
+        T, plan.layout, c, b, D, offsets, lowRank, couplings, rules,
         _meetingArray("weightedSum", b, D, lowRank, couplings, rules))
-    # Compiled for the parts that arrive (src/types/).
-    build = Base.inferencebarrier(Quadratic{T})
-    return build(_GivenParts(), plan.layout, labels, c, b, D, offsets,
-                 lowRank, couplings, pointwise, rules, ruleStructure)
 end
 
 function _weightedSum!(dest::Quadratic, α, plan::SumPlan)::Quadratic
