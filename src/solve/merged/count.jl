@@ -290,25 +290,6 @@ _hasCountModel(point::_FactoredPoint)::Bool =
     point.setup.rung === :basis && point.form !== nothing &&
     point.pointwise === nothing && point.done.factor === :held
 
-# Whether a point has a way to certify a count that the quadratic's parts
-# do not give by themselves (`_definiteFloor`): its own certificate, or the
-# dense solve in the wide type, which takes the subspaces of `_DENSE_ROWS`
-# directions at the most (`_pointCounter`). A point with neither leaves
-# such a count open, and the status read from it is :singular whatever the
-# quadratic: a setup whose status is left so declines (`_mergedSetup`). (A
-# rule's point has no certified count; its status goes by its own rule,
-# `_ruleStatus`.)
-_certifiesCounts(point::_FactoredPoint, q::Quadratic)::Bool =
-    _hasCountModel(point) ||
-    _directionCount(_workingQuadratic(q)) <= _DENSE_ROWS
-_certifiesCounts(point::_HostPoint, q::Quadratic)::Bool =
-    _certifiesCounts(point.point, point.quadratic)
-_certifiesCounts(point::_SplitPoint, q::Quadratic)::Bool =
-    all(part -> _certifiesCounts(part.point, part.quadratic), point.parts)
-_certifiesCounts(point::_SpanPoint, q::Quadratic)::Bool =
-    _certifiesCounts(point.inner, point.held)
-_certifiesCounts(point, q::Quadratic)::Bool = true
-
 # The count below a shift by the point at the shifted diagonal, on the same
 # factor: the point's own certificate there, with the rounding of the
 # shifted entries as a change of the scaled quadratic (each is within one

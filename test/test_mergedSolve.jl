@@ -103,6 +103,27 @@ function unsettledChecks(q, host, T)
     @test mergedError(settled.x, x, T) <= 16
 end
 
+# subSetSum-playground's graded subset sum with an auxiliary block
+# (experiments/bitIdentity.jl, `gradedLagrangian` at κ = 1 with multipliers
+# of the order 1e-6): forty integers up to 2^40 as one column, a diagonal
+# 1e-31 of its square beside it, and an entrywise-coupled copy of the
+# block. A is definite, its least eigenvalue 6e-32 of its largest entry.
+function gradedAuxiliary(T)
+    rng = Xoshiro(11)
+    n = 40
+    s = Float64.(rand(rng, 1:2^40, n))
+    λ = 1e-6 .* (0.5 .+ rand(rng, n))
+    objective = Quadratic{T}(n; lowRank = LowRank(s, -(floor(sum(s) / 2) + 1)))
+    constraints = Quadratic{T}(n; b = λ ./ 2, D = Diagonal(λ))
+    μ = 1e-6 .* (0.5 .+ rand(rng, n))
+    ξ = 0.9 .* sqrt.(λ .* μ) .* sign.(randn(rng, n))
+    coupling = Quadratic{T}(2n; D = Diagonal(vcat(zeros(n), μ)),
+                            couplings = PointwiseCoupling(1, 2, ξ),
+                            blockSizes = [n, n])
+    return weightedSum([1, 1, 1], [place(objective, [1]),
+                                   place(constraints, [1]), coupling])
+end
+
 # Rows that equalities tie (the "chain" of subSetSum-playground's
 # experiments/heldIdentity.jl, which `Xoshiro(6)` draws at the defaults): K
 # blocks of three rows, a group of rank one on each and one of rank two on
@@ -421,28 +442,73 @@ end
     chunked = solve(blocks; method = DirectSolve(T; merged = true), plan)
     @test !haskey(chunked.details, :merged)
     @test chunked.x == solve(blocks; plan).x
+    # A status that the counts leave open (:singular with no eigenvalue
+    # certified within the window) is the bordered systems' to decide.
     # With couplings a point has no certificate for its counts, which are
-    # then the dense solve's, on 256 directions at the most. Beyond them a
-    # solve that is asked for the status's counts is declined (its status
-    # would be :singular whatever the quadratic), and one that is not is
-    # taken.
-    coupled = sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90)
-    bordered = solve(coupled; method = DirectSolve(T))
-    declined = solve(coupled; method = DirectSolve(T; merged = true))
-    @test !haskey(declined.details, :merged)
-    @test declined.x == bordered.x
-    @test declined.status === bordered.status !== :singular
-    @test declined.negativeCount == bordered.negativeCount
-    quiet = solve(coupled; method = DirectSolve(T; merged = true,
-                                                statusCounts = false))
-    A, b = exactSystem(coupled)
-    @test haskey(quiet.details, :merged) && quiet.status === :converged
-    @test mergedError(quiet.x, A \ b, T) <= 64
+    # then the dense solve's in the wide type: beyond the 256 directions
+    # that it takes there is none; beside a wall's span the span's count
+    # has none of the held quadratic to stand on; and where the diagonal is
+    # further below the norm than twice the working precision resolves, the
+    # dense solve's own is open (`gradedAuxiliary`). A solve that is not
+    # asked for the status's counts is taken.
+    merged = DirectSolve(T; merged = true)
+    quiet = DirectSolve(T; merged = true, statusCounts = false)
+    small = sparseCoupledQuadratic(Xoshiro(5), T, 8.0)
+    span = rnd(rng, T, small.n)
+    # (The first has one negative eigenvalue, its core of negative sign on
+    # 270 rows.)
+    for (q, wall, status, negative) in (
+            (sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90), nothing,
+             :notConcave, 1),
+            (small, span, :converged, 0),
+            (gradedAuxiliary(T), nothing, :converged, 0))
+        bordered = solve(q; method = DirectSolve(T), wall)
+        declined = solve(q; method = merged, wall)
+        @test !haskey(declined.details, :merged)
+        @test declined.x == bordered.x
+        @test declined.status === bordered.status === status
+        @test declined.negativeCount == bordered.negativeCount == negative
+    end
+    for (q, wall) in ((sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90),
+                       nothing), (small, span))
+        taken = solve(q; method = quiet, wall)
+        A, b = exactSystem(q)
+        @test haskey(taken.details, :merged) && taken.status === :converged
+        @test mergedError(taken.x, A \ b, T) <= 64
+    end
+    # (Without a span the small one's counts are the dense solve's, and the
+    # solve the merged solve's.)
+    counted = solve(small; method = merged)
+    @test haskey(counted.details, :merged) && counted.reformations > 0
+    @test counted.status === :converged && counted.negativeCount == 0
+    # A wall's span is refused as the bordered systems refuse it: columns
+    # that are not independent, a complex span of a real quadratic, a
+    # column that the equalities' columns span. Whatever the point: of
+    # blocks that nothing joins, each of which takes its own piece of the
+    # span; dense from the start, the span unread; or factored whole.
+    check = InertiaCount(T; merged = true)
+    F = rnd(rng, T, 40, 2)
+    held = Quadratic{T}(40; b = rnd(rng, T, 40),
+                        D = Diagonal(1 .+ rand(rng, 40)),
+                        lowRank = [LowRank(rnd(rng, T, 40, 2),
+                                           Matrix{T}(I, 2, 2)),
+                                   Quadratics.Equalities(F, rnd(rng, T, 2))])
+    for q in (blocks, mergedProgram(rng, T, 12; families = 3, width = 4),
+              mergedProgram(rng, T, 40), held)
+        v = rnd(rng, T, q.n)
+        for wall in ([v v], [v zero(v)], complex.(v))
+            @test_throws ArgumentError solve(q; method = merged, wall)
+            @test_throws ArgumentError solve(q; method = quiet, wall)
+            @test_throws ArgumentError definiteCheck(q; method = check, wall)
+        end
+        @test haskey(solve(q; method = merged, wall = v).details, :merged)
+    end
+    @test_throws ArgumentError solve(held; method = merged, wall = F[:, 1])
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)
-    quiet = Quadratics._withoutStatusCounts(method)
-    @test quiet.merged && quiet.amplification == 32 && !quiet.statusCounts
+    kept = Quadratics._withoutStatusCounts(method)
+    @test kept.merged && kept.amplification == 32 && !kept.statusCounts
 end
 
 @testset "the merged solve: what a result says (CPU, Float64)" begin

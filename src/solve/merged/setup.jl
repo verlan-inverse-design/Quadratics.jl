@@ -41,19 +41,21 @@ _takesColumns(q::Quadratic, W)::Bool =
 # :eltype for an element type beyond the machine's floats (the small
 # systems are solved in twice the working precision, which is a type of the
 # hardware's or the package's double words only for those); :counts where
-# the status's counts leave it open (:singular) at a point that had no way
-# to certify one (`_certifiesCounts`: beside couplings, beyond the
-# directions that the dense solve takes), since that status says nothing
-# of the quadratic; and else what the point's making says
-# (`_mergedPoint`). A pointwise part that is not finite is refused as the
-# bordered systems refuse it (`_checkFinite`) before a point is made, and
-# so are columns and cores where their Gram matrix is read
-# (`_checkFiniteForm`).
+# the method asks for the status's counts and they leave it open
+# (`_mergedStatus`: no eigenvalue certified within the window, and the
+# status :singular for want of a count), since that status says nothing of
+# the quadratic and the bordered systems may still decide it; and else what
+# the point's making says (`_mergedPoint`). A pointwise part that is not
+# finite is refused as the bordered systems refuse it (`_checkFinite`)
+# before a point is made, and so are columns and cores where their Gram
+# matrix is read (`_checkFiniteForm`), and a wall's span that they refuse
+# (`_checkSpan`).
 function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
                       held::Union{Nothing, _HeldFactor} = nothing
                       )::Union{Symbol, _MergedSetup}
     eltype(q) <: _FaerTypes || return :eltype
     _checkFinite(_pointwiseNorm(q))
+    _checkSpan(q, wall)
     # (The point's kind is known when it is made: what follows is compiled
     # for the point that arrives.)
     point = Base.inferencebarrier(_mergedPoint)(
@@ -62,8 +64,7 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
     working = _workingQuadratic(q)
     negativeCount, status, reformations =
         _mergedStatus(point, working, method; wall, held)
-    status === :singular && !_certifiesCounts(point, working) &&
-        return :counts
+    status === :open && return :counts
     # (The span as it was named, in a copy, as a wall's setup keeps its
     # own: a caller's array may be written since, a slot's wall direction
     # by a check.)
@@ -208,7 +209,12 @@ end
 # diagonal's scale, that says whether an eigenvalue lies within the window
 # (:singular), below it (:notConcave) or none below its upper end
 # (:converged); where the count below zero is not certified, what the two
-# others certify. Without, the status is :converged, which then says
+# others certify. A status that this rule gives as :singular for want of a
+# count is :open here, for the setup to decline: :singular is the merged
+# solve's own only where its counts certify an eigenvalue within the window
+# (`_windowHeld`), as a definite check by these counts gives up a verdict
+# that they leave open (`_countedVerdict`). Without, the status is
+# :converged, which then says
 # nothing of definiteness, and the count is taken only where it costs
 # little or where it matters: the dense solve's certified count, and for
 # any other point the certified count where the small systems' inertias
@@ -240,7 +246,14 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
             point, working; amplification = method.amplification))
         window = real(eltype(working))(method.singularTolerance) *
                  _windowScale(working)
-        return _solveStatus(counted(0), counted, window)..., taken[]
+        # (Each count once: the rule and the window's check ask the same.)
+        seen = Dict{typeof(window), _Count}()
+        at(σ::Real)::_Count =
+            get!(() -> counted(σ), seen, oftype(window, σ))
+        negativeCount, status = _solveStatus(at(0), at, window)
+        status === :singular && !_windowHeld(at, window) &&
+            return nothing, :open, taken[]
+        return negativeCount, status, taken[]
     end
     if !_countsCheaply(point)
         found = _pointCount(point)
@@ -291,6 +304,14 @@ _ruleStatus(found::Int, point::_HostPoint, working::Quadratic,
     _ruleStatus(found, point.point, _workingQuadratic(point.quadratic),
                 method; wall = wall === nothing ? nothing : _onHost(wall),
                 held)
+
+# Whether certified counts hold an eigenvalue within the window: none
+# below its lower end and some below its upper one, each certain (the count
+# at zero serves for either where it is certain: counts grow with the
+# shift).
+_windowHeld(at, window::Real)::Bool =
+    (_noneBelow(at(0)) || _noneBelow(at(-window))) &&
+    (_someBelow(at(0)) || _someBelow(at(window)))
 
 # A point's counter with the tally of the counts that it took again in the
 # wide type (`_Count.reformed`, as the bordered systems' counts carry

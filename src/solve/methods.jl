@@ -131,8 +131,11 @@ system.
   at the last factorization, `left` and `tied`). `refinementSteps` is
   then the most rounds of each of two kinds, on the solution's errors in
   factored form and then on those of the quadratic as stored, each kept
-  while it contracts; `statusCounts` is whether the count is certified and the
-  status taken from it. It holds equalities beside rule parts and
+  while it contracts. Beside equalities keep a round: the solve alone can
+  be off there by as much as the rows that they hold are tied or were
+  raised, at a residual of a rounding, which one round takes back.
+  `statusCounts` is whether the count is certified and the status taken
+  from it. It holds equalities beside rule parts and
   eliminates the wall's span beside them, which the unmerged method
   refuses. With rule parts the pointwise part and the rule blocks are
   solved inside it as above, with `pointwise` and the rule options; the
@@ -150,12 +153,17 @@ system.
   type than the quadratic's or complex ones of a real quadratic, a block
   plan's chunks, a diagonal without a positive entry beyond what its dense
   solve takes, equalities beside columns whose basis gives no factor, a
-  small system that is singular, what the direct method refuses of rule
+  small system that is singular, a point at whose diagonal the columns'
+  factor loses a column (scales beyond the working precision), what the
+  direct method refuses of rule
   parts, and with `statusCounts` a quadratic whose status its counts
-  leave open where it has no way to certify one (with couplings, on more
-  than the 256 directions that its dense solve takes: the status would be
-  `:singular` whatever the quadratic). A wall's span beside rule parts is
-  its alone:
+  leave open: `:singular` is its own answer only where they certify an
+  eigenvalue within the window, and otherwise the bordered systems decide
+  (so with couplings, where its certified counts are its dense solve's in
+  twice the working precision: on more than the 256 directions that this
+  takes, beside a wall's span, and where the diagonal lies further below
+  the norm than that precision resolves). A wall's span beside rule parts
+  is its alone:
   where it declines that, the solve is refused by name, with the reason.
   Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
   have no part in it (there is no small set and no compression), but
