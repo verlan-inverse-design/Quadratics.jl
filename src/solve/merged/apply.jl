@@ -363,7 +363,16 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
             q, nothing, wide(_fromFactorBasis(pointwise, x)),
             own ? nothing : wide(rhs))))
     end
-    σ, ρ₀ = _offColumns(setup, r, pointwise)
+    # (Split again where a split's remainder is rounded at more than the
+    # rounds stop at, and beside a pointwise factorization: `_offColumns`.)
+    σ, ρ₀ = _offColumns(setup, r)
+    if pointwise !== nothing ||
+       4 * only(_columnTops(T.(ρ₀) ./ point.d̂)) > only(_columnTops(T.(x)))
+        more, ρ₀ = _offColumns(setup, ρ₀)
+        σ = σ .+ more
+    end
+    pointwise === nothing ||
+        (ρ₀ = Vector{TW}(_toFactorBasis(pointwise, ρ₀)))
     (; U, Ut) = _wideColumns(setup)
     errors = _adjointWide(_isOnDevice(U) ? U[:, 1:p] : U,
                           Ut === nothing ? nothing : Ut[1:p, :], x, TW)
@@ -372,42 +381,47 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
 end
 
 # The stored errors r, over q's own rows in the wide type, split on the
-# columns: σ with r = ρ₀ + [F′ U′]σ, and ρ₀ in the basis of the point's
-# pointwise factorization where there is one. σ is the factor's,
-# T_E⁻¹Q_Eᴴr in the working precision, and what it misses of r's part
-# along the columns stays in ρ₀ along those same columns, which the
-# point's solve answers by next to nothing, however large that part is: a
-# solution of the working precision lies off a stiff column's own plane by
-# its rounding, and the column's term of r is that distance by the
-# column's weight. So the split is taken on the columns as they were
-# given, whose stiff terms r holds to the wide type's rounding. In the
-# basis of a pointwise factorization the columns are T⁻¹[F′ U′] rounded
-# once more: split there, r's part along a stiff column would leave its
-# product with that rounding off the columns, for the point to answer as
-# errors of the weak rows (a column of integers up to 2⁴⁰ over a diagonal
-# of 1e-6 beside couplings, the restructuring session's finding of
-# 2026-12-31: 1e-8 left of a part of 5e8, a correction of 1 % of a solution
-# that was right to 4ε). There the split is the given columns' (`base`),
-# taken twice, so that what the first leaves along them, ε of the part, is
-# split again before ρ₀ is brought into the basis by T⁻¹.
+# columns: σ and ρ₀ with r = ρ₀ + [F′ U′]σ. σ is the factor's, T_E⁻¹Q_Eᴴr in
+# the working precision, and what it misses of r's part along the columns
+# stays in ρ₀ along those same columns, which the point's solve answers by
+# next to nothing, however large that part is: a solution of the working
+# precision lies off a stiff column's own plane by its rounding, and the
+# column's term of r is that distance by the column's weight. So the split
+# is taken on the columns as they were given (`base`), whose stiff terms r
+# holds to the wide type's rounding.
+#
+# What a split leaves along the columns is ε of r's part there, and it is
+# rounded to the working precision with ρ₀ at its own size, which is not
+# the errors' size. In two cases that rounding reaches the solution, and
+# there `_storedErrors` splits the remainder again, in the wide type:
+#   - over the rows, where the point's solve cancels the remainder against
+#     the columns' answer in the working precision. A remainder that is not
+#     small against the solution leaves the last digits of that sum for a
+#     correction (two rows under a column with a core of 2¹⁰⁶: a remainder
+#     of 212 beside a solution of 4, a correction of 19 roundings, most of
+#     it along the column, and at the solution so moved a sum that
+#     cancelled to zero, which kept it). Split again where ε of the
+#     remainder over the diagonal is above the u/2 of the solution at which
+#     a round stops (`_refinedRounds`): four times its largest entry above
+#     the solution's.
+#   - in the basis of a pointwise factorization, where the columns are
+#     T⁻¹[F′ U′] rounded once more: r's part along a stiff column would
+#     leave its product with that rounding off the columns, for the point
+#     to answer as errors of the weak rows (a column of integers up to 2⁴⁰
+#     over a diagonal of 1e-6 beside couplings, the restructuring session's
+#     finding of 2026-12-31: 1e-8 left of a part of 5e8, a correction of 1 %
+#     of a solution that was right to 4ε). Always split again before ρ₀ is
+#     brought into the basis by T⁻¹.
 function _offColumns(setup::_ColumnFactor{T, RealT, TW},
-                     r::AbstractVector{TW}, pointwise
-                     )::Tuple where {T, RealT, TW}
+                     r::AbstractVector{TW})::Tuple where {T, RealT, TW}
     # (The columns as given where the setup is: for a point's twin on the
     # host, the given setup's own twin there.)
     given = something(setup.base, setup)
     _isOnDevice(setup.QE) || (given = _hostTwin(given))
-    (; U) = _wideColumns(given)
-    along(v::AbstractVector{TW})::Vector{TW} =
-        solveTriangular(given.TE,
-                        TW.(_onHost(multiply(given.QE', T.(v))));
+    σ = solveTriangular(given.TE,
+                        TW.(_onHost(multiply(given.QE', T.(r))));
                         upper = true)
-    σ = along(r)
-    ρ₀ = r .- _timesWide(U, σ)
-    pointwise === nothing && return σ, ρ₀
-    more = along(ρ₀)
-    ρ₀ = ρ₀ .- _timesWide(U, more)
-    return σ .+ more, Vector{TW}(_toFactorBasis(pointwise, ρ₀))
+    return σ, r .- _timesWide(_wideColumns(given).U, σ)
 end
 
 # The errors of x for q as stored over the rows of a device, in the wide

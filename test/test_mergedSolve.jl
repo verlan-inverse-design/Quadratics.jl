@@ -1706,6 +1706,17 @@ end
         @test smallSolutionChecks(smallSolution(T, 4, 1, k, 1)..., T)
     end
     @test smallSolutionChecks(smallSolution(T, 6, 2, 79, 2)..., T)
+    # In two rows the right-hand side is not along the column, and the
+    # solution is not small. Under a core at the wide type's bits the split
+    # of the stored errors leaves a remainder larger than the solution, and
+    # it is split again: rounded as it was, its last digits made a
+    # correction (3.8 and 3.9 roundings off).
+    for k in (104, 110)
+        q, x = smallSolution(T, 2, 1, k, 4)
+        solved = solve(q; method = merged)
+        @test solved.status === :converged
+        @test relativeError(solved.x, x) <= 2 * ε(T)
+    end
     # A right-hand side that the equalities take, and a linear part that the
     # offsets cancel: zero, where the rounds left 10⁻³¹.
     q, W = takenByEqualities(T, :coordinates)
@@ -1750,6 +1761,14 @@ DEBUGGING &&
         (n > 2 && k > p) ? (@test handed) : (own += !handed)
     end
     @test own >= 20                     # (of 28)
+    # In two rows, where the solution is not small, around the wide type's
+    # bits: right to a rounding, the stored errors' remainder split again.
+    for seed in 1:12, k in (2p - 2, 2p, 2p + 4)
+        q, x = smallSolution(T, 2, 1, k, seed)
+        solved = solve(B.to(q); method = merged)
+        @test solved.status === :converged
+        @test relativeError(solved.x, x) <= 2 * ε(T)
+    end
     # A type that the hardware does not have is for small quadratics: a
     # large one keeps what the rounds reached, and says so.
     if R === Float64
