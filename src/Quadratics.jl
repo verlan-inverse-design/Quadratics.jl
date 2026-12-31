@@ -56,6 +56,7 @@ include("types/equalities.jl")       # a quadratic held to equalities
 include("types/direct.jl")           # the direct methods' state
 include("types/wall.jl")             # the wall's span
 include("types/columnBasis.jl")      # the columns' basis
+include("types/merged.jl")           # the merged solve's state
 include("types/iterative.jl")        # the state of the methods by products
 include("types/families.jl")         # constraint families
 include("types/barrierModel.jl")     # the barrier model
@@ -77,6 +78,7 @@ include("linalg/julia.jl")           # plain Julia
 include("linalg/device.jl")          # and the devices,
 include("linalg/arrays.jl")          # array helpers: copies and lazy sums,
 include("linalg/extended.jl")        # twice the working precision,
+include("linalg/rows.jl")            # arrays over the rows,
 include("linalg/subspace.jl")        # orthonormal blocks, Rayleigh–Ritz,
 include("linalg/largestEigenvalue.jl") # a largest eigenvalue, proven,
 include("linalg/inertiaCertificate.jl") # an LBLᴴ factorization's inertia,
@@ -118,6 +120,17 @@ include("solve/direct/noDiagonal.jl") # λ_min without a diagonal,
 include("solve/direct/range.jl")     # the range by powers of two
 include("solve/splitSolve.jl")       # and the solve of given columns
 
+# The merged solve: the columns' basis and their factor as one.
+include("solve/merged/solve.jl")     # a quadratic's point,
+include("solve/merged/form.jl")      # the groups on the basis,
+include("solve/merged/factor.jl")    # the columns' factor,
+include("solve/merged/point.jl")     # the point at a diagonal, its guard,
+include("solve/merged/apply.jl")     # the solve at a point, its rounds,
+include("solve/merged/count.jl")     # the count's certificate,
+include("solve/merged/dense.jl")     # the dense solve,
+include("solve/merged/setup.jl")     # the solve's setup
+include("solve/merged/check.jl")     # and the check by its counts
+
 # Their compositions.
 include("chunks.jl")                 # the chunks of a block plan at a call,
 include("solve/chunked.jl")          # the direct methods by chunks,
@@ -126,6 +139,7 @@ include("solve/borderCount.jl")      # its count,
 include("solve/shifts.jl")           # the structure at a count's shifts
 include("solve/borderCheck.jl")      # and its checks,
 include("solve/wall.jl")             # and the wall's span eliminated
+include("solve/merged/span.jl")      # by the merged solve too
 
 # The methods by products.
 include("solve/iterative/cg.jl")     # conjugate gradients,
@@ -146,6 +160,7 @@ include("rules/realified.jl")        # complex rules on mixed quadratics,
 include("rules/reference.jl")        # the reference rules,
 include("rules/placement.jl")        # the rule terms of a sum,
 include("rules/coupled.jl")          # the direct methods with rule parts,
+include("rules/merged.jl")           # the merged solve with them,
 include("rules/iterative.jl")        # and for rules without factorizations,
 include("rules/davidson.jl")         # the two-path Davidson method,
 include("rules/shiftInvert.jl")      # shift-and-invert Davidson,

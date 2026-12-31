@@ -102,7 +102,8 @@ solve to eliminate, as in [`solve`](@ref): n × K columns (or a vector)
 on the Lagrangian's device that span A_λ's near-null space, such as the
 slot's fields at an earlier point with its wall direction; conjugate
 gradients solve its complement by products. On a slot with rule parts the
-methods by products take it and the direct ones refuse it by name; a slot
+methods by products take it, and of the direct methods the merged solve
+(`DirectSolve`'s `merged`): the bordered systems refuse it by name. A slot
 held to equalities takes it on S, the columns' parts on S's directions. On
 a mixed layout the span is on the realified
 rows, as the slot's vectors are, and a wall on complex coordinates takes
@@ -141,7 +142,6 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "solve!")
     K = length(L.μ)
-    q = _structural(L, s, setup)
     span = _slotWall(L, evalSlot, method, wall, "solve!")
     # The setup is made in the caller's storage, or in the workspace for
     # this call alone; the caller's holds none until the solve has
@@ -149,13 +149,34 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     setup === nothing || (setup.setup = nothing)
     storage = setup === nothing ? ws : setup.workspace
     made = nothing
-    if method isa DirectSolve
-        Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
-                         (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
+    Ŷ, Ŵ = K == 0 ? (nothing, nothing) :
+                     (view(s.Ŷ, :, 1:K), view(L.Ŵ, :, 1:K))
+    # The merged solve is of the slot's quadratic as it is assembled, and
+    # makes no solved form: with the caller's setup, from the columns'
+    # factor that it keeps from point to point. What it declines goes on as
+    # every direct solve.
+    # (The checks are the direct solve's own: the rules' before it, as
+    # `_solveKeepingSetup!` makes it, and after a decline the refusal of a
+    # wall's span beside rule parts, which the bordered systems do not
+    # take: `_directSolves!`. A slot beyond the direct methods' range they
+    # refuse themselves, by name.)
+    _takesMerged(method, s) && _checkRules(s.quadratic, "solve!")
+    merged = _takesMerged(method, s) ?
+             _mergedSolves!(s.x, Ŷ, s.quadratic, Ŵ, method, ws; wall = span,
+                            held = setup === nothing ? nothing :
+                                   setup.factor) :
+             _isMerged(method) && _isChunked(s.blockPlan) ? :chunks : nothing
+    merged isa Symbol && _declinedSpan(s.quadratic, span, merged, "solve!")
+    merged isa Tuple || (merged = nothing)
+    q = merged === nothing ? _structural(L, s, setup) : s.quadratic
+    if merged !== nothing
+        stationary, fields, made = merged
+    elseif method isa DirectSolve
         # (A direct setup with the span takes no kept Gram matrix: the held
         # quadratic's groups are not the slot's.)
         stationary, fields, made =
-            _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, method, ws, storage;
+            _solveKeepingSetup!(s.x, Ŷ, q, Ŵ, _withoutMerged(method), ws,
+                                storage;
                                 plan = s.blockPlan, norms = _keptNorms(L, q),
                                 keptGram = span === nothing ?
                                            _keptGram!(setup, s) : nothing,
@@ -392,7 +413,6 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
     s = _evalSlot(L, evalSlot)
     ws = _workspace(L, workspace)
     _needStage(L, evalSlot, :assembled, "definiteCheck!")
-    q = _structural(L, s, setup)
     span = _slotWall(L, evalSlot, method, wall, "definiteCheck!")
     # The caller's start is checked and read before the eigenvector is
     # written into the wall direction, which it may be.
@@ -400,11 +420,33 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
         L, s, method, ws, rng, startPerturbation,
         _startVector(s, lastWall, "lastWall"),
         _startVector(s, ruleVector, "ruleVector")))
+    systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
+    # By the merged counts, of the slot's quadratic as it is assembled and
+    # before any solved form: from the setup of the slot's merged solve
+    # where the caller holds it and it serves, or a point made here on the
+    # columns' factor that the caller keeps (`_mergedCheck`). What those
+    # counts do not decide goes on by the bordered systems.
+    if _takesMerged(method, s)
+        _checkRules(s.quadratic, "definiteCheck!")
+        result = _mergedCheck(method, s.quadratic,
+                              systems isa _MergedSetup ? systems : nothing;
+                              wall = span,
+                              held = setup === nothing ? nothing :
+                                     setup.factor)
+        if result !== nothing
+            s.hasWall = false
+            s.check = result
+            s.definiteness = _definitenessLabel(result, method)
+            return result
+        end
+        method = _withoutMerged(method)
+        systems isa _MergedSetup && (systems = nothing)
+    end
+    q = _structural(L, s, setup)
     # Without a setup that serves, the direct methods take the slot's block
     # plan, as its solve does, so that a fresh start gives what the setup
     # gives, from the Gram matrix the caller's setup keeps (none with the
     # span, whose quadratic has other groups).
-    systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
     keptGram = systems === nothing && span === nothing &&
                method isa Union{DirectEigen, InertiaCount} ?
                _keptGram!(setup, s) : nothing
@@ -1162,9 +1204,18 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
                      deflation, wall = nothing,
                      kept::Union{Nothing, SolveSetup} = nothing;
                      correction::Bool = false)::SolveResult
-    q = _structural(L, s, kept)
     # (Columns on another device go to the quadratic's own solve.)
     here = _sameDevice(Z, s.x) && _sameDevice(G, s.x)
+    # By the merged solve, through the setup of the slot's solve or one
+    # made here, of the slot's quadratic as it is assembled.
+    merged = here && _takesColumns(s.quadratic, G) ?
+             _mergedSlotSetup(s, method, wall, kept) : nothing
+    if merged !== nothing
+        _checkSolution(s.quadratic, Z, G, "Y")
+        _checkUnaliased(s.quadratic, G, Z)
+        return _mergedColumns!(Z, merged, method, G, ws; correction)
+    end
+    q = _structural(L, s, kept)
     if here && wall !== nothing && method isa ConjugateGradient
         # By products with the span: through the setup of the slot's solve,
         # or one made here, whose products the result then counts.
@@ -1200,8 +1251,8 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         return _solveEntry!(nothing, Z, q, G, method, ws, deflation,
                             s.blockPlan, wall; solved = q,
                             given = s.quadratic)
-    return _splitSolveCertified!(Z, _slotSetup(L, s, method, ws, wall, kept),
-                                 method, q, G, ws;
-                                 projector = _slotProjector(L, s),
-                                 given = s.quadratic, correction)
+    return _splitSolveCertified!(
+        Z, _borderedSlotSetup(L, s, method, ws, wall, kept),
+        _withoutMerged(method), q, G, ws; projector = _slotProjector(L, s),
+        given = s.quadratic, correction)
 end

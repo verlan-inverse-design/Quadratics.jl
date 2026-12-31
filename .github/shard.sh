@@ -22,7 +22,7 @@ export LC_ALL=C
 A="test_lagrangian.jl test_blockedSolve.jl test_ruleFields.jl test_linalg.jl"
 B="test_stress.jl test_mixedRules.jl test_ruleFamily.jl test_underlying.jl"
 C="test_ruleSolve.jl test_lagrangianNeeds.jl test_runs.jl"
-D="test_equalities.jl test_lifted.jl"
+D="test_equalities.jl test_lifted.jl test_mergedSolve.jl"
 E="test_conformance.jl test_barrierModel.jl test_quadratic.jl test_rules.jl"
 F="test_columnBasis.jl test_mixed.jl"
 G="test_solve.jl test_ruleParameter.jl test_blocks.jl test_pointwise.jl"
@@ -35,7 +35,7 @@ S2="test_stress.jl test_solve.jl test_blockedSolve.jl test_barrierModel.jl"
 S3="test_quadratic.jl test_lagrangian.jl test_mixed.jl test_manual.jl"
 S3="$S3 test_ruleLagrangian.jl test_heldLagrangian.jl test_conformance.jl"
 S3="$S3 test_retract.jl test_mixedRules.jl test_ruleFamily.jl"
-S3="$S3 test_underlying.jl test_ruleFields.jl"
+S3="$S3 test_underlying.jl test_ruleFields.jl test_mergedSolve.jl"
 
 runtests="$(dirname "$0")/../test/runtests.jl"
 listed=$(grep -o '"test_[A-Za-z]*\.jl"' "$runtests" | tr -d '"' | sort -u)

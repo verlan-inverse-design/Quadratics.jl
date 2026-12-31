@@ -1,0 +1,149 @@
+# The merged solve with the wall's span eliminated.
+
+# The point of q with the span of `wall`'s columns eliminated, by the
+# package's parts (src/solve/wall.jl): the span (`_wallSpan`: its
+# orthonormal basis Z, on the equalities' directions where q has any, and
+# what the extended precision reads of it); q held to its complement
+# (`_heldToSpan`: Z's columns as equalities), whose point is the one above;
+# the span's fields on the complement, corrected by their residual in the
+# extended precision until the span is uncoupled from it (`_wallRefined`,
+# `_wallSchur`); and the Schur complement diagonalized there
+# (`_wallDiagonalized`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ. :singular where the held
+# quadratic's solves are not finite. (A quadratic that the dense solve
+# takes whole does not come here: `_mergedPoint`.)
+function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
+                    amplification::Real = 16,
+                    method::Union{Nothing, DirectSolve, InertiaCount} =
+                        nothing
+                    )::Union{Symbol, _SpanPoint} where {T}
+    q = _workingQuadratic(q)
+    RealT = real(T)
+    columns = Matrix{T}(reshape(wall, size(wall, 1), :))
+    span = _wallSpan(q, columns, nothing; normA = normBound(q))
+    held = _heldToSpan(q, span.Z)
+    # (Compiled for the quadratic that arrives, and never inferred from
+    # here: the points' constructors call each other, `_mergedPoint`.)
+    inner = Base.inferencebarrier(_mergedPoint)(held; amplification, method)
+    inner isa Symbol && return inner
+    function heldSolve(rhs::AbstractMatrix, again::Bool = false
+                   )::Union{Nothing, Matrix}
+        X = first(_pointSolve(inner, held, Matrix{T}(rhs)))
+        return all(isfinite, X) ? X : nothing
+    end
+    XW = heldSolve(span.ΠW)
+    XW === nothing && return :singular
+    settled(schur::NamedTuple)::Bool =
+        schur.ρ² * sum(abs2, schur.V) <=
+        (eps(RealT) * minimum(abs, schur.λ))^2
+    schur = _wallRefined(span, heldSolve, XW,
+                         _wallSchur(span, XW, zero(RealT)),
+                         zero(RealT), settled)
+    schur === nothing && return :singular
+    # (As `_wallDiagonalized`, the span's vectors, values and coefficients
+    # left in the extended precision: a caller's columns are measured
+    # along the vectors there too.)
+    θ, V, stationary = _extended(RealT) do
+        values, vectors = _wallVectors(schur)
+        VQ = multiply(schur.V, vectors)
+        values, VQ, _stationaryMeasure(span, VQ)
+    end
+    all(x -> isfinite(x) && !iszero(x), θ) || return :singular
+    done = merge(inner.done, (; span = size(span.Z, 2),
+                              coupling = sqrt(Float64(schur.ρ²))))
+    return _SpanPoint(inner, held, span, Matrix(V), Vector(θ),
+                      vec(Array(stationary)), done)
+end
+
+# x = X_R + VΘ⁻¹VᴴR: the complement's part from the held quadratic's point
+# (its rounds correct that part alone, as the package's do: developer notes
+# §6, "Refinement leaves the span alone"), taken off the span, and the
+# span's from its coefficients, for q's own right-hand side those that the
+# extended precision read (`stationary`), and for a caller's columns their
+# measures along V taken there as well: in the working precision a column
+# nearly orthogonal to the wall's vectors has its measure to ε of its own
+# length, which Θ⁻¹ multiplies. The sum is rounded once. `complement`: the
+# complement's part X_R alone, for a refinement's correction, which leaves
+# the span as it is (a rule's span point solves the whole).
+function _pointSolve(point::_SpanPoint, q::Quadratic,
+                     w::Union{Nothing, AbstractVecOrMat} = nothing;
+                     rounds::Integer = 0, complement::Bool = false)::Tuple
+    q = _workingQuadratic(q)
+    T = eltype(q)
+    (; inner, held, span, V, θ) = point
+    inner isa _RulePoint && return _ruleSpanSolve(point, q, w; rounds)
+    TW = eltype(V)
+    if w === nothing
+        x, taken = _pointSolve(inner, held; rounds)
+        X = reshape(x, :, 1)
+        _offSpan!(X, span.Z)
+        return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
+               taken
+    end
+    C = Matrix{T}(reshape(w, size(w, 1), :))
+    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds)
+    _offSpan!(X, span.Z)
+    complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
+    return w isa AbstractMatrix ? X : vec(X), taken
+end
+
+# The count with the span: the complement's and the span's negative values
+# of Θ (Haynsworth), by their signs.
+function _pointCount(point::_SpanPoint)::Union{Nothing, Int}
+    inner = _pointCount(point.inner)
+    return inner === nothing ? nothing : inner + count(<(0), point.θ)
+end
+
+# The certified counts with the span, as the package's `_wallCount` takes
+# them: below μ, the held quadratic's count b, certified with a gap δ about
+# μ in which it has no eigenvalue (its counts below μ ± δ agree), and that
+# of the span's Schur complement, which is within ‖r‖²/δ of
+# S̃ = Ṽᴴ(A − μ)Ṽ for the point's Ṽ and r what is left of (A − μ)Ṽ on the
+# complement (the package's `_wallParts`, in the extended precision, with
+# the allowance of its rounding): S̃'s eigenvalues are counted below zero
+# and below that bound either way (`_spanBelow`). The widest gap of a
+# ladder down to the direct methods' resolution is taken (`_GAP_LADDER`),
+# by the inner point's own certificate alone, and where none is certified
+# the count is bounded by interlacing, the held quadratic's count and the
+# span's dimension more.
+function _pointCounter(point::_SpanPoint, q::Quadratic; o...)::Function
+    (; inner, held, span) = point
+    below = _pointCounter(inner, held; o...)
+    RealT = real(eltype(held))
+    K = length(point.θ)
+    scale = _windowScale(held)
+    function counted(μ::Real; escalate::Bool = true)::_Count
+        least = max(eps(RealT) * max(abs(RealT(μ)), scale), floatmin(RealT))
+        δ, b = _GAP_LADDER.widest * scale, nothing
+        while b === nothing && δ >= least
+            above, under = below(μ + δ; escalate = false),
+                           below(μ - δ; escalate = false)
+            if _isCertain(above) && _isCertain(under) &&
+               above.value == under.value
+                b = above.value
+            else
+                δ *= _GAP_LADDER.step
+            end
+        end
+        if b === nothing
+            at = below(μ; escalate)
+            return _boundedCount(at.value + count(<(μ), point.θ), at.low,
+                                 at.high + K)
+        end
+        parts = _extended(RealT) do
+            _wallParts(span, point.V, μ; eigen = false)
+        end
+        e = parts.ρ² / δ + parts.allowance
+        (all(isfinite, parts.S) && isfinite(e)) ||
+            return _boundedCount(b, b, b + K)
+        return _Count(b + _spanBelow(parts.S, 0, RealT),
+                      b + _spanBelow(parts.S, -e, RealT),
+                      b + _spanBelow(parts.S, e, RealT))
+    end
+    return counted
+end
+
+# The gaps about a shift that a span's count tries for the held quadratic,
+# as parts of the window's scale: from a quarter of it down by factors of
+# 64, two counts a rung, so that the direct methods' resolution is reached
+# in nine rungs in double precision and four in single.
+const _GAP_LADDER = (; widest = 1 / 4, step = 1 / 64)

@@ -94,6 +94,24 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
         norms = keptGram = nothing
         projector = missing
     end
+    # The merged solve, on the quadratic as given
+    # (src/solve/merged/setup.jl), unless the caller's block plan splits
+    # the quadratic into chunks; where it declines, the bordered systems,
+    # on the solved form, which the entries leave to be made here
+    # (`_solveEntry`): but for a wall's span beside rule parts, which they
+    # do not take (`_declinedSpan`).
+    if method.merged
+        merged = :chunks
+        (plan === nothing || !_isChunked(plan)) &&
+            (merged = _mergedSolves!(x, Y, given, W, method, workspace;
+                                     wall))
+        merged isa Symbol || return merged
+        _declinedSpan(given, wall, merged, "solve")
+        if q === given
+            q = _solvedForm(given)
+            plan = _solvedPlan(given, q, plan, method)
+        end
+    end
     projector === missing && (projector = _equalityProjector(q))
     # With the wall's span: the setup of q held to the span's complement
     # and the span's Schur complement (src/solve/wall.jl).
@@ -109,6 +127,39 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
                            given, accuracy)
     return stationary, fields, setup
 end
+
+# A wall's span beside rule parts is the merged solve's alone among the
+# direct solves (`_ruleSpanPoint`): where it declines such a quadratic
+# (`declined`: why, as `_mergedSolves!` says it) the solve is refused, by
+# name and with the reason, as the bordered systems refuse the span there
+# (`_checkSpanRules`). Whatever else it declines the bordered systems
+# take: equalities beside rule parts too, which their systems hold with the
+# other columns of the compressed core (developer notes §6, "The merged
+# solve", *The parts*: measured with the entry's refusal passed by, which
+# stands for the method without the option).
+function _declinedSpan(q::Quadratic, wall, declined::Symbol,
+                       operation::String)::Nothing
+    (q.rules !== nothing && wall !== nothing) || return nothing
+    throw(ArgumentError(
+        "$operation: the merged solve does not take this quadratic " *
+        "($(_declineName(q, declined))), and the bordered systems do not " *
+        "eliminate the wall's span with rule parts; ConjugateGradient and " *
+        "WallComplement do, by products"))
+end
+# What the merged solve declines, for a refusal's message.
+_declineName(q::Quadratic, declined::Symbol)::String =
+    declined === :eltype ?
+        "the element type $(eltype(q)) is beyond the machine's floats" :
+    declined === :columns ?
+        "columns of a wider element type than the quadratic's" :
+    declined === :chunks ? "a block plan's chunks" :
+    declined === :rules ?
+        "the direct solve of the quadratic without its factor groups " *
+        "does not solve it" :
+    declined === :singular ? "a singular system" :
+    declined === :equalities ?
+        "equalities beside columns whose basis has no factor" :
+    "no entry of the diagonal is positive"
 
 # What every right-hand side of a direct solve shares, at σ = 0 (with
 # couplings, in the factor basis of P = T D_T Tᴴ): the shifted systems, the
@@ -269,8 +320,7 @@ function _directSolve!(Xout::AbstractVecOrMat,
     end
     any(!isfinite, residuals) && (status = :singular)
     inexact && status !== :singular &&
-        (status = _largest(residuals) <= method.ruleTolerance ? :converged :
-                                                                :maxIterations)
+        (status = _inexactStatus(_largest(residuals), method))
     details = refined === nothing ? (;) : refined.details
     status === :converged && _leftUnsettled(details) && (status = :unsettled)
     return SolveResult(Xout, status, Float64(_largest(residuals)), steps,
@@ -295,6 +345,10 @@ _setupReformations(setup::_DirectSetup)::Int = setup.systems.reformations[]
 _isResolved(setup::_DirectSetup)::Bool = _isResolved(setup.system)
 _setupInexact(setup::_DirectSetup)::Bool =
     setup.system isa _CoupledSystem && !setup.system.counted
+# The status of a solve whose rule block is solved by iterations, from its
+# largest residual: there is no count to give one.
+_inexactStatus(residual::Real, method::DirectSolve)::Symbol =
+    residual <= method.ruleTolerance ? :converged : :maxIterations
 _setupEltype(setup::_DirectSetup, E::AbstractArray)::Type =
     _shiftedEltype(setup.factor, setup.compressed, E)
 _setupSolve!(X::AbstractMatrix, setup::_DirectSetup, q::Quadratic,
