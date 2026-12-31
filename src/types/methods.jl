@@ -638,6 +638,9 @@ certificates:
   `wallComplement`, the span's rank, the complement's bracket (`ℓB`, `θB`),
   the span's Ritz value `θV`, the solves' status, residual, iterations and
   products, the complement check's products and vector, and `fallback`.
+  `DirectEigen` with `merged`: `merged`, what its points took (developer
+  notes §6, "The least eigenvalue by merged points"), and with equalities
+  `equalityError`.
 - `reformations`: as in [`SolveResult`](@ref), for the counts of the direct
   methods (`DirectEigen`, `InertiaCount`) and of `ShiftInvertDavidson`; 0
   for the others.
