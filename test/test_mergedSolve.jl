@@ -1183,6 +1183,22 @@ DEBUGGING &&
     d = real(T).(1 .+ rand(rng, n))
     N = Quadratics._weightedColumnsGram(B.to(X), B.to(d), B.to(sqrt.(d)))
     @test within(N, Matrix(X' * (X ./ d)); rtol = tolerance(T))
+    # A solve's columns are each that column's own solve, to the bit. Their
+    # rounds go to tasks on Julia's threads, each with arrays of its own
+    # from the workspace (with a variable that the tasks shared, columns
+    # came back with each other's solutions), and a second solve finds
+    # those arrays as the first left them.
+    host = mergedProgram(Xoshiro(62), T, 60; equalities = 1)
+    sides = rnd(Xoshiro(63), T, 60, 24)
+    q, method = B.to(host), DirectSolve(T; merged = true)
+    workspace = Workspace()
+    for turn in 1:4
+        fields = solve(q, B.to(sides); method, workspace)
+        @test haskey(fields.details, :merged)
+        alone = reduce(hcat, [Array(solve(q, B.to(sides[:, j:j]); method).x)
+                              for j in axes(sides, 2)])
+        @test alone == Array(fields.x)
+    end
 end
 
 DEBUGGING &&

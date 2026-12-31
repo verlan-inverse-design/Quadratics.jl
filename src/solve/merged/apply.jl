@@ -193,10 +193,10 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     length(vanished) == size(x, 2) && return x, 0, 0, 0.0, 0.0, 0
     held = _factorEqualities(point.setup)
     if x isa AbstractVector
-        y, taken = _columnRounds(point, q, given, b, x, own, held; rounds,
-                                 reach = only(reach), arrays)
-        return y, taken.kept, taken.stored, taken.estimate, taken.open,
-               taken.formed
+        solved, one = _columnRounds(point, q, given, b, x, own, held;
+                                    rounds, reach = only(reach), arrays)
+        return solved, one.kept, one.stored, one.estimate, one.open,
+               one.formed
     end
     columns = [j for j in axes(x, 2) if !(j in vanished)]
     slots = workspace === nothing || _isOnDevice(x) ? 1 :
@@ -213,13 +213,16 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                   _roundArrays(_subWorkspace(workspace, (:mergedSlot, slot)),
                                b, TW) for slot in 1:slots]
     taken = Vector{NamedTuple}(undef, length(columns))
+    # (A task's column and its solution are its own: a name of this
+    # function's would be one variable for all the tasks.)
     _eachRun(1:length(columns), 1, slots) do c, slot
+        local j, y, said
         j = columns[c]
-        y, taken[c] = _columnRounds(points[slot], q, given[:, j], b[:, j],
-                                    x[:, j], own, held; rounds,
-                                    reach = reach[j],
-                                    arrays = slotArrays[slot])
+        y, said = _columnRounds(points[slot], q, given[:, j], b[:, j],
+                                x[:, j], own, held; rounds, reach = reach[j],
+                                arrays = slotArrays[slot])
         x[:, j] .= y
+        taken[c] = said
     end
     foreach(other -> _addCounts!(point.small, other.small), points[2:end])
     return x, minimum(column -> column.kept, taken; init = rounds),
