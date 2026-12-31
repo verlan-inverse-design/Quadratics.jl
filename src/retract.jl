@@ -79,15 +79,9 @@ function retract(q::Quadratic{T}, blocks::AbstractVector{<:Integer};
            (:D, :offsets, :lowRank, :couplings, :rules))
         b = fill!(similar(like, T, _dimension(parts.layout)), 0)
     end
-    labels = _checkLabels(nothing, length(kept))
-    (; pointwise, ruleStructure) = _quadraticStructures(
-        parts.layout, labels, parts.lowRank, parts.couplings, parts.rules,
-        like)
-    # Compiled for the parts that arrive (src/types/).
-    build = Base.inferencebarrier(Quadratic{T})
-    return build(_GivenParts(), parts.layout, labels, c, b, parts.D,
-                 parts.offsets, parts.lowRank, parts.couplings, pointwise,
-                 parts.rules, ruleStructure)
+    return _plannedQuadratic(T, parts.layout, c, b, parts.D, parts.offsets,
+                             parts.lowRank, parts.couplings, parts.rules,
+                             like)
 end
 
 # The parts of q on the blocks `kept` (block k of them is kept[k]): the layout
@@ -179,14 +173,9 @@ function _keptGroups(q::Quadratic, layout::BlockLayout, map::Vector{Int}, v,
         kept === nothing || push!(groups, kept)
     end
     isempty(groups) && return nothing
-    keys = [(group.support, _onCoordinates(layout, group), group.hard)
-            for group in groups]
-    distinct = unique(keys)
-    length(distinct) == length(groups) &&
-        return _vectorLike(q.lowRank, groups)
-    return _vectorLike(q.lowRank,
-                       [_concatenateGroups(groups[findall(==(key), keys)])
-                        for key in distinct])
+    kind(group)::Tuple =
+        (group.support, _onCoordinates(layout, group), group.hard)
+    return _vectorLike(q.lowRank, _mergeGroups(kind, groups))
 end
 
 # One factor group on the kept blocks: its rows there, re-sorted as placement
@@ -271,14 +260,9 @@ function _fixedValue(q::Quadratic{T}, others::Vector{Int}, v,
     all(part -> getfield(parts, part) === nothing,
         (:b, :D, :offsets, :lowRank, :couplings, :rules)) &&
         return zero(real(T))
-    labels = _checkLabels(nothing, length(others))
-    (; pointwise, ruleStructure) = _quadraticStructures(
-        parts.layout, labels, parts.lowRank, parts.couplings, parts.rules,
-        like)
-    build = Base.inferencebarrier(Quadratic{T})
-    alone = build(_GivenParts(), parts.layout, labels, 0, parts.b, parts.D,
-                  parts.offsets, parts.lowRank, parts.couplings, pointwise,
-                  parts.rules, ruleStructure)
+    alone = _plannedQuadratic(T, parts.layout, 0, parts.b, parts.D,
+                              parts.offsets, parts.lowRank, parts.couplings,
+                              parts.rules, like)
     n = _dimension(parts.layout)
     x = v === nothing ?
         (like === nothing ? zeros(T, n) : fill!(similar(like, T, n), 0)) :
@@ -317,11 +301,6 @@ _splitsFields(q::Quadratic, kept::Vector{Int})::Bool =
 function _couplingsAlone(q::Quadratic{T})::Quadratic{T} where {T}
     q.rules === nothing && !isMixed(q.layout) &&
         q.pointwise isa PointwiseStructure && return _withCouplingsOf(q)
-    labels = _checkLabels(nothing, blockCount(q))
-    (; pointwise, ruleStructure) = _quadraticStructures(
-        q.layout, labels, nothing, q.couplings, q.rules, _deviceArray(q))
-    build = Base.inferencebarrier(Quadratic{T})
-    return build(_GivenParts(), q.layout, labels, 0, nothing, nothing,
-                 nothing, nothing, q.couplings, pointwise, q.rules,
-                 ruleStructure)
+    return _plannedQuadratic(T, q.layout, 0, nothing, nothing, nothing,
+                             nothing, q.couplings, q.rules, _deviceArray(q))
 end
