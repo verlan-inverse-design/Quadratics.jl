@@ -122,7 +122,8 @@ system.
   in twice the working precision, with no small set: a row whose division
   by its diagonal entry would amplify a rounding by more than
   `amplification` has that entry raised, and what the raise changes is
-  taken back by a small system of those rows. The bound is on what the
+  taken back by a small system of those rows, on the multipliers in that
+  precision before they are rounded. The bound is on what the
   factor groups hold of a row. What equalities hold of it is read apart:
   the rows that they tie to fewer directions are amplified by as much as
   they are tied, whatever their entries, and a row that they pin has no
@@ -131,9 +132,11 @@ system.
   at the last factorization, `left` and `tied`). `refinementSteps` is
   then the most rounds of each of two kinds, on the solution's errors in
   factored form and then on those of the quadratic as stored, each kept
-  while it contracts. Beside equalities keep a round: the solve alone can
-  be off there by as much as the rows that they hold are tied or were
-  raised, at a residual of a rounding, which one round takes back.
+  while it contracts. Without rounds the solve alone is within a few tens
+  of roundings as a rule; where equalities hold a row under an entry many
+  decades from the others', or beside ties on a diagonal spread over
+  eight decades or more, it can be off by far more, at a residual of a
+  rounding as often as not, which one round takes back: keep it there.
   `statusCounts` is whether the count is certified and the status taken
   from it. It holds equalities beside rule parts and
   eliminates the wall's span beside them, which the unmerged method

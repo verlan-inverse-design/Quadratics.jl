@@ -108,14 +108,16 @@ end
 # of the order 1e-6): forty integers up to 2^40 as one column, a diagonal
 # 1e-31 of its square beside it, and an entrywise-coupled copy of the
 # block. A is definite, its least eigenvalue 6e-32 of its largest entry.
-function gradedAuxiliary(T)
+# `bits`, `scale`: the integers' and the multipliers' order (that harness's
+# κ = bits/40).
+function gradedAuxiliary(T; bits = 40, scale = 1e-6)
     rng = Xoshiro(11)
     n = 40
-    s = Float64.(rand(rng, 1:2^40, n))
-    λ = 1e-6 .* (0.5 .+ rand(rng, n))
+    s = Float64.(rand(rng, 1:2^bits, n))
+    λ = scale .* (0.5 .+ rand(rng, n))
     objective = Quadratic{T}(n; lowRank = LowRank(s, -(floor(sum(s) / 2) + 1)))
     constraints = Quadratic{T}(n; b = λ ./ 2, D = Diagonal(λ))
-    μ = 1e-6 .* (0.5 .+ rand(rng, n))
+    μ = scale .* (0.5 .+ rand(rng, n))
     ξ = 0.9 .* sqrt.(λ .* μ) .* sign.(randn(rng, n))
     coupling = Quadratic{T}(2n; D = Diagonal(vcat(zeros(n), μ)),
                             couplings = PointwiseCoupling(1, 2, ξ),
@@ -284,12 +286,19 @@ end
 const HELD_SEEDS = (55, 82, 97, 148, 188, 335, 67, 131, 208, 219, 381, 2,
                     5, 21)
 
+# The seeds of `heldDraw` whose solve without rounds the batteries take
+# too: in Float64 and in ComplexF64 each draws a quadratic with a row
+# raised. (Before the raised rows' way back was taken on the multipliers
+# in the wide type, those solves were off by 2e2 to 2e9ε in Float64, and
+# the first three by 2e2 to 2e6ε in ComplexF64.)
+const UNREFINED_SEEDS = (257, 264, 102, 111, 75, 2, 31, 61)
+
 # What a merged solve of such a quadratic must return, at the method's
-# defaults (`host` on a device or not): the reference's status and count,
-# its own solve, and the solution to 16ε.
-function heldDrawChecks(q, host, T)
+# defaults or with `refinementSteps` (`host` on a device or not): the
+# reference's status and count, its own solve, and the solution to 16ε.
+function heldDrawChecks(q, host, T; options...)
     ref = heldReference(host)
-    result = solve(q; method = DirectSolve(T; merged = true))
+    result = solve(q; method = DirectSolve(T; merged = true, options...))
     @test haskey(result.details, :merged)
     @test result.status === exactStatus(ref, 0)
     @test result.negativeCount == exactCount(ref)
@@ -481,6 +490,26 @@ end
     counted = solve(small; method = merged)
     @test haskey(counted.details, :merged) && counted.reformations > 0
     @test counted.status === :converged && counted.negativeCount == 0
+    # The third, taken: its round on the stored errors is kept and right. A
+    # solution of the working precision lies off the stiff column's plane
+    # by its rounding, and the column's term of the stored errors is that
+    # by the column's weight, 5e8 of errors of 1e-22: split on the columns
+    # as given it has no part off them. (Split on the columns in the basis
+    # of the pointwise factorization, 1e-8 of it was left to the weak rows:
+    # the solve came back 1 % off and :converged.)
+    graded = gradedAuxiliary(T)
+    A, b = exactSystem(graded)
+    W = rnd(Xoshiro(3), T, graded.n, 2)
+    for method in (quiet, DirectSolve(T; merged = true, statusCounts = false,
+                                      refinementSteps = 0))
+        taken = solve(graded; method)
+        @test haskey(taken.details, :merged) && taken.status === :converged
+        @test taken.details.merged.stored == method.refinementSteps
+        @test mergedError(taken.x, A \ b, T) <= 16
+        fields = solve(graded, W; method)
+        @test haskey(fields.details, :merged)
+        @test mergedError(fields.x, A \ big.(W), T) <= 16
+    end
     # A wall's span is refused as the bordered systems refuse it: columns
     # that are not independent, a complex span of a real quadratic, a
     # column that the equalities' columns span. Whatever the point: of
@@ -613,10 +642,17 @@ end
             heldRowsChecks(q, q, T, method; raised = 1, grams = 1)
         end
     end
-    # Drawn mixes of these.
+    # Drawn mixes of these; and without rounds those whose raised rows
+    # carry a value that the raise moves onto the other rows (a stiff
+    # column on a lever's arm at an offset, rows tied to one under an entry
+    # far above theirs).
     for seed in HELD_SEEDS[2:4]
         q = heldDraw(Xoshiro(seed), T)
         heldDrawChecks(q, q, T)
+    end
+    for seed in UNREFINED_SEEDS[1:3]
+        q = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(q, q, T; refinementSteps = 0)
     end
 end
 
@@ -655,10 +691,14 @@ DEBUGGING &&
             heldRowsChecks(B.to(host), host, T, method; raised, grams)
         end
     end
-    # Drawn mixes of these.
+    # Drawn mixes of these, and those taken without rounds.
     for seed in HELD_SEEDS
         host = heldDraw(Xoshiro(seed), T)
         heldDrawChecks(B.to(host), host, T)
+    end
+    for seed in UNREFINED_SEEDS
+        host = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(B.to(host), host, T; refinementSteps = 0)
     end
 end
 
@@ -988,6 +1028,19 @@ DEBUGGING &&
                        method = DirectSolve(Float32; merged = true))
         @test result.status === bordered.status !== :converged
     end
+    # A stiff column beside couplings, 1e13 of the diagonal where single
+    # precision holds 1e7: the rounds on the stored errors, split on the
+    # columns as given. (The fields of W came back 3 % off.)
+    host = gradedAuxiliary(Float32; bits = 20, scale = 1)
+    A, b = exactSystem(host)
+    W = rnd(Xoshiro(3), Float32, host.n, 2)
+    quiet = DirectSolve(Float32; merged = true, statusCounts = false)
+    taken = solve(B.to(host); method = quiet)
+    @test haskey(taken.details, :merged) && taken.status === :converged
+    @test mergedError(taken.x, A \ b, Float32) <= 16
+    fields = solve(B.to(host), B.to(W); method = quiet)
+    @test haskey(fields.details, :merged)
+    @test mergedError(fields.x, A \ big.(W), Float32) <= 16
 end
 
 DEBUGGING &&

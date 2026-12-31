@@ -79,9 +79,15 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         y, k, e, m = _refinedRounds(
             z -> through(_factoredErrors(point, rhs, z, own)), y,
             _unitRoundoff(T), rounds)
-        y, k₂, e₂, m₂ = _refinedRounds(z -> onStored(z, side), y,
-                                       _unitRoundoff(T), rounds)
-        k₂ > 0 && (e = e₂)
+        # (The stored errors' rounds on a solution of the wide type,
+        # rounded once after the last: each correction moves it onto the
+        # stiff columns' own planes to that correction's rounding, where
+        # the next errors hold no more of a stiff term than its
+        # multiplier's worth; rounded in between, it would lie off them by
+        # ε again and the corrections would not fall below that.)
+        wide, k₂, e₂, m₂ = _refinedRounds(z -> onStored(z, side), TW.(y),
+                                          _unitRoundoff(T), rounds)
+        k₂ > 0 && ((y, e) = (T.(wide), e₂))
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
         estimate, formed = max(estimate, e), formed + m + m₂
@@ -109,7 +115,18 @@ end
 # nothing for its directions), through the point and then the raised rows'
 # correction, for a vector or the columns of a matrix. With rows raised,
 # their own part of the solution is taken in the wide type throughout and
-# rounded once.
+# rounded once, and so are the multipliers that reach the other rows: the
+# raised point's and the way back's are one sum in that type,
+# x = D̂⁻¹(rhs + Q_E(T_D⁻¹z + M_S y)), before anything is rounded. A raise
+# moves the raised point's solution by what the raised rows carry: a row
+# that a column holds at an offset keeps its value under any entry, and the
+# raised point takes that value up on the other rows, through the column's
+# small entries. Its multipliers and the way back's are then each far
+# larger than their sum, and two sums over the rows in the working
+# precision lose what cancels between them (a stiff column on a lever's
+# arm of 1e-4 beside a diagonal in [2, 3], one row raised: 236ε as two
+# sums, 0.3ε as one; rows tied to one under an entry of 1e10: 4e7ε and
+# 0.6ε).
 # rhs, x and Q_E are over the rows, where the setup's arrays are; γ, z and
 # the raised rows' small vectors are on the host.
 function _applyPoint(point::_FactoredPoint{T, RealT, TW},
@@ -122,18 +139,18 @@ function _applyPoint(point::_FactoredPoint{T, RealT, TW},
     γ = TW.(_onHost(multiply(QE', rhs ./ d̂)))
     z = _pointCoordinates(small, γ, force, offsets;
                           tight = correction !== nothing)
-    along = solveTriangular(small.TD, T.(z); upper = true)
-    x = (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
-    correction === nothing && return x
+    if correction === nothing
+        along = solveTriangular(small.TD, T.(z); upper = true)
+        return (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
+    end
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
-    there = _indexSet(x, raised)
+    there = _indexSet(rhs, raised)
     lift = solveTriangular(small.TD, z; upper = true)
     x⁰ = (TW.(_onHost(rhs[there])) .+ multiply(correction.QS, lift)) ./
          correction.d̂S
     y = _luSolution(correction.F, x⁰)
-    more = multiply(QE, _movedTo(QE, T.(multiply(correction.M, y))))
-    more[there] = more[there] .+ _movedTo(QE, T.(y))
-    x .+= more ./ d̂
+    along = T.(lift .+ multiply(correction.M, y))
+    x = (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
     x[there] = _movedTo(QE, T.(y ./ correction.δ))
     return x
 end
@@ -244,23 +261,57 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         r = _errorsOver(q, x, own ? nothing : rhs, TW)
     else
         wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
-        # (x, and the errors' part off the columns, are in the basis of the
-        # pointwise factorization where there is one; the errors themselves
-        # are of q's own rows, and brought in by T⁻¹ in the wide type.)
-        r = first(_refinedErrors(
+        # (x is in the basis of the pointwise factorization where there is
+        # one; the errors themselves are of q's own rows.)
+        r = vec(first(_refinedErrors(
             q, nothing, wide(_fromFactorBasis(pointwise, x)),
-            own ? nothing : wide(rhs)))
-        r = vec(Matrix{TW}(_toFactorBasis(pointwise, r)))
+            own ? nothing : wide(rhs))))
     end
+    σ, ρ₀ = _offColumns(setup, r, pointwise)
     (; U, Ut) = _wideColumns(setup)
-    σ = solveTriangular(setup.TE,
-                        TW.(_onHost(multiply(setup.QE', T.(r))));
-                        upper = true)
-    ρ₀ = r .- _timesWide(U, σ)
     errors = _adjointWide(_isOnDevice(U) ? U[:, 1:p] : U,
                           Ut === nothing ? nothing : Ut[1:p, :], x, TW)
     own && (errors .+= setup.φ)
     return T.(ρ₀), .-σ[p+1:k], errors
+end
+
+# The stored errors r, over q's own rows in the wide type, split on the
+# columns: σ with r = ρ₀ + [F′ U′]σ, and ρ₀ in the basis of the point's
+# pointwise factorization where there is one. σ is the factor's,
+# T_E⁻¹Q_Eᴴr in the working precision, and what it misses of r's part
+# along the columns stays in ρ₀ along those same columns, which the
+# point's solve answers by next to nothing, however large that part is: a
+# solution of the working precision lies off a stiff column's own plane by
+# its rounding, and the column's term of r is that distance by the
+# column's weight. So the split is taken on the columns as they were
+# given, whose stiff terms r holds to the wide type's rounding. In the
+# basis of a pointwise factorization the columns are T⁻¹[F′ U′] rounded
+# once more: split there, r's part along a stiff column would leave its
+# product with that rounding off the columns, for the point to answer as
+# errors of the weak rows (a column of integers up to 2⁴⁰ over a diagonal
+# of 1e-6 beside couplings, the restructuring session's finding of
+# 2026-12-31: 1e-8 left of a part of 5e8, a correction of 1 % of a solution
+# that was right to 4ε). There the split is the given columns' (`base`),
+# taken twice, so that what the first leaves along them, ε of the part, is
+# split again before ρ₀ is brought into the basis by T⁻¹.
+function _offColumns(setup::_ColumnFactor{T, RealT, TW},
+                     r::AbstractVector{TW}, pointwise
+                     )::Tuple where {T, RealT, TW}
+    # (The columns as given where the setup is: for a point's twin on the
+    # host, the given setup's own twin there.)
+    given = something(setup.base, setup)
+    _isOnDevice(setup.QE) || (given = _hostTwin(given))
+    (; U) = _wideColumns(given)
+    along(v::AbstractVector{TW})::Vector{TW} =
+        solveTriangular(given.TE,
+                        TW.(_onHost(multiply(given.QE', T.(v))));
+                        upper = true)
+    σ = along(r)
+    ρ₀ = r .- _timesWide(U, σ)
+    pointwise === nothing && return σ, ρ₀
+    more = along(ρ₀)
+    ρ₀ = ρ₀ .- _timesWide(U, more)
+    return σ .+ more, Vector{TW}(_toFactorBasis(pointwise, ρ₀))
 end
 
 # The errors of x for q as stored over the rows of a device, in the wide
