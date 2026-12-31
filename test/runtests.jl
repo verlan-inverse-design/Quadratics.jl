@@ -94,6 +94,7 @@ const TEST_FILES = [
     "test_runs.jl",            # the passes over the rows in runs
     "test_blockPlan.jl",       # block plans and the block path
     "test_columnBasis.jl",     # the factored part's columns' basis
+    "test_mergedSolve.jl",     # the merged solve
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
     "test_lagrangian.jl",      # families and the Lagrangian
     "test_barrierModel.jl",    # the wall sources' barrier model

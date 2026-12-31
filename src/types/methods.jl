@@ -37,6 +37,12 @@ struct DirectSolve <: SolveMethod
     # The small set's pivot test (src/solve/bordered.jl, `_partition`): i
     # joins S also when |dᵢ − σ| < smallPivot·aᵢ; 0 turns it off.
     smallPivot::Float64
+    # The merged solve (src/solve/merged/): whether the solve goes by the
+    # factor of the columns made with their basis, the bordered systems
+    # taking what it declines; and the bound on what dividing a row by its
+    # diagonal entry may amplify before the entry is raised.
+    merged::Bool
+    amplification::Float64
     function DirectSolve(smallDiagonal::Real, coreTolerance::Real,
                          singularTolerance::Real, refinementSteps::Integer,
                          pointwise::PointwiseFactorization,
@@ -45,14 +51,17 @@ struct DirectSolve <: SolveMethod
                          ruleIterations::Integer = 1000,
                          ruleRefinementSteps::Integer = 10,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                         smallPivot::Real = 0.0)::DirectSolve
+                         smallPivot::Real = 0.0, merged::Bool = false,
+                         amplification::Real = 16)::DirectSolve
         _checkNonnegative(; smallDiagonal, coreTolerance, singularTolerance,
                           refinementSteps, ruleTolerance, ruleIterations,
                           ruleRefinementSteps, ruleSchurLimit, smallPivot)
+        amplification >= 2 || throw(ArgumentError(
+            "amplification must be at least 2, got $amplification"))
         return new(smallDiagonal, coreTolerance, singularTolerance,
                    refinementSteps, pointwise, statusCounts, ruleTolerance,
                    ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                   smallPivot)
+                   smallPivot, merged, amplification)
     end
 end
 
@@ -106,7 +115,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   rounding, which proves nothing) or `:maxIterations` (conjugate gradients).
 - `residual`: the largest over columns of ‖e‖/(‖A‖‖x‖ + ‖rhs‖), the normwise
   backward error of the error e = rhs − Ax, computed from the parts of q (the
-  factored form for x⊛), with ‖A‖ = `normBound(q)`.
+  factored form for x⊛), with ‖A‖ = `normBound(q)` (of blocks that nothing
+  joins, the merged solve takes the largest of their own bounds).
 - `iterations`: refinement steps (direct, those in twice the working
   precision among them) or iterations (conjugate gradients).
 - `products`: products of A with a single vector, the cost measure of the
@@ -120,7 +130,9 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `coreRank`: the numerical rank of the factored part, the number of core
   values the direct method kept (resolved to coreTolerance in their own
   components, after the columns that add nothing to A left, an equality's
-  columns among those kept); `nothing` for the iterative methods.
+  columns among those kept; for the merged solve, the rank of the columns
+  that its factor holds, [`DirectSolve`](@ref)); `nothing` for the
+  iterative methods.
 - `equalityError`: for a quadratic held to equalities
   ([`Equalities`](@ref)), the largest of |Fᴴx + φ| over the equalities (of
   |Fᴴy| for the fields `solve(q, W)`), the equalities' own error, on
@@ -523,16 +535,24 @@ struct InertiaCount <: EigenMethod
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
     above::Float64                      # what λ_min is to reach
+    # By the merged solve's counts (src/solve/merged/check.jl), the bordered
+    # systems taking what they do not decide; and the bound of a point made
+    # for the check, as DirectSolve's.
+    merged::Bool
+    amplification::Float64
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                           smallPivot::Real = 0.0,
-                          above::Real = 0.0)::InertiaCount
+                          above::Real = 0.0, merged::Bool = false,
+                          amplification::Real = 16)::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
                           ruleSchurLimit, smallPivot, above)
+        amplification >= 2 || throw(ArgumentError(
+            "amplification must be at least 2, got $amplification"))
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot, above)
+                   ruleSchurLimit, smallPivot, above, merged, amplification)
     end
 end
 

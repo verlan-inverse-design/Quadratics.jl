@@ -370,6 +370,18 @@ DEBUGGING &&
         fields = solve(q, B.to(W))
         @test norm(BigFloat.(Array(fields.x)) - Ad \ big.(W)) <=
               sqrt(tol) * norm(Ad \ big.(W))
+        # By the merged solve (the machine's floats; it declines the
+        # others), against the same references, its count none.
+        merged = DirectSolve(T; merged = true)
+        machine = T <: Union{Float32, Float64}
+        solved = solve(q; method = merged)
+        @test haskey(solved.details, :merged) == machine
+        @test solved.status == :converged && solved.negativeCount == 0
+        @test norm(BigFloat.(Array(solved.x)) - stationary) <=
+              sqrt(tol) * norm(stationary)
+        fields = solve(q, B.to(W); method = merged)
+        @test norm(BigFloat.(Array(fields.x)) - Ad \ big.(W)) <=
+              sqrt(tol) * norm(Ad \ big.(W))
         # Conjugate gradients to their relative residual ε^(2/3), so to κ
         # times it.
         cg = solve(q; method = ConjugateGradient(T))
@@ -397,6 +409,12 @@ DEBUGGING &&
                               T)
         counted = solve(q; method = DirectSolve(T; statusCounts = true))
         @test counted.negativeCount == count(<(0), λ)
+        # By the merged counts, the same.
+        @test solve(q; method = merged).negativeCount == count(<(0), λ)
+        counting = definiteCheck(q; method = InertiaCount(T; merged = true))
+        @test haskey(counting.details, :merged) == machine
+        abs(minimum(λ)) > 1e-6 * maximum(abs, λ) &&
+            @test counting.status === inertia.status
         # (A block plan with several chunks: the testset below.)
     end
 end
@@ -1482,6 +1500,14 @@ end
     HExact = 2 .* (Gb[:, 1:m]' * (A \ Gb[:, 1:m]) +
                    Gb[:, m+1:2m]' * (A \ Gb[:, m+1:2m]))
     @test norm(H[1:m, 1:m] - HExact) <= sqrt(tol) * norm(HExact)
+    # By the merged solve through a setup (the machine's floats; it
+    # declines the others): the slot's own x⊛ within its displacement.
+    setup = SolveSetup()
+    stationary, _ = solve!(L, 1; setup, method = DirectSolve(
+        T; merged = true, statusCounts = false))
+    @test haskey(stationary.details, :merged) == (T <: Union{Float32, Float64})
+    @test norm(big.(Array(moments(L, 1)[1])) - xExact) <=
+          certificates(L, 1; setup).displacement
 end
 
 # The dense pieces of `densityAndField`'s Lagrangian, realified, each on the

@@ -649,11 +649,14 @@ function _explicitLinear(q::Quadratic{T}
 end
 
 # b + Σ_t D_t o_t into `b` (zero without either), which may be a view, the
-# products in its type.
-function _explicitLinear!(b::AbstractVector{S}, q::Quadratic
+# products in its type. `on`: what brings q's arrays to where b is, for a
+# sum that is not made where they are (`_onHost`: a device's quadratic
+# summed on the host, in the extended precision).
+function _explicitLinear!(b::AbstractVector{S}, q::Quadratic; on = identity
                           )::AbstractVector where {S}
-    q.b === nothing ? fill!(b, 0) : (b .= q.b)
-    foreach(part -> (b .+= part.d .* S.(part.o)), something(q.offsets, ()))
+    q.b === nothing ? fill!(b, 0) : (b .= on(q.b))
+    foreach(part -> (b .+= on(part.d) .* S.(on(part.o))),
+            something(q.offsets, ()))
     return b
 end
 

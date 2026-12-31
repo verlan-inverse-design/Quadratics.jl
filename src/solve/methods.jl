@@ -9,7 +9,7 @@
     DirectSolve(T = Float64; smallDiagonal, smallPivot, coreTolerance,
                 singularTolerance, refinementSteps, pointwise, statusCounts,
                 ruleTolerance, ruleIterations, ruleRefinementSteps,
-                ruleSchurLimit)
+                ruleSchurLimit, merged, amplification)
 
 The direct solve (developer notes §6). The core C is compressed to an
 invertible diagonal Λ₊; the coordinates whose diagonal entry is not small are
@@ -115,6 +115,62 @@ system.
   system. Beyond it they are eliminated, and the rule block is solved by
   MINRES as above (developer notes §11, "Counts at an improper reduced
   parameter").
+- `merged = false`: with `true`, the merged solve (developer notes §6, "The
+  merged solve"). The columns of the factored part, the equalities' first,
+  are taken as an orthonormal factor read off their basis, [F′ U′] = Q T,
+  and the solve goes through Q and one small system of the columns' order
+  in twice the working precision, with no small set: a row whose division
+  by its diagonal entry would amplify a rounding by more than
+  `amplification` has that entry raised, and what the raise changes is
+  taken back by a small system of those rows. `refinementSteps` is then the
+  most rounds of each of two kinds, on the solution's errors in factored
+  form and then on those of the quadratic as stored, each kept while it
+  contracts; `statusCounts` is whether the count is certified and the
+  status taken from it. It holds equalities beside rule parts and
+  eliminates the wall's span beside them, which the unmerged method
+  refuses. With rule parts the pointwise part and the rule blocks are
+  solved inside it as above, with `pointwise` and the rule options; the
+  count is then read from small matrices and the rule's own count, not
+  certified: the status's window takes one more such point, and
+  `negativeCount` is given where that point's count bears it out (`nothing`
+  with an eigenvalue in the window). A rule
+  block solved by MINRES leaves no count, and the status is then
+  `:converged` once the residual is at most `ruleTolerance`,
+  `:maxIterations` otherwise.
+  Where it declines, the bordered systems take the solve, and the result
+  is theirs: `details` then has no `merged`, which is how a decline shows.
+  It declines an element type beyond the machine's floats (its small
+  systems are solved in twice the working precision), columns of a wider
+  type than the quadratic's or complex ones of a real quadratic, a block
+  plan's chunks, a diagonal without a positive entry beyond what its dense
+  solve takes, equalities beside columns whose basis gives no factor, a
+  small system that is singular, and what the direct method refuses of
+  rule parts. A wall's span beside rule parts is its alone: where it
+  declines that, the solve is refused by name, with the reason.
+  Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
+  have no part in it (there is no small set and no compression), but
+  beside rule parts, where they are those of the solve of the pointwise
+  part and the rule blocks. A solve's `accuracy` is not read and no result
+  is `:unsettled`: the rounds go to the working precision's rounding where
+  they contract, and `details.merged.estimate` is the last correction's
+  size relative to x (`Inf` without rounds).
+  A result then reads so: `coreRank` is the rank of the factor groups'
+  columns, the equalities' and a span's among them, as the columns' factor
+  holds them (a column without a core among them, which the bordered
+  systems' compression leaves out); `products` counts the certificate's
+  errors and those that the rounds formed; `reformations` counts the
+  status's counts that the dense solve in the wide type took over;
+  `details` holds `merged`, what the point took, where the bordered
+  systems' holds `refinement`; and without `statusCounts` a
+  `negativeCount` of `nothing` says that none was taken (it is taken where
+  it costs little or where the small systems find a negative eigenvalue).
+  On a device the factored form's solve stays where the quadratic's arrays
+  are; a wall's span, rule parts and the dense solve are the host's, and
+  the quadratic is brought there whole at each of their setups.
+- `amplification = 16`: for the merged solve, the bound on what dividing a
+  row by its diagonal entry may amplify of a rounding before the entry is
+  raised; with rule parts, on what the step through the rule block's solves
+  may amplify before a round is taken unasked. At least 2.
 
 The elimination is accurate unless the right-hand side forces cancellation
 between D⁻¹rhs and the factored correction: a right-hand side along a
@@ -128,11 +184,12 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
             statusCounts = true, ruleTolerance = sqrt(eps(real(T))),
             ruleIterations = 1000, ruleRefinementSteps = 10,
             ruleSchurLimit = _RULE_SCHUR_LIMIT,
-            smallPivot = 0.0)::DirectSolve =
+            smallPivot = 0.0, merged = false,
+            amplification = 16)::DirectSolve =
     DirectSolve(smallDiagonal, coreTolerance, singularTolerance,
                 refinementSteps, pointwise, statusCounts, ruleTolerance,
                 ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                smallPivot)
+                smallPivot, merged, amplification)
 
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
@@ -439,7 +496,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
 
 """
     InertiaCount(T = Float64; above, singularTolerance, smallDiagonal,
-                 smallPivot, coreTolerance, pointwise, ruleSchurLimit)
+                 smallPivot, coreTolerance, pointwise, ruleSchurLimit,
+                 merged, amplification)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -473,6 +531,20 @@ Defaults, with ε = `eps(real(T))`: `singularTolerance = 100ε`,
 `smallDiagonal = √ε`, `smallPivot = 0`, `coreTolerance = 100ε` and
 `ruleSchurLimit = 2048`, as in `DirectSolve` and [`DirectEigen`](@ref), and
 `pointwise = PointwiseFactorization()`.
+
+With `merged = true` the counts are the merged solve's
+([`DirectSolve`](@ref)'s `merged`; developer notes §6, "The merged solve",
+*The counts*): of the quadratic as given, from the factor of its columns
+and the small systems of a point, with the same two shifts, statuses and
+bracket. A Lagrangian's slot that a merged method solved is checked from
+the `setup` of that solve where it serves, with no pass over the rows
+within the window, so that the check costs nothing beside the solve
+([`definiteCheck!`](@ref)); without one the point is made for the check,
+with `amplification` (16) as `DirectSolve`'s. What these counts do not
+decide goes to the bordered systems, with their result: rule parts, a
+block plan's chunks, an element type beyond Float32, Float64 and their
+complex types, what the merged solve declines, and a verdict that a count
+which is not certified would leave open.
 """
 InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              singularTolerance = 100 * eps(real(T)),
@@ -480,9 +552,10 @@ InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              coreTolerance = 100 * eps(real(T)),
              pointwise = PointwiseFactorization(),
              ruleSchurLimit = _RULE_SCHUR_LIMIT,
-             smallPivot = 0.0)::InertiaCount =
+             smallPivot = 0.0, merged = false,
+             amplification = 16)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit, smallPivot, above)
+                 ruleSchurLimit, smallPivot, above, merged, amplification)
 
 """
     withFields(method; changes...)
@@ -581,3 +654,11 @@ end
 # (field by field, so that an option added to DirectSolve is kept too).
 _withoutStatusCounts(method::DirectSolve)::DirectSolve =
     _withFields(method; statusCounts = false)
+
+# The method by the bordered systems alone, for what the merged solve has
+# declined: with `merged = false` and every other option as it is.
+_withoutMerged(method::DirectSolve)::DirectSolve =
+    method.merged ? _withFields(method; merged = false) : method
+_withoutMerged(method::InertiaCount)::InertiaCount =
+    method.merged ? _withFields(method; merged = false) : method
+_withoutMerged(method::EigenMethod)::EigenMethod = method

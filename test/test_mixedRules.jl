@@ -163,6 +163,13 @@ DEBUGGING &&
         @test result.x isa B.array{T}
         @test norm(BigFloat.(Array(result.x)) - stationary) <=
               sqrt(tol) * norm(stationary)
+        # By the merged solve, the same; its count in real dimensions where
+        # the rule has its factorization.
+        merged = solve(q; method = DirectSolve(T; merged = true))
+        @test norm(BigFloat.(Array(merged.x)) - stationary) <=
+              sqrt(tol) * norm(stationary)
+        case.factorization &&
+            @test merged.negativeCount == count(<(0), λ)
         if case.factorization
             counted = solve(q; method = DirectSolve(T; statusCounts = true))
             @test counted.negativeCount == count(<(0), λ)

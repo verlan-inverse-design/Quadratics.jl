@@ -1018,8 +1018,8 @@ end
 # beyond a type's range where what they form together is not
 # (`_rangeExponent`). Then the columns at them, U′N, on which the core is
 # N⁻¹C′N⁻¹ and the offsets are Nβ′, exactly.
-_unitScales(basis::_ColumnBasis)::Vector =
-    inv.(2 .* _columnScales(basis.gram))
+_unitScales(basis::_ColumnBasis)::Vector = _unitScales(basis.gram)
+_unitScales(gram::AbstractMatrix)::Vector = inv.(2 .* _columnScales(gram))
 function _unitColumns(U::AbstractMatrix, basis::_ColumnBasis)::AbstractMatrix
     X = _basisColumns(U, basis)
     X .*= _deviceRow(X, _unitScales(basis))
@@ -1321,7 +1321,7 @@ function _apartGroup(q::Quadratic, group::LowRank{S}, gram::AbstractMatrix,
     U = group.U
     K = setdiff(1:r, _zeroColumns(U, axes(U, 2), G))
     isempty(K) && return nothing
-    N = inv.(2 .* _columnScales(G))[K]          # (as `_unitScales`)
+    N = _unitScales(G)[K]
     H = C[K, K] ./ (N .* transpose(N))
     function beside()::Union{Nothing, Vector}
         held = _heldBeside(q, group, U)
