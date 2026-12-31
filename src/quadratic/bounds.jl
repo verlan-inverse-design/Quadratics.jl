@@ -137,7 +137,9 @@ function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
     Λ = max.(Λ, zero(RealT))
     X = W .* transpose(sqrt.(Λ))
     K = zeros(eltype(X), size(X, 2), size(X, 2))
-    for (J, columns) in zip(signs, _groupColumns(q.lowRank))
+    for (group, J, columns) in zip(q.lowRank, signs,
+                                   _groupColumns(q.lowRank))
+        group.hard && continue            # an equality group: J = sign(0) = 0
         isempty(columns) && continue
         K .+= X[columns, :]' * J * X[columns, :]
     end

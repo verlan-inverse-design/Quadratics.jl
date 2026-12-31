@@ -15,8 +15,10 @@ using Quadratics: Equalities, isEquality, equalityCount, equalityErrors,
 # every block and one on block 2, and the same held to four equalities: a
 # group of two on blocks 1 and 2, one on every block (beside the factor
 # group there: the two kinds on one support stay apart) and one on block 3.
+# Without `wide` the factor group on every block is left out, so that what
+# reaches a block from another comes from the coupling or an equality alone.
 # Returns (held, plain, the equality groups as given).
-function heldQuadratic(rng, T; sizes = [3, 2, 4])
+function heldQuadratic(rng, T; sizes = [3, 2, 4], wide = true)
     RealT = real(T)
     n = sum(sizes)
     parts = (; c = randn(rng), b = rnd(rng, T, n),
@@ -30,10 +32,11 @@ function heldQuadratic(rng, T; sizes = [3, 2, 4])
                              rnd(rng, T, 2); support = [1, 2]),
                   Equalities(rnd(rng, T, n), T(1 // 4)),
                   Equalities(rnd(rng, T, sizes[3]); support = [3])]
+    wide || popfirst!(soft)
     plain = Quadratic{T}(n; parts..., lowRank = soft)
     held = Quadratic{T}(n; parts...,
-                        lowRank = [soft[1], equalities[1], soft[2],
-                                   equalities[2], equalities[3]])
+                        lowRank = [soft[1:end-1]; equalities[1]; soft[end];
+                                   equalities[2]; equalities[3]])
     return held, plain, equalities
 end
 
@@ -138,6 +141,71 @@ end
           size(equalityErrors(plain, F̂)) == (0, 3)
     @test_throws DimensionMismatch equalityErrors(held,
                                                   B.to(rnd(rng, T, n + 1)))
+end
+
+# What the operations of the function give at a point x and fields Y, and
+# what those give that take no point.
+function functionAt(q, x, Y)
+    Ĝ = hMul(q, lift(x, Y))
+    return (; value = evaluate(q, x), pairing = pair(q, x, Y),
+            liftedPairing = hPair(q, lift(x, Y)),
+            product = Array(applyA(q, x)), products = Array(applyA(q, Y)),
+            top = Array(Ĝ.top), body = Array(Ĝ.body),
+            scale = Quadratics._evaluationScale(q, x))
+end
+functionItself(q) =
+    (; constant = constantTerm(q), linear = Array(linearTerm(q)),
+     linearBound = Quadratics._linearTermBound(q),
+     matrix = Array(homogeneousMatrix(q)), square = traceInner(q, q))
+
+@testset "equalities: skipped by the function's operations \
+          ($(B.name), $T)" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(8106)
+    # Each held quadratic beside itself without its equality groups, with the
+    # row of block 1's third coordinate, which no coupling reads: with the
+    # factor group on every block, without it, and mixed (a complex quadratic
+    # realified, whose coordinates are two rows each).
+    cases = [(heldQuadratic(rng, T)[1:2]..., 3),
+             (heldQuadratic(rng, T; wide = false)[1:2]..., 3),
+             (realified.(heldQuadratic(rng, complex(T);
+                                       wide = false)[1:2])..., 5)]
+    for (held, plain, i) in cases
+        held, plain = B.to(held), B.to(plain)
+        S, n = eltype(held), held.n
+        same(f, args...) = all(map(isequal, f(held, args...),
+                                   f(plain, args...)))
+        # The equality groups are there, for what reads them as equalities.
+        @test any(isEquality, held.lowRank) && !any(isEquality, plain.lowRank)
+        @test sum(equalityCount(held)) == 4
+        x, Y = rnd(rng, S, n), rnd(rng, S, n, 2)
+        @test all(!iszero, Array(equalityErrors(held, B.to(x))))
+        # To the bit, with the signs of zeros: at random arguments, and at
+        # negative zeros, whose products with the diagonal keep their sign.
+        @test same(functionItself)
+        @test same(functionAt, B.to(x), B.to(Y))
+        @test same(functionAt, B.to(fill(-zero(S), n)),
+                   B.to(fill(-zero(S), n, 2)))
+        # An entry that is not finite, in the point and then in a field: an
+        # equality's columns do not spread it. The infinity has the sign for
+        # which the value is −∞ and not ∞ − ∞.
+        infinity = real(Array(linearTerm(plain))[i]) > 0 ? -Inf : Inf
+        for entry in (infinity, NaN)
+            x₁, Y₁ = copy(x), copy(Y)
+            x₁[i] = Y₁[i, 2] = entry
+            @test same(functionAt, B.to(x₁), B.to(Y))
+            @test same(functionAt, B.to(x), B.to(Y₁))
+            length(plain.lowRank) == 1 || continue
+            @test findall(!isfinite, Array(applyA(held, B.to(x₁)))) == [i]
+            # A complex inner product with an infinity may itself be NaN.
+            S <: Complex ||
+                @test isequal(evaluate(held, B.to(x₁)),
+                              S(isnan(entry) ? NaN : -Inf))
+        end
+        # The bounds read the Gram matrix of every group's columns, the
+        # equalities' among them: the same within rounding.
+        @test all(within.(spectrumBounds(held), spectrumBounds(plain);
+                          atol = tolerance(T) * normBound(plain)))
+    end
 end
 
 @testset "equalities: carried by what makes a quadratic from another \
