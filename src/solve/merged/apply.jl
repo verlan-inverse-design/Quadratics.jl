@@ -203,8 +203,10 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     end
     columns = [j for j in axes(x, 2) if !(j in vanished)]
     hosted = !_isOnDevice(x)
+    # (As many tasks as the columns' work carries, `_TASK_TERMS` each.)
+    work = length(columns) * (_COLUMN_TERMS + length(point.setup.U))
     slots = workspace === nothing || !hosted ? 1 :
-            _runSlots(length(columns) ÷ 2)
+            _runSlots(min(length(columns), work ÷ _TASK_TERMS))
     # (What a task has of its own: the solve's arrays over the rows, and
     # the small system's counts and its factorization in the wide type,
     # which a solve writes; what is made when first asked for and shared,
@@ -239,6 +241,22 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
            maximum(column -> column.open, taken; init = 0.0),
            sum(column -> column.formed, taken; init = 0)
 end
+
+# What a task of the columns' rounds carries at the least (`_pointRounds`),
+# and what a column's rounds cost beside their products, both in terms of
+# a product of the rows by the columns in the wide type. A column's rounds
+# are five such products and a part that does not grow with the rows, the
+# small system's solves and the passes' fixed costs: 8.9 µs a column at 21
+# rows by 2 columns, 21 at 81 by 8, 980 at 10 000 by 6, which is 16 ns a
+# term and 500 terms' time beside them (experimental/mergedScaling, the
+# study `sides`). A task costs its making and, where its thread sleeps,
+# the wait for it, tens of microseconds: with a task to every two columns,
+# a dual solve on a quadratic of 21 rows, whose solves bring a few columns
+# each, had three times its rounds' own samples in the making of tasks and
+# the waits for them. So a task carries 65 µs of work or more, and two
+# columns of many rows take a task each.
+const _TASK_TERMS = 2^12
+const _COLUMN_TERMS = 2^9
 
 # One column's rounds (`_pointRounds`), in its place: y, the point's first
 # solve of the right-hand side `side` (rhs in the basis of the pointwise
