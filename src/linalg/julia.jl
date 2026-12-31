@@ -22,14 +22,18 @@ end
 
 # Of a real factor in double precision and columns in twice it, as the
 # errors of a refinement and the projections beside a wall's span take them,
-# by the sums' own kernel.
+# by the sums' own kernel. (The kernel reads arrays as they are laid out: a
+# matrix that is one already is not copied for it, the factor never, which
+# is of another element type than what is written, and the columns unless
+# they may be what is written.)
 function multiply!(::JuliaBackend, C::AbstractMatrix{Twice64},
                    A::AbstractMatrix{Float64}, B::AbstractMatrix{Twice64},
                    α::Real, β::Real)::AbstractMatrix{Twice64}
     _checkProduct(C, A, B)
-    B = isone(α) ? Matrix(B) : α .* B
+    B = !isone(α) ? α .* B :
+        B isa Matrix{Twice64} && !Base.mightalias(C, B) ? B : Matrix(B)
     iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
-    return _addTwiceTimes!(C, Matrix(A), B)
+    return _addTwiceTimes!(C, A isa Matrix{Float64} ? A : Matrix(A), B)
 end
 
 # Y += MX for real M in the working precision and Y and X in twice it. The
@@ -46,18 +50,30 @@ end
 # those of one pass (§9, "The product in twice the precision in pieces").
 function _addTwiceTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
                          X::Matrix{Twice64})::AbstractMatrix{Twice64}
-    size(Y) == (size(M, 1), size(X, 2)) && size(M, 2) == size(X, 1) ||
-        throw(DimensionMismatch("the sizes of a product differ"))
     high, low = [_words(y)[1] for y in Y], [_words(y)[2] for y in Y]
     rest = zeros(size(Y))
+    _addTwiceWords!(high, low, rest, M, X)
+    # The first sum is exact, and the second rounds once.
+    Y .= Twice64.(high) .+ low .+ rest
+    return Y
+end
+
+# The sums of `_addTwiceTimes!` on their three words, which a caller that
+# has the words keeps apart (the merged solve's rounds, whose arrays over
+# the rows are a workspace's: src/linalg/rows.jl): MX added to
+# (high + low) + rest, in the pieces and on the threads above.
+function _addTwiceWords!(high::Matrix{Float64}, low::Matrix{Float64},
+                         rest::Matrix{Float64}, M::Matrix{Float64},
+                         X::Matrix{Twice64})::Nothing
+    size(high) == size(low) == size(rest) == (size(M, 1), size(X, 2)) &&
+        size(M, 2) == size(X, 1) ||
+        throw(DimensionMismatch("the sizes of a product differ"))
     n = size(M, 1)
     piece = length(M) * size(X, 2) < _TWICE_TERMS ? max(n, 1) : _TWICE_ROWS
     _forEachChunk(cld(n, piece)) do c
         _addTwiceRows!(high, low, rest, M, X, (c-1)*piece+1:min(c * piece, n))
     end
-    # The first sum is exact, and the second rounds once.
-    Y .= Twice64.(high) .+ low .+ rest
-    return Y
+    return nothing
 end
 
 # How many rows of a product in twice the precision are taken at a time

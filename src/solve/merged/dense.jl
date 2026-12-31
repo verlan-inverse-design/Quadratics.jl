@@ -161,7 +161,8 @@ end
 
 function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace()
                      )::Tuple where {T, TW}
     (; N, origin, F) = point
     lifted(Y::AbstractVecOrMat{TW})::Matrix{TW} =

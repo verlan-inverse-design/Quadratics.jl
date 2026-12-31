@@ -13,7 +13,8 @@ using Printf
 
 const STUDIES = ["blocks", "joined", "held", "rows", "raised", "sides",
                  "device"]
-const LINE = r"^(\w+): (.*?)\s{2,}(\S.*?)\s+([\d.]+) s\s+([\d.]+) MiB\s+(\S+)\s+(\S+)\s+residual (\S+)$"
+const LINE = Regex(raw"^(\w+): (.*?)\s{2,}(\S.*?)\s+([\d.]+) s\s+" *
+                   raw"([\d.]+) MiB\s+(\S+)\s+(\S+)\s+residual (\S+)$")
 
 # A study's lines: (size, path) => (seconds, mebibytes, declined), with the
 # sizes and the paths in the order they come.

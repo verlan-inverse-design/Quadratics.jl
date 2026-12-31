@@ -335,13 +335,14 @@ end
 # cancellation and of what the rounds leave open, and the sums of the rest.
 function _pointSolve(point::_SplitPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace())::Tuple
     solved = map(point.parts) do part
         there = w === nothing ? nothing : _indexSet(w, part.rows)
         _pointSolve(part.point, part.quadratic,
                     w === nothing ? nothing :
                     w isa AbstractVector ? w[there] : w[there, :];
-                    rounds, complement)
+                    rounds, complement, workspace)
     end
     one = first(first(solved))
     x = fill!(w isa AbstractMatrix ?

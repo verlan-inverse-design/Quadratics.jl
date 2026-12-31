@@ -274,7 +274,8 @@ end
 # parts.)
 function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace()
                      )::Tuple where {T, RealT, TW}
     stored = _workingQuadratic(q)
     held = rounds > 0 ? _factorEqualities(point.setup) : nothing

@@ -86,21 +86,23 @@ end
 # and near the wall it is most of the solution; so `open` is zero here.
 function _pointSolve(point::_SpanPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace())::Tuple
     q = _workingQuadratic(q)
     T = eltype(q)
     (; inner, held, span, V, θ) = point
     inner isa _RulePoint && return _ruleSpanSolve(point, q, w; rounds)
     TW = eltype(V)
     if w === nothing
-        x, taken = _pointSolve(inner, held; rounds)
+        x, taken = _pointSolve(inner, held; rounds, workspace)
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
         return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
                merge(taken, (; open = 0.0))
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds)
+    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds,
+                           workspace)
     _offSpan!(X, span.Z)
     complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
     return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))

@@ -64,9 +64,9 @@ function shares(solve::Function; seconds::Real = 8, most::Integer = 28
             all[name] = get(all, name, 0) + 1
         end
     end
-    @printf("%.4f s a solve, %.1f MiB allocated, %.0f %% in the collector; %d solves, %d samples\n",
-            timed.time, timed.bytes / 2^20, 100 * timed.gctime / timed.time,
-            turns, samples)
+    @printf("%.6f s a solve, %.2f MiB allocated, %.0f %% in the collector; ",
+            timed.time, timed.bytes / 2^20, 100 * timed.gctime / timed.time)
+    @printf("%d solves, %d samples\n", turns, samples)
     for (title, counts) in (("own", own), ("in all", all))
         println(title, ", %:")
         for (name, count) in first(sort(collect(counts); by = last,

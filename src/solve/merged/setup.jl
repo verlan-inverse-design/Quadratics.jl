@@ -184,7 +184,7 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
     columns = _columns(quadratic, G)
     if correction
         solved, taken = _pointSolve(point, quadratic, columns; rounds = 0,
-                                    complement = true)
+                                    complement = true, workspace)
         Z .= _asMatrix(solved)
         _, residual, equalityError = _solutionCertificates(
             quadratic, Z, columns, setup.projector, setup.normA, workspace,
@@ -255,14 +255,14 @@ function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
         quadratic, X, columns, setup.projector, setup.normA, workspace,
         :mergedErrors)
     solved, taken = _pointSolve(point, quadratic, columns;
-                                rounds = method.refinementSteps)
+                                rounds = method.refinementSteps, workspace)
     X .= _asMatrix(solved)
     certificates = certified()
     if 0 < method.refinementSteps < _EXTENDED_ROUNDS &&
        _solutionOpen(setup, method, certificates[2], taken)
         asked = copy(X)
         again, more = _pointSolve(point, quadratic, columns;
-                                  rounds = _EXTENDED_ROUNDS)
+                                  rounds = _EXTENDED_ROUNDS, workspace)
         X .= _asMatrix(again)
         settled = certified()
         products = taken.products + more.products + size(X, 2)

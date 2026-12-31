@@ -8,7 +8,9 @@
 # `_gatheredRows`) and written back (`_writeEntries!`, `_writeRows!`).
 # Here: those gathers and scatters, the triangular solve over the rows
 # (`_rightSolve`), the Gram matrix of a point (`_weightedColumnsGram`), and
-# the products of a round in the wide type (`_timesWide`, `_adjointWide`).
+# the products of a round in the wide type (`_timesWide`, `_adjointWide`,
+# `_lessTimes!`), with the arrays over the rows that a round keeps in the
+# solve's workspace (`_rowsScratch`).
 # They stand on the helpers of device.jl (`_movedTo`, `_onHost`,
 # `_indexSet`, `_deviceRow`) and on the interface's products.
 
@@ -125,7 +127,9 @@ function _wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
                     )::Matrix{TW} where {T, TW}
     Y = zeros(TW, size(M, 1), size(X, 2))
     isempty(M) && return Y
-    _addTimes!(Y, M, Matrix(reshape(X, size(X, 1), :)))
+    # (An array's columns as a matrix share its memory: no copy of them.)
+    columns = reshape(X, size(X, 1), :)
+    _addTimes!(Y, M, columns isa Matrix{TW} ? columns : Matrix(columns))
     return Y
 end
 
@@ -162,11 +166,58 @@ end
     return total
 end
 
+# An array of a round over the rows, kept in the solve's workspace by its
+# `role`: of the element type S and the sizes `dims`, where `like` is. What
+# it holds is the last use's. (A fresh array of the rows' size costs more
+# than the arithmetic that fills it, and a solve's rounds asked for a
+# hundred of them: src/workspace.jl.)
+(_rowsScratch(workspace::Workspace, role::Symbol, like, ::Type{S},
+              dims::Vararg{Integer, N})::AbstractArray{S}) where {S, N} =
+    _scratch(workspace, (:merged, role), like, S, dims...)
+
+# r − Mc over the rows, into r: for r over the rows and c on the host, both
+# in the wide type (a round's remainder off its columns). In double
+# precision on the host the product's three words stay apart, in the
+# workspace's arrays (`_addTwiceWords!`), and their sum and the difference
+# are one pass over the rows: each entry is that of `r .- _timesWide(M, c)`
+# to the bit, with no array of the wide type made for the product.
+function _lessTimes!(r::AbstractVector{TW}, M::AbstractMatrix{T},
+                     c::AbstractVector{TW}, workspace::Workspace
+                     )::AbstractVector{TW} where {T, TW}
+    r .= r .- _timesWide(M, c)
+    return r
+end
+function _lessTimes!(r::Vector{Twice64}, M::Matrix{Float64},
+                     c::Vector{Twice64}, workspace::Workspace
+                     )::Vector{Twice64}
+    n = length(r)
+    high, low, rest = ntuple(
+        w -> fill!(_rowsScratch(workspace, (:high, :low, :rest)[w], M,
+                                Float64, n, 1), 0), 3)
+    _addTwiceWords!(high, low, rest, M, reshape(c, :, 1))
+    r .= r .- ((Twice64.(vec(high)) .+ vec(low)) .+ vec(rest))
+    return r
+end
+
+# x over the rows on the host as one column in the wide type, for the
+# package's products: its own memory where it is of that type, and else
+# converted into the workspace's array.
+function _wideColumn(workspace::Workspace, x::AbstractVector, ::Type{TW},
+                     role::Symbol = :wideColumn)::Matrix{TW} where {TW}
+    x isa Vector{TW} && return reshape(x, :, 1)
+    X = _rowsScratch(workspace, role, x, TW, length(x), 1)
+    X .= TW.(x)
+    return X
+end
+
 # Mᴴx on the host, for x over the rows in the working precision or the wide
 # type.
 function _adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
-                      x::AbstractVector, ::Type{TW})::Vector{TW} where {T, TW}
-    _isOnDevice(M) || return vec(_wideTimes(Mt, TW.(x)))
+                      x::AbstractVector, ::Type{TW},
+                      workspace::Workspace = Workspace()
+                      )::Vector{TW} where {T, TW}
+    _isOnDevice(M) ||
+        return vec(_wideTimes(Mt, _wideColumn(workspace, x, TW)))
     isempty(M) && return zeros(TW, size(M, 2))
     term = _WideTerm{TW}()
     real(TW) <: Base.IEEEFloat &&
