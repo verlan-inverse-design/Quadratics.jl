@@ -454,12 +454,16 @@ end
     @test mergedError(result.x, onS(ref), T) <= 64
     @test result.negativeCount == exactCount(ref)
     # Blocks in sets that nothing joins, each solved as a quadratic of its
-    # own: the solution of all of them.
+    # own: the solution of all of them, without rounds too (the rounds,
+    # against the whole quadratic, would mend a part's right-hand side).
     host = splitProgram(Xoshiro(20261231), T)
     ref = heldReference(host)
     result = solve(B.to(host); method = merged)
     @test haskey(result.details, :merged)
     @test mergedError(result.x, onS(ref), T) <= 32
+    plain = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                   refinementSteps = 0))
+    @test mergedError(plain.x, onS(ref), T) <= 256
 end
 
 @testset "the merged solve: what it declines goes to the bordered \
@@ -907,18 +911,21 @@ DEBUGGING &&
     @test exactCount(checks(host)) == 0
     # Five blocks in four sets, a diagonal in parts with centres and an
     # equality in one block: the split's solution against the reference,
-    # and each part's rows against that part's own reference (its
-    # retraction's), which a part that lost its rows of b, its centres or
-    # a group would miss; with right-hand sides and the counts too.
+    # with right-hand sides and the counts too, and each part's rows of the
+    # solution without rounds (which, against the whole quadratic, would
+    # mend a part's right-hand side) against that part's own reference
+    # (its retraction's), which a part that lost its rows of b, its
+    # centres or a group would miss.
     host = splitProgram(Xoshiro(44), T)
     parts = Quadratics._solveComponents(host)
     @test parts == [[1], [3], [4, 5], [2]]
     ref = checks(host)
-    x = big.(Array(solve(B.to(host); method = merged).x))
+    x = big.(Array(solve(B.to(host); method = DirectSolve(
+        T; merged = true, refinementSteps = 0)).x))
     for blocks in parts
         rows = Quadratics._globalRows(host.layout, blocks)
         own = heldReference(Quadratics.retract(host, blocks))
-        @test mergedError(x[rows], onS(own), T) <= 32
+        @test mergedError(x[rows], onS(own), T) <= 256
     end
 end
 
