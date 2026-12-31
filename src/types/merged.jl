@@ -62,6 +62,15 @@ mutable struct _HeldFactor
     parts::Vector{_HeldFactor}
 end
 
+# A system solved in the wide type by refinement on a factorization of its
+# rounding to the working precision (`_solveSmall!`): a point's small
+# system, or the dense point's matrix. Each has its product in the wide
+# type (`_timesSmall`), the factorization in the working precision (`F`,
+# with `definite`), the system formed in the wide type (`_wideSystem`), and
+# fields for that system's LU factorization (`wide`) and for the steps and
+# the solves in the wide type taken (`steps`, `widened`).
+abstract type _RefinedSystem{T<:Number, TW<:Number} end
+
 # The small system I + Ŝ of a point, Ŝ = T̂₂₂WT̂₂₂ᴴ with T̂ = T_D T_E and its
 # block of the columns that are not the `p` equalities': the two factors
 # with their adjoints laid out (`TDt`, `TEt`: the products in the wide type
@@ -72,7 +81,7 @@ end
 # formed only where the iterations do not settle. `steps`, `widened`: the
 # steps of refinement and of GMRES taken, and the solves taken in the wide
 # type.
-mutable struct _SmallSystem{T<:Number, TW<:Number}
+mutable struct _SmallSystem{T<:Number, TW<:Number} <: _RefinedSystem{T, TW}
     const p::Int
     const TD::Matrix{T}
     const TDt::Matrix{T}
@@ -112,19 +121,43 @@ struct _FactoredPoint{T<:Number, RealT<:Real, TW<:Number,
     done::NamedTuple
 end
 
+# The dense point's matrix NᴴAN in the wide type (`A`), for its solves by
+# refinement: its words' matrices side by side in the working precision,
+# [A_hi A_lo] (`words`: the products in the wide type are the package's
+# kernel's, `_timesWords`; where the wide type is the hardware's, A
+# itself), the factorization of fl(A) in the working precision (`F`:
+# Cholesky's upper factor where it is positive definite, `definite`, else
+# its LU factorization), and A's LU factorization in the wide type, formed
+# where a solve first needs it or where the condition number is read in
+# that type (`_denseCondition`). `steps`, `widened`: the steps of
+# refinement and of GMRES taken, and the solves taken in the wide type.
+mutable struct _DenseSystem{T<:Number, TW<:Number} <: _RefinedSystem{T, TW}
+    const A::Matrix{TW}
+    const words::Union{Matrix{T}, Matrix{TW}}
+    const F::Union{Matrix{T}, LUFactorization}
+    const definite::Bool
+    wide::Union{Nothing, LUFactorization}
+    steps::Int
+    widened::Int
+end
+
 # A point solved densely on the equalities' subspace, in the wide type: an
 # orthonormal basis N of the subspace's directions (nothing without
-# equalities: every direction), a point of the subspace (`origin`), NᴴAN
-# with its LU factorization, and q's own right-hand side on N. For the
-# counts: the bounds of the matrix's formation, entry by entry (`bound`),
-# what the basis's rounding may change of the quadratic on those
-# directions, as a part of ‖A‖ (`interval`), and a bound of ‖A‖ (`scale`).
+# equalities: every direction) with the words of N and of Nᴴ
+# (`Nwords`, `Ntwords`, as `_DenseSystem` has A's), a point of the subspace
+# (`origin`), NᴴAN with what its solves need (`system`), and q's own
+# right-hand side on N. For the counts: the bounds of the matrix's
+# formation, entry by entry (`bound`), what the basis's rounding may change
+# of the quadratic on those directions, as a part of ‖A‖ (`interval`), and
+# a bound of ‖A‖ (`scale`).
 struct _DensePoint{T<:Number, TW<:Number}
     n::Int
     N::Union{Nothing, Matrix{TW}}
+    Nwords::Union{Nothing, Matrix{T}, Matrix{TW}}
+    Ntwords::Union{Nothing, Matrix{T}, Matrix{TW}}
     origin::Union{Nothing, Vector{TW}}
     A::Matrix{TW}
-    F::LUFactorization
+    system::_DenseSystem{T, TW}
     force::Vector{TW}
     bound::Matrix{Float64}
     interval::Float64

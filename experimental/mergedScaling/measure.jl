@@ -24,6 +24,14 @@
 #            SIZE: the numbers of right-hand sides (1 8 40).
 #   device   `rows` on a device beside the host (CuArrays where CUDA is in
 #            the environment and works, else JLArrays).
+#   dense    one block of n rows under k = n columns (SHARE=2 or 4 in the
+#            environment: n/2 or n/4), with 1, 8 and 40 right-hand sides:
+#            the merged solve with the dense point taken first and with the
+#            factored point (`_DENSE_FIRST` set above every n and to zero),
+#            beside the bordered systems' whole path; then the dense point
+#            alone, its solves of the right-hand sides and its count's
+#            certificate at zero (`_pointCounter`). SIZE: the rows
+#            (12 16 24 32 48 64).
 #
 # Each line is a call's seconds after the first (the least of TURNS calls,
 # 3 unless the environment says otherwise, and of as many more as a
@@ -169,6 +177,12 @@ function main()::Nothing
             report(@sprintf("sides: %d rows, %d sides", n, m), q, W;
                    only = ["merged, no plan", "bordered, whole path"])
         end
+    elseif study == "dense"
+        share = parse(Int, get(ENV, "SHARE", "1"))
+        for n in sizes((12, 16, 24, 32, 48, 64)), m in (1, 8, 40)
+            denseStudy(rowsQuadratic(T, n; k = n ÷ share),
+                       T.(randn(Xoshiro(2), n, m)))
+        end
     elseif study == "device"
         # (Called as the latest methods have it: the device's package is
         # loaded while this runs, and a call under way would not see what
@@ -177,6 +191,58 @@ function main()::Nothing
     else
         error("no such study: $study")
     end
+    return nothing
+end
+
+# The merged solve of q with the dense point first and with the factored
+# point, the bordered systems' beside them, and the dense point's parts.
+# (`_DENSE_FIRST` is set by defining the constant again, which compiles
+# again what reads it. With fewer stored columns than rows the dense point
+# is taken first by a method of `_storedColumns` for q's type that counts
+# the rows, deleted after.)
+function denseStudy(q::Quad.Quadratic{T}, W::Matrix{T})::Nothing where {T}
+    label = @sprintf("dense: %d rows, %d columns, %d sides", q.n,
+                     Quad._storedColumns(q), size(W, 2))
+    fewer = Quad._storedColumns(q) < q.n
+    for (name, first) in (("merged, dense first", typemax(Int)),
+                          ("merged, factored", 0))
+        Core.eval(Quad, :(const _DENSE_FIRST = $first))
+        fewer && first > 0 &&
+            Core.eval(Quad, :(_storedColumns(::$(typeof(q)))::Int = $(q.n)))
+        fewer && first == 0 && Base.invokelatest(
+            () -> Base.delete_method(which(Quad._storedColumns,
+                                           (typeof(q),))))
+        method = Quad.DirectSolve(T; merged = true)
+        kept = Quad.Workspace()
+        m = Base.invokelatest(measured,
+                              _ -> Quad.solve(q, W; method,
+                                              workspace = kept), W)
+        factor = Base.invokelatest(
+            () -> Quad.solve(q, W; method).details.merged.factor)
+        @printf("%-34s %-30s %11.6f s %10.2f MiB  %-10s %-9s residual %.1e\n",
+                label, name, m.seconds, m.mebibytes, m.status, factor,
+                m.residual)
+    end
+    report(label, q, W; only = ["bordered, whole path"])
+    for (name, part) in (
+            ("the dense point", _ -> Quad._densePoint(q)),
+            ("its solves", let point = Quad._densePoint(q)
+                 _ -> Quad._pointSolve(point, q, W)
+             end),
+            ("its count at zero", let point = Quad._densePoint(q)
+                 _ -> Quad._pointCounter(point, q)(0.0)
+             end))
+        part(nothing)
+        best = @elapsed part(nothing)
+        spent, turns = best, 1
+        while turns < TURNS || (spent < 0.05 && turns < 5000)
+            once = @elapsed part(nothing)
+            spent, turns = spent + once, turns + 1
+            best = min(best, once)
+        end
+        @printf("%-34s %-30s %11.6f s\n", label, name, best)
+    end
+    flush(stdout)
     return nothing
 end
 

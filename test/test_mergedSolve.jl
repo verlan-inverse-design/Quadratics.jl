@@ -74,6 +74,23 @@ function foldedStiffProgram(rng, T, n)
                         completeSquares = false)
 end
 
+# A quadratic of n rows that the dense point takes before anything else,
+# as many stored columns as rows: A = D + UCUᴴ with U's columns
+# orthonormal, the core's entries spread geometrically over `spread` (the
+# first `negative` of them of the other sign) and a diagonal of 10⁻⁸, so
+# that A's condition number is a few times `spread`.
+function conditionedProgram(rng, T, n, spread; negative = 0)
+    RealT = real(T)
+    U = Matrix(qr(rnd(rng, T, n, n)).Q)
+    c = RealT.(spread .^ range(0, 1; length = n))
+    c[1:negative] .*= -1
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(fill(RealT(1e-8), n)),
+                        lowRank = LowRank(U, rnd(rng, T, n),
+                                          Matrix{T}(Diagonal(c))),
+                        completeSquares = false)
+end
+
 # A program of the merged solve's with one entry of a flat diagonal far
 # below what the stiff columns hold its row by: with the guard turned off
 # (`amplification = Inf`) the terms of its solution cancel there by 10^13.
@@ -426,6 +443,69 @@ end
     @test result.details.merged.factor === :dense
     @test mergedError(result.x, onS(ref), T) <= 64
     @test result.negativeCount == exactCount(ref)
+    # (By refinement on its factorization in the working precision: a step
+    # or more, and no solve in the wide type.)
+    @test result.details.merged.widened == 0 < result.details.merged.steps
+end
+
+DEBUGGING &&
+@testset "the merged solve: the dense point by refinement \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(20261231)
+    n = 12
+    merged = DirectSolve(T; merged = true)
+    TW = Quadratics.extendedType(T)
+    limit = ε(T) / (Quadratics._DENSE_GROWTH * eps(real(TW)))
+    # Definite and indefinite, far from the limit on the condition number
+    # and near it, where the limit is read in the wide type: the solutions
+    # of q's own right-hand side and of columns within a rounding or two of
+    # the reference. Refinement settles the definite systems and GMRES the
+    # indefinite ones, a step or more each, and nothing is solved in the
+    # wide type, whose factorization is made only where the limit is read
+    # in it.
+    for spread in (1e2, limit / 8), negative in (0, 1)
+        host = conditionedProgram(rng, T, n, spread; negative)
+        ref = heldReference(host)
+        W = rnd(rng, T, n, 3)
+        result = solve(B.to(host); method = merged)
+        fields = solve(B.to(host), B.to(W); method = merged)
+        @test result.details.merged.factor === :dense
+        @test fields.details.merged.factor === :dense
+        @test mergedError(result.x, onS(ref), T) <= 2
+        exact = fieldsOnS(ref, W)
+        @test all(mergedError(Array(fields.x)[:, j], exact[:, j], T) <= 2
+                  for j in 1:3)
+        @test result.negativeCount == exactCount(ref) == negative
+        point = Quadratics._densePoint(host)
+        @test point.system.definite == (negative == 0)
+        @test (point.system.wide !== nothing) ==
+              (point.done.κ > limit / Quadratics._DENSE_MARGIN)
+        _, taken = Quadratics._pointSolve(point, host, W)
+        @test taken.widened == 0 && taken.steps >= 3
+    end
+    # Beyond the limit the dense point declines.
+    host = conditionedProgram(rng, T, n, 4 * limit)
+    @test Quadratics._densePoint(host) === nothing
+    result = solve(B.to(host); method = merged)
+    @test get(get(result.details, :merged, (;)), :factor, nothing) !== :dense
+    # Where the factorization in the working precision breaks down (an LU
+    # factorization of zeros stands in for it), each solve is the wide
+    # type's, its factorization made at the first and kept.
+    system = Quadratics._densePoint(conditionedProgram(rng, T, n, 1e2)).system
+    broken = typeof(system)(system.A, system.words,
+                            Quadratics.factorLU(zeros(T, n, n)), false,
+                            nothing, 0, 0)
+    v = TW.(rnd(rng, T, n))
+    inBig(x) = T <: Complex ? complex(BigFloat(real(x)), BigFloat(imag(x))) :
+                              BigFloat(x)
+    exact = inBig.(system.A) \ inBig.(v)
+    z = Quadratics._solveSmall!(broken, v)
+    @test broken.widened == 1 && broken.wide !== nothing
+    made = broken.wide
+    @test Quadratics._solveSmall!(broken, v) == z
+    @test broken.widened == 2 && broken.wide === made
+    @test Float64(norm(inBig.(z) .- exact) / norm(exact)) <=
+          1e3 * eps(real(TW))
 end
 
 @testset "the merged solve: what it declines goes to the bordered \
