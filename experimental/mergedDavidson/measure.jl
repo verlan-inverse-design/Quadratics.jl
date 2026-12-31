@@ -37,8 +37,12 @@ const LeastEigen = MergedDavidson.MergedEigen
 # `options` the merged points'.
 bordered(Qy, method) = _ShiftedSystems(Qy, method, Workspace(),
                                        blockPlan(Qy; path = :whole))
-merged(Qy, method; options...) =
-    onMergedPoints(() -> _ShiftedSystems(Qy, method, Workspace()); options...)
+function merged(Qy, method; options...)::_ShiftedSystems
+    systems = onMergedPoints(() -> _ShiftedSystems(Qy, method, Workspace());
+                             options...)
+    systems.pairs isa _MergedPairs || error("no merged points were made")
+    return systems
+end
 
 # Where a shift lies in the diagonal d: the entries below it, those within
 # a factor `FACTOR` of it (of its sign), and those that a shifted entry of
@@ -442,7 +446,10 @@ setprecision(BigFloat, 256) do
             error("$mode is none of $(keys(DAVIDSON_MODES))")
         println("===== ", mode)
         flush(stdout)
-        DAVIDSON_MODES[mode]()
+        # (A mode that fails says so and leaves the others to run.)
+        failed = guarded(DAVIDSON_MODES[mode])
+        failed isa Exception &&
+            println("FAILURE of $mode: ", sprint(showerror, failed))
     end
 end
 println("DONE")

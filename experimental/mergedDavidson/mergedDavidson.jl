@@ -141,8 +141,55 @@ function _countOf!(at::_PointAt)::_Count
     # (A point that the dense solve made is no point of `_Points`: its
     # count is `_countAt!`'s further steps.)
     point = _isDense(at) ? :dense : at.point
-    return at.count = MergedEigen._countAt!(points, point, at.σ)
+    count = MergedEigen._countAt!(points, point, at.σ)
+    if !Quadratics._isCertain(count)
+        for further in (_besideCount, _denseCountAt)
+            wide = further(at.pairs, at.σ)
+            wide === nothing || (count = _both(count, wide))
+            Quadratics._isCertain(count) && (points.open -= 1; break)
+        end
+    end
+    return at.count = count
 end
+
+# What two certified counts at one shift say together, each of which holds
+# the count.
+_both(a::_Count, b::_Count)::_Count =
+    _Count(b.value, max(a.low, b.low), min(a.high, b.high))
+
+# The count below σ between those below its two neighbours in the working
+# precision, each with the rows eliminated through their own entries: none
+# of the entries is then σ itself. MISFIT: `MergedEigen._eliminatedCount!`
+# borders its matrix by the rows whose entry is σ, and scales a column that
+# has nothing on the other rows by its least number: the count comes back
+# open. The method asks there: the package's bottom eigenvector, deflated
+# at its own eigenvalue, is a coordinate vector where nothing joins its row.
+function _besideCount(pairs::_MergedPairs, σ::Real)::Union{Nothing, _Count}
+    points = pairs.points
+    RealT = real(eltype(points.quadratic))
+    below = MergedEigen._eliminatedCount!(points, prevfloat(RealT(σ)))
+    below === nothing && return nothing
+    above = MergedEigen._eliminatedCount!(points, nextfloat(RealT(σ)))
+    return _Count(below.value, below.low, max(below.low, above.high))
+end
+
+# The count below σ by the dense solve in the wide type of the quadratic
+# shifted there. MISFIT: `MergedEigen._denseCount!`, as `_pointCounter`,
+# makes one dense point at the shift zero for every shift, and there is
+# none (`_densePoint` factors its matrix) where that is singular: the
+# deflated package side Q + τQ₁Q₁ᴴ is, exactly, where τ = −λ₁.
+function _denseCountAt(pairs::_MergedPairs, σ::Real)::Union{Nothing, _Count}
+    points = pairs.points
+    MergedEigen._takesDense(points) || return nothing
+    made = Quadratics._densePoint(
+        _onHostWhole(Quadratics._shiftedBy(points.quadratic, σ));
+        conditioned = false)
+    made === nothing && return nothing
+    points.denseCounts += 1
+    return MergedEigen._generalCount(points, made, σ)
+end
+_onHostWhole(q::Quadratic)::Quadratic =
+    Quadratics._isOnDevice(q) ? Quadratics._movedTo(eltype(q)[], q) : q
 
 # (X = (A − σ)⁻¹rhs. A solution that is not finite is a singular shift, as
 # the bordered systems' SingularException is.)

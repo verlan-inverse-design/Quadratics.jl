@@ -147,7 +147,8 @@ end
 
 # The exact answers for a package side: A from the stored parts in
 # BigFloat, its eigenvalues where it is small enough (Float64's otherwise,
-# for the conditioning alone), and (A − σ)⁻¹B and the count below σ there.
+# for the conditioning alone), and (A − σ)⁻¹B, nothing where σ is an
+# eigenvalue exactly, and the count below σ there.
 const EXACT_EIGEN_ROWS = 40
 function packageReference(Qy::Quadratic)::NamedTuple
     A = exactSystem(Qy)[1]
@@ -155,15 +156,19 @@ function packageReference(Qy::Quadratic)::NamedTuple
     values = exact ? hermitianEigen(JuliaBackend(), (A .+ A') ./ 2)[1] :
              big.(eigvals(Hermitian(eltype(Qy).(A))))
     shifted(σ) = A - big(σ) * I
-    solve(σ, B) = shifted(σ) \ big.(B)
+    function solve(σ, B)::Union{Nothing, AbstractMatrix}
+        F = lu(shifted(σ); check = false)
+        return issuccess(F) ? F \ big.(B) : nothing
+    end
     below(σ)::Int = exact ? count(<(big(σ)), values) :
                     hermitianInertia(JuliaBackend(), Matrix(shifted(σ)))[2]
     return (; A, values, solve, below)
 end
 
 # The largest error of a solution's columns, in ε times their norms.
-function solveError(Z, reference::AbstractMatrix, T)::Float64
-    Z === nothing && return NaN
+function solveError(Z, reference::Union{Nothing, AbstractMatrix},
+                    T)::Float64
+    (Z === nothing || reference === nothing) && return NaN
     return maximum(axes(Z, 2)) do j
         x = view(reference, :, j)
         iszero(norm(x)) ? 0.0 :
