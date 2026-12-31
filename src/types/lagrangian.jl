@@ -37,7 +37,9 @@ multipliers changes their cores alone. And it keeps, for each group with
 columns that others span or nearly do, the basis of its columns that the
 methods run on, checked against the group's columns and cores at each point
 and made again where it no longer serves them: the results of a point are
-then those of a fresh setup to rounding, not bit for bit.
+then those of a fresh setup to rounding, not bit for bit. For the merged
+solve (`DirectSolve`'s `merged`) it keeps the columns' factor with their
+basis, and the last point, from which the next starts.
 
 One `SolveSetup` holds one solve's setup, which the next solve it is given
 to replaces. A program keeps one beside each point whose solve it reuses
@@ -47,10 +49,13 @@ makes what it needs.
 """
 mutable struct SolveSetup
     const workspace::Workspace           # the setup's arrays
-    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup, _CGKept}
+    setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup, _CGKept,
+                 _MergedSetup}
     # The quadratic the setup was made for and the count of its slot's
     # assemblies then (`_EvalSlot`'s `assembly`): the setup serves while
-    # both are the slot's (`_keptSetup`, src/qcqp/setups.jl).
+    # both are the slot's (`_keptSetup`, src/qcqp/setups.jl). The slot's
+    # solved form, and for a merged setup, which makes none, the slot's
+    # quadratic itself.
     quadratic::Union{Nothing, Quadratic}
     assembly::Int
     # Valid while its copies match the quadratic's groups, whatever happens
@@ -64,9 +69,13 @@ mutable struct SolveSetup
     # `_structural`).
     const bases::NTuple{2, Dict{Int, _HeldBasis}}
     projector::Union{Nothing, EqualityProjector}
+    # What the merged solve keeps from point to point (`_HeldFactor`): the
+    # basis of the groups as one, the columns' factor made of it and the
+    # last point, each checked against the slot's quadratic at every use.
+    const factor::_HeldFactor
     SolveSetup() = new(Workspace(), nothing, nothing, 0, nothing,
                        (Dict{Int, _HeldBasis}(), Dict{Int, _HeldBasis}()),
-                       nothing)
+                       nothing, _HeldFactor())
 end
 
 # One evaluation slot of a Lagrangian: its multipliers (λ, ν), its copies T_f

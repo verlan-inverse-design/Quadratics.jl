@@ -1,10 +1,12 @@
 # What a solve's setup answers. A setup is what every right-hand side of a
 # solve at one quadratic shares, made once: `solve` makes one and uses it,
 # and a caller that solves again keeps it (`SolveSetup`, and a Lagrangian's
-# evaluation slots, src/qcqp/setups.jl). There are four, each with its
+# evaluation slots, src/qcqp/setups.jl). There are five, each with its
 # methods in its own file:
 #
 #     _DirectSetup    the whole quadratic     src/solve/direct/solve.jl
+#     _MergedSetup    the same, by the        src/solve/merged/setup.jl
+#                     merged solve
 #     _ChunkedSetup   a block plan's chunks   src/solve/chunked.jl
 #     _WallSetup      either, or the solves   src/solve/wall.jl,
 #                     by products, with the   src/solve/wallProducts.jl
@@ -12,8 +14,23 @@
 #     _CGKept         conjugate gradients'    src/solve/iterative/kept.jl
 #                     set-up, kept
 #
-# The first three also hold `status` and `negativeCount`: what the counts
-# taken when the setup was made say of A (`_solveStatus`).
+# The first four also hold `status` and `negativeCount`: what the counts
+# taken when the setup was made say of A (`_solveStatus`; the merged
+# solve's, `_mergedStatus`).
+#
+# A merged setup has solves of its own, `_directSolve!` for a solve's
+# right-hand sides and `_mergedColumns!` for a caller's columns
+# (src/solve/merged/setup.jl), and so answers none of the verbs that the
+# bordered systems' driver asks for its own: `_setupEltype`,
+# `_setupSolve!`, `_setupCorrection!` and `_splitSolve!`. The others it
+# answers.
+#
+# A setup serves one call at a time, as a workspace does: its solves
+# write what it keeps of them (the largest backward error and the counts
+# formed again; a small system's factorization made when first asked for,
+# `_BorderedSystem.factorization`, and of a merged setup the small
+# system's in the wide type, its steps, and the workspace of a rule
+# point's solves).
 
 # -----------------------------------------------------------------------------
 # For the solve (`_directSolve!`, src/solve/direct/solve.jl)
@@ -46,7 +63,7 @@ function _isResolved end
 # AZ = G for a caller's columns by the energy split, which keeps the
 # accuracy of the columns' products with Z (src/solve/splitSolve.jl, where
 # `_splitSolveCertified!` is the solve with its certificates). The three
-# direct setups'.
+# direct setups' of the bordered systems.
 function _splitSolve! end
 
 # -----------------------------------------------------------------------------

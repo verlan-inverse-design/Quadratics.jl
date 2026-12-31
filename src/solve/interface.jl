@@ -222,6 +222,12 @@ function definiteCheck(q::Quadratic;
                        plan::Union{Nothing, BlockPlan} = nothing,
                        wall::Union{Nothing, AbstractVecOrMat} = nothing
                        )::EigenResult
+    # (A check by the merged counts makes no solved form, as the merged
+    # solve makes none: `_mergedCheckFirst`.)
+    merged = _mergedCheckFirst(method, q, warmStart, plan, wall,
+                               "definiteCheck")
+    merged === nothing || return merged
+    method = _withoutMerged(method)
     solved = _solvedForm(q)
     return _checkedDefiniteCheck(solved, method, warmStart, rng, workspace,
                                  nothing; given = q,
@@ -247,6 +253,15 @@ function definiteCheck!(w::AbstractVector, q::Quadratic;
                         plan::Union{Nothing, BlockPlan} = nothing,
                         wall::Union{Nothing, AbstractVecOrMat} = nothing
                         )::EigenResult
+    # (As `definiteCheck`: by the merged counts no solved form is made, and
+    # `w`, which such a check leaves untouched, is checked as below.)
+    if _isMerged(method)
+        _checkEigenvector(w, q)
+        merged = _mergedCheckFirst(method, q, warmStart, plan, wall,
+                                   "definiteCheck!")
+        merged === nothing || return merged
+        method = _withoutMerged(method)
+    end
     solved = _solvedForm(q)
     return _definiteCheckInto!(w, solved, method, warmStart, rng, workspace,
                                nothing; given = q,
@@ -361,13 +376,17 @@ function _solveEntry(q::Quadratic, W, method::SolveMethod,
             "W has $(size(W, 1)) rows; expected n = $(q.n)"))
         _checkRealified(q, W)
     end
-    solved = _solvedForm(q)
+    # (The merged solve makes its own form on the columns' basis: for it
+    # the solved form is made only where it declines, `_directSolves!`.)
+    merged = _isMerged(method)
+    solved = merged ? q : _solvedForm(q)
     W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve", "W"))
     deflation = _checkDeflation(q, deflation, "solve")
     X = W === nothing ? similar(_prototype(q), eltype(q), q.n) :
         similar(W, promote_type(eltype(q), eltype(W)), size(W))
     return _solve!(method, solved, X, W, workspace; deflation, given = q,
-                   plan = _solvedPlan(q, solved, plan, method),
+                   plan = merged ? plan :
+                          _solvedPlan(q, solved, plan, method),
                    _wallKeyword(solved, method, wall, "solve")...)
 end
 
@@ -396,8 +415,10 @@ function _solveEntry!(x, Y, q::Quadratic, W, method::SolveMethod,
     _checkUnaliased(q, W, outputs...)
     W === nothing || (W = _matchDevice(_deviceArray(q), W, "solve!", "W"))
     deflation = _checkDeflation(q, deflation, "solve!")
-    solved === nothing && (solved = _solvedForm(q))
-    plan = _solvedPlan(q, solved, plan, method)
+    # (As in `_solveEntry`: no solved form for the merged solve.)
+    merged = solved === nothing && _isMerged(method)
+    solved === nothing && (solved = merged ? q : _solvedForm(q))
+    merged || (plan = _solvedPlan(q, solved, plan, method))
     keyword = merge(_wallKeyword(solved, method, wall, "solve!"),
                     _keptKeyword(method, kept))
     return _intoCallerArrays(q, "solve!", outputs...) do X...
@@ -436,6 +457,32 @@ _holdsEqualitiesBesideRules(::Union{ConjugateGradient, PreconditionedLanczos,
                                     SplitLanczos, CarriedSplit})::Bool = true
 _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
     _holdsEqualitiesBesideRules(method.inner)
+# (The merged solve has the equalities' columns in the border of the rule
+# block's solves: src/rules/merged.jl.)
+_holdsEqualitiesBesideRules(method::DirectSolve)::Bool = method.merged
+
+# Whether a method is the direct solve by the merged solve, or the definite
+# check by its counts.
+_isMerged(method)::Bool =
+    method isa Union{DirectSolve, InertiaCount} && method.merged
+
+# A definite check of q by the merged solve's counts before any solved form
+# is made (`_mergedCheck`, src/solve/merged/check.jl), for a method that
+# asks for it, with the call's own checks of the quadratic (the rules', the
+# equalities', and the wall's span on q as given, as the merged solve's).
+# Nothing otherwise and where those counts do not decide, for the call to
+# go on as every other; and for a warm start that the call would refuse,
+# which it then refuses (the counts read none).
+function _mergedCheckFirst(method::EigenMethod, q::Quadratic, warmStart,
+                           plan::Union{Nothing, BlockPlan}, wall,
+                           operation::String)::Union{Nothing, EigenResult}
+    _isMerged(method) || return nothing
+    (warmStart === nothing || size(warmStart, 1) == q.n) || return nothing
+    _checkRules(q, operation)
+    _checkEqualities(q, method, operation)
+    span = get(_wallKeyword(q, method, wall, operation), :wall, nothing)
+    return _mergedCheck(method, q; wall = span, plan)
+end
 
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.
@@ -591,6 +638,18 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
             "n = $(q.n)"))
     warmStart = _matchDevice(_deviceArray(q), warmStart, "definiteCheck",
                              "warmStart")
+    # By the merged solve's counts, of the quadratic as given: from the
+    # merged setup that a caller keeps of its solve, or a point made here
+    # (`_mergedCheck`); what they do not decide goes on below, by the
+    # bordered systems, which start from nothing of a merged setup.
+    if _isMerged(method)
+        merged = _mergedCheck(method, given,
+                              systems isa _MergedSetup ? systems : nothing;
+                              wall, plan)
+        merged === nothing || return merged
+        method = _withoutMerged(method)
+    end
+    systems isa _MergedSetup && (systems = nothing)
     # The check on the wall's complement, with the span or without it (the
     # inner check), on the restricted quadratic a caller keeps, if any.
     method isa WallComplement && return _wallComplementCheck(
@@ -632,11 +691,7 @@ function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
                              norms = nothing, keptGram = nothing,
                              wall = nothing,
                              given::Quadratic = q)::EigenResult
-    length(w) == q.n || throw(DimensionMismatch(
-        "w has length $(length(w)); expected n = $(q.n)"))
-    eltype(w) == eltype(q) || throw(ArgumentError(
-        "w has element type $(eltype(w)); the eigenvector has the " *
-        "quadratic's, $(eltype(q))"))
+    _checkEigenvector(w, q)
     result = _checkedDefiniteCheck(q, method, warmStart, rng, workspace,
                                    systems; plan, norms, keptGram, wall,
                                    given)
@@ -649,6 +704,17 @@ function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
     copyto!(w, _sameDevice(w, result.w) ? result.w :
                                           _onDeviceOf(w, result.w))
     return _withEigenvector(result, w)
+end
+
+# The checks of the vector that definiteCheck! writes the eigenvector into:
+# its length and its element type, the quadratic's.
+function _checkEigenvector(w::AbstractVector, q::Quadratic)::Nothing
+    length(w) == q.n || throw(DimensionMismatch(
+        "w has length $(length(w)); expected n = $(q.n)"))
+    eltype(w) == eltype(q) || throw(ArgumentError(
+        "w has element type $(eltype(w)); the eigenvector has the " *
+        "quadratic's, $(eltype(q))"))
+    return nothing
 end
 
 # A copy of a result with the named fields replaced, field by field (so
