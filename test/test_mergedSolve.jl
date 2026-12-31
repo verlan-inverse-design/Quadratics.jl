@@ -108,14 +108,16 @@ end
 # of the order 1e-6): forty integers up to 2^40 as one column, a diagonal
 # 1e-31 of its square beside it, and an entrywise-coupled copy of the
 # block. A is definite, its least eigenvalue 6e-32 of its largest entry.
-function gradedAuxiliary(T)
+# `bits`, `scale`: the integers' and the multipliers' order (that harness's
+# κ = bits/40).
+function gradedAuxiliary(T; bits = 40, scale = 1e-6)
     rng = Xoshiro(11)
     n = 40
-    s = Float64.(rand(rng, 1:2^40, n))
-    λ = 1e-6 .* (0.5 .+ rand(rng, n))
+    s = Float64.(rand(rng, 1:2^bits, n))
+    λ = scale .* (0.5 .+ rand(rng, n))
     objective = Quadratic{T}(n; lowRank = LowRank(s, -(floor(sum(s) / 2) + 1)))
     constraints = Quadratic{T}(n; b = λ ./ 2, D = Diagonal(λ))
-    μ = 1e-6 .* (0.5 .+ rand(rng, n))
+    μ = scale .* (0.5 .+ rand(rng, n))
     ξ = 0.9 .* sqrt.(λ .* μ) .* sign.(randn(rng, n))
     coupling = Quadratic{T}(2n; D = Diagonal(vcat(zeros(n), μ)),
                             couplings = PointwiseCoupling(1, 2, ξ),
@@ -284,12 +286,19 @@ end
 const HELD_SEEDS = (55, 82, 97, 148, 188, 335, 67, 131, 208, 219, 381, 2,
                     5, 21)
 
+# The seeds of `heldDraw` whose solve without rounds the batteries take
+# too: in Float64 and in ComplexF64 each draws a quadratic with a row
+# raised. (Before the raised rows' way back was taken on the multipliers
+# in the wide type, those solves were off by 2e2 to 2e9ε in Float64, and
+# the first three by 2e2 to 2e6ε in ComplexF64.)
+const UNREFINED_SEEDS = (257, 264, 102, 111, 75, 2, 31, 61)
+
 # What a merged solve of such a quadratic must return, at the method's
-# defaults (`host` on a device or not): the reference's status and count,
-# its own solve, and the solution to 16ε.
-function heldDrawChecks(q, host, T)
+# defaults or with `refinementSteps` (`host` on a device or not): the
+# reference's status and count, its own solve, and the solution to 16ε.
+function heldDrawChecks(q, host, T; options...)
     ref = heldReference(host)
-    result = solve(q; method = DirectSolve(T; merged = true))
+    result = solve(q; method = DirectSolve(T; merged = true, options...))
     @test haskey(result.details, :merged)
     @test result.status === exactStatus(ref, 0)
     @test result.negativeCount == exactCount(ref)
@@ -481,6 +490,26 @@ end
     counted = solve(small; method = merged)
     @test haskey(counted.details, :merged) && counted.reformations > 0
     @test counted.status === :converged && counted.negativeCount == 0
+    # The third, taken: its round on the stored errors is kept and right. A
+    # solution of the working precision lies off the stiff column's plane
+    # by its rounding, and the column's term of the stored errors is that
+    # by the column's weight, 5e8 of errors of 1e-22: split on the columns
+    # as given it has no part off them. (Split on the columns in the basis
+    # of the pointwise factorization, 1e-8 of it was left to the weak rows:
+    # the solve came back 1 % off and :converged.)
+    graded = gradedAuxiliary(T)
+    A, b = exactSystem(graded)
+    W = rnd(Xoshiro(3), T, graded.n, 2)
+    for method in (quiet, DirectSolve(T; merged = true, statusCounts = false,
+                                      refinementSteps = 0))
+        taken = solve(graded; method)
+        @test haskey(taken.details, :merged) && taken.status === :converged
+        @test taken.details.merged.stored == method.refinementSteps
+        @test mergedError(taken.x, A \ b, T) <= 16
+        fields = solve(graded, W; method)
+        @test haskey(fields.details, :merged)
+        @test mergedError(fields.x, A \ big.(W), T) <= 16
+    end
     # A wall's span is refused as the bordered systems refuse it: columns
     # that are not independent, a complex span of a real quadratic, a
     # column that the equalities' columns span. Whatever the point: of
@@ -575,12 +604,21 @@ end
     q = unguardedProgram(T)
     unsettledChecks(q, q, T)
     setup = Quadratics._mergedSetup(merged, q)
-    status(residual, otherwise) =
-        Quadratics._residualStatus(setup, merged, residual, otherwise)
+    left(residual, open, method = merged) =
+        Quadratics._solutionOpen(setup, method, residual, (; open))
+    status(residual, otherwise; open = 0.0) = Quadratics._residualStatus(
+        setup, merged, residual, otherwise, left(residual, open))
     @test status(17ε(T), :converged) === :unsettled
     @test status(16ε(T), :converged) === :converged
     @test status(17ε(T), :notConcave) === :notConcave
     @test status(Inf, :converged) === :singular
+    # So does what the rounds leave of a solution whose sum cancels, at any
+    # residual, where rounds were asked for.
+    @test status(ε(T), :converged; open = 17ε(T)) === :unsettled
+    @test status(ε(T), :converged; open = 16ε(T)) === :converged
+    @test status(ε(T), :notConcave; open = 1.0) === :notConcave
+    @test !left(ε(T), 1.0, DirectSolve(T; merged = true, refinementSteps = 0))
+    @test !left(Inf, 1.0)
 end
 
 # The guard beside equalities (developer notes §6, "The merged solve", *The
@@ -613,10 +651,17 @@ end
             heldRowsChecks(q, q, T, method; raised = 1, grams = 1)
         end
     end
-    # Drawn mixes of these.
+    # Drawn mixes of these; and without rounds those whose raised rows
+    # carry a value that the raise moves onto the other rows (a stiff
+    # column on a lever's arm at an offset, rows tied to one under an entry
+    # far above theirs).
     for seed in HELD_SEEDS[2:4]
         q = heldDraw(Xoshiro(seed), T)
         heldDrawChecks(q, q, T)
+    end
+    for seed in UNREFINED_SEEDS[1:3]
+        q = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(q, q, T; refinementSteps = 0)
     end
 end
 
@@ -655,11 +700,35 @@ DEBUGGING &&
             heldRowsChecks(B.to(host), host, T, method; raised, grams)
         end
     end
-    # Drawn mixes of these.
+    # Drawn mixes of these, and those taken without rounds.
     for seed in HELD_SEEDS
         host = heldDraw(Xoshiro(seed), T)
         heldDrawChecks(B.to(host), host, T)
     end
+    for seed in UNREFINED_SEEDS
+        host = heldDraw(Xoshiro(seed), T)
+        heldDrawChecks(B.to(host), host, T; refinementSteps = 0)
+    end
+    # A solution whose squares leave the type's range. The rounds on the
+    # stored errors run on a solution of the wide type, whose length they
+    # take in the working precision: where the squares are under the range
+    # a device's reduction asks for the entries' own lengths, and a complex
+    # wide type's do not compile there (the solve threw).
+    R = real(T)
+    tiny = ldexp(one(R), -(exponent(floatmax(R)) ÷ 2 + 40))
+    scaled(by) = Quadratic{T}(
+        12; b = rnd(Xoshiro(8), T, 12) .* by,
+        D = Diagonal(R.(1 .+ rand(Xoshiro(9), 12))),
+        lowRank = [LowRank(rnd(Xoshiro(10), T, 12, 2), zeros(T, 2),
+                           Matrix{T}(I, 2, 2)),
+                   Quadratics.Equalities(rnd(Xoshiro(11), T, 12, 1),
+                                         zeros(T, 1))])
+    merged = DirectSolve(T; merged = true)
+    unit = solve(B.to(scaled(one(R))); method = merged)
+    small = solve(B.to(scaled(tiny)); method = merged)
+    @test haskey(small.details, :merged) && small.details.merged.stored == 1
+    @test small.status === unit.status === :converged
+    @test mergedError(small.x, big.(Array(unit.x)) .* tiny, T) <= 16
 end
 
 DEBUGGING &&
@@ -988,6 +1057,19 @@ DEBUGGING &&
                        method = DirectSolve(Float32; merged = true))
         @test result.status === bordered.status !== :converged
     end
+    # A stiff column beside couplings, 1e13 of the diagonal where single
+    # precision holds 1e7: the rounds on the stored errors, split on the
+    # columns as given. (The fields of W came back 3 % off.)
+    host = gradedAuxiliary(Float32; bits = 20, scale = 1)
+    A, b = exactSystem(host)
+    W = rnd(Xoshiro(3), Float32, host.n, 2)
+    quiet = DirectSolve(Float32; merged = true, statusCounts = false)
+    taken = solve(B.to(host); method = quiet)
+    @test haskey(taken.details, :merged) && taken.status === :converged
+    @test mergedError(taken.x, A \ b, Float32) <= 16
+    fields = solve(B.to(host), B.to(W); method = quiet)
+    @test haskey(fields.details, :merged)
+    @test mergedError(fields.x, A \ big.(W), Float32) <= 16
 end
 
 DEBUGGING &&
@@ -1537,4 +1619,239 @@ DEBUGGING &&
         @test refusal isa ArgumentError &&
               occursin("Twice64", sprint(showerror, refusal))
     end
+end
+
+# A quadratic whose solution is as much smaller than its right-hand side as
+# its columns are stiff (test_columnBasis.jl's, of the bordered systems'
+# refinement): n rows under a diagonal of order one, m columns with the
+# core 2^k, and a right-hand side along the columns (in two rows: any), in
+# whole numbers; with its solution in BigFloat.
+function smallSolution(T, n, m, k, seed)
+    rng = Xoshiro(100n + seed)
+    small(dims...) = T <: Complex ?
+        T.(complex.(rand(rng, 1:9, dims...), rand(rng, -9:9, dims...))) :
+        T.(rand(rng, 1:9, dims...))
+    U = small(n, m)
+    D = Diagonal(real(T).(1 .+ rand(rng, 0:63, n) .// 64))
+    b = n == 2 ? small(n) .- 5 : U * small(m)
+    q = Quadratic{T}(n; b, D, lowRank = LowRank(
+        U, zeros(T, m), Matrix{T}(real(T)(2)^k * I, m, m)))
+    x = setprecision(BigFloat, 16 * precision(real(T))) do
+        A, rhs = exactSystem(q)
+        A \ rhs
+    end
+    return q, x
+end
+
+# What is asked of the merged solve on such a quadratic `given` (its copy
+# on the host, with the solution x): the solution right against itself,
+# and where the solve was handed on (`details.refinement`), that it says
+# :extended. Returns whether it was. `refinementSteps`: the method's
+# rounds.
+function smallSolutionChecks(q, x, T; refinementSteps = 1)::Bool
+    solved = solve(q; method = DirectSolve(T; merged = true,
+                                           refinementSteps))
+    @test haskey(solved.details, :merged)
+    @test solved.status === :converged
+    @test solved.residual <= 16 * ε(T)
+    @test relativeError(solved.x, x) <= 100 * ε(T)
+    refinement = get(solved.details, :refinement, nothing)
+    refinement === nothing || @test refinement.outcome === :extended
+    return refinement !== nothing
+end
+
+# The quadratics of test_columnBasis.jl whose solutions are zero: a
+# right-hand side that two equalities take (`along`: on two coordinates, or
+# on any columns) beside stiff columns, with a second right-hand side that
+# they do not; and a linear part that a group's offsets cancel.
+function takenByEqualities(T, along::Symbol)
+    n, stiff = 8, real(T)(real(T) === Float32 ? 1e9 : 1e15)
+    rng = Xoshiro(51)
+    F = zeros(T, n, 2)
+    F[1, 1], F[6, 2] = 1, 1
+    along === :any && (F .+= T.(rand(rng, -2:2, n, 2)))
+    U = rnd(rng, T, n, 2)
+    V = U[1:4, :] .+ T(1 // 1000) .* rnd(rng, T, 4, 2)
+    core = Matrix{T}(Diagonal(T[stiff, stiff / 3]))
+    W = [F * T[1, 2] rnd(rng, T, n)]
+    q = Quadratic{T}(n; b = W[:, 1], D = Diagonal(ones(T, n)),
+                     blockSizes = [4, 4], lowRank = [
+        LowRank(U, zeros(T, 2), core; support = [1, 2]),
+        LowRank(V, zeros(T, 2), copy(core); support = [1]),
+        Quadratics.Equalities(F, zeros(T, 2); support = [1, 2])])
+    return q, W
+end
+function cancelledByOffsets(T)
+    U = T[1 2; 3 -1; 2 2; 1 0; -1 3; 2 1; 0 1; 1 1]
+    core = Matrix{T}(real(T)(2)^(real(T) === Float32 ? 30 : 50) * I, 2, 2)
+    return Quadratic{T}(8; b = U * (core * T[1, 2]),
+                        D = Diagonal(ones(T, 8)), blockSizes = [4, 4],
+                        lowRank = [
+        LowRank(U, T[1, 2], core; support = [1, 2]),
+        LowRank(U[1:4, :] .+ T[1 0], zeros(T, 2), copy(core);
+                support = [1])])
+end
+
+# Solutions that are small against what they are the sum of (developer
+# notes §6, "The merged solve", *Sums that cancel*): the residual, measured
+# against the right-hand side, says nothing of them.
+@testset "the merged solve: solutions small against their right-hand \
+          sides (CPU, Float64)" begin
+    T = Float64
+    merged = DirectSolve(T; merged = true)
+    # Along a column with a core of 2⁴⁵ the rounds settle it, as a rule;
+    # of 2⁶³, 2⁷⁹ and 2²¹² the wide type's errors do not show it, and the
+    # solve is the extended type's. (:converged at 10⁴ roundings off, at
+    # 2⁶³; lost and :unsettled beyond.)
+    smallSolutionChecks(smallSolution(T, 4, 1, 45, 1)..., T)
+    for k in (63, 79, 212)
+        @test smallSolutionChecks(smallSolution(T, 4, 1, k, 1)..., T)
+    end
+    @test smallSolutionChecks(smallSolution(T, 6, 2, 79, 2)..., T)
+    # With two rounds too: under 2²¹² the stored errors are all rounding, a
+    # correction made of it is not formed, and the solve is handed on (two
+    # such rounds were kept, at 10⁵⁰ times the solution, where the next
+    # correction cancelled to zero).
+    @test smallSolutionChecks(smallSolution(T, 4, 1, 212, 3)..., T;
+                              refinementSteps = 2)
+    # In two rows the right-hand side is not along the column, and the
+    # solution is not small. Under a core at the wide type's bits the split
+    # of the stored errors leaves a remainder larger than the solution, and
+    # it is split again: rounded as it was, its last digits made a
+    # correction (3.8 and 3.9 roundings off).
+    for k in (104, 110)
+        q, x = smallSolution(T, 2, 1, k, 4)
+        solved = solve(q; method = merged)
+        @test solved.status === :converged
+        @test relativeError(solved.x, x) <= 2 * ε(T)
+    end
+    # A right-hand side that the equalities take, and a linear part that the
+    # offsets cancel: zero, where the rounds left 10⁻³¹.
+    q, W = takenByEqualities(T, :coordinates)
+    for r in (solve(q; method = merged), solve(q, W; method = merged))
+        @test haskey(r.details, :merged)
+        @test r.status === :converged && r.residual <= 16 * ε(T)
+        @test all(iszero, r.x[:, 1])
+    end
+    solved = solve(cancelledByOffsets(T); method = merged)
+    @test solved.status === :converged && all(iszero, solved.x)
+    @test solved.details.merged.rounds == 0
+    # Equalities' columns far down the range: their Gram matrix is zero as
+    # they are given, and the certificate of a solution that was right
+    # threw. The solution is that of the same columns at one, to the bit.
+    held(e) = Quadratic{T}(
+        3; b = ones(T, 3), D = Diagonal(ones(T, 3)),
+        lowRank = Quadratics.Equalities(T[1 0; 1 2.0^e; 0 2.0^e], T[1, 0]))
+    low, level = solve(held(-516); method = merged),
+                 solve(held(0); method = merged)
+    @test haskey(low.details, :merged) && isequal(low.x, level.x)
+end
+
+DEBUGGING &&
+@testset "the merged solve: solutions small against their right-hand \
+          sides, on every backend ($(B.name), $T)" for
+        B in BACKENDS,
+        T in union(machineTypes(B), B.name == "CPU" ? (Float32,) : ())
+    R = real(T)
+    merged = DirectSolve(T; merged = true)
+    p = precision(R)
+    # Every one right against itself, as the bordered systems' refinement
+    # has them: by the rounds below the wide type's reach, as a rule, and
+    # beyond it by the extended type's solve, wherever the right-hand side
+    # lies along the columns. (Below it a backend's rounding may leave a
+    # correction above sixteen roundings, which is handed on as well: one
+    # in single precision with LAPACK.)
+    own = 0
+    for seed in 1:4, (n, m) in ((2, 1), (4, 1), (6, 2)),
+        k in (p - 8, p + 10, 3p ÷ 2, 2p, (R === Float32 ? 2p + 6 : 4p))
+        q, x = smallSolution(T, n, m, k, seed)
+        handed = smallSolutionChecks(B.to(q), x, T)
+        (n > 2 && k > p) ? (@test handed) : (own += !handed)
+    end
+    @test own >= 20                     # (of 28)
+    # With more rounds than one, beyond the wide type's reach: no round is
+    # made of the stored errors' own rounding.
+    for seed in 1:12, k in (2p, (R === Float32 ? 2p + 6 : 4p)), steps in (2, 3)
+        q, x = smallSolution(T, 4, 1, k, seed)
+        @test smallSolutionChecks(B.to(q), x, T; refinementSteps = steps)
+    end
+    # In two rows, where the solution is not small, around the wide type's
+    # bits: within two roundings, the stored errors' remainder split again.
+    for seed in 1:12, k in (2p - 2, 2p, 2p + 4)
+        q, x = smallSolution(T, 2, 1, k, seed)
+        solved = solve(B.to(q); method = merged)
+        @test solved.status === :converged
+        @test relativeError(solved.x, x) <= 2 * ε(T)
+    end
+    # A type that the hardware does not have is for small quadratics: a
+    # large one keeps what the rounds reached, and says so.
+    if R === Float64
+        rng = Xoshiro(41)
+        U = T.(rand(rng, 1:9, 2000, 80))
+        large = B.to(Quadratic{T}(
+            2000; b = U * T.(rand(rng, 1:9, 80)),
+            D = Diagonal(R.(1 .+ rand(rng, 0:63, 2000) .// 64)),
+            lowRank = LowRank(U, zeros(T, 80),
+                              Matrix{T}(R(2)^79 * I, 80, 80))))
+        solved = solve(large; method = merged)
+        @test haskey(solved.details, :merged) &&
+              !haskey(solved.details, :refinement)
+        @test solved.status === :unsettled && all(isfinite, Array(solved.x))
+        @test solved.details.merged.open > 16 * ε(T)
+        # (Without rounds nothing is asked of the sum.)
+        plain = solve(large; method = DirectSolve(T; merged = true,
+                                                  refinementSteps = 0))
+        @test plain.details.merged.open == 0
+    end
+    # Solutions that are zero: the solve's own, a slot's, and beside a
+    # column whose solution is not.
+    for along in (:coordinates, :any)
+        q, W = takenByEqualities(T, along)
+        y = exactly(() -> fieldsOnS(heldReference(q), W[:, 2:2]), T)
+        L = Lagrangian(B.to(q), [DiagonalFamily(
+            ones(T, 4), zeros(T, 4), ones(R, 4); label = :equality)];
+                       multipliers = [0.0])
+        assemble!(L, 1)
+        setup = SolveSetup()
+        point, _ = solve!(L, 1; setup, method = merged)
+        further = solve!(similar(B.to(W)), L, 1, B.to(W); setup,
+                         method = merged)
+        fields = solve(B.to(q), B.to(W); method = merged)
+        for r in (solve(B.to(q); method = merged), point, fields, further)
+            @test haskey(r.details, :merged)
+            @test r.status === :converged && r.residual <= 16 * ε(T)
+            @test all(iszero, Array(r.x)[:, 1])
+        end
+        @test relativeError(fields.x[:, 2:2], y) <= 100 * ε(T)
+        @test relativeError(further.x[:, 2:2], y) <= 100 * ε(T)
+    end
+    # Beside a stiff core of negative sign, however small the right-hand
+    # side (the squares of the second are under the type's range).
+    single = R === Float32
+    U = T[1 2; 3 -1; 2 2; 1 0; -1 3; 2 1; 0 1; 1 1]
+    core = Matrix{T}(Diagonal(T[3, 1] .* R(2)^(single ? 30 : 52)))
+    F = zeros(T, 8, 2)
+    F[1, 1], F[6, 2] = 1, 1
+    q = Quadratic{T}(8; D = Diagonal(ones(T, 8)), blockSizes = [4, 4],
+                     lowRank = [
+        LowRank(U, zeros(T, 2), core; support = [1, 2]),
+        LowRank(U[1:4, :], zeros(T, 2), -core ./ 2; support = [1]),
+        Quadratics.Equalities(F, zeros(T, 2); support = [1, 2])])
+    W = [F * T[1, 2] R(2)^(single ? -100 : -660) .* (F * T[1, 2])]
+    solved = solve(B.to(q), B.to(W); method = merged)
+    @test solved.status === :notConcave && all(iszero, Array(solved.x))
+    @test solved.details.merged.rounds == 0
+    # A linear part that the offsets cancel.
+    solved = solve(B.to(cancelledByOffsets(T)); method = merged)
+    @test solved.status === :converged && all(iszero, Array(solved.x))
+    # Equalities' columns far down the range, to the bit.
+    down = exponent(floatmax(R)) ÷ 2 + 2
+    held(e) = B.to(Quadratic{T}(
+        3; b = ones(T, 3), D = Diagonal(ones(R, 3)),
+        lowRank = Quadratics.Equalities(
+            T[1 0; 1 ldexp(one(R), e); 0 ldexp(one(R), e)], T[1, 0])))
+    low, level = solve(held(-down - 3); method = merged),
+                 solve(held(0); method = merged)
+    @test haskey(low.details, :merged)
+    @test isequal(Array(low.x), Array(level.x))
 end

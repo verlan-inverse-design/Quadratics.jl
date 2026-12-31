@@ -80,7 +80,10 @@ end
 # nearly orthogonal to the wall's vectors has its measure to ε of its own
 # length, which Θ⁻¹ multiplies. The sum is rounded once. `complement`: the
 # complement's part X_R alone, for a refinement's correction, which leaves
-# the span as it is (a rule's span point solves the whole).
+# the span as it is (a rule's span point solves the whole). What the
+# complement's rounds leave open of a part whose sum cancels
+# (`_pointRounds`) is not the solution's: the span's part stands beside it,
+# and near the wall it is most of the solution; so `open` is zero here.
 function _pointSolve(point::_SpanPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false)::Tuple
@@ -94,13 +97,13 @@ function _pointSolve(point::_SpanPoint, q::Quadratic,
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
         return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
-               taken
+               merge(taken, (; open = 0.0))
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
     X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds)
     _offSpan!(X, span.Z)
     complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
-    return w isa AbstractMatrix ? X : vec(X), taken
+    return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
 end
 
 # The count with the span: the complement's and the span's negative values

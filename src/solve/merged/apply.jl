@@ -6,13 +6,21 @@
 # rounds are taken column by column (`_refinedRounds`): on the errors of
 # the form on the basis, in factored form (`_factoredErrors`), and then as
 # many on those of the quadratic as stored (`_storedErrors`).
-# Returns x and (; rounds, stored, estimate, cancellation, products, steps,
-# widened): the rounds kept of each kind (the fewest of the columns), their
-# estimate of x's error (Inf without rounds), max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what
-# the sum that forms x cancels, the errors that the rounds formed (each a
-# product with A, over all the columns: a result's `products` with the
-# certificate's own), and the small system's steps and solves in the wide
-# type so far.
+# Returns x and (; rounds, stored, estimate, cancellation, open, products,
+# steps, widened): the rounds kept of each kind (the fewest of the
+# columns), their estimate of x's error (Inf without rounds),
+# max|rhsᵢ/d̂ᵢ| / max|xᵢ|, what the sum that forms a column of x cancels
+# (the most of the columns), what the rounds leave open of the columns
+# whose sums cancel (`_pointRounds`), the errors that the rounds formed
+# (each a product with A, over all the columns: a result's `products` with
+# the certificate's own), and the small system's steps and solves in the
+# wide type so far.
+#
+# Where rounds are asked for, a column that may be zero is returned as
+# that, and takes no round, where it is (`_vanishing`): one that the first
+# solve leaves at zero, or whose sum cancels to the root of a rounding.
+# (The rounds would put their own rounding in its place, 10⁻³² of the
+# right-hand side.)
 function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false
@@ -28,65 +36,195 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     b = _toFactorBasis(pointwise, given)
     x = _applyPoint(point, b, own ? point.f : nothing,
                     own ? point.setup.φ : nothing)
-    largest = maximum(abs, x)
-    cancellation = iszero(largest) ? zero(RealT) :
-                   maximum(abs, b ./ point.d̂) / largest
-    kept, stored, estimate, products = 0, 0, Inf, 0
+    reach = _columnTops(b ./ point.d̂)
+    vanished = Int[]
+    if rounds > 0
+        early = _sumsCancelled(reach, x)
+        tops = _columnTops(x)
+        # (A column of zeros for a right-hand side of zeros is zero: for
+        # the quadratic's own, where its offsets' force and the
+        # equalities' offsets are zero too. Not asked: a quadratic without
+        # a linear part is solved so at every point.)
+        plain = !own || (all(iszero, point.f) && all(iszero, setup.φ))
+        vanished = [j for j in eachindex(tops)
+                    if plain && iszero(tops[j]) && iszero(reach[j])]
+        asked = [j for j in eachindex(tops)
+                 if iszero(tops[j]) ? !(j in vanished) :
+                    early[j] * sqrt(eps(RealT)) >= 1]
+        # (Compiled when a solve first comes to it: few do.)
+        isempty(asked) || append!(vanished, Base.inferencebarrier(_vanishing)(
+            point, q, given, x, asked, own)::Vector{Int})
+        for j in vanished
+            x isa AbstractVector ? fill!(x, 0) : fill!(view(x, :, j), 0)
+        end
+    end
+    kept, stored, estimate, leftOpen, products = 0, 0, Inf, 0.0, 0
     if rounds > 0 && (!_isOnDevice(setup.QE) || pointwise === nothing)
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)
-        x, kept, stored, estimate, products =
-            _pointRounds(point, q, given, b, x, own; rounds)
+        x, kept, stored, estimate, leftOpen, products = _pointRounds(
+            point, q, given, b, x, own; rounds, reach, vanished)
     elseif rounds > 0
         # With couplings the rounds are the host's (the package's own
         # refinement brings a device's quadratic there too): the point's
         # twin on the host, the solution refined there and brought back.
         there = _pointTwin(point, q)
-        refined, kept, stored, estimate, products = _pointRounds(
+        refined, kept, stored, estimate, leftOpen, products = _pointRounds(
             there.point, there.quadratic, _onHost(given),
-            _onHost(b), _onHost(x), own; rounds)
+            _onHost(b), _onHost(x), own; rounds, reach, vanished)
         x = _movedTo(setup.QE, refined)
     end
     return _fromFactorBasis(pointwise, x),
-           (; rounds = kept, stored, estimate, cancellation, products,
-            steps = point.small.steps, widened = point.small.widened)
+           (; rounds = kept, stored, estimate,
+            cancellation = maximum(_sumsCancelled(reach, x)),
+            open = leftOpen, products, steps = point.small.steps,
+            widened = point.small.widened)
+end
+
+# The largest |entry| of each column of y (of a vector, its own), on the
+# host.
+_columnTops(y::AbstractVecOrMat)::Vector{<:Real} =
+    vec(_onHost(maximum(abs, _asMatrix(y); dims = 1)))
+
+# For each column of x, max|rhsᵢ/d̂ᵢ| / max|xᵢ| with `reach` the first of
+# them (`_columnTops` of the right-hand sides over the point's diagonal):
+# what the sum that forms the column cancels; zero for a column that is
+# zero.
+_sumsCancelled(reach::Vector{<:Real}, x::AbstractVecOrMat)::Vector{<:Real} =
+    [iszero(top) ? zero(top) : given / top
+     for (given, top) in zip(reach, _columnTops(x))]
+
+# Which of the columns `asked` of x, a point's first solve of the
+# right-hand sides `given`, are zero. A right-hand side that the
+# equalities take, or one that the groups' offsets cancel, has the solution
+# zero, and of what a solve leaves in its place no digit is right against
+# itself, in any type: no round settles it, and its residual may be as
+# large as the columns are stiff. The answer is the package's own, as its
+# refinement in twice the working precision asks it of a solution that is
+# small against its right-hand side (`_extendedErrors`' `vanishes`):
+# whether anything is left of the errors at zero on the equalities'
+# directions, in the wide type, to the rounding of their parts. On the
+# host, with the quadratic brought there.
+function _vanishing(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
+                    given::AbstractVecOrMat{T}, x::AbstractVecOrMat{T},
+                    asked::Vector{Int}, own::Bool
+                    )::Vector{Int} where {T, RealT, TW}
+    # (Its columns even, as the solves' certificates take the equalities':
+    # `_mergedSetup`.)
+    exact = _extendedErrors(_evenColumns(_movedTo(T[], q)), T, TW, own, 0,
+                            eps(RealT))
+    out = _onHost(_asMatrix(_fromFactorBasis(point.pointwise, x)))
+    sides = own ? nothing : _onHost(_asMatrix(given))
+    return filter(asked) do j
+        w = sides === nothing ? nothing : sides[:, j:j]
+        exact.vanishes(TW.(out[:, j:j]), w, w === nothing ? nothing : TW.(w))
+    end
 end
 
 # The rounds of a solve at a point, where its arrays are: x, in the basis of
 # the pointwise factorization where there is one, for the right-hand sides
 # `given` (b in that basis); with the rounds kept of each kind (the fewest
-# of the columns), their estimate, and the errors formed for them, over all
-# the columns.
+# of the columns), their estimate, what they leave open, and the errors
+# formed for them, over all the columns. The columns `vanished` take none
+# (`_vanishing`).
+#
+# What the stored errors can tell. They are formed in the wide type, and are
+# right to that type's rounding of what they are the sum of: the
+# right-hand side's part (`reach`) and their own size, which at a solution
+# off a stiff column's plane is that column's term (`_storedErrors`' last
+# value), both over the diagonal, as the point answers an error on a row.
+# Where that rounding is above `_LOST` roundings of the solution, what the
+# solve calls settled, a correction below it is made of it, unless the one
+# before it was above (a round's corrections end there where it has
+# converged, and the next errors can then tell whether it has): such a
+# correction is not formed, and no stored round is taken from there. (Four
+# rows under a column with a core of 2²¹², a right-hand side along it, two
+# rounds: the stored errors at the form's solution are 10¹⁹, their
+# correction 10³² times that solution and all rounding, and at the
+# solution so moved the next one cancelled to zero, which kept both
+# rounds, :converged at 10⁵⁰ times the solution.) Below `_LOST` roundings
+# every correction is formed: the rounding is a bound, the errors are
+# mostly right far under it (a core of 2⁴⁹, the bound at thirteen
+# roundings of the solution: 0.8 with the corrections, 8 without).
+#
+# Open: over the columns whose sums cancel by more than `_CANCELLED`
+# (`reach` over the column's largest entry after the rounds,
+# `_sumsCancelled`; all of a column that they leave at zero for a
+# right-hand side that is not), the largest of what the stored errors' last
+# correction left, kept or not (the form's own where none of theirs could
+# be formed), of the last stored errors' rounding relative to the solution,
+# and of the wide type's own rounding of what cancels; zero where no
+# column's does. A solution that is small against what it is the sum of is
+# the form's to the rounding of the form's columns times what cancels, and
+# the quadratic's own only as far as the stored errors bring it there.
+# Where their corrections stop above a rounding it is not settled, at any
+# residual (a right-hand side along a column with a core of 2⁶³: the form's
+# solution 10⁴ roundings off, one round of the stored errors kept at an
+# estimate of 10⁻¹², the residual below a rounding). And the stored errors
+# show what is asked only where the rounding of what they are the sum of
+# is below it: beyond that they are all rounding (in single precision
+# under a core of 2⁵⁴, a solution 4 × 10⁸ roundings off at a last
+# correction of 10⁻⁸ of a rounding). A solve reads it against the
+# residual's own measure (`_solutionOpen`).
 function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                       given::AbstractVecOrMat{T}, b::AbstractVecOrMat{T},
-                      x::AbstractVecOrMat{T}, own::Bool; rounds::Integer
+                      x::AbstractVecOrMat{T}, own::Bool; rounds::Integer,
+                      reach::Vector{<:Real} = zeros(RealT, size(x, 2)),
+                      vanished::Vector{Int} = Int[]
                       )::Tuple where {T, RealT, TW}
-    kept, stored, estimate, formed = rounds, rounds, 0.0, 0
+    length(vanished) == size(x, 2) && return x, 0, 0, 0.0, 0.0, 0
+    kept, stored, estimate, leftOpen, formed = rounds, rounds, 0.0, 0.0, 0
     through(errors)::AbstractVector = _applyPoint(point, errors...)
     held = _factorEqualities(point.setup)
+    # (Of a column's stored rounds: the size of the last correction formed,
+    # and the last errors' rounding relative to the solution.)
+    previous, lost = Ref(0.0), Ref(0.0)
     # (The stored quadratic's errors at the solution on the equalities' set
-    # in the wide type: `_ontoSet`.)
-    function onStored(z::AbstractVector, side::AbstractVector{T}
-                      )::AbstractVector
+    # in the wide type: `_ontoSet`. `reached`: the column's of `reach`.)
+    function onStored(z::AbstractVector, side::AbstractVector{T},
+                      reached::Real)::Union{Nothing, AbstractVector}
         back = _ontoSet(held, TW.(z), own)
-        return T.((back .- TW.(z)) .+
-                  through(_storedErrors(point, q, side, back, own)))
+        ρ₀, force, errors, sizes = _storedErrors(point, q, side, back, own)
+        answer = through((ρ₀, force, errors))
+        rounding = Float64(eps(real(TW)) * (reached + sizes.stiff))
+        step = Float64(only(_columnTops(answer)))
+        # (Errors that are not finite could not be formed.)
+        relative = rounding / Float64(sizes.top)
+        lost[] = iszero(rounding) ? 0.0 : isnan(relative) ? Inf : relative
+        (lost[] > _LOST * eps(RealT) &&
+         !(max(step, previous[]) >= rounding)) && return nothing
+        previous[] = step
+        return T.((back .- TW.(z)) .+ answer)
     end
     for j in axes(x, 2)
+        j in vanished && continue
         rhs = b isa AbstractVector ? b : b[:, j]
         side = given isa AbstractVector ? given : given[:, j]
         y = x isa AbstractVector ? x : x[:, j]
         y, k, e, m = _refinedRounds(
             z -> through(_factoredErrors(point, rhs, z, own)), y,
             _unitRoundoff(T), rounds)
-        y, k₂, e₂, m₂ = _refinedRounds(z -> onStored(z, side), y,
-                                       _unitRoundoff(T), rounds)
-        k₂ > 0 && (e = e₂)
+        # (The stored errors' rounds on a solution of the wide type,
+        # rounded once after the last: each correction moves it onto the
+        # stiff columns' own planes to that correction's rounding, where
+        # the next errors hold no more of a stiff term than its
+        # multiplier's worth; rounded in between, it would lie off them by
+        # ε again and the corrections would not fall below that.)
+        previous[], lost[] = 0.0, 0.0
+        wide, k₂, e₂, m₂ = _refinedRounds(
+            z -> onStored(z, side, reach[j]), TW.(y), _unitRoundoff(T),
+            rounds, T)
+        k₂ > 0 && ((y, e) = (T.(wide), e₂))
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
         estimate, formed = max(estimate, e), formed + m + m₂
+        cancels = iszero(only(_columnTops(y))) && !iszero(reach[j]) ? Inf :
+                  only(_sumsCancelled(reach[j:j], y))
+        cancels > _CANCELLED && (leftOpen = max(
+            leftOpen, k₂ > 0 || !isfinite(e₂) ? e : max(e, e₂), lost[],
+            Float64(cancels * eps(real(TW)))))
     end
-    return x, kept, stored, estimate, formed
+    return x, kept, stored, estimate, leftOpen, formed
 end
 
 # A point on a device as the same point on the host, with the quadratic
@@ -109,7 +247,18 @@ end
 # nothing for its directions), through the point and then the raised rows'
 # correction, for a vector or the columns of a matrix. With rows raised,
 # their own part of the solution is taken in the wide type throughout and
-# rounded once.
+# rounded once, and so are the multipliers that reach the other rows: the
+# raised point's and the way back's are one sum in that type,
+# x = D̂⁻¹(rhs + Q_E(T_D⁻¹z + M_S y)), before anything is rounded. A raise
+# moves the raised point's solution by what the raised rows carry: a row
+# that a column holds at an offset keeps its value under any entry, and the
+# raised point takes that value up on the other rows, through the column's
+# small entries. Its multipliers and the way back's are then each far
+# larger than their sum, and two sums over the rows in the working
+# precision lose what cancels between them (a stiff column on a lever's
+# arm of 1e-4 beside a diagonal in [2, 3], one row raised: 236ε as two
+# sums, 0.3ε as one; rows tied to one under an entry of 1e10: 4e7ε and
+# 0.6ε).
 # rhs, x and Q_E are over the rows, where the setup's arrays are; γ, z and
 # the raised rows' small vectors are on the host.
 function _applyPoint(point::_FactoredPoint{T, RealT, TW},
@@ -122,18 +271,18 @@ function _applyPoint(point::_FactoredPoint{T, RealT, TW},
     γ = TW.(_onHost(multiply(QE', rhs ./ d̂)))
     z = _pointCoordinates(small, γ, force, offsets;
                           tight = correction !== nothing)
-    along = solveTriangular(small.TD, T.(z); upper = true)
-    x = (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
-    correction === nothing && return x
+    if correction === nothing
+        along = solveTriangular(small.TD, T.(z); upper = true)
+        return (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
+    end
     # The raised rows of x⁰ in the wide type, as K's right-hand side.
-    there = _indexSet(x, raised)
+    there = _indexSet(rhs, raised)
     lift = solveTriangular(small.TD, z; upper = true)
     x⁰ = (TW.(_onHost(rhs[there])) .+ multiply(correction.QS, lift)) ./
          correction.d̂S
     y = _luSolution(correction.F, x⁰)
-    more = multiply(QE, _movedTo(QE, T.(multiply(correction.M, y))))
-    more[there] = more[there] .+ _movedTo(QE, T.(y))
-    x .+= more ./ d̂
+    along = T.(lift .+ multiply(correction.M, y))
+    x = (rhs .+ multiply(QE, _movedTo(QE, along))) ./ d̂
     x[there] = _movedTo(QE, T.(y ./ correction.δ))
     return x
 end
@@ -234,7 +383,10 @@ end
 # diagonal spread over many decades beside stiff cores that type's own
 # rounding of them covers the weak rows' errors, the round does not
 # contract and is not kept (`_refinedRounds`), which is why these come
-# second, after the form's own.
+# second, after the form's own. Returns ρ₀, the force −σ, the equalities'
+# errors, and two sizes: `stiff`, the largest entry of r over the point's
+# diagonal (in the basis of the pointwise factorization where there is
+# one), and `top`, the largest of x.
 function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                        rhs::AbstractVector{T}, x::AbstractVector, own::Bool
                        )::Tuple where {T, RealT, TW}
@@ -244,23 +396,84 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         r = _errorsOver(q, x, own ? nothing : rhs, TW)
     else
         wide(v::AbstractVector)::Matrix{TW} = reshape(TW.(v), :, 1)
-        # (x, and the errors' part off the columns, are in the basis of the
-        # pointwise factorization where there is one; the errors themselves
-        # are of q's own rows, and brought in by T⁻¹ in the wide type.)
-        r = first(_refinedErrors(
+        # (x is in the basis of the pointwise factorization where there is
+        # one; the errors themselves are of q's own rows.)
+        r = vec(first(_refinedErrors(
             q, nothing, wide(_fromFactorBasis(pointwise, x)),
-            own ? nothing : wide(rhs)))
-        r = vec(Matrix{TW}(_toFactorBasis(pointwise, r)))
+            own ? nothing : wide(rhs))))
     end
+    # (Split again where a split's remainder is rounded at more than the
+    # rounds stop at, and beside a pointwise factorization: `_offColumns`.
+    # `stiff`: the errors' own size, as the point answers them, which is
+    # what the wide type rounds them at; `top`: the solution's. In one pass
+    # over the rows where there are three sizes to take.)
+    σ, ρ₀ = _offColumns(setup, r)
+    if pointwise === nothing
+        sized = similar(point.d̂, length(point.d̂), 3)
+        sized[:, 1] .= abs.(T.(r)) ./ point.d̂
+        sized[:, 2] .= abs.(T.(ρ₀)) ./ point.d̂
+        sized[:, 3] .= abs.(T.(x))
+        stiff, left, top = _columnTops(sized)
+        again = 4 * left > top
+    else
+        stiff = only(_columnTops(_toFactorBasis(pointwise, T.(r)) ./ point.d̂))
+        top, again = only(_columnTops(T.(x))), true
+    end
+    if again
+        more, ρ₀ = _offColumns(setup, ρ₀)
+        σ = σ .+ more
+    end
+    pointwise === nothing ||
+        (ρ₀ = Vector{TW}(_toFactorBasis(pointwise, ρ₀)))
     (; U, Ut) = _wideColumns(setup)
-    σ = solveTriangular(setup.TE,
-                        TW.(_onHost(multiply(setup.QE', T.(r))));
-                        upper = true)
-    ρ₀ = r .- _timesWide(U, σ)
     errors = _adjointWide(_isOnDevice(U) ? U[:, 1:p] : U,
                           Ut === nothing ? nothing : Ut[1:p, :], x, TW)
     own && (errors .+= setup.φ)
-    return T.(ρ₀), .-σ[p+1:k], errors
+    return T.(ρ₀), .-σ[p+1:k], errors, (; stiff, top)
+end
+
+# The stored errors r, over q's own rows in the wide type, split on the
+# columns: σ and ρ₀ with r = ρ₀ + [F′ U′]σ. σ is the factor's, T_E⁻¹Q_Eᴴr in
+# the working precision, and what it misses of r's part along the columns
+# stays in ρ₀ along those same columns, which the point's solve answers by
+# next to nothing, however large that part is: a solution of the working
+# precision lies off a stiff column's own plane by its rounding, and the
+# column's term of r is that distance by the column's weight. So the split
+# is taken on the columns as they were given (`base`), whose stiff terms r
+# holds to the wide type's rounding.
+#
+# What a split leaves along the columns is ε of r's part there, and it is
+# rounded to the working precision with ρ₀ at its own size, which is not
+# the errors' size. In two cases that rounding reaches the solution, and
+# there `_storedErrors` splits the remainder again, in the wide type:
+#   - over the rows, where the point's solve cancels the remainder against
+#     the columns' answer in the working precision. A remainder that is not
+#     small against the solution leaves the last digits of that sum for a
+#     correction (two rows under a column with a core of 2¹⁰⁶: a remainder
+#     of 212 beside a solution of 4, a correction of 19 roundings, most of
+#     it along the column, and at the solution so moved a sum that
+#     cancelled to zero, which kept it). Split again where ε of the
+#     remainder over the diagonal is above the u/2 of the solution at which
+#     a round stops (`_refinedRounds`): four times its largest entry above
+#     the solution's.
+#   - in the basis of a pointwise factorization, where the columns are
+#     T⁻¹[F′ U′] rounded once more: r's part along a stiff column would
+#     leave its product with that rounding off the columns, for the point
+#     to answer as errors of the weak rows (a column of integers up to 2⁴⁰
+#     over a diagonal of 1e-6 beside couplings, the restructuring session's
+#     finding of 2026-12-31: 1e-8 left of a part of 5e8, a correction of 1 %
+#     of a solution that was right to 4ε). Always split again before ρ₀ is
+#     brought into the basis by T⁻¹.
+function _offColumns(setup::_ColumnFactor{T, RealT, TW},
+                     r::AbstractVector{TW})::Tuple where {T, RealT, TW}
+    # (The columns as given where the setup is: for a point's twin on the
+    # host, the given setup's own twin there.)
+    given = something(setup.base, setup)
+    _isOnDevice(setup.QE) || (given = _hostTwin(given))
+    σ = solveTriangular(given.TE,
+                        TW.(_onHost(multiply(given.QE', T.(r))));
+                        upper = true)
+    return σ, r .- _timesWide(_wideColumns(given).U, σ)
 end
 
 # The errors of x for q as stored over the rows of a device, in the wide
@@ -305,20 +518,28 @@ end
 # half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept,
 # the estimate (the last correction formed relative to ‖x‖; Inf where none
 # could be) and the corrections formed, each of the errors at a solution: a
-# product with A.
+# product with A. `T`: the working precision's element type, in which the
+# lengths are taken, of an iterate in the wide type by its rounding: they
+# are compared to a factor of two, and a device's reduction takes that
+# type's where it does not take the wide type's own (a complex one's `abs`
+# does not compile there, which a length asks for where the squares leave
+# the range).
 function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
-                        rounds::Integer)::Tuple
+                        rounds::Integer, ::Type{T} = eltype(x)
+                        )::Tuple where {T}
     roundsTaken, remaining, formed = 0, Inf, 1
+    long(y::AbstractVector)::Float64 =
+        Float64(norm(eltype(y) === T ? y : T.(y)))
     relative(ν::Float64, y::AbstractVector)::Float64 =
-        ν / max(Float64(norm(y)), floatmin(Float64))
+        ν / max(long(y), floatmin(Float64))
     δ = correction(x)
     for round in 1:rounds
         δ === nothing && break
-        ν = Float64(norm(δ))
+        ν = long(δ)
         isfinite(ν) || break
         remaining = relative(ν, x)
         moved = x .+ δ
-        if ν <= u / 2 * Float64(norm(moved))
+        if ν <= u / 2 * long(moved)
             x, roundsTaken = moved, round
             remaining = relative(ν, x)
             break
@@ -326,9 +547,9 @@ function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
         next = correction(moved)
         formed += 1
         (next !== nothing &&
-         Float64(norm(next)) <= _SMALL_LIMITS.contraction * ν) || break
+         long(next) <= _SMALL_LIMITS.contraction * ν) || break
         x, roundsTaken, δ = moved, round, next
-        remaining = relative(Float64(norm(next)), x)
+        remaining = relative(long(next), x)
     end
     return x, roundsTaken, remaining, formed
 end
