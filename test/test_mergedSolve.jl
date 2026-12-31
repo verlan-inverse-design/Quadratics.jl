@@ -533,6 +533,34 @@ end
         @test haskey(solve(q; method = merged, wall = v).details, :merged)
     end
     @test_throws ArgumentError solve(held; method = merged, wall = F[:, 1])
+    # A plan's border. Without a plan, blocks with groups of their own and
+    # one group more over all of them are asked of the package's plan, and
+    # where that sets the joining group aside the merged solve leaves the
+    # quadratic to the block path, as it leaves a caller's chunks (all the
+    # columns would be one factor over all the rows); a few such blocks,
+    # which the package's plan keeps whole, are the merged solve's, and so
+    # are the many where the caller's plan says whole.
+    joined(K) = Quadratic{T}(
+        16K; b = rnd(rng, T, 16K), D = Diagonal(1 .+ rand(rng, 16K)),
+        blockSizes = fill(16, K),
+        lowRank = [[LowRank(rnd(rng, T, 16, 2), rnd(rng, T, 2),
+                            Matrix{T}(I, 2, 2); support = [k]) for k in 1:K];
+                   LowRank(rnd(rng, T, 16K, 1), rnd(rng, T, 1),
+                           Matrix{T}(I, 1, 1))])
+    many, few = joined(64), joined(3)
+    @test !isempty(blockPlan(many).border) && isempty(blockPlan(few).border)
+    @test !Quadratics._mergedTakes(many, nothing)
+    @test Quadratics._mergedTakes(few, nothing)
+    bordered = solve(many; method = DirectSolve(T))
+    declined = solve(many; method = merged)
+    @test !haskey(declined.details, :merged) && declined.x == bordered.x
+    @test !haskey(definiteCheck(many; method = check).details, :merged)
+    @test haskey(solve(few; method = merged).details, :merged)
+    @test haskey(definiteCheck(few; method = check).details, :merged)
+    whole = solve(many; method = merged,
+                  plan = blockPlan(many; path = :whole))
+    @test haskey(whole.details, :merged) && whole.status === :converged
+    @test norm(whole.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)

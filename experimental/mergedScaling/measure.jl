@@ -36,16 +36,24 @@ using Quadratics, LinearAlgebra, Random, Printf
 const Quad = Quadratics
 BLAS.set_num_threads(parse(Int, get(ENV, "BLAS_THREADS", "1")))
 const TURNS = parse(Int, get(ENV, "TURNS", "3"))
+const KEPT = get(ENV, "WORKSPACE", "true") == "true"
 
 # The paths compared: a name, and the solve of q (with the right-hand sides
 # W, or nothing for q's own). The plans are made outside the call: they are
-# of the structure, and a caller keeps one.
+# of the structure, and a caller keeps one. So is each path's workspace,
+# kept from call to call as a loop of solves keeps one (WORKSPACE=false in
+# the environment: a fresh one at each call, which a single solve has).
 function paths(q::Quad.Quadratic{T})::Vector{Pair{String, Function}} where {T}
     merged = Quad.DirectSolve(T; merged = true)
     bordered = Quad.DirectSolve(T)
-    solved(method, plan)::Function = W ->
-        W === nothing ? Quad.solve(q; method, plan) :
-                        Quad.solve(q, W; method, plan)
+    function solved(method, plan)::Function
+        kept = Quad.Workspace()
+        return function (W)
+            workspace = KEPT ? kept : Quad.Workspace()
+            return W === nothing ? Quad.solve(q; method, plan, workspace) :
+                                   Quad.solve(q, W; method, plan, workspace)
+        end
+    end
     whole = Quad.blockPlan(q; path = :whole)
     auto = Quad.blockPlan(q)
     return ["merged, no plan" => solved(merged, nothing),
@@ -133,7 +141,8 @@ function main()::Nothing
     T = Float64
     println(study, ": ", Threads.nthreads(), " Julia threads, ",
             BLAS.get_num_threads(), " of BLAS, the least of ", TURNS,
-            " calls; load ", readchomp("/proc/loadavg"))
+            " calls, ", KEPT ? "a kept workspace" : "fresh workspaces",
+            "; load ", readchomp("/proc/loadavg"))
     if study in ("blocks", "joined", "held")
         for K in sizes((64, 128, 256, 512))
             q = blocksQuadratic(T, K; joined = study == "joined" ? 1 : 0,
