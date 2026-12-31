@@ -21,7 +21,9 @@
 #            not positive, which the merged solve raises; SIZE: the numbers
 #            of such rows (0 30 100 300 1000 3000).
 #   sides    m right-hand sides of one solve, at 21, 81 and 10 000 rows;
-#            SIZE: the numbers of right-hand sides (1 8 40).
+#            SIZE: the numbers of right-hand sides (1 8 40). ROUNDS in the
+#            environment: the merged method's `refinementSteps` (1 unless
+#            given; 0 for the solve at the point alone).
 #   device   `rows` on a device beside the host (CuArrays where CUDA is in
 #            the environment and works, else JLArrays).
 #   dense    one block of n rows under k = n columns (SHARE=2 or 4 in the
@@ -45,6 +47,7 @@ const Quad = Quadratics
 BLAS.set_num_threads(parse(Int, get(ENV, "BLAS_THREADS", "1")))
 const TURNS = parse(Int, get(ENV, "TURNS", "3"))
 const KEPT = get(ENV, "WORKSPACE", "true") == "true"
+const ROUNDS = parse(Int, get(ENV, "ROUNDS", "1"))
 
 # The paths compared: a name, and the solve of q (with the right-hand sides
 # W, or nothing for q's own). The plans are made outside the call: they are
@@ -52,7 +55,7 @@ const KEPT = get(ENV, "WORKSPACE", "true") == "true"
 # kept from call to call as a loop of solves keeps one (WORKSPACE=false in
 # the environment: a fresh one at each call, which a single solve has).
 function paths(q::Quad.Quadratic{T})::Vector{Pair{String, Function}} where {T}
-    merged = Quad.DirectSolve(T; merged = true)
+    merged = Quad.DirectSolve(T; merged = true, refinementSteps = ROUNDS)
     bordered = Quad.DirectSolve(T)
     function solved(method, plan)::Function
         kept = Quad.Workspace()
@@ -150,6 +153,7 @@ function main()::Nothing
     println(study, ": ", Threads.nthreads(), " Julia threads, ",
             BLAS.get_num_threads(), " of BLAS, the least of ", TURNS,
             " calls, ", KEPT ? "a kept workspace" : "fresh workspaces",
+            ROUNDS == 1 ? "" : ", $ROUNDS rounds",
             "; load ", readchomp("/proc/loadavg"))
     if study in ("blocks", "joined", "held")
         for K in sizes((64, 128, 256, 512))
