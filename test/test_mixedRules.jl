@@ -100,6 +100,11 @@ DEBUGGING &&
         # the improper part included), against the data.
         R, _ = denseHomogeneous(Quadratics._realification(q))
         @test maximum(abs, R - Q) <= tol * scale
+        # A realification stays a real quadratic where it moves, on the
+        # host and back on the device: its rules keep complex parameters,
+        # which are not its element type.
+        hosted = adapt(Array, Quadratics._realification(q))
+        @test eltype(hosted) === T && eltype(B.to(hosted)) === T
         @test maximum(abs, BigFloat.(Array(homogeneousMatrix(q))) - Q) <=
               tol * scale
         # The pairings and products, natively.

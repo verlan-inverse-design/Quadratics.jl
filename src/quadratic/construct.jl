@@ -297,8 +297,10 @@ function Adapt.adapt_structure(to, q::Quadratic)::Quadratic
                                init = Bool),
                      _eltype(rules))
     T = T === Bool ? eltype(q) : float(T)                 # nothing adapted
-    # A mixed quadratic stays real, with its complex parts in Complex{T}.
-    T = eltype(q) <: Complex ? complex(T) : isMixed(q) ? real(T) : T
+    # A real quadratic stays real, whatever its rules' parameters hold (a
+    # realification's rules keep their complex ones); so does a mixed one,
+    # with its complex parts in Complex{T}.
+    T = eltype(q) <: Complex ? complex(T) : real(T)
     RealT = real(T)
     fieldOf(part)::Type = eltype(part) <: Complex ? complex(T) : T
     like = _meetingArray("Quadratic", b, D, groups, ξs, rules)
