@@ -23,7 +23,7 @@
 # right-hand side.)
 #
 # `workspace`: the solve's, which keeps the arrays over the rows that the
-# solve and its rounds work in (`_rowsScratch`): what they return is their
+# solve and its rounds work in (`_roundArrays`): what they return is their
 # own.
 function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
@@ -39,9 +39,10 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     # (In the basis of the pointwise factorization where there is one: the
     # right-hand sides brought in by T⁻¹, the solutions out by T⁻ᴴ.)
     b = _toFactorBasis(pointwise, given)
+    arrays = _roundArrays(workspace, b, TW)
     x = _applyPoint(point, b, own ? point.f : nothing,
-                    own ? point.setup.φ : nothing, workspace)
-    scaled = _rowsScratch(workspace, :reach, b, T, size(b)...)
+                    own ? point.setup.φ : nothing, arrays)
+    scaled = _scratch(workspace, (:merged, :reach), b, T, size(b)...)
     scaled .= b ./ point.d̂
     reach = _columnTops(scaled)
     vanished = Int[]
@@ -70,7 +71,7 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)
         x, kept, stored, estimate, leftOpen, products = _pointRounds(
-            point, q, given, b, x, own; rounds, reach, vanished, workspace)
+            point, q, given, b, x, own; rounds, reach, vanished, arrays)
     elseif rounds > 0
         # With couplings the rounds are the host's (the package's own
         # refinement brings a device's quadratic there too): the point's
@@ -78,7 +79,8 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         there = _pointTwin(point, q)
         refined, kept, stored, estimate, leftOpen, products = _pointRounds(
             there.point, there.quadratic, _onHost(given),
-            _onHost(b), _onHost(x), own; rounds, reach, vanished, workspace)
+            _onHost(b), _onHost(x), own; rounds, reach, vanished,
+            arrays = _roundArrays(workspace, _onHost(b), TW))
         x = _movedTo(setup.QE, refined)
     end
     return _fromFactorBasis(pointwise, x),
@@ -178,16 +180,12 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                       x::AbstractVecOrMat{T}, own::Bool; rounds::Integer,
                       reach::Vector{<:Real} = zeros(RealT, size(x, 2)),
                       vanished::Vector{Int} = Int[],
-                      workspace::Workspace = Workspace()
+                      arrays::NamedTuple = _roundArrays(Workspace(), b, TW)
                       )::Tuple where {T, RealT, TW}
     length(vanished) == size(x, 2) && return x, 0, 0, 0.0, 0.0, 0
     kept, stored, estimate, leftOpen, formed = rounds, rounds, 0.0, 0.0, 0
-    through(errors)::AbstractVector =
-        _applyPoint(point, errors..., workspace)
+    through(errors)::AbstractVector = _applyPoint(point, errors..., arrays)
     held = _factorEqualities(point.setup)
-    # (An iterate of the wide type's length is its rounding's, taken in the
-    # workspace's array.)
-    rounded = _rowsScratch(workspace, :rounded, b, T, size(b, 1))
     # (Of a column's stored rounds: the size of the last correction formed,
     # and the last errors' rounding relative to the solution.)
     previous, lost = Ref(0.0), Ref(0.0)
@@ -195,9 +193,10 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     # in the wide type: `_ontoSet`. `reached`: the column's of `reach`.)
     function onStored(z::AbstractVector, side::AbstractVector{T},
                       reached::Real)::Union{Nothing, AbstractVector}
-        back = _ontoSet(held, eltype(z) === TW ? z : TW.(z), own, workspace)
+        back = _ontoSet(held, eltype(z) === TW ? z : TW.(z), own,
+                        arrays.column)
         ρ₀, force, errors, sizes =
-            _storedErrors(point, q, side, back, own, held, workspace)
+            _storedErrors(point, q, side, back, own, held, arrays)
         answer = through((ρ₀, force, errors))
         rounding = Float64(eps(real(TW)) * (reached + sizes.stiff))
         step = Float64(only(_columnTops(answer)))
@@ -215,7 +214,7 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         side = given isa AbstractVector ? given : given[:, j]
         y = x isa AbstractVector ? x : x[:, j]
         y, k, e, m = _refinedRounds(
-            z -> through(_factoredErrors(point, rhs, z, own, workspace)), y,
+            z -> through(_factoredErrors(point, rhs, z, own, arrays)), y,
             _unitRoundoff(T), rounds)
         # (The stored errors' rounds on a solution of the wide type,
         # rounded once after the last: each correction moves it onto the
@@ -224,9 +223,11 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         # multiplier's worth; rounded in between, it would lie off them by
         # ε again and the corrections would not fall below that.)
         previous[], lost[] = 0.0, 0.0
+        # (An iterate of the wide type's length is its rounding's, taken
+        # in the solve's array.)
         wide, k₂, e₂, m₂ = _refinedRounds(
             z -> onStored(z, side, reach[j]), TW.(y), _unitRoundoff(T),
-            rounds, T; rounded)
+            rounds, T; rounded = arrays.rounded)
         k₂ > 0 && ((y, e) = (T.(wide), e₂))
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
@@ -274,17 +275,17 @@ end
 # 0.6ε).
 # rhs, x and Q_E are over the rows, where the setup's arrays are; γ, z and
 # the raised rows' small vectors are on the host. x is a new array, and
-# what is formed over the rows on the way to it is in the workspace's or in
-# x itself.
+# what is formed over the rows on the way to it is in the solve's arrays
+# (`_roundArrays`) or in x itself.
 function _applyPoint(point::_FactoredPoint{T, RealT, TW},
                      rhs::AbstractVector{T},
                      force::Union{Nothing, AbstractVector{TW}},
                      offsets::Union{Nothing, AbstractVector{TW}},
-                     workspace::Workspace = Workspace()
+                     arrays::NamedTuple = _roundArrays(Workspace(), rhs, TW)
                      )::AbstractVector{T} where {T, RealT, TW}
     (; setup, raised, small, correction, d̂) = point
     QE = setup.QE
-    scaled = _rowsScratch(workspace, :scaled, rhs, T, length(rhs))
+    scaled = arrays.scaled
     scaled .= rhs ./ d̂
     γ = TW.(_onHost(multiply(QE', scaled)))
     z = _pointCoordinates(small, γ, force, offsets;
@@ -308,13 +309,14 @@ function _applyPoint(point::_FactoredPoint{T, RealT, TW},
     x[there] = _movedTo(QE, T.(y ./ correction.δ))
     return x
 end
-function _applyPoint(point::_FactoredPoint{T}, rhs::AbstractMatrix{T},
-                     force::Nothing, offsets::Nothing,
-                     workspace::Workspace = Workspace()
-                     )::AbstractMatrix{T} where {T}
+function _applyPoint(point::_FactoredPoint{T, RealT, TW},
+                     rhs::AbstractMatrix{T}, force::Nothing,
+                     offsets::Nothing,
+                     arrays::NamedTuple = _roundArrays(Workspace(), rhs, TW)
+                     )::AbstractMatrix{T} where {T, RealT, TW}
     X = similar(rhs)
     for j in axes(rhs, 2)
-        X[:, j] = _applyPoint(point, rhs[:, j], nothing, nothing, workspace)
+        X[:, j] = _applyPoint(point, rhs[:, j], nothing, nothing, arrays)
     end
     return X
 end
@@ -335,34 +337,38 @@ end
 # the quadratic's own right-hand side, with f and φ′; else without).
 function _factoredErrors(point::_FactoredPoint{T, RealT, TW},
                          rhs::AbstractVector{T}, x::AbstractVector{T},
-                         own::Bool, workspace::Workspace = Workspace()
+                         own::Bool,
+                         arrays::NamedTuple =
+                             _roundArrays(Workspace(), rhs, TW)
                          )::Tuple where {T, RealT, TW}
     (; setup, small, d) = point
-    coarse = _rowsScratch(workspace, :coarse, rhs, T, length(rhs))
+    (; coarse, errors) = arrays
     coarse .= rhs .- d .* x
-    r = _rowsScratch(workspace, :errors, rhs, TW, length(rhs))
-    r .= TW.(rhs) .- TW.(d) .* TW.(x)
-    return _splitErrors(setup, small.W, point.f, coarse, r, x, own,
-                        workspace)
+    errors .= TW.(rhs) .- TW.(d) .* TW.(x)
+    return _splitErrors(setup, small.W, point.f, coarse, errors, x, own,
+                        arrays)
 end
 
 # The split above for the errors r of the part that is not the columns'
 # (rhs − Dx, or with rule parts rhs − 𝒫x), in the wide type, with `coarse`
 # the same in the working precision, which ψ̄ is taken from. r is the
 # caller's to give up: the remainder is formed in it (`_lessTimes!`) and
-# rounded into a new array.
+# rounded into a new array. `arrays`: the solve's (`_roundArrays`), or
+# nothing for none kept.
 function _splitErrors(setup::_ColumnFactor{T, RealT, TW}, W::Matrix{TW},
                       f::Vector{TW}, coarse::AbstractVector{T},
                       r::AbstractVector{TW}, x::AbstractVector{T}, own::Bool,
-                      workspace::Workspace = Workspace()
+                      arrays::Union{Nothing, NamedTuple} = nothing
                       )::Tuple where {T, RealT, TW}
     p, k = setup.p, size(setup.QE, 2)
     (; U, Ut) = _wideColumns(setup)
     ψ̄ = solveTriangular(setup.TE,
                          TW.(_onHost(multiply(setup.QE', coarse)));
                          upper = true)
-    ρ₀ = T.(_lessTimes!(r, U, ψ̄, workspace))
-    a = _adjointWide(U, Ut, x, TW, workspace)
+    words, column = arrays === nothing ? (nothing, nothing) :
+                    (arrays.words, arrays.column)
+    ρ₀ = T.(_lessTimes!(r, U, ψ̄, words))
+    a = _adjointWide(U, Ut, x, TW, column)
     forces = multiply(W, a[p+1:k])
     own && (forces .+= f)
     errors = own ? a[1:p] .+ setup.φ : a[1:p]
@@ -396,10 +402,10 @@ end
 # stored errors that kept none). So those errors are taken at the solution
 # moved onto the set, and the correction is the move with the solve.
 function _ontoSet(held, x::AbstractVector{TW}, offsets::Bool,
-                  workspace::Workspace = Workspace()
+                  column::Union{Nothing, Matrix{TW}} = nothing
                   )::AbstractVector{TW} where {TW}
     held === nothing && return x
-    measured = _adjointWide(held.F, held.Ft, x, TW, workspace)
+    measured = _adjointWide(held.F, held.Ft, x, TW, column)
     offsets && (measured .+= held.φ)
     return x .- _timesWide(held.F, _luSolution(held.gram, measured))
 end
@@ -420,13 +426,14 @@ end
 # diagonal (in the basis of the pointwise factorization where there is
 # one), and `top`, the largest of x. `held`: the setup's equalities in the
 # wide type (`_factorEqualities`), whose errors are taken on their own
-# columns. The errors and their remainder are one array of the workspace's,
-# the split taken in its place (`_offColumns!`), so that the errors' size is
-# read before it.
+# columns. The errors and their remainder are one array of the solve's
+# (`arrays`: `_roundArrays`), the split taken in its place (`_offColumns!`),
+# so that the errors' size is read before it.
 function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                        rhs::AbstractVector{T}, x::AbstractVector, own::Bool,
                        held = _factorEqualities(point.setup),
-                       workspace::Workspace = Workspace()
+                       arrays::NamedTuple =
+                           _roundArrays(Workspace(), rhs, TW)
                        )::Tuple where {T, RealT, TW}
     (; setup, pointwise) = point
     p, k = setup.p, size(setup.QE, 2)
@@ -435,34 +442,33 @@ function _storedErrors(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
     r = _isOnDevice(setup.QE) ?
         _errorsOver(q, x, own ? nothing : rhs, TW) :
         _hostErrors(q, _fromFactorBasis(pointwise, x), own ? nothing : rhs,
-                    TW, workspace)
+                    arrays)
     # (Split again where a split's remainder is rounded at more than the
     # rounds stop at, and beside a pointwise factorization: `_offColumns!`.
     # `stiff`: the errors' own size, as the point answers them, which is
     # what the wide type rounds them at; `top`: the solution's. In one pass
     # over the rows where there are three sizes to take.)
     if pointwise === nothing
-        sized = _rowsScratch(workspace, :sizes, point.d̂, RealT,
-                             length(point.d̂), 3)
+        sized = arrays.sizes
         sized[:, 1] .= abs.(T.(r)) ./ point.d̂
-        σ, ρ₀ = _offColumns!(r, setup, workspace)
+        σ, ρ₀ = _offColumns!(r, setup, arrays)
         sized[:, 2] .= abs.(T.(ρ₀)) ./ point.d̂
         sized[:, 3] .= abs.(T.(x))
         stiff, left, top = _columnTops(sized)
         again = 4 * left > top
     else
         stiff = only(_columnTops(_toFactorBasis(pointwise, T.(r)) ./ point.d̂))
-        σ, ρ₀ = _offColumns!(r, setup, workspace)
+        σ, ρ₀ = _offColumns!(r, setup, arrays)
         top, again = only(_columnTops(T.(x))), true
     end
     if again
-        more, ρ₀ = _offColumns!(ρ₀, setup, workspace)
+        more, ρ₀ = _offColumns!(ρ₀, setup, arrays)
         σ = σ .+ more
     end
     pointwise === nothing ||
         (ρ₀ = Vector{TW}(_toFactorBasis(pointwise, ρ₀)))
     errors = held === nothing ? zeros(TW, 0) :
-             _adjointWide(held.F, held.Ft, x, TW, workspace)
+             _adjointWide(held.F, held.Ft, x, TW, arrays.column)
     own && (errors .+= setup.φ)
     return T.(ρ₀), .-σ[p+1:k], errors, (; stiff, top)
 end
@@ -470,14 +476,16 @@ end
 # The errors of x for q as stored on the host, in the wide type: the
 # package's (`_solveErrors!`, which its own refinement forms them by,
 # `_refinedErrors`), rhs − Ax or for rhs = nothing q's own, into the
-# workspace's array; x where it is of that type is read as it is.
+# solve's array (`arrays.stored`); x where it is of that type is read as
+# it is.
 function _hostErrors(q::Quadratic, x::AbstractVector,
-                     rhs::Union{Nothing, AbstractVector}, ::Type{TW},
-                     workspace::Workspace)::Vector{TW} where {TW}
-    E = _rowsScratch(workspace, :stored, x, TW, length(x), 1)
-    _solveErrors!(E, q, _wideColumn(workspace, x, TW),
+                     rhs::Union{Nothing, AbstractVector}, arrays::NamedTuple
+                     )::Vector
+    E = arrays.stored
+    TW = eltype(E)
+    _solveErrors!(E, q, _wideColumn(x, TW, arrays.column),
                   rhs === nothing ? nothing :
-                  _wideColumn(workspace, rhs, TW, :wideSide))
+                  _wideColumn(rhs, TW, arrays.side))
     return vec(E)
 end
 
@@ -515,21 +523,21 @@ end
 #     brought into the basis by T⁻¹.
 #
 # The remainder takes r's place (`_lessTimes!`), and r's rounding to the
-# working precision is the workspace's.
+# working precision is in the solve's array (`arrays.coarse`).
 function _offColumns!(r::AbstractVector{TW},
                       setup::_ColumnFactor{T, RealT, TW},
-                      workspace::Workspace = Workspace()
+                      arrays::NamedTuple
                       )::Tuple where {T, RealT, TW}
     # (The columns as given where the setup is: for a point's twin on the
     # host, the given setup's own twin there.)
     given = something(setup.base, setup)
     _isOnDevice(setup.QE) || (given = _hostTwin(given))
-    coarse = _rowsScratch(workspace, :coarse, r, T, length(r))
+    (; coarse) = arrays
     coarse .= T.(r)
     σ = solveTriangular(given.TE,
                         TW.(_onHost(multiply(given.QE', coarse)));
                         upper = true)
-    return σ, _lessTimes!(r, _wideColumns(given).U, σ, workspace)
+    return σ, _lessTimes!(r, _wideColumns(given).U, σ, arrays.words)
 end
 
 # The errors of x for q as stored over the rows of a device, in the wide
