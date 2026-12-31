@@ -44,6 +44,33 @@ end
 mergedError(x, reference, T)::Float64 =
     Float64(norm(big.(Array(x)) .- reference) / norm(reference)) / ε(T)
 
+# A quadratic of five blocks in four sets that nothing joins: a group and
+# an equality on the first block, a group on the third, one on the fourth
+# and fifth, and the second block with its diagonal alone; the diagonal in
+# two parts with centres, the second on blocks 1, 3 and 4. Each part's
+# quadratic needs its rows of b, its centres and its groups.
+function splitProgram(rng, T)
+    RealT = real(T)
+    sizes = [6, 5, 7, 4, 6]
+    n = sum(sizes)
+    group(rows, blocks) =
+        LowRank(rnd(rng, T, rows, 2), rnd(rng, T, 2),
+                Matrix{T}(Diagonal(RealT.(1e6 .^ rand(rng, 2))));
+                support = blocks)
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = [OffsetDiagonal(RealT.(1 .+ rand(rng, n)),
+                                            rnd(rng, T, n)),
+                             OffsetDiagonal(RealT.(rand(rng, n)),
+                                            rnd(rng, T, n);
+                                            support = [1, 3, 4])],
+                        lowRank = [group(6, [1]), group(7, [3]),
+                                   group(10, [4, 5]),
+                                   Quadratics.Equalities(rnd(rng, T, 6, 1),
+                                                         rnd(rng, T, 1);
+                                                         support = [1])],
+                        blockSizes = sizes)
+end
+
 # The count of A's negative eigenvalues on S's directions, from the
 # reference.
 exactCount(ref)::Int = count(<(0), ref.values)
@@ -426,6 +453,17 @@ end
     @test result.details.merged.factor === :dense
     @test mergedError(result.x, onS(ref), T) <= 64
     @test result.negativeCount == exactCount(ref)
+    # Blocks in sets that nothing joins, each solved as a quadratic of its
+    # own: the solution of all of them, without rounds too (the rounds,
+    # against the whole quadratic, would mend a part's right-hand side).
+    host = splitProgram(Xoshiro(20261231), T)
+    ref = heldReference(host)
+    result = solve(B.to(host); method = merged)
+    @test haskey(result.details, :merged)
+    @test mergedError(result.x, onS(ref), T) <= 32
+    plain = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                   refinementSteps = 0))
+    @test mergedError(plain.x, onS(ref), T) <= 256
 end
 
 @testset "the merged solve: what it declines goes to the bordered \
@@ -923,7 +961,7 @@ DEBUGGING &&
         @test mergedError(result.x, onS(ref), T) <= 32
         @test result.status === exactStatus(ref, 0)
         @test result.negativeCount == exactCount(ref)
-        W = rnd(rng, T, n, 2)
+        W = rnd(rng, T, host.n, 2)
         fields = solve(B.to(host), B.to(W); method = merged)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 32
         mergedVerdictChecks(B.to(host), host, T)
@@ -955,6 +993,24 @@ DEBUGGING &&
                         couplings = [pairs, joins], blockSizes = sizes)
     @test length(Quadratics._solveComponents(host)) == 1
     @test exactCount(checks(host)) == 0
+    # Five blocks in four sets, a diagonal in parts with centres and an
+    # equality in one block: the split's solution against the reference,
+    # with right-hand sides and the counts too, and each part's rows of the
+    # solution without rounds (which, against the whole quadratic, would
+    # mend a part's right-hand side) against that part's own reference
+    # (its retraction's), which a part that lost its rows of b, its
+    # centres or a group would miss.
+    host = splitProgram(Xoshiro(44), T)
+    parts = Quadratics._solveComponents(host)
+    @test parts == [[1], [3], [4, 5], [2]]
+    ref = checks(host)
+    x = big.(Array(solve(B.to(host); method = DirectSolve(
+        T; merged = true, refinementSteps = 0)).x))
+    for blocks in parts
+        rows = Quadratics._globalRows(host.layout, blocks)
+        own = heldReference(Quadratics.retract(host, blocks))
+        @test mergedError(x[rows], onS(own), T) <= 256
+    end
 end
 
 DEBUGGING &&

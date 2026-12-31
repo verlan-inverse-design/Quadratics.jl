@@ -247,13 +247,20 @@ function _solveComponents(q::Quadratic)::Vector{Vector{Int}}
 end
 
 # The point of a quadratic whose blocks fall into the sets `parts`: each
-# set's own quadratic (the package's `retract`, the other blocks at zero,
-# which they are for it) with its own point, held part by part. A wall's
-# span beside them is each part's own (`_spanWithin`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ
-# holds for any span, and that of the columns' rows in each part has the
-# columns' own span in it, so what the caller named is eliminated, at each
-# part's cost and with nothing over all the rows. Or why a part has no
-# point.
+# set's own quadratic (the other blocks at zero, which they are for it)
+# with its own point, held part by part. A wall's span beside them is each
+# part's own (`_spanWithin`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ holds for any span, and
+# that of the columns' rows in each part has the columns' own span in it,
+# so what the caller named is eliminated, at each part's cost and with
+# nothing over all the rows. Or why a part has no point.
+#
+# A part's quadratic is made in the order of the part, from the block
+# plan's chunk of its blocks (`_blockChunks`, `_partQuadratic`), where q
+# is of one field, without rule parts, and with one factor group of each
+# support and kind (`_splitsByChunks`): the quadratic that `retract` makes,
+# value for value, but for the constant, which no point reads. Any other
+# quadratic, a mixed one or one with rule parts, takes `retract`, which
+# reads all of q for each part.
 function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
                      held::Union{Nothing, _HeldFactor} = nothing,
                      wall::Union{Nothing, AbstractVecOrMat} = nothing, o...
@@ -266,15 +273,20 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
     before = held === nothing ? 0 : sum(part -> part.made, held.parts)
     columns = wall === nothing ? nothing :
               Matrix(reshape(wall, size(wall, 1), :))
+    norms = columns === nothing ? nothing : _columnLengths(columns)
+    chunks = _splitsByChunks(q) ?
+             _blockChunks(q, parts, _groupSupports(q)) : nothing
+    covered = chunks === nothing ? nothing : _offsetBlocks(q)
     made = NamedTuple[]
     for (c, blocks) in enumerate(parts)
         rows = _globalRows(q.layout, blocks)
-        quadratic = retract(q, blocks)
+        quadratic = chunks === nothing ? retract(q, blocks) :
+                    _partQuadratic(q, chunks[c], covered)
         point = Base.inferencebarrier(_mergedPoint)(
             quadratic; o...,
             held = held === nothing ? nothing : held.parts[c],
             wall = columns === nothing ? nothing :
-                   _spanWithin(columns, rows, quadratic))
+                   _spanWithin(columns, rows, quadratic; norms))
         point isa Symbol && return point
         push!(made, (; blocks, rows,
                      quadratic = _workingQuadratic(quadratic), point))
@@ -307,22 +319,23 @@ end
 # the equalities' columns span, to the same measure), and of what is left
 # an orthonormal basis of the independent ones (the package's
 # `_orthonormalColumns`, as its own span's basis is made), at most one
-# fewer than the part has directions; nothing where none is left.
-function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
+# fewer than the part has directions; nothing where none is left. `norms`:
+# the columns' lengths (`_columnLengths`), which the caller takes once for
+# all the parts.
+function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic;
+                     norms::Vector = _columnLengths(columns)
                      )::Union{Nothing, Matrix}
     q = _workingQuadratic(quadratic)
     T = eltype(q)
     least = _spanPiece(real(T))
-    lengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
-    keep = findall(norm.(eachcol(view(columns, rows, :))) .>
-                   least .* lengths(columns))
+    keep = findall(norm.(eachcol(view(columns, rows, :))) .> least .* norms)
     isempty(keep) && return nothing
     Z = Matrix{T}(columns[rows, keep])
     projector = _equalityProjector(q)
     if projector !== nothing
-        given = lengths(Z)
+        given = _columnLengths(Z)
         _ontoEqualities!(Z, projector, false)
-        Z = Z[:, findall(lengths(Z) .> least .* given)]
+        Z = Z[:, findall(_columnLengths(Z) .> least .* given)]
     end
     basis = _orthonormalColumns(Z)
     basis === nothing && return nothing
@@ -380,6 +393,83 @@ end
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# Whether the parts of q's split take their quadratics from the block
+# plan's chunks (`_splitPoint`): q of one field, without rule parts, and
+# with no two factor groups of one support and kind, which `retract` would
+# merge and a chunk's template would refuse.
+_splitsByChunks(q::Quadratic)::Bool =
+    !isMixed(q) && q.rules === nothing && q.undefinedRule === nothing &&
+    allunique((group.support, group.hard)
+              for group in something(q.lowRank, ()))
+
+# Each factor group's support as a list of blocks, as the block plan takes
+# them.
+_groupSupports(q::Quadratic)::Vector{Vector{Int}} =
+    Vector{Int}[_supportBlocks(q.layout, group.support)
+                for group in something(q.lowRank, ())]
+
+# The quadratic of one part of a split, the chunk `chunk` of q's blocks
+# (`_blockChunks`), as `retract` makes it but for the constant: the chunk's
+# quadratic (the package's `_chunkQuadratic`, q's groups and couplings
+# shared), with b on its rows and the diagonal's parts on its blocks
+# (`_partOffsets`), which the point's right-hand side reads. A part with no
+# other part holds a zero b, as a retraction does. Its constant is zero: no
+# point reads one. `covered`: the blocks of q's diagonal parts
+# (`_offsetBlocks`).
+function _partQuadratic(q::Quadratic{T}, chunk::_PlanChunk,
+                        covered)::Quadratic{T} where {T}
+    part = _chunkQuadratic(q, chunk)
+    b = q.b === nothing ? nothing : q.b[chunk.rows]
+    offsets = _partOffsets(q, chunk, part.layout, covered)
+    like = _deviceArray(q)
+    like === nothing || b !== nothing ||
+        !all(isnothing, (part.D, offsets, part.lowRank, part.couplings)) ||
+        (b = fill!(similar(like, T, part.n), 0))
+    return Quadratic{T}(part, zero(real(T)), b, part.D, part.lowRank,
+                        part.couplings, offsets, nothing)
+end
+
+# The blocks of each of q's diagonal parts with centres, as flags over the
+# blocks (nothing for a part on every block); nothing without such parts.
+function _offsetBlocks(q::Quadratic)::Union{Nothing, Vector}
+    q.offsets === nothing && return nothing
+    K = blockCount(q.layout)
+    flags(support)::Union{Nothing, BitVector} =
+        support === nothing ? nothing : (on = falses(K); on[support] .= true;
+                                         on)
+    return [flags(part.support) for part in q.offsets]
+end
+
+# The diagonal's parts on a chunk's blocks, as `retract` keeps them: each
+# part's rows there, its support among the chunk's blocks (nothing where it
+# covers them all), those with none of them dropped, those whose offsets
+# come to agree merged (`_mergeOffsets!`); nothing where none is left or
+# the one left has no offset. In the order of the chunk, by the flags
+# `covered` (`_offsetBlocks`).
+function _partOffsets(q::Quadratic, chunk::_PlanChunk, layout::BlockLayout,
+                      covered)::Union{Nothing, Vector}
+    q.offsets === nothing && return nothing
+    blocks = chunk.blocks
+    parts = OffsetDiagonal[]
+    for (part, on) in zip(q.offsets, covered)
+        kept = on === nothing ? collect(eachindex(blocks)) :
+               findall(k -> on[k], blocks)
+        isempty(kept) && continue
+        _mergeOffsets!(parts,
+                       OffsetDiagonal(part.d[chunk.rows], part.o[chunk.rows],
+                                      length(kept) == length(blocks) ?
+                                      nothing : kept),
+                       layout)
+    end
+    (isempty(parts) || (length(parts) == 1 && all(iszero, only(parts).o))) &&
+        return nothing
+    return _vectorLike(q.offsets, parts)
+end
+
+# The lengths of a host matrix's columns, by `norm`, as a span's part in
+# the rows of a part is measured against its column's (`_spanWithin`).
+_columnLengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
 
 # Nothing held yet.
 _HeldFactor()::_HeldFactor =
