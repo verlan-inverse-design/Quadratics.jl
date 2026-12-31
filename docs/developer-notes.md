@@ -4817,6 +4817,40 @@ The merged solve (§6, "The merged solve") was built as a module of `experimenta
 
 Not measured on the ported code yet: its times beside the bordered systems' (the prototype's are in §6), and its first calls' compile time.
 
+### The least eigenvalue by merged points (2026-12-31)
+
+`DirectEigen(T; merged = true)` (§6 of the same name) was measured as the prototype `experimental/mergedEigen` before it was built, by its `measure.jl` at commit `d3eae90` (the modes are named below; `README.md` there has every table). Errors and widths are in units of $`\varepsilon d_{\max}`$, against exact eigenvalues in BigFloat from the stored parts; two figures are the median and the largest.
+
+The package's own figures are the same script's modes `programs` and `reach` with `mergedEigen(q)` replaced by `definiteCheck(q; method = DirectEigen(T; merged = true))` (Julia 1.13 at -O1, four threads, faer).
+
+240 programs (72, 72, 72 and 24 a row; no bracket misses the exact eigenvalue, no count is left open, no row is raised, and every bracket closes to `tolerance`):
+
+| rows | DirectEigen: counts | error | width | by merged points: points | error | width |
+|---|---|---|---|---|---|---|
+| 48 | 51, 52 | 0.85, 1.9 | 3.1, 4.0 | 7, 38 | 0.52, 1.5 | 2.4, 3.4 |
+| 300 | 51, 52 | 0.73, 2.0 | 3.4, 4.0 | 7.5, 31 | 0.47, 1.5 | 2.4, 3.6 |
+| 1000 | 51, 52 | 0.81, 1.9 | 2.8, 4.0 | 7, 44 | 0.43, 1.6 | 2.7, 3.8 |
+| 4000 | 51, 52 | 0.83, 2.0 | 2.6, 4.0 | 9, 23 | 0.34, 1.5 | 1.9, 3.6 |
+
+Many rows, eight columns, the least eigenvalue at $10^{-6}$ and at $10^{-10}$ of the scale (two figures are these two; $c$ is the interval of a point's certificate, relative to the scale; the references are the exact counts at the brackets' ends):
+
+| rows | $c$ | points | counts by the diagonal first | width | DirectEigen: counts | width |
+|---|---|---|---|---|---|---|
+| $10^{3}$ | $`6.9\times 10^{-13}`$ | 9, 5 | 4, 2 | 1.0, 0.86 | 52, 52 | 2.0, 2.0 |
+| $10^{4}$ | $`6.7\times 10^{-12}`$ | 7, 7 | 2, 3 | 1.3, 1.5 | 51, 51 | 4.0, 4.0 |
+| $10^{5}$ | $`6.7\times 10^{-11}`$ | 8, 9 | 3, 5 | 1.9, 2.9 | 51, 51 | 4.0, 4.0 |
+| $10^{6}$ | $`6.7\times 10^{-10}`$ | 9, 15 | 4, 12 | 2.9, 3.4 | 51, 51 | 4.0, 4.0 |
+
+The prototype's findings, which these repeat:
+
+- **Few points** (`programs`). On 240 programs of 48 to 4000 rows, the least eigenvalue between $10^{-11}$ and $10^{-2}$ of the scale on either side of zero, 7 points at the median and 34 at the most take the place of 51 counts, and no bracket misses. By the points' own certificates alone the width is 2.4 at 48 rows, where the dense solve in the wide type stands behind them, and 6600, $`2.1\times 10^{4}`$ and $`8.2\times 10^{4}`$ at 300, 1000 and 4000 rows, where nothing did.
+- **The count by the diagonal first closes them** (`remedy`: every second of those from 300 rows on). 3 such counts at the median and 6 at the most bring the width to 2.1 to 2.4 (4 at the most) and the error to 0.16 to 0.47 (1.9), at 9 to 15 points (35), with no count left open.
+- **On the walls** (`walls`, `longWalls`; 224 of the tests' subset-sum Lagrangians) `DirectEigen`'s own bracket, which is of the compressed factored part, misses the eigenvalue as stored by up to 1.9 in 52; the merged one in none. Where the columns are the largest ($`\lVert\mathbf{A}\rVert/d_{\max}`$ up to $10^{20}$) the dense solve leaves the count open too, at widths of up to 1600; by the diagonal first all 40 close to 3.3 in 5 to 7 points (`remedyWalls`). With $\lVert\mathbf{A}\rVert$ from $`2\times 10^{4}`$ to $`2\times 10^{37}`$ times $`d_{\max}`$ (`farBelow`) the farther end lies within 4 of the eigenvalue throughout, so the resolution is relative to $`d_{\max}`$.
+- **Inside the diagonal's spectrum** (`inside`: 66 programs graded over 1 to 12 decades, 2 to 80 columns) the points' own certificates stop the search before its quotient has converged, 15 eigenvalues off by more than 100; with the count by the diagonal first every error is at most 0.92 and every width at most 3.5. The diagonal's entries below the eigenvalue were at most 69, and the rows raised 100.
+- **Where it gains nothing.** With the least eigenvector named as the wall's span `DirectEigen` takes 3 counts at the median and the search 6 or 7 points. In time (`times`, a loaded machine at two threads, the least of five) the search with the count by the diagonal first took 0.30 to 1.3 of `DirectEigen`'s at $10^{4}$ and $10^{5}$ rows, and more than `DirectEigen` in 7 of the 8 cases of 1000 rows: that count is a Gram matrix of the wide type over every row.
+- **Couplings and rule parts** (`others`). Couplings in pairs or larger components converge on up to 200 rows, at 12 to 46 points, more than the counts where a component has several rows; from 300 rows on they are declined, and rule parts always.
+- **The enclosure** (`enclosure`). All 472 instances (216 programs, 160 small walls, 96 wall Lagrangians, half of these held to equalities) are enclosed and hold the exact eigenvalue, at a width of $`9\times 10^{-27}d_{\max}`$ at the median on the programs and $`4\times 10^{-29}d_{\max}`$ on the wall Lagrangians. The width is the residual's square over the gap to the margin, so in 41 instances (27 complex lifts, 14 small walls), with the largest columns or a second eigenvalue nearby, it is wider than the bracket: the vector would have to be refined in the wide type first. A count at the margin was not one in 491 of 872.
+
 ### Levers measured and not taken, and what is open
 
 - **Small components diagonalized once per call** (declined 2026-11-20): a component of $k$ coordinates diagonalized as a pair is, $`\mathbf{P}_{c} = \mathbf{Q}_{c}\boldsymbol{\Lambda}_{c}\mathbf{Q}_{c}^{\dagger}`$, makes $\mathbf{T}$ unitary at every shift, counts free of factorizations and the Lanczos congruence spectral.
