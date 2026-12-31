@@ -1376,6 +1376,21 @@ DEBUGGING &&
     end
     # The caller's columns are read where they are, and are theirs still.
     @test Array(given) == sides
+    # The same of a quadratic solved in parts, a few rows each, whose
+    # columns' tasks end together: it is there, at the tests' BLAS
+    # threads, that the shared variable showed (180 to 227 of 2472 solves
+    # other from one run to the next, experimental/mergedScaling's
+    # bits.jl), where the solve above passed with it.
+    apart = heldDraw(Xoshiro(404), T)
+    sides = rnd(Xoshiro(77), T, apart.n, 5)
+    q = B.to(apart)
+    alone = reduce(hcat, [Array(solve(q, B.to(sides[:, j:j]); method).x)
+                          for j in axes(sides, 2)])
+    for turn in 1:8
+        fields = solve(q, B.to(sides); method)
+        @test haskey(fields.details, :merged)
+        @test Array(fields.x) == alone
+    end
     # A product of the small system's factors with a vector of the wide
     # type, on the system's own arrays: the package's product to the bit,
     # again and again.
