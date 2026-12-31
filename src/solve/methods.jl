@@ -331,12 +331,13 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   working precision, refine the solution. Its accuracy then does not
   depend on the cores (rule parts' products enter in the working
   precision). `tolerance` is here the estimate of the solution's relative
-  error, the last correction's length over the solution's, up to which it
-  is `:converged`, and `:unsettled` beyond; each run of the iteration stops
-  at √ε (or at `tolerance` where that is looser) or after `maxIterations`,
-  and the right-hand sides are solved one by one. A negative eigenvalue of
-  H is a negative curvature of A. `stiffness`, `coreTolerance` and
-  `preconditionerColumns` are not read. For n rows and k columns in all,
+  error, the last correction's length over the solution's (or what its run
+  may have left, where that is more), up to which it is `:converged`, and
+  `:unsettled` beyond; each run of the iteration stops at a residual of √ε
+  (or of `tolerance` where that is looser, and of less where K is nearly
+  singular) or after `maxIterations`, and the right-hand sides are solved
+  one by one. A negative eigenvalue of H is a negative curvature of A.
+  `stiffness`, `coreTolerance` and `preconditionerColumns` are not read. For n rows and k columns in all,
   the set-up takes about 2k products with the quadratic's parts, of the
   order of nk² operations and k³ in the wide type; a product of K and the
   way back take of the order of nk beside the pointwise part's; and the
@@ -349,10 +350,13 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   sides or named columns of a wider type than the quadratic's, on a device
   couplings or rule parts, equalities that depend on each other, and a
   block H that is not finite or singular.
-  A wall's span that is poor very near the wall loses digits here, which
-  the direct methods and the elimination above do not: the columns are
-  taken out first, and what the span misses of the wall's direction is left
-  in K. (`tolerance` then has to be set for the digits that are asked for.)
+  The columns are taken out before the complement, so that what a wall's
+  span misses of the wall's direction is left in K: a poor span costs
+  iterations. A wall that K has within the working precision of its norm,
+  as one at 1e-14·‖A‖ without a span, is not resolved: the solve is then
+  `:unsettled` or `:unresolvedCurvature`, or `:converged` at the accuracy
+  that `details.complement.estimate` says, which may be far above ε under
+  the default tolerance.
 
 On a quadratic held to equalities ([`Equalities`](@ref), or the complement
 of a wall's span) the iteration runs on the restricted quadratic, whose

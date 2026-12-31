@@ -250,6 +250,15 @@ end
             @test again.same && again.kept.status === :converged
             @test again.fresh.products - again.kept.products ==
                   again.kept.details.complement.products
+            # A refinement's correction beside a span is the solve's without
+            # the option (`_refineFields!`).
+            corrected(m, setup) = Quadratics._slotSolve!(
+                similar(found.G), L, L.evalSlots[1], found.G, m, Workspace(),
+                nothing, wallSpan(found.setup), setup; correction = true)
+            wall === nothing ||
+                @test isequal(Array(corrected(method, found.setup).x),
+                              Array(corrected(ConjugateGradient(T),
+                                              nothing).x))
             # The operations that read a kept setup of another kind pass
             # over it: the certificates, the recombined fields' refinement,
             # and a solve by the method without the option.
@@ -258,8 +267,7 @@ end
             @test isfinite(sure.dual)
             K = size(Ŵ, 2)
             turn = Matrix{T}(qr(rnd(rng, T, K, K)).Q)
-            recombineWallSources!(L, turn; setups = (found.setup,),
-                                  refineFactor = 0)
+            recombineWallSources!(L, turn; setups = (found.setup,))
             @test certificates(L, 1).fields.status === :recombined
             @test relativeError(moments(L, 1)[2],
                                 fieldsOnS(ref, Array(wallSources(L)[1]))) <=
@@ -274,4 +282,31 @@ end
 
 @testset "columns' complement, a poor span: $T, seed $seed" for
         T in machineTypes(BACKENDS[1]), seed in 1:2
+    # The wall at 10⁻¹⁴ of the norm. Of a span turned by 0.1 the columns
+    # miss a hundredth of the wall's energy, which leaves K an eigenvalue
+    # near 10⁻¹² of its norm: runs stopped at √ε leave up to 1500ε there,
+    # and the runs stopped by K's curvature a few roundings
+    # (`_innerTolerance`; developer notes §9).
+    draw(θ) = wallQuadratic(Xoshiro(7000 + seed), T, 24, 3, θ)
+    q, (values, vectors) = draw(1e-14 * Float64(draw(1.0)[2][1][end]))
+    @test 0 < values[1] < 2e-14 * values[end]
+    ref = heldReference(q)
+    span = turned(Xoshiro(100seed + 1), T.(vectors[:, 1]), 0.1)
+    W = rnd(Xoshiro(seed), T, 24, 2)
+    method = onComplement(T)
+    x, Y = solve(q; method, wall = span), solve(q, W; method, wall = span)
+    @test x.status === Y.status === :converged
+    @test relativeError(x.x, onS(ref)) <= 16ε(T)
+    @test relativeError(Y.x, fieldsOnS(ref, W)) <= 16ε(T)
+
+    # Without a span the wall is K's own, which the working precision does
+    # not resolve: the solve is to the accuracy that its estimate says, or
+    # is not `:converged`.
+    L, _ = wallLagrangian(Xoshiro(7000 + seed), T, identity; target = 1e-14,
+                          everyBlock = true)
+    host = quadratic(L, 1)
+    bare = solve(host; method)
+    @test bare.status !== :converged ||
+          relativeError(bare.x, onS(heldReference(host))) <=
+          2 * bare.details.complement.estimate + ε(T)
 end

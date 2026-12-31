@@ -43,10 +43,14 @@
 # of the columns' order (H, the Gram matrices, their factorizations) is on
 # the host, as the merged solve has it (src/linalg/rows.jl).
 
-# The rounds on the stored errors: at most three, by the prototype's
+# `rounds`: the most rounds on the stored errors, by the prototype's
 # measurements, where 952 solves with the wall's span named settled within
-# them (experimental/complementProducts, table (a) of `measureWall.jl`).
-const _COMPLEMENT_LIMITS = (; rounds = 3)
+# three (experimental/complementProducts, table (a) of `measureWall.jl`).
+# `contraction`: what a run may leave of its right-hand side's solution,
+# where K's least curvature, as the runs before it met it, says that a
+# residual of √ε leaves more (`_innerTolerance`); set on the same instances
+# with a span turned by 0.1 (developer notes §9).
+const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64)
 
 # The solves of one call in this form, from one set-up: x⊛ into x and the
 # fields of W into Y, either of them nothing for no such solve, with the
@@ -160,7 +164,7 @@ function _eliminatedColumns(method::ConjugateGradient, q::Quadratic{T},
         inverse = _luSolution(F, Matrix{TW}(I, m, m))
         K = _complementQuadratic(bare, QE, B, inverse)
         restricted = _restricted(K, _equalityProjector(K))
-        iteration = _cgSetup(_innerIteration(method, T),
+        iteration = _cgSetup(_innerIteration(method, method.tolerance),
                              restricted.quadratic, storage; held = restricted)
         products += restricted.products
     end
@@ -175,9 +179,9 @@ end
 # onto the equalities' set, and the rounds follow (`_refinedRounds`). The
 # status is that of the first solve's iteration where it did not converge,
 # :negativeCurvature where any of them met one, and otherwise the
-# rounds' estimate of the relative error decides: :converged where it is at
-# most the method's `tolerance`, :unsettled beyond (`method`: the set-up's,
-# or one to another tolerance). The certificates are
+# estimate of the relative error decides: :converged where it is at most
+# the method's `tolerance`, :unsettled beyond (`method`: the set-up's, or
+# one to another tolerance). The certificates are
 # those of the quadratic from its own parts, as every solve's are
 # (`_solutionCertificates`). `countSetup`: whether the products of the
 # set-up are this result's to count.
@@ -230,14 +234,17 @@ function _complementSolve!(Xout::AbstractVecOrMat, setup::_ComplementSetup,
 end
 
 # One column's solution, with its status, the rounds kept and the estimate:
-# the last correction's length relative to x's.
+# the last correction's length relative to x's, or what the last run may
+# have left where that is more (`_ComplementTaken`): a correction from a
+# K nearly singular is short of the part that its run did not resolve, and
+# its length alone does not see that.
 function _complementColumn(setup::_ComplementSetup,
                            method::ConjugateGradient, rhs,
                            workspace::Workspace, taken::_ComplementTaken
                            )::Tuple{AbstractVector, NamedTuple}
     (; quadratic, bare, own, columns) = setup
     q, T = quadratic, eltype(quadratic)
-    TW, inner = extendedType(T), _innerIteration(method, T)
+    TW = extendedType(T)
     # The correction of an iterate z: its move onto the equalities' set, in
     # the wide type (`_ontoSet` says why), with the solve of the errors
     # there; nothing where the iteration did not converge.
@@ -245,16 +252,19 @@ function _complementColumn(setup::_ComplementSetup,
         on = _ontoSet(own, TW.(z), rhs === nothing)
         r = _storedErrorsOf(q, bare, on, rhs)
         taken.products += 1
-        δ = T.((on .- z) .+ _throughColumns(setup, inner, r, workspace,
+        δ = T.((on .- z) .+ _throughColumns(setup, method, r, workspace,
                                               taken))
         return taken.status === :converged && all(isfinite, δ) ? δ : nothing
     end
+    taken.curvature = Inf
     x = fill!(similar(columns.F, T, q.n), 0)
     start = correction(x)
     start === nothing && return x, (; rounds = 0, estimate = Inf,
         status = taken.status === :converged ? :singular : taken.status)
     x, rounds, estimate, _ = _refinedRounds(
         correction, start, _unitRoundoff(T), _COMPLEMENT_LIMITS.rounds)
+    estimate = max(estimate, taken.left / max(Float64(norm(x)),
+                                              floatmin(Float64)))
     settled = estimate <= method.tolerance
     return x, (; rounds, estimate,
                status = settled ? :converged : :unsettled)
@@ -262,7 +272,10 @@ end
 
 # The y of Ay = r on the equalities' directions by the elimination, r in
 # the wide type and y with it: H's equations taken out, one run of
-# conjugate gradients on K, by `method`, and the way back.
+# conjugate gradients on K, by `method` to `_innerTolerance`, and the way
+# back. What the run leaves of y, at most its residual over K's least
+# eigenvalue, is noted in `taken` by the least curvature gᴴy/‖y‖² of the
+# column's solutions, which a solution near a soft direction of K has.
 function _throughColumns(setup::_ComplementSetup, method::ConjugateGradient,
                          r::AbstractVector{TW},
                          workspace::Workspace, taken::_ComplementTaken
@@ -274,9 +287,14 @@ function _throughColumns(setup::_ComplementSetup, method::ConjugateGradient,
         return _ofColumns(own, columns, p, _luSolution(F, along))
     # Π(r − BH⁻¹Vᴴr), rounded once, where the iteration takes it.
     g = _ontoSet(columns, r .- _timesWide(B, _solvedBy(F, along)), false)
-    Y = similar(columns.F, T, quadratic.n, 1)
-    inner = _cgSolve!(Y, iteration, method, restricted.quadratic,
-                      reshape(T.(g), :, 1), workspace)
+    G, Y = reshape(T.(g), :, 1), similar(columns.F, T, quadratic.n, 1)
+    tolerance = _innerTolerance(setup, method, taken.curvature)
+    inner = _cgSolve!(Y, iteration, _innerIteration(method, tolerance),
+                      restricted.quadratic, G, workspace)
+    length2 = Float64(sum(abs2, Y))
+    length2 > 0 && (taken.curvature = min(
+        taken.curvature, abs(Float64(real(dot(G, Y)))) / length2))
+    taken.left = tolerance * Float64(norm(G)) / taken.curvature
     taken.iterations += inner.iterations
     taken.products += inner.products
     taken.status = inner.status
@@ -353,15 +371,28 @@ function _complementQuadratic(bare::Quadratic{T}, QE::AbstractMatrix{T},
                         bare.couplings, nothing, bare.rules)
 end
 
-# The conjugate gradients of the inner solves: the caller's, stopped at √ε
-# or at its own tolerance where that is looser, since the rounds take the
-# rest; and with no column kept in the preconditioner, K having none of
-# A's.
-(_innerIteration(method::ConjugateGradient, ::Type{T})::ConjugateGradient
- ) where {T} =
-    _withFields(method; tolerance = max(method.tolerance,
-                                        sqrt(eps(real(T)))),
-                preconditionerColumns = :none, complement = false)
+# The conjugate gradients of the inner solves: the caller's, stopped at
+# `tolerance`, and with no column kept in the preconditioner, K having none
+# of A's.
+_innerIteration(method::ConjugateGradient, tolerance::Real
+                )::ConjugateGradient =
+    _withFields(method; tolerance, preconditionerColumns = :none,
+                complement = false)
+
+# Where a run stops: at √ε, or at the caller's tolerance where that is
+# looser, since the rounds take the rest. A residual of τ‖g‖ leaves up to
+# τ‖K‖/λ of a round's solution, λ the least eigenvalue of K, which is far
+# below ‖K‖ where a span misses the wall's direction: the runs after the
+# first stop where that is `contraction`, by the least curvature λ met so
+# far, but not below ε.
+function _innerTolerance(setup::_ComplementSetup, method::ConjugateGradient,
+                         curvature::Float64)::Float64
+    εT = Float64(eps(real(eltype(setup.quadratic))))
+    asked = max(Float64(method.tolerance), sqrt(εT))
+    isfinite(curvature) || return asked
+    return min(asked, max(εT, _COMPLEMENT_LIMITS.contraction * curvature /
+                              Float64(setup.iteration.normA)))
+end
 
 # The held columns E = [F′ Q_U] in the shape of `_factorEqualities`, for
 # `_ontoSet` to take a vector onto their complement in the wide type: with
@@ -370,7 +401,9 @@ function _heldColumns(E::AbstractMatrix{T}, ::Type{TW})::NamedTuple where {T,
                                                                           TW}
     k = size(E, 2)
     Et = _isOnDevice(E) ? nothing : Matrix(E')
-    G = reduce(hcat, [_adjointWide(E, Et, E[:, j], TW) for j in 1:k])
+    G = Et === nothing ?
+        reduce(hcat, [_adjointWide(E, nothing, E[:, j], TW) for j in 1:k]) :
+        _wideTimes(Et, TW.(E))
     return (; F = E, Ft = Et, gram = factorLU(hermitianPart(G)),
             φ = zeros(TW, k))
 end

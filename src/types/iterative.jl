@@ -158,15 +158,20 @@ struct _ComplementSetup{TQ<:Quadratic, TP<:Quadratic, TO, TE<:NamedTuple,
 end
 
 # What the inner solves of one such solve took, how the last of them ended,
-# and a direction of negative curvature of A's that one met, or nothing.
+# and a direction of negative curvature of A's that one met, or nothing;
+# and of the column at hand the least curvature of K that its runs met, and
+# the length that the last of them may have left of its solution
+# (`_throughColumns`).
 mutable struct _ComplementTaken
     iterations::Int
     products::Int
     status::Symbol
     direction::Union{Nothing, AbstractVector}
+    curvature::Float64
+    left::Float64
 end
 _ComplementTaken(products::Int)::_ComplementTaken =
-    _ComplementTaken(0, products, :converged, nothing)
+    _ComplementTaken(0, products, :converged, nothing, Inf, 0.0)
 
 # Internal: preconditioned Lanczos.
 
