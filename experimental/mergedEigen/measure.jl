@@ -226,14 +226,16 @@ end
 # sign), and points at shifts deeper inside it than the search goes: how
 # many rows lie below the shift, how many the point raises, whether it is
 # made and whether its count is certified.
-function inside()::Nothing
+function inside(sizes = (100, 300, 1000))::Nothing
     table = Table("inside")
-    for n in (100, 300, 1000, 3000), decades in (1, 6, 12),
+    seed = 24 * findfirst(==(first(sizes)), (100, 300, 1000)) + 6975
+    for n in sizes, decades in (1, 6, 12),
         (families, width) in ((1, 2), (3, 2), (3, 8), (4, 20)),
         equalities in (0, 2)
-        # (The reference costs n columns² a count in BigFloat.)
-        families * width < (n < 3000 ? n : 80) || continue
-        seed = 7000 + length(table.rows)
+        seed += 1
+        # (The reference costs n columns² a count in BigFloat: minutes at
+        # 80 columns and 300 rows, the most that is run.)
+        n * (families * width)^2 <= 2_000_000 || continue
         q, exact, scale = programAt(Xoshiro(seed), Float64, n, 1e-5;
                                     decades, families, width, negative = 0,
                                     equalities, digits = 24)
@@ -527,7 +529,11 @@ function times()::Nothing
     table = Table("times")
     T = Float64
     searched(q; o...) = mergedEigen(q; amplification = Inf, o...)
-    best(f)::Float64 = (f(); minimum(@elapsed(f()) for _ in 1:5))
+    function best(f)::Float64
+        f()
+        GC.gc()
+        return minimum(@elapsed(f()) for _ in 1:5)
+    end
     for n in (1000, 10_000, 100_000), columns in (6, 30), equalities in (0, 2),
         least in (1e-2, 1e-8)
         seed = 9500 + length(table.rows)
@@ -538,7 +544,6 @@ function times()::Nothing
         seconds = (; direct = best(() -> definiteCheck(
                                        q; method = DirectEigen(T))),
                    merged = best(() -> searched(q)),
-                   naive = best(() -> searched(q; reach = false)),
                    eliminated = best(() -> searched(q; eliminated = true)),
                    factor = best(() -> MergedEigen._pointsOf(
                                      q, nothing, Inf, true)),
@@ -557,7 +562,7 @@ function times()::Nothing
         flush(stdout)
     end
     println(join(keys(first(table.rows)), '\t'), "   (milliseconds)")
-    summarize(table, (:n, :columns), (:ratio, :direct, :merged, :naive,
+    summarize(table, (:n, :columns), (:ratio, :direct, :merged,
                                       :eliminated, :factor, :point))
     return nothing
 end
@@ -641,7 +646,8 @@ end
 const MODES = Dict("programs" => programs, "walls" => walls,
                    "longWalls" => longWalls, "inside" => inside,
                    "deeper" => deeper,
-                   "reach" => reach, "farBelow" => farBelow, "remedy" => remedy, "guards" => guards,
+                   "reach" => reach, "farBelow" => farBelow,
+                   "remedy" => remedy, "guards" => guards,
                    "remedyWalls" => remedyWalls,
                    "others" => others, "times" => times,
                    "enclosure" => enclosures)

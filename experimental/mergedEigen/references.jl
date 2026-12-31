@@ -33,8 +33,8 @@ include(joinpath(@__DIR__, "mergedEigen.jl"))
 using .MergedEigen: mergedEigen, enclosure
 using Printf: @printf, @sprintf
 
-const SCRATCH = get(ENV, "MERGED_EIGEN_OUT",
-                    "/tmp/claude-0/s/744010621588/scratchpad/w30")
+# Where the tables go: a directory named by the caller, or the current one.
+const SCRATCH = get(ENV, "MERGED_EIGEN_OUT", pwd())
 
 # The exact counts of A's eigenvalues below a shift on the equalities'
 # directions, σ ↦ #{λ < σ}, for a diagonal with factor groups and equalities
