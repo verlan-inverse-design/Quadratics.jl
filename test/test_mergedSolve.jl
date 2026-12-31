@@ -1315,6 +1315,19 @@ DEBUGGING &&
     sums = Quadratics._adjointWide(B.to(X), Matrix(X'), B.to(x), TW)
     @test maximum(abs, big.(sums) .- big.(X)' * big.(x)) <=
           1e3 * Float64(eps(real(TW))) * Float64(norm(X) * norm(x))
+    # The adjoint as the host's kernel takes it, in double precision with
+    # rows of zeros to a multiple of four: the sums of the columns' own rows
+    # to the bit, of a vector of the working precision and of the wide type.
+    wide = TW.(x) .+ TW.(rnd(rng, T, n)) .* eps(real(T))
+    for k in (1, 3, 6, 8)
+        M = X[:, 1:k]
+        laid = Quadratics._laidAdjoint(M)
+        @test laid[1:k, :] == Matrix(M') && all(iszero, laid[k+1:end, :])
+        @test size(laid, 1) == (T === Float64 ? 4 * cld(k, 4) : k)
+        @test all(Quadratics._adjointWide(M, laid, y, TW) ==
+                  Quadratics._adjointWide(M, Matrix(M'), y, TW)
+                  for y in (x, wide))
+    end
     # QᴴD⁻¹Q, Hermitian to rounding.
     d = real(T).(1 .+ rand(rng, n))
     N = Quadratics._weightedColumnsGram(B.to(X), B.to(d), B.to(sqrt.(d)))
@@ -1328,12 +1341,29 @@ DEBUGGING &&
     sides = rnd(Xoshiro(63), T, 60, 24)
     q, method = B.to(host), DirectSolve(T; merged = true)
     workspace = Workspace()
+    given = B.to(sides)
     for turn in 1:4
-        fields = solve(q, B.to(sides); method, workspace)
+        fields = solve(q, given; method, workspace)
         @test haskey(fields.details, :merged)
         alone = reduce(hcat, [Array(solve(q, B.to(sides[:, j:j]); method).x)
                               for j in axes(sides, 2)])
         @test alone == Array(fields.x)
+    end
+    # The caller's columns are read where they are, and are theirs still.
+    @test Array(given) == sides
+    # A product of the small system's factors with a vector of the wide
+    # type, on the system's own arrays: the package's product to the bit,
+    # again and again.
+    point = Quadratics._mergedPoint(host)
+    if point isa Quadratics._FactoredPoint
+        small = point.small
+        y = TW.(rnd(rng, T, size(small.TD, 1))) .*
+            (TW(1) + TW(eps(real(T)) / 3))
+        for M in (small.TD, small.TE, small.TDt, small.TEt), turn in 1:2
+            @test Quadratics._smallTimes(small, M, y) ==
+                  vec(Quadratics._wideTimes(M, y))
+        end
+        @test (small.words === nothing) == (T !== Float64)
     end
 end
 
