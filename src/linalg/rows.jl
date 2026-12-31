@@ -171,26 +171,41 @@ end
 # precision T and the wide type TW, where `like` is, an array over the rows.
 # What they hold is the last use's. (A fresh array of the rows' size costs
 # more than the arithmetic that fills it, and a solve's rounds asked for a
-# hundred of them: src/workspace.jl.) `scaled`, `coarse`, `rounded`: three
-# vectors of the working precision; `errors`: one of the wide type; `sizes`:
-# three real columns. On the host, where the wide products are the
-# package's: a column of the wide type for a vector of the working
-# precision (`column`, and `side` for a right-hand side), the stored
-# errors' (`stored`), and in double precision the three words of a product
-# (`words`); nothing on a device.
+# hundred of them: src/workspace.jl.) In the working precision: `scaled`,
+# `coarse`, `rounded` and `remainder` (a right-hand side over its diagonal,
+# errors rounded, an iterate of the wide type rounded for its length, the
+# errors' part off the columns), `iterate` and `moved` (a round's solution
+# and the one moved by its correction, which change places where a round
+# is kept), and `answers`, two corrections (a kind's own and, beside it,
+# the first of the kind that follows: `_refinedRounds`). In the wide type:
+# `errors`, and `wide`, `wideMoved` and `wideAt` (the stored rounds'
+# solution, the one moved, and a solution of the working precision
+# brought to the type). `sizes`: three real columns. On the host, where
+# the wide products are the package's: a column of the wide type for a
+# vector of the working precision (`column`, and `side` for a right-hand
+# side), the stored errors' (`stored`), and in double precision the three
+# words of a product (`words`); nothing on a device. Without `rounds`, the
+# two that a solve alone works in.
 function _roundArrays(workspace::Workspace, like::AbstractVecOrMat{T},
-                      ::Type{TW})::NamedTuple where {T, TW}
+                      ::Type{TW}; rounds::Bool = true
+                      )::NamedTuple where {T, TW}
     n = size(like, 1)
     (over(role::Symbol, ::Type{S}, columns::Integer...)::AbstractArray{S}
      ) where {S} =
         _scratch(workspace, (:merged, role), like, S, n, columns...)
+    rounds || return (; scaled = over(:scaled, T),
+                      answers = (over(:answer, T),))
     host = !_isOnDevice(like)
-    wide(role::Symbol)::Union{Nothing, Matrix{TW}} =
+    hosted(role::Symbol)::Union{Nothing, Matrix{TW}} =
         host ? over(role, TW, 1) : nothing
     return (; scaled = over(:scaled, T), coarse = over(:coarse, T),
-            rounded = over(:rounded, T), errors = over(:errors, TW),
-            sizes = over(:sizes, real(T), 3), column = wide(:column),
-            side = wide(:side), stored = wide(:stored),
+            rounded = over(:rounded, T), remainder = over(:remainder, T),
+            iterate = over(:iterate, T), moved = over(:moved, T),
+            answers = (over(:answer, T), over(:other, T)),
+            errors = over(:errors, TW), wide = over(:wide, TW),
+            wideMoved = over(:wideMoved, TW), wideAt = over(:wideAt, TW),
+            sizes = over(:sizes, real(T), 3), column = hosted(:column),
+            side = hosted(:side), stored = hosted(:stored),
             words = host && T === Float64 ?
                     (over(:high, Float64, 1), over(:low, Float64, 1),
                      over(:rest, Float64, 1)) : nothing)
