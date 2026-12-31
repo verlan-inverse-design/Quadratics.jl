@@ -140,17 +140,14 @@ mutable struct Quadratic{T<:Number, RealT<:Real,
                           completeSquares::Bool, planned = nothing
                           )::Quadratic{T} where {T<:Number}
         RealT = real(T)
-        # Checked and copied as T, on one device
-        # (src/quadratic/construct.jl), or in
-        # their fields for a mixed quadratic (src/mixed.jl). `planned`: a
-        # quadratic whose couplings these are, for their structure
-        # (`_withCouplingsOf`, src/quadratic/construct.jl).
+        # Checked and copied as T, on one device, a mixed quadratic's in
+        # their fields (src/quadratic/construct.jl). `planned`: a quadratic
+        # whose couplings these are, for their structure
+        # (`_withCouplingsOf`, there).
         (; layout, labels, b, D, offsets, lowRank, couplings, pointwise,
-         rules, ruleStructure) = fields === nothing ?
-            _quadraticParts(T, n, b, D, lowRank, blockSizes, couplings,
-                            labels, rules, planned) :
-            _mixedParts(T, n, b, D, lowRank, blockSizes, fields, couplings,
-                        labels, rules)
+         rules, ruleStructure) =
+            _quadraticParts(T, n, b, D, lowRank, blockSizes, fields,
+                            couplings, labels, rules, planned)
         c = RealT(c)
         # The offsets of an expanded square (src/quadratic/construct.jl).
         if completeSquares && b !== nothing && lowRank !== nothing
