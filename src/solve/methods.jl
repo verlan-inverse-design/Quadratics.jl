@@ -122,11 +122,23 @@ system.
   in twice the working precision, with no small set: a row whose division
   by its diagonal entry would amplify a rounding by more than
   `amplification` has that entry raised, and what the raise changes is
-  taken back by a small system of those rows. `refinementSteps` is then the
-  most rounds of each of two kinds, on the solution's errors in factored
-  form and then on those of the quadratic as stored, each kept while it
-  contracts; `statusCounts` is whether the count is certified and the
-  status taken from it. It holds equalities beside rule parts and
+  taken back by a small system of those rows, on the multipliers in that
+  precision before they are rounded. The bound is on what the
+  factor groups hold of a row. What equalities hold of it is read apart:
+  the rows that they tie to fewer directions are amplified by as much as
+  they are tied, whatever their entries, and a row that they pin has no
+  entry that counts, so that a row is raised against them only to bring
+  it level with the others (`details.merged` has the largest of each part
+  at the last factorization, `left` and `tied`). `refinementSteps` is
+  then the most rounds of each of two kinds, on the solution's errors in
+  factored form and then on those of the quadratic as stored, each kept
+  while it contracts. Without rounds the solve alone is within a few tens
+  of roundings as a rule; where equalities hold a row under an entry many
+  decades from the others', or beside ties on a diagonal spread over
+  eight decades or more, it can be off by far more, at a residual of a
+  rounding as often as not, which one round takes back: keep it there.
+  `statusCounts` is whether the count is certified and the status taken
+  from it. It holds equalities beside rule parts and
   eliminates the wall's span beside them, which the unmerged method
   refuses. With rule parts the pointwise part and the rule blocks are
   solved inside it as above, with `pointwise` and the rule options; the
@@ -144,16 +156,38 @@ system.
   type than the quadratic's or complex ones of a real quadratic, a block
   plan's chunks, a diagonal without a positive entry beyond what its dense
   solve takes, equalities beside columns whose basis gives no factor, a
-  small system that is singular, and what the direct method refuses of
-  rule parts. A wall's span beside rule parts is its alone: where it
-  declines that, the solve is refused by name, with the reason.
+  small system that is singular, a point at whose diagonal the columns'
+  factor loses a column (scales beyond the working precision), what the
+  direct method refuses of rule
+  parts, and with `statusCounts` a quadratic whose status its counts
+  leave open: `:singular` is its own answer only where they certify an
+  eigenvalue within the window, and otherwise the bordered systems decide
+  (so with couplings, where its certified counts are its dense solve's in
+  twice the working precision: on more than the 256 directions that this
+  takes, beside a wall's span, and where the diagonal lies further below
+  the norm than that precision resolves). A wall's span beside rule parts
+  is its alone:
+  where it declines that, the solve is refused by name, with the reason.
   Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
   have no part in it (there is no small set and no compression), but
   beside rule parts, where they are those of the solve of the pointwise
-  part and the rule blocks. A solve's `accuracy` is not read and no result
-  is `:unsettled`: the rounds go to the working precision's rounding where
-  they contract, and `details.merged.estimate` is the last correction's
-  size relative to x (`Inf` without rounds).
+  part and the rule blocks. A solve's `accuracy` is not read. A residual
+  above 16ε shows a solution lost, as it does to the unmerged method. Of
+  a solution that is small against its right-hand side the residual says
+  nothing: where rounds were asked for, such a solution is left open
+  where the rounds leave more than 16ε of it, or where twice the working
+  precision cannot show less (`details.merged.cancellation` is how far
+  the sum that forms x cancels, and `open` what is left of the columns
+  that cancel). The rounds then go on while they contract. A solution
+  that they still leave open is the whole quadratic's in the extended
+  type where that costs little, as the unmerged method's refinement
+  hands on what it does not settle: `details` then has `refinement`
+  beside `merged`, with the outcome `:extended`. The status is
+  `:unsettled` in place of `:converged` where neither settles it. A
+  solution that is zero (a right-hand side that the equalities take, a
+  linear part that the offsets cancel) is returned as zero, without a
+  round. `details.merged.estimate` is the last correction's size
+  relative to x (`Inf` without rounds).
   A result then reads so: `coreRank` is the rank of the factor groups'
   columns, the equalities' and a span's among them, as the columns' factor
   holds them (a column without a core among them, which the bordered
@@ -168,9 +202,10 @@ system.
   are; a wall's span, rule parts and the dense solve are the host's, and
   the quadratic is brought there whole at each of their setups.
 - `amplification = 16`: for the merged solve, the bound on what dividing a
-  row by its diagonal entry may amplify of a rounding before the entry is
-  raised; with rule parts, on what the step through the rule block's solves
-  may amplify before a round is taken unasked. At least 2.
+  row by its diagonal entry may amplify of a rounding, of what the
+  equalities leave of the row, before the entry is raised; with rule
+  parts, on what the step through the rule block's solves may amplify
+  before a round is taken unasked. At least 2.
 
 The elimination is accurate unless the right-hand side forces cancellation
 between D⁻¹rhs and the factored correction: a right-hand side along a

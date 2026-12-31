@@ -177,6 +177,24 @@ end
 _chunkFactored(::Type{RealT}, factoredNorms, border::Real) where {RealT} =
     RealT(maximum(factoredNorms; init = zero(RealT)) + RealT(border))
 
+# The factored part's extreme eigenvalues by the chunks of `plan`, a plan
+# with no group set aside (`_factorBounds`), each chunk's from its own
+# groups' Gram matrix (`_wholeFactorBounds`): the chunks' groups share no
+# block, so that their sum's extremes are the least of the chunks' lower
+# ends and the greatest of their upper ends, the whole's but for the
+# rounding, each chunk's widening by its own columns. The border of such a
+# plan holds the equality groups of a quadratic held to equalities and no
+# other, whose cores are zero: they add nothing.
+function _plannedFactorBounds(q::Quadratic{T}, plan::BlockPlan
+                              )::Tuple{real(T), real(T)} where {T}
+    RealT = real(T)
+    bounds = _inRuns(plan) do c
+        _wholeFactorBounds(_chunkQuadratic(q, plan.chunks[c]))
+    end
+    return RealT(minimum(first, bounds; init = zero(RealT))),
+           RealT(maximum(last, bounds; init = zero(RealT)))
+end
+
 # The border groups' term of normBound, ‖U_b|C_b|U_bᴴ‖ (`_factoredScale`).
 function _borderNorm(q::Quadratic{T}, border::Vector{Int})::real(T) where {T}
     groups = q.lowRank[border]

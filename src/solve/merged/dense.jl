@@ -168,7 +168,7 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
         N === nothing ? Matrix(reshape(Y, size(Y, 1), :)) :
                         multiply(N, reshape(Y, size(Y, 1), :))
     taken = (; rounds = 0, stored = 0, estimate = Inf, cancellation = NaN,
-             products = 0, steps = 0, widened = 1)
+             open = 0.0, products = 0, steps = 0, widened = 1)
     if w === nothing
         x = vec(lifted(_luSolution(F, point.force)))
         origin === nothing || (x .+= origin)
