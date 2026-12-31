@@ -1646,9 +1646,11 @@ end
 # What is asked of the merged solve on such a quadratic `given` (its copy
 # on the host, with the solution x): the solution right against itself,
 # and where the solve was handed on (`details.refinement`), that it says
-# :extended. Returns whether it was.
-function smallSolutionChecks(q, x, T)::Bool
-    solved = solve(q; method = DirectSolve(T; merged = true))
+# :extended. Returns whether it was. `refinementSteps`: the method's
+# rounds.
+function smallSolutionChecks(q, x, T; refinementSteps = 1)::Bool
+    solved = solve(q; method = DirectSolve(T; merged = true,
+                                           refinementSteps))
     @test haskey(solved.details, :merged)
     @test solved.status === :converged
     @test solved.residual <= 16 * ε(T)
@@ -1706,6 +1708,12 @@ end
         @test smallSolutionChecks(smallSolution(T, 4, 1, k, 1)..., T)
     end
     @test smallSolutionChecks(smallSolution(T, 6, 2, 79, 2)..., T)
+    # With two rounds too: under 2²¹² the stored errors are all rounding, a
+    # correction made of it is not formed, and the solve is handed on (two
+    # such rounds were kept, at 10⁵⁰ times the solution, where the next
+    # correction cancelled to zero).
+    @test smallSolutionChecks(smallSolution(T, 4, 1, 212, 3)..., T;
+                              refinementSteps = 2)
     # In two rows the right-hand side is not along the column, and the
     # solution is not small. Under a core at the wide type's bits the split
     # of the stored errors leaves a remainder larger than the solution, and
@@ -1761,8 +1769,14 @@ DEBUGGING &&
         (n > 2 && k > p) ? (@test handed) : (own += !handed)
     end
     @test own >= 20                     # (of 28)
+    # With more rounds than one, beyond the wide type's reach: no round is
+    # made of the stored errors' own rounding.
+    for seed in 1:12, k in (2p, (R === Float32 ? 2p + 6 : 4p)), steps in (2, 3)
+        q, x = smallSolution(T, 4, 1, k, seed)
+        @test smallSolutionChecks(B.to(q), x, T; refinementSteps = steps)
+    end
     # In two rows, where the solution is not small, around the wide type's
-    # bits: right to a rounding, the stored errors' remainder split again.
+    # bits: within two roundings, the stored errors' remainder split again.
     for seed in 1:12, k in (2p - 2, 2p, 2p + 4)
         q, x = smallSolution(T, 2, 1, k, seed)
         solved = solve(B.to(q); method = merged)
