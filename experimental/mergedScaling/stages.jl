@@ -82,7 +82,7 @@ end
 
 # The right-hand sides of one quadratic: its own and three columns. Only
 # what a factored point takes without couplings.
-function quadratic(name::String, q, ::Type{T})::Nothing where {T}
+function rightSides(name::String, q, ::Type{T})::Nothing where {T}
     method = DirectSolve(T; merged = true, statusCounts = false)
     setup = try
         Quad._mergedSetup(method, q)
@@ -109,11 +109,11 @@ for T in (Float64, ComplexF64)
                    (; dependent = 1), (; families = 1, width = 1),
                    (; decades = 0, stiffness = 1e12, equalities = 1),
                    (; decades = 12), (; stiffness = 1e14))[mod1(seed, 10)]
-        quadratic("program $T n=$n seed=$seed",
+        rightSides("program $T n=$n seed=$seed",
                   mergedProgram(rng, T, n; options...), T)
     end
     for seed in (HELD_SEEDS..., UNREFINED_SEEDS..., 401:520...)
-        quadratic("held $T seed=$seed", heldDraw(Xoshiro(seed), T), T)
+        rightSides("held $T seed=$seed", heldDraw(Xoshiro(seed), T), T)
     end
     for (name, q) in (
             ("tied", tiedProgram(Xoshiro(6), T)),
@@ -124,11 +124,11 @@ for T in (Float64, ComplexF64)
             ("pinned lever", pinnedProgram(Xoshiro(2), T; η = 1e-3)),
             ("folded", foldedStiffProgram(Xoshiro(3), T, 30)),
             ("unguarded", unguardedProgram(T)))
-        quadratic("$name $T", q, T)
+        rightSides("$name $T", q, T)
     end
     # Near a wall: the least eigenvalue on the equalities' directions set.
     for least in (1e-4, 1e-8, 1e-11), seed in 1:6
-        quadratic("wall $T least=$least seed=$seed",
+        rightSides("wall $T least=$least seed=$seed",
                   mergedProgramAt(Xoshiro(seed), T, 24, least;
                                   equalities = isodd(seed) ? 0 : 1), T)
     end
