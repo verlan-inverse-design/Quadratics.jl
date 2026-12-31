@@ -1763,6 +1763,35 @@ DEBUGGING &&
     @test result.status === :maxIterations && result.iterations == 2
 end
 
+@testset "conjugate gradients off the columns: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # The option `complement` (developer notes §7, "The columns'
+    # complement"; its battery is test_complement.jl): beside a stiff core
+    # the solution to a few roundings, where without it the solve is
+    # `:converged` and off by orders; and what the form declines, here a
+    # quadratic without a column, solved as without the option, to the bit.
+    rng = Xoshiro(3200)
+    n = 20
+    d = real(T).(10.0 .^ (-4 .* rand(rng, n)))
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d),
+                        lowRank = LowRank(rnd(rng, T, n, 2), rnd(rng, T, 2),
+                                          Matrix{T}(Diagonal([1e10, 1e3]))))
+    A, rhs = exactSystem(host)
+    reference = A \ rhs
+    today = ConjugateGradient(T)
+    asked = ConjugateGradient(T; complement = true)
+    plain, result = (solve(B.to(host); method) for method in (today, asked))
+    @test plain.status === result.status === :converged
+    @test relativeError(result.x, reference) <= 8ε(T)
+    @test relativeError(plain.x, reference) > 64ε(T)
+    @test result.details.complement.columns == 2
+    @test B.name == "CPU" || result.x isa B.array
+    bare = B.to(Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d)))
+    plain, result = (solve(bare; method) for method in (today, asked))
+    @test isequal(Array(result.x), Array(plain.x))
+    @test result.products == plain.products && result.details == plain.details
+end
+
 DEBUGGING &&
 @testset "conjugate gradients in BigFloat" begin
     rng = Xoshiro(51)

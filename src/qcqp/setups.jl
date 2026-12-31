@@ -116,6 +116,42 @@ function _mergedSlotSetup(s::_EvalSlot, method,
     return made isa _MergedSetup ? made : nothing
 end
 
+# The set-up of conjugate gradients on the columns' complement for the
+# slot's quadratic as it is assembled, as `_mergedSlotSetup` has the merged
+# solve's: the one that the caller holds of the slot's solve, where it was
+# made by a method of the same options (`_sharesCGSetup`) with the same
+# span, and with the same directions to deflate or for a call that names
+# none (they change what the iteration takes, not what it converges to);
+# otherwise a new one in the workspace, on the columns' factor that the
+# caller keeps.
+# Nothing where the form declines, and where the caller holds a set-up of
+# conjugate gradients' other mechanisms for the slot as it is.
+function _complementSlotSetup(s::_EvalSlot, method::ConjugateGradient,
+                              wall::Union{Nothing, AbstractMatrix},
+                              deflation, workspace::Workspace,
+                              setup::Union{Nothing, SolveSetup}
+                              )::Union{Nothing, _ComplementSetup}
+    kept = _keptSetup(s, setup)
+    if kept isa _ComplementSetup
+        _sharesCGSetup(kept.method, method) && _sameSpan(kept, wall) &&
+            (deflation === nothing ||
+             _sameDirections(kept.deflation, _asMatrix(deflation))) &&
+            return kept
+    elseif kept !== nothing && _setupMethod(kept) isa ConjugateGradient
+        return nothing
+    end
+    _checkRules(s.quadratic, "solve!")
+    made = _complementSetup(
+        method, s.quadratic, _subWorkspace(workspace, :complement); wall,
+        deflation = _checkDeflation(s.quadratic, deflation, "solve!"),
+        held = setup === nothing ? nothing : setup.factor)
+    return made isa _ComplementSetup ? made : nothing
+end
+
+# Whether a method is conjugate gradients on the columns' complement.
+_takesComplement(method)::Bool =
+    method isa ConjugateGradient && method.complement
+
 # Whether a slot's solve by `method` is the merged solve's to try: its
 # option, off a block plan's chunks, and within the range that the direct
 # methods hold unscaled (`_rangeExponent`): beyond it the bordered systems
@@ -131,7 +167,8 @@ _takesMerged(method, s::_EvalSlot)::Bool =
 # has followed. Nothing otherwise, and without a `SolveSetup`.
 function _keptSetup(s::_EvalSlot, setup::Union{Nothing, SolveSetup}
                     )::Union{Nothing, _DirectSetup, _ChunkedSetup,
-                             _WallSetup, _CGKept, _MergedSetup}
+                             _WallSetup, _CGKept, _MergedSetup,
+                             _ComplementSetup}
     setup === nothing && return nothing
     return _isSetupOf(setup, s) ? setup.setup : nothing
 end
@@ -160,7 +197,7 @@ end
 # it is assembled now.
 function _keepSetup!(setup::SolveSetup, s::_EvalSlot, made)::SolveSetup
     setup.setup = made
-    setup.quadratic = made isa _MergedSetup ? s.quadratic : _structural(s)
+    setup.quadratic = _isOfGiven(made) ? s.quadratic : _structural(s)
     setup.assembly = s.assembly
     return setup
 end
@@ -179,12 +216,16 @@ end
 
 # Whether a caller's `SolveSetup` was filled by a solve of the slot as it is
 # assembled now: the setup's quadratic is the slot's solved form, which that
-# solve formed (for a merged setup the slot's quadratic, of which it was
-# made), and no assembly has followed.
+# solve formed, or the slot's quadratic itself (`_isOfGiven`), and no
+# assembly has followed.
 _isSetupOf(setup::SolveSetup, s::_EvalSlot)::Bool =
     setup.assembly == s.assembly && setup.quadratic !== nothing &&
-    setup.quadratic === (setup.setup isa _MergedSetup ? s.quadratic :
-                                                        s.solved)
+    setup.quadratic === (_isOfGiven(setup.setup) ? s.quadratic : s.solved)
+
+# Whether a setup is made of the slot's quadratic as it is assembled, which
+# has no solved form then: the merged solve's, and that of conjugate
+# gradients on the columns' complement.
+_isOfGiven(setup)::Bool = setup isa Union{_MergedSetup, _ComplementSetup}
 
 # The wall's span that a `SolveSetup`'s solve took, as its columns were
 # named, or nothing: the default span of the operations given the setup

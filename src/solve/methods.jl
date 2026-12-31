@@ -229,7 +229,8 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance, preconditionerColumns)
+                      stiffness, coreTolerance, preconditionerColumns,
+                      complement)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -251,6 +252,8 @@ per iteration (developer notes §7). Four outcomes, not two (and
   preconditioner does not resolve (its rᴴM⁻¹r not positive).
 - `:maxIterations`: ambiguous. A is near the wall or badly conditioned, not
   proven indefinite; the caller decides.
+
+(With `complement`, below, also `:unsettled`.)
 
 Defaults for the precision of `T` (ε = `eps(real(T))`):
 
@@ -315,6 +318,41 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   It is made for the quadratic without its equalities, at every solve (a
   Lagrangian's slot keeps it with its solve's `SolveSetup`); `:none` for
   `preconditioner`, and rule parts, take none.
+- `complement = false`: whether the solve goes by the complement of all of
+  A's columns (developer notes §7, "The columns' complement"). Every column
+  is held, the equalities', the factor groups' and, as columns of a zero
+  core, the wall's span (`wall`) and the directions to deflate
+  (`deflation`): with V an orthonormal basis of them on the equalities'
+  directions, H = VᴴAV is formed and factored in twice the working
+  precision, the iteration runs on its Schur complement
+  K = Π(𝒫 − BH⁻¹Bᴴ)Π, B = ΠAV, 𝒫 the quadratic without its factor groups
+  and Π the projector off the columns, in which there is no core, and
+  rounds on the errors of the quadratic as stored, formed in twice the
+  working precision, refine the solution. Its accuracy then does not
+  depend on the cores (rule parts' products enter in the working
+  precision). `tolerance` is here the estimate of the solution's relative
+  error, the last correction's length over the solution's, up to which it
+  is `:converged`, and `:unsettled` beyond; each run of the iteration stops
+  at √ε (or at `tolerance` where that is looser) or after `maxIterations`,
+  and the right-hand sides are solved one by one. A negative eigenvalue of
+  H is a negative curvature of A. `stiffness`, `coreTolerance` and
+  `preconditionerColumns` are not read. For n rows and k columns in all,
+  the set-up takes about 2k products with the quadratic's parts, of the
+  order of nk² operations and k³ in the wide type; a product of K and the
+  way back take of the order of nk beside the pointwise part's; and the
+  memory is some ten arrays of n × k and a few of k × k. Columns of blocks
+  that nothing joins are laid out on all the rows, so that K blocks of r
+  columns cost as k = Kr dense ones. The result's `details.complement`
+  says what it took ([`SolveResult`](@ref)). The solves above take, as
+  without the option, what this form declines: a quadratic without a
+  column to hold, an element type beyond the machine's floats, right-hand
+  sides or named columns of a wider type than the quadratic's, on a device
+  couplings or rule parts, equalities that depend on each other, and a
+  block H that is not finite or singular.
+  A wall's span that is poor very near the wall loses digits here, which
+  the direct methods and the elimination above do not: the columns are
+  taken out first, and what the span misses of the wall's direction is left
+  in K. (`tolerance` then has to be set for the digits that are asked for.)
 
 On a quadratic held to equalities ([`Equalities`](@ref), or the complement
 of a wall's span) the iteration runs on the restricted quadratic, whose
@@ -340,10 +378,11 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
-                  preconditionerColumns = :none)::ConjugateGradient =
+                  preconditionerColumns = :none,
+                  complement = false)::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,
-                      preconditionerColumns)
+                      preconditionerColumns, complement)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
@@ -697,3 +736,8 @@ _withoutMerged(method::DirectSolve)::DirectSolve =
 _withoutMerged(method::InertiaCount)::InertiaCount =
     method.merged ? _withFields(method; merged = false) : method
 _withoutMerged(method::EigenMethod)::EigenMethod = method
+
+# Conjugate gradients without the columns' complement, for what that form
+# has declined: with `complement = false` and every other option as it is.
+_withoutComplement(method::ConjugateGradient)::ConjugateGradient =
+    method.complement ? _withFields(method; complement = false) : method

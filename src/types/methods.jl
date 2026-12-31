@@ -80,21 +80,25 @@ struct ConjugateGradient <: SolveMethod
     # src/solve/iterative/preconditioners.jl):
     # :none, :positive, :stiff, or how many.
     preconditionerColumns::Union{Symbol, Int}
+    # The solve on the complement of the quadratic's columns
+    # (src/solve/iterative/complement.jl): whether it goes that way, the
+    # mechanisms above taking what that form declines.
+    complement::Bool
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
                                curvatureTolerance::Real,
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
                                stiffness::Real, coreTolerance::Real,
                                preconditionerColumns::Union{Symbol,
-                                                            Integer} = :none
-                               )::ConjugateGradient
+                                                            Integer} = :none,
+                               complement::Bool = false)::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
                           stiffness, coreTolerance)
         _checkPreconditioner(preconditioner; auto = true)
         _checkPreconditionerColumns(preconditionerColumns)
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   preconditionerColumns)
+                   preconditionerColumns, complement)
     end
 end
 
@@ -106,9 +110,10 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
 - `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
   refining it did not settle it, `details` below; the merged solve: a
-  residual that its rounds leave above 16ε); `:notConcave` (direct: A
-  has an eigenvalue below −singularTolerance·d_max, so x is a stationary
-  point but not a maximizer);
+  residual that its rounds leave above 16ε; conjugate gradients on the
+  columns' complement: an estimate above their tolerance); `:notConcave`
+  (direct: A has an eigenvalue below −singularTolerance·d_max, so x is a
+  stationary point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,
   or a breakdown, x then NaN; conjugate gradients: a right-hand side that is
   not finite, x then NaN); `:negativeCurvature` (a curvature below zero
@@ -168,7 +173,11 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   stiff columns they held (`stiffColumns`), the columns of the factored part
   in their preconditioner (`preconditionerColumns`), the wall's span
   (`wall`), and `preconditioner = :refused` where the preconditioner could
-  not be held to a quadratic's equalities ([`ConjugateGradient`](@ref)).
+  not be held to a quadratic's equalities ([`ConjugateGradient`](@ref));
+  and on the columns' complement `complement`: the `columns` held, how many
+  of them were `named`, the set-up's `products`, the least `rounds` kept
+  over the right-hand sides, and the largest `estimate` of the relative
+  error.
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
