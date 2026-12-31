@@ -1523,8 +1523,10 @@ end
     by, other = check(q, true), check(q, false)
     @test haskey(by.details, :merged) && by.status === :converged
     @test big(by.bracket[1]) <= λ <= big(by.bracket[2])
-    @test max(by.bracket[1], other.bracket[1]) <=
-          min(by.bracket[2], other.bracket[2])
+    # (Not the brackets' overlap: the bordered one is to the rounding of its
+    # systems' formation, and can miss λ by a few ulps where this one holds
+    # it.)
+    @test within(by.λ, other.λ; rtol = tolerance(T))
     @test B.name == "CPU" || by.w isa B.array
     @test by.residual <= tolerance(T)
     # Rule parts are left to the bordered systems, to the bit.
