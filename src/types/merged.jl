@@ -180,7 +180,7 @@ end
 
 # A quadratic whose blocks fall into sets that nothing joins
 # (`_solveComponents`), as the points of its parts: each part's blocks and rows,
-# its quadratic (`retract`, the one that is solved) and that quadratic's
+# its quadratic (the one that is solved, `_splitPoint`) and that quadratic's
 # point.
 struct _SplitPoint
     n::Int
