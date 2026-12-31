@@ -23,6 +23,16 @@ env:
   # Julia's default, 2, nightly and on demand, so that the code as a user's
   # session compiles it is tested every night.
   QUADRATICS_TEST_OPTIMIZE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '2' || '1' }}
+  # The processor that the package images in a job's cache are compiled
+  # for (Julia's manual, JULIA_CPU_TARGET; it steers what is written to
+  # the cache, not what a session compiles for itself). By default it is
+  # the saving runner's own, and a runner that lacks one of its features
+  # takes none of the images and precompiles every dependency again in
+  # its test step. Every x86-64 runner that GitHub hosts has AVX2, so
+  # images for Haswell load on all of them, at one target's cost
+  # (developer notes §9, "The processor that a job's cached images are
+  # compiled for").
+  JULIA_CPU_TARGET: 'haswell,-rdrnd'
 
 jobs:
   test:
@@ -94,6 +104,10 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v2
         if: steps.shard.outputs.skip != 'true'
+        with:
+          # Named apart from the caches of images compiled for one runner's
+          # processor, so that none of those is restored.
+          cache-name: julia-cache;targets=haswell;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: dtolnay/rust-toolchain@stable   # cargo, for the faer bridge in rust/
         if: steps.shard.outputs.skip != 'true'
       - uses: Swatinem/rust-cache@v2
@@ -149,6 +163,8 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@v2
+        with:                               # (as in the job above)
+          cache-name: julia-cache;targets=haswell;workflow=${{ github.workflow }};job=${{ github.job }}
       - name: Remove the runner's Rust      # the image has it; a user may not
         run: |
           rm -rf "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
