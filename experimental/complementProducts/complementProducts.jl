@@ -25,18 +25,18 @@ module ComplementProducts
 using LinearAlgebra, Random
 import Quadratics as Quad
 using Quadratics: ConjugateGradient, EigenMethod, Equalities, LowRank,
-                  Quadratic, SplitLanczos, Workspace, applyA!, extendedType,
-                  factorLU, hermitianEigen, hermitianInertia, multiply,
-                  normBound, solveTriangular
+                  Quadratic, SplitLanczos, Workspace, extendedType, factorLU,
+                  hermitianEigen, hermitianInertia, multiply, normBound,
+                  solveTriangular
 
 # What a point's right-hand sides share. `q`: the quadratic solved; `bare`:
 # it without its factor groups, 𝒫; `factor`: the columns' factor
 # (`_ColumnFactor`); `V`: Q_U in the wide type, on the equalities' directions
-# there; `B` = ΠAV with its adjoint `Bt`; `H` = VᴴAV, its LU factorization `F` and its inertia
-# (i₊, i₋, i₀); `K`: the quadratic 𝒫 − BH⁻¹Bᴴ held to Q_Eᴴy = 0,
-# `restricted` its restricted quadratic and `projector` the projector Π in
-# the wide type; `products`: those with A or 𝒫 that it took. K and
-# restricted are nothing where H is singular.
+# there; `B` = ΠAV with its adjoint `Bt`; `H` = VᴴAV, its LU factorization
+# `F` and its inertia (i₊, i₋, i₀); `K`: the quadratic 𝒫 − BH⁻¹Bᴴ held to
+# Q_Eᴴy = 0, `restricted` its restricted quadratic and `projector` the
+# projector Π in the wide type; `products`: those with A or 𝒫 that it took.
+# K and restricted are nothing where H is singular.
 struct ComplementSetup{TQ, TP, TF, T, TW, TH, TK, TR, TO}
     q::TQ
     bare::TP
@@ -171,8 +171,9 @@ end
 # solve(q) (`w` nothing) or solve(q, w) for one column on the columns'
 # complement. `method`: the conjugate gradients of the inner solves, whose
 # tolerance is the inner one; `storedRounds`: the most rounds on the errors
-# of the quadratic as stored; `accuracy`: the estimate of x's relative error, the last
-# correction's length over x's, at which a refined solve is :converged
+# of the quadratic as stored; `accuracy`: the estimate of x's relative
+# error, the last correction's length over x's, at which a refined solve is
+# :converged
 # (:unsettled above it; without rounds the status is the inner solve's).
 # Returns x with the status, q's certificates, the estimate, and the counts:
 # products with 𝒫 or A, the setup's with `countSetup`, and iterations over
