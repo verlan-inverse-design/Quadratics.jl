@@ -348,7 +348,7 @@ ConjugateGradient(T::Type{<:Number} = Float64;
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
                 smallDiagonal, smallPivot, coreTolerance, pointwise,
-                ruleSchurLimit)
+                ruleSchurLimit, merged, amplification)
 
 The direct eigenvalue method (developer notes §6): Haynsworth inertia counts,
 `count(σ)` the number of eigenvalues of A below the shift σ, from the same
@@ -394,6 +394,27 @@ than a product with A, is the next shift when it lies inside the bracket.
 Once the quotient settles, two counts within the resolution around it close
 the bracket: the certificate of bisection, with about a quarter of the
 counts.
+
+With `merged = true` that search runs on the merged solve's points
+([`DirectSolve`](@ref)'s `merged`; developer notes §6, "The least eigenvalue
+by merged points"): at each shift σ the point of A − σ, on one factor of the
+columns, gives the certified count and the next vector, and a count that it
+leaves open is taken in the extended precision with every row eliminated
+through its own dᵢ − σ. The bracket is of the quadratic as given.
+`iterations` counts the search's counts, `reformations` those taken in the
+extended precision, and `details.merged` says what the points took:
+`points`, the `grams` over the rows and the most rows `raised`; the
+`eliminations` and `denseCounts` in the extended precision; the counts left
+`open`, the interval `reach` within which the last certificate leaves them
+so, and whether the bracket is `resolved` to `tolerance`; the shifts
+`declined`; and `one`, the largest shift found to have one eigenvalue below
+it. `amplification = Inf` bounds a point's rows as `DirectSolve`'s does its
+own; without a bound a point raises only the rows whose dᵢ − σ is not
+positive, or not told from zero. What these points do not serve goes to the
+bordered systems, with their result: rule parts, a block plan's chunks, an
+element type beyond Float32, Float64 and their complex types, a quadratic
+without factor columns, one with couplings whose counts are not certified
+(as beyond 256 free rows), and columns that the merged solve declines.
 """
 function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      maxBisections = 2 * ceil(Int, log2(2 / tolerance)) + 100,
@@ -402,10 +423,11 @@ function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      coreTolerance = 100 * eps(real(T)),
                      pointwise = PointwiseFactorization(),
                      ruleSchurLimit = _RULE_SCHUR_LIMIT,
-                     smallPivot = 0.0)::DirectEigen
+                     smallPivot = 0.0, merged = false,
+                     amplification = Inf)::DirectEigen
     return DirectEigen(tolerance, maxBisections, inverseIterations,
                        smallDiagonal, coreTolerance, pointwise,
-                       ruleSchurLimit, smallPivot)
+                       ruleSchurLimit, smallPivot, merged, amplification)
 end
 
 """
@@ -695,5 +717,7 @@ _withoutStatusCounts(method::DirectSolve)::DirectSolve =
 _withoutMerged(method::DirectSolve)::DirectSolve =
     method.merged ? _withFields(method; merged = false) : method
 _withoutMerged(method::InertiaCount)::InertiaCount =
+    method.merged ? _withFields(method; merged = false) : method
+_withoutMerged(method::DirectEigen)::DirectEigen =
     method.merged ? _withFields(method; merged = false) : method
 _withoutMerged(method::EigenMethod)::EigenMethod = method

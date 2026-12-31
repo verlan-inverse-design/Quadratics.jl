@@ -212,18 +212,26 @@ struct DirectEigen <: EigenMethod
     pointwise::PointwiseFactorization
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
+    # By the merged solve's points (src/solve/merged/eigen.jl), the bordered
+    # systems taking what they do not serve; and the bound of those points,
+    # as DirectSolve's.
+    merged::Bool
+    amplification::Float64
     function DirectEigen(tolerance::Real, maxBisections::Integer,
                          inverseIterations::Integer, smallDiagonal::Real,
                          coreTolerance::Real,
                          pointwise::PointwiseFactorization,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                         smallPivot::Real = 0.0)::DirectEigen
+                         smallPivot::Real = 0.0, merged::Bool = false,
+                         amplification::Real = Inf)::DirectEigen
         _checkNonnegative(; tolerance, maxBisections, inverseIterations,
                           smallDiagonal, coreTolerance, ruleSchurLimit,
                           smallPivot)
+        amplification >= 2 || throw(ArgumentError(
+            "amplification must be at least 2, got $amplification"))
         return new(tolerance, maxBisections, inverseIterations,
                    smallDiagonal, coreTolerance, pointwise, ruleSchurLimit,
-                   smallPivot)
+                   smallPivot, merged, amplification)
     end
 end
 
