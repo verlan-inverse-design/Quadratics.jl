@@ -4832,7 +4832,7 @@ The package's own figures are the same script's modes `programs` and `reach` wit
 | 1000 | 51, 52 | 0.81, 1.9 | 2.8, 4.0 | 7, 44 | 0.43, 1.6 | 2.7, 3.8 |
 | 4000 | 51, 52 | 0.83, 2.0 | 2.6, 4.0 | 9, 23 | 0.34, 1.5 | 1.9, 3.6 |
 
-Many rows, eight columns, the least eigenvalue at $10^{-6}$ and at $10^{-10}$ of the scale (two figures are these two; $c$ is the interval of a point's certificate, relative to the scale; the references are the exact counts at the brackets' ends):
+Many rows, six columns, the least eigenvalue at $10^{-6}$ and at $10^{-10}$ of the scale (two figures are these two; $c$ is the interval of a point's certificate, relative to the scale; the references are the exact counts at the brackets' ends):
 
 | rows | $c$ | points | counts by the diagonal first | width | DirectEigen: counts | width |
 |---|---|---|---|---|---|---|
@@ -4841,7 +4841,7 @@ Many rows, eight columns, the least eigenvalue at $10^{-6}$ and at $10^{-10}$ of
 | $10^{5}$ | $`6.7\times 10^{-11}`$ | 8, 9 | 3, 5 | 1.9, 2.9 | 51, 51 | 4.0, 4.0 |
 | $10^{6}$ | $`6.7\times 10^{-10}`$ | 9, 15 | 4, 12 | 2.9, 3.4 | 51, 51 | 4.0, 4.0 |
 
-The prototype's findings, which these repeat:
+The prototype's findings, of which the two tables above repeat the first and part of the second on the package's code:
 
 - **Few points** (`programs`). On 240 programs of 48 to 4000 rows, the least eigenvalue between $10^{-11}$ and $10^{-2}$ of the scale on either side of zero, 7 points at the median and 34 at the most take the place of 51 counts, and no bracket misses. By the points' own certificates alone the width is 2.4 at 48 rows, where the dense solve in the wide type stands behind them, and 6600, $`2.1\times 10^{4}`$ and $`8.2\times 10^{4}`$ at 300, 1000 and 4000 rows, where nothing did.
 - **The count by the diagonal first closes them** (`remedy`: every second of those from 300 rows on). 3 such counts at the median and 6 at the most bring the width to 2.1 to 2.4 (4 at the most) and the error to 0.16 to 0.47 (1.9), at 9 to 15 points (35), with no count left open.
