@@ -13,6 +13,15 @@ if !isdefined(Main, :mergedProgram)
     # (The programs stand before the first testset of their file.)
     before("test_mergedSolve.jl", "@testset")
 end
+# A function of a test file by its name, where the file has testsets before
+# it: the lines from its signature to the end that closes it.
+function borrow(file::String, name::String)::Nothing
+    lines = readlines(joinpath(dirname(dirname(@__DIR__)), "test", file))
+    first = findfirst(startswith("function $name("), lines)
+    last = findnext(==("end"), lines, first)
+    include_string(Main, join(lines[first:last], "\n"))
+    return nothing
+end
 include(joinpath(@__DIR__, "complementProducts.jl"))
 using .ComplementProducts: ComplementProducts, complementCheck,
                            complementSetup, complementSolve, innerMethod

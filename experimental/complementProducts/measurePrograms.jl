@@ -64,8 +64,6 @@ ways(q, T) = SIGNED ? [
     "cg to 10ε" => () -> solve(q; method = cg(T; tolerance = 10 * ε(T))),
     "merged direct" => () -> solve(q; method = DirectSolve(T; merged = true)),
     "complement" => () -> complementSolve(q),
-    "complement, both rounds" =>
-        () -> complementSolve(q; formRounds = 3),
     "complement, no rounds" => () -> complementSolve(
         q; method = cg(T), storedRounds = 0)]
 

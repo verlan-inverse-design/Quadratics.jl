@@ -69,3 +69,68 @@ end
         @test complementCheck(q).verdict === :definite
     end
 end
+
+@testset "the wall's span and deflated directions ($T)" for
+        T in (Float64, ComplexF64)
+    rng = Xoshiro(34)
+    slot(at; options...) = (made = wallLagrangian(rng, T, identity;
+                                                  target = at, options...);
+                            (Quadratics.quadratic(made[1], 1), made[2]))
+    for (name, (q, v)) in ("a slot" => slot(1e-10),
+                           "every block" => slot(1e-8; everyBlock = true),
+                           "equalities" => slot(1e-8; everyBlock = true,
+                                                equalities = 2)),
+        turn in (0.0, 1e-6)
+
+        @testset "$name, the span turned by $turn" begin
+            ref = heldReference(q)
+            wall = turn == 0 ? T.(v) : turned(rng, v, turn)
+            directions = rnd(rng, T, q.n, 2)
+            plain = complementSetup(q)
+            for setup in (complementSetup(q; wall),
+                          complementSetup(q; wall, deflation = directions),
+                          complementSetup(q; deflation = [wall directions]))
+                # The columns named are in the basis, which stays unitary
+                # and off the equalities.
+                @test size(setup.factor.QE, 2) > size(plain.factor.QE, 2)
+                Z = big.(Quadratics._wallBasis(
+                    q, reshape(wall, :, 1), Quadratics._equalityProjector(q)))
+                Q = big.(setup.factor.QE)
+                @test norm(Z .- Q * (Q' * Z)) <= 100 * ε(T)
+                @test norm(Q' * Q - I) <= 100 * ε(T)
+                # H is VᴴAV of the quadratic as stored, to the wide type.
+                V = Matrix{Complex{BigFloat}}(setup.V)
+                @test norm(V' * ref.A * V .- setup.H) <=
+                      1e-9 * abs(ref.values[1])
+                onK = heldReference(setup.K)
+                @test setup.inertia[2] + exactCount(onK) == exactCount(ref)
+                result = complementSolve(q; setup)
+                @test result.status === :converged
+                @test mergedError(result.x, onS(ref), T) <= 64
+                w = rnd(rng, T, q.n)
+                fields = complementSolve(q, w; setup)
+                @test fields.status === :converged
+                @test mergedError(fields.x, fieldsOnS(ref, w), T) <= 64
+            end
+            check = complementCheck(q; setup = complementSetup(q; wall))
+            @test check.verdict === :definite
+        end
+    end
+    # Beyond the wall: H's direction is one of A's, and the check says so.
+    q, v = slot(1e-8; sign = -1)
+    setup = complementSetup(q; wall = T.(v))
+    ref = heldReference(q)
+    result = complementSolve(q; setup)
+    @test result.status === :negativeCurvature
+    d = big.(result.direction)
+    @test real(d' * ref.A * d) < 0
+    @test complementCheck(q; setup).verdict === :notConcave
+    # The package's refusals; a dependent direction to deflate is dropped.
+    @test_throws DimensionMismatch complementSetup(q; wall = T.(v[2:end]))
+    @test_throws ArgumentError complementSetup(q; wall = T.([v v]))
+    @test_throws ArgumentError complementSetup(q; wall = zeros(T, q.n))
+    T <: Real && @test_throws ArgumentError complementSetup(
+        q; wall = v .+ im .* reverse(v))
+    @test size(complementSetup(q; deflation = T.([v v])).V, 2) ==
+          size(setup.V, 2)
+end

@@ -10,7 +10,11 @@
 #     B = 𝒫Q_U,   H = Q_UᴴB + S,   K = Π(𝒫 − BH⁻¹Bᴴ)Π,   Π = I − Q_E Q_Eᴴ,
 #     K y = Π(g − BH⁻¹g_U),   a = H⁻¹(g_U − Bᴴy),
 #
-# where H is of the columns' order and in the wide type, and conjugate
+# (B = ΠAQ_U in the code, which is Π𝒫Q_U: AQ_U is formed whole, from the
+# quadratic as stored.) The wall's span and a caller's deflated directions
+# are columns of Q_U too, columns whose core is zero.
+#
+# H is of the columns' order and in the wide type, and conjugate
 # gradients run on K, in which there is no core. Around them are the merged
 # solve's rounds on the errors of the quadratic.
 #
@@ -27,19 +31,17 @@ using Quadratics: ConjugateGradient, EigenMethod, Equalities, LowRank,
 
 # What a point's right-hand sides share. `q`: the quadratic solved; `bare`:
 # it without its factor groups, 𝒫; `factor`: the columns' factor
-# (`_ColumnFactor`), with Q_Uᴴ laid out in `QUt`; `W`, `f`: the core and the
-# columns' force; `B` with its adjoint `Bt`; `H`, its LU factorization `F`
-# and its inertia (i₊, i₋, i₀); `K`: the quadratic 𝒫 − BH⁻¹Bᴴ held to
-# Q_Eᴴy = 0, `restricted` its restricted quadratic and `projector` the
-# projector Π in the wide type; `products`: those with 𝒫 that it took.
-# K, restricted and projector are nothing where H is singular.
+# (`_ColumnFactor`); `V`: Q_U in the wide type, on the equalities' directions
+# there; `B` = ΠAV with its adjoint `Bt`; `H` = VᴴAV, its LU factorization `F` and its inertia
+# (i₊, i₋, i₀); `K`: the quadratic 𝒫 − BH⁻¹Bᴴ held to Q_Eᴴy = 0,
+# `restricted` its restricted quadratic and `projector` the projector Π in
+# the wide type; `products`: those with A or 𝒫 that it took. K and
+# restricted are nothing where H is singular.
 struct ComplementSetup{TQ, TP, TF, T, TW, TH, TK, TR, TO}
     q::TQ
     bare::TP
     factor::TF
-    QUt::Matrix{T}
-    W::Matrix{TW}
-    f::Vector{TW}
+    V::Matrix{TW}
     B::Matrix{T}
     Bt::Matrix{T}
     H::Matrix{TW}
@@ -65,39 +67,79 @@ end
 # =============================================================================
 
 # The setup of q (the plan's steps 1 and 2). `held`: what a caller keeps of
-# the columns' factor from point to point (`_HeldFactor`), or nothing. On
-# the host.
-function complementSetup(q::Quadratic; held = nothing)::ComplementSetup
+# the columns' factor from point to point (`_HeldFactor`), or nothing;
+# `wall`, `deflation`: the wall's span and the directions to deflate, as
+# solve takes them (`_namedColumns`). On the host.
+#
+# AV is formed from the quadratic as stored in the wide type (beside a rule
+# whose products are the working precision's, the rule's term there): with
+# a wall in V, H's least eigenvalue is the wall's, which the factor's own
+# rounding, ε‖A‖, would hide.
+function complementSetup(q::Quadratic; held = nothing, wall = nothing,
+                         deflation = nothing)::ComplementSetup
     q = Quad._workingQuadratic(q)
     T = eltype(q)
     TW = extendedType(T)
-    form, one = Quad._basisForm(q, held)
+    form, one = Quad._basisForm(_namedColumns(q, wall, deflation), held)
     factor = Quad._columnFactor(held, form, one)
     factor isa Symbol && error("the columns have no factor: $factor")
     p, k = factor.p, size(factor.QE, 2)
     k > 0 || error("no columns: K is the quadratic itself")
-    W, f = Quad._factorCore(form, factor, T)
     bare = Quad._explicitPart(q)
     lo = p+1:k
-    QU = factor.QE[:, lo]
-    QUt = Matrix(QU')
-    B = isempty(lo) ? zeros(T, q.n, 0) : applyA!(similar(QU), bare, QU)
-    H = Quad._wideTimes(QUt, TW.(B))
-    H = (H .+ H') ./ 2 .+ Quad._wideCongruence(factor.TE[lo, lo], W)
+    own = Quad._equalityGroups(q)
+    V, projector = isempty(lo) ?
+                   (zeros(TW, q.n, 0), Quad._ownEqualities(q)) :
+                   Quad._spanOnHost(q, own, factor.QE[:, lo], TW)
+    AV = zeros(TW, size(V))
+    for j in axes(V, 2)
+        AV[:, j] .= .-_quadraticErrors(q, bare, V[:, j], zeros(T, q.n))
+    end
+    H = Quad.hermitianPart(multiply(Matrix(V'), AV))
+    B = T.(Quad._ontoEqualities!(AV, projector, false))
     F = factorLU(H)
     inertia = isempty(lo) ? (0, 0, 0) : hermitianInertia(H)
-    made(K, restricted, projector, products)::ComplementSetup =
-        ComplementSetup(q, bare, factor, QUt, W, f, B, Matrix(B'), H, F,
+    made(K, restricted, products)::ComplementSetup =
+        ComplementSetup(q, bare, factor, V, B, Matrix(B'), H, F,
                         inertia, K, restricted, projector, products)
-    F.info == 0 || return made(nothing, nothing, nothing, k - p)
+    F.info == 0 || return made(nothing, nothing, k - p)
     K = _complementQuadratic(bare, factor.QE, B,
                              Quad._luSolution(F, Matrix{TW}(I, k - p, k - p)))
     # Misfit: `_restricted` takes 𝒫's products with every held column
-    # itself, and has no argument for the m of them that are B: the setup
+    # itself, and has no argument for the m of them that AV holds: the setup
     # takes p + 2m products where p + m would do.
     restricted = Quad._restricted(K, Quad._equalityProjector(K))
-    projector = Quad._projectorIn(TW, restricted.projector)
-    return made(K, restricted, projector, k - p + restricted.products)
+    return made(K, restricted, k - p + restricted.products)
+end
+
+# q with the columns that a caller names in one group more, of a zero core,
+# which adds nothing to A: the wall's span on the basis that the package
+# makes of it, with its refusals (`_wallBasis`), and the directions to
+# deflate as the package's conjugate gradients take them (an orthonormal
+# basis on the equalities' directions, dependent ones dropped). The basis
+# of all the columns then folds what of them the others span.
+# Misfit: the group is on every row, so that it joins the sets of groups
+# that share no row (`_columnSets`) into one.
+function _namedColumns(q::Quadratic{T}, wall, deflation
+                       )::Quadratic{T} where {T}
+    wall = Quad._checkWall(q, wall, "complementSetup")
+    deflation = Quad._checkDeflation(q, deflation, "complementSetup")
+    projector = Quad._equalityProjector(q)
+    named = Matrix{T}[]
+    wall === nothing || push!(named, Quad._wallBasis(q, wall, projector))
+    if deflation !== nothing
+        basis = Quad._orthonormalColumns(Quad._ontoEqualities!(
+            Matrix{T}(deflation), projector, false))
+        basis === nothing || push!(named, basis)
+    end
+    isempty(named) && return q
+    Z = reduce(hcat, named)
+    K = size(Z, 2)
+    group = LowRank(Z, zeros(T, K), zeros(T, K, K);
+                    support = Quad._allBlocks(q.layout))
+    return Quadratic{T}(q, q.c, q.b, q.D,
+                        [something(q.lowRank, LowRank{T}[]); group],
+                        q.couplings, q.offsets, q.rules)
 end
 
 # K as a quadratic held to Q_Eᴴy = 0, the shape in which the package holds
@@ -128,9 +170,8 @@ end
 
 # solve(q) (`w` nothing) or solve(q, w) for one column on the columns'
 # complement. `method`: the conjugate gradients of the inner solves, whose
-# tolerance is the inner one; `formRounds`, `storedRounds`: the most rounds
-# on the errors of the form on the basis and on those of the quadratic as
-# stored; `accuracy`: the estimate of x's relative error, the last
+# tolerance is the inner one; `storedRounds`: the most rounds on the errors
+# of the quadratic as stored; `accuracy`: the estimate of x's relative error, the last
 # correction's length over x's, at which a refined solve is :converged
 # (:unsettled above it; without rounds the status is the inner solve's).
 # Returns x with the status, q's certificates, the estimate, and the counts:
@@ -139,10 +180,11 @@ end
 function complementSolve(q::Quadratic, w = nothing;
                          setup::ComplementSetup = complementSetup(q),
                          method::ConjugateGradient = innerMethod(eltype(q)),
-                         formRounds::Integer = 0, storedRounds::Integer = 3,
+                         storedRounds::Integer = 3,
                          accuracy::Real = eps(real(eltype(q)))^(2 / 3),
                          countSetup::Bool = true)::NamedTuple
     T = eltype(setup.q)
+    TW = extendedType(T)
     own = w === nothing
     workspace = Workspace()
     tally = Tally(0, 0, countSetup ? setup.products : 0, :converged, nothing)
@@ -160,32 +202,24 @@ function complementSolve(q::Quadratic, w = nothing;
     through(errors...)::Vector{T} =
         _throughComplement(setup, cg, method, workspace, tally, errors...)
     rhs = own ? nothing : Vector{T}(w)
-    x = through(own ? Vector(Quad._ownSide(setup.q)) : rhs,
-                own ? setup.f : nothing, own ? setup.factor.φ : nothing)
+    held = Quad._factorEqualities(setup.factor)
+    # (The first solve is that of the errors at zero.)
+    x = through(_storedErrors(setup, held, rhs, zeros(TW, setup.q.n))...)
     status, estimate, kept = tally.status, Inf, 0
     u = Quad._unitRoundoff(T)
-    held = Quad._factorEqualities(setup.factor)
-    if status === :converged && formRounds > 0
-        x, kept, estimate, formed = Quad._refinedRounds(x, u, formRounds
-                                                        ) do z
-            _finished(through(_formErrors(setup, rhs, z)...), tally)
-        end
-        tally.products += formed
-    end
     if status === :converged && storedRounds > 0
         # (The errors at x moved onto the equalities' set in the wide type,
         # the correction with the move: as `_ruleSolve`.)
-        x, more, estimate, formed = Quad._refinedRounds(x, u, storedRounds
+        x, kept, estimate, formed = Quad._refinedRounds(x, u, storedRounds
                                                         ) do z
-            back = Quad._ontoSet(held, extendedType(T).(z), own)
-            δ = through(_storedErrors(setup, rhs, back)...)
+            back = Quad._ontoSet(held, TW.(z), own)
+            δ = through(_storedErrors(setup, held, rhs, back)...)
             _finished(T.((back .- z) .+ δ), tally)
         end
-        kept += more
         tally.products += formed
     end
     tally.status === :negativeCurvature && (status = tally.status)
-    if status === :converged && formRounds + storedRounds > 0
+    if status === :converged && storedRounds > 0
         status = estimate <= accuracy ? :converged : :unsettled
     end
     return _result(setup, x, w, tally, status, estimate, kept, workspace)
@@ -196,31 +230,29 @@ end
 innerMethod(T::Type; tolerance = sqrt(eps(real(T))), o...
             )::ConjugateGradient = ConjugateGradient(T; tolerance, o...)
 
-# The x of 𝒫x + U′(W U′ᴴx + force) + F′μ = rhs with F′ᴴx + offsets = 0 by
-# the elimination (the plan's steps 3 to 5; `force`, `offsets` nothing for
-# none), as `_throughRules` and `_applyPoint` have it at the other points.
+# The x of Ax + F′μ = r with F′ᴴx + offsets = 0 by the elimination (the
+# plan's steps 3 to 5; `offsets` nothing for none), r in the wide type.
+#
+# The columns' force stays in r, on the columns as stored, and is not taken
+# apart onto the factor as the merged solve's rounds have it
+# (`_splitErrors`): U′ is Q_U T_E to the working precision alone, and what a
+# stiff column's force σ leaves beside it, ε‖U′‖‖σ‖, H⁻¹ would divide by
+# the wall's eigenvalue.
 function _throughComplement(setup::ComplementSetup, cg, method, workspace,
-                            tally::Tally, rhs::Vector{T}, force, offsets
-                            )::Vector{T} where {T}
-    (; factor, W, B, Bt, QUt, F, restricted, projector) = setup
-    TW = extendedType(T)
-    n, p, k = setup.q.n, factor.p, size(factor.QE, 2)
-    lo = p+1:k
-    # The equalities' part, x_F = Q_F a_F, and rhs − 𝒫x_F.
-    a = zeros(TW, k)
-    r = TW.(rhs)
+                            tally::Tally, r::Vector{TW}, offsets
+                            )::Vector where {TW}
+    (; q, bare, factor, V, B, Bt, F, restricted, projector) = setup
+    T, n = eltype(q), q.n
+    p, k = factor.p, size(factor.QE, 2)
+    # The equalities' part, x_F = Q_F a_F, and r − Ax_F.
     xF = zeros(TW, n)
     if offsets !== nothing && !all(iszero, offsets)
-        a[1:p] .= .-solveTriangular(factor.TEw[1:p, 1:p], offsets;
-                                    upper = true, adjoint = true)
-        xF = Quad._timesWide(factor.QE[:, 1:p], a[1:p])
-        r = _explicitErrors(setup.bare, xF, rhs)
+        xF = Quad._timesWide(factor.QE[:, 1:p], .-solveTriangular(
+            factor.TEw[1:p, 1:p], TW.(offsets); upper = true, adjoint = true))
+        r = r .+ _quadraticErrors(q, bare, xF, zeros(T, n))
         tally.products += 1
     end
-    along = multiply(W, multiply(factor.TEw[1:p, lo]', a[1:p]))
-    force === nothing || (along .+= force)
-    gU = Quad._adjointWide(factor.QE[:, lo], QUt, r, TW) .-
-         multiply(factor.TEw[lo, lo], along)
+    gU = multiply(Matrix(V'), r)
     # K y = Π(r − BH⁻¹g_U), the right-hand side rounded once.
     g = reshape(r .- Quad._timesWide(B, _small(F, gU)), :, 1)
     Quad._ontoEqualities!(g, projector, false)
@@ -234,8 +266,8 @@ function _throughComplement(setup::ComplementSetup, cg, method, workspace,
     inner.direction === nothing ||
         (tally.direction = _complementDirection(setup, inner.direction))
     y = vec(Quad._ontoEqualities!(TW.(Y), projector, false))
-    a[lo] .= _small(F, gU .- Quad._adjointWide(B, Bt, y, TW))
-    return T.(xF .+ Quad._timesWide(factor.QE[:, lo], a[lo]) .+ y)
+    a = _small(F, gU .- Quad._adjointWide(B, Bt, y, TW))
+    return T.(xF .+ multiply(V, a) .+ y)
 end
 
 # =============================================================================
@@ -246,10 +278,14 @@ end
 # on the equalities' directions is H's plus K's on the complement. H's
 # eigenvalues are taken in the wide type, K's least one is bounded by
 # `method`, a check by products of the package's, on K held to Q_Eᴴy = 0.
-# The allowances: H is A on Q_U to δ_H = (units·ε + 2Δ)‖𝒫‖, with
-# Δ = ‖Q_EᴴQ_E − I‖ (S itself is exact in the coordinates dual to Q_E), and
-# K then to δ_H(1 + ‖BH⁻¹‖)². Not a proof: `units` is the split
-# certificate's allowance, not a bound derived for these products.
+# The allowances: H is A on V, of the quadratic as stored, to the rounding
+# of its terms in the wide type (`_termsRounding`, as the wall's span
+# has it; beside rule parts δ, the rule's products being the working
+# precision's), δ_H. K holds the working precision's rounding,
+# δ = (units·ε + 2Δ)‖𝒫‖ with Δ = ‖Q_EᴴQ_E − I‖, in 𝒫 and in B, and H's:
+# δ_K = δ(1 + 2g) + δ²‖H⁻¹‖ + δ_H g² with g = ‖H⁻¹Bᴴ‖. Not a proof:
+# `units` is the split certificate's allowance, not a bound derived for
+# these products.
 # Returns the verdict, :definite, :notConcave or :singular (not decided),
 # with what decided it, H's least eigenvalue, K's bracket and the products.
 function complementCheck(q::Quadratic;
@@ -261,8 +297,11 @@ function complementCheck(q::Quadratic;
     T = eltype(setup.q)
     m, k = size(B, 2), size(factor.QE, 2)
     G = Quad._onHost(multiply(factor.QE', factor.QE))
-    δH = Float64((units * eps(real(T)) + 2 * opnorm(G - I)) *
-                 normBound(bare))
+    δ = Float64((units * eps(real(T)) + 2 * opnorm(G - I)) * normBound(bare))
+    TW = eltype(H)
+    δH = Quad._spanArithmetic(bare) === T ? δ :
+         Float64(Quad._termsRounding(setup.q, setup.V, 8 *
+                                     (setup.q.n + k + 10) * eps(real(TW))))
     least = m == 0 ? Inf : Float64(minimum(first(hermitianEigen(H))))
     answer(verdict, by; bracket = (NaN, NaN), products = 0)::NamedTuple =
         (; verdict, by, least, δH, bracket,
@@ -270,9 +309,9 @@ function complementCheck(q::Quadratic;
     least < -δH && return answer(:notConcave, :H)
     least > δH || return answer(:singular, :H)
     k < setup.q.n || return answer(:definite, :H)
-    grown = m == 0 ? 0.0 :
-            Float64(opnorm(T.(_small(F, Matrix{eltype(H)}(B')))))
-    δK = δH * (1 + grown)^2
+    g = m == 0 ? 0.0 :
+        Float64(opnorm(T.(_small(F, Matrix{TW}(B')))))
+    δK = δ * (1 + 2g) + (m == 0 ? 0.0 : δ^2 / least) + δH * g^2
     check = Quad._definiteCheck(method, setup.K, nothing, rng, Workspace(),
                                 setup.restricted)
     bracket = Float64.(check.bracket)
@@ -290,13 +329,11 @@ _small(F, G::AbstractVecOrMat)::AbstractVecOrMat =
     isempty(G) ? G : Quad._luSolution(F, G)
 
 # rhs − 𝒫x (nothing: 𝒫's own right-hand side) in the wide type.
-# Misfit: `_explicitErrors` is the rule point's and reads `bare.rules` as a
-# list; without rule parts the package's `_refinedErrors` is the same.
-function _explicitErrors(bare::Quadratic{T}, x::AbstractVector, rhs
-                         )::Vector where {T}
-    bare.rules === nothing || return Quad._explicitErrors(bare, x, rhs)
-    return _wideErrors(bare, x, rhs)
-end
+# rhs − Ax of the quadratic as stored, in the wide type.
+_quadraticErrors(q::Quadratic, bare::Quadratic, x::AbstractVector, rhs
+                 )::Vector =
+    q.rules === nothing ? _wideErrors(q, x, rhs) :
+    Quad._ruleStoredErrors(q, x, rhs; bare)
 function _wideErrors(q::Quadratic{T}, x::AbstractVector, rhs
                      )::Vector where {T}
     wide(v)::Matrix = reshape(extendedType(T).(v), :, 1)
@@ -304,32 +341,16 @@ function _wideErrors(q::Quadratic{T}, x::AbstractVector, rhs
         q, nothing, wide(x), rhs === nothing ? nothing : wide(rhs))))
 end
 
-# The errors of x for the form on the basis, split as `_splitErrors` has
-# them: ρ₀, the force and the equalities' errors.
-# (Misfit: `_ruleErrors` is this, for a `_RulePoint` alone.)
-function _formErrors(setup::ComplementSetup, rhs, x::Vector{T}
-                     )::Tuple where {T}
-    r = _explicitErrors(setup.bare, x, rhs)
-    return Quad._splitErrors(setup.factor, setup.W, setup.f, T.(r), r, x,
-                             rhs === nothing)
-end
-
-# The errors of x, in the wide type, for the quadratic as stored, split the
-# same way: r = rhs − Ax, σ = T_E⁻¹Q_Eᴴr, ρ₀ = r − [F′ U′]σ, the force −σ.
-# (Misfit: `_ruleStoredSplit` and `_storedErrors` are this, each for its own
-# point's type.)
-function _storedErrors(setup::ComplementSetup, rhs, x::Vector{TW}
+# The errors of x, in the wide type, for the quadratic as stored:
+# r = rhs − Ax, and the equalities' (`held`, as `_factorEqualities` has
+# them), F′ᴴx, with φ′ for its own right-hand side.
+function _storedErrors(setup::ComplementSetup, held, rhs, x::Vector{TW}
                        )::Tuple where {TW}
-    (; q, bare, factor) = setup
-    T, p = eltype(q), factor.p
-    r = q.rules === nothing ? _wideErrors(q, x, rhs) :
-        Quad._ruleStoredErrors(q, x, rhs; bare)
-    (; U, Ut) = Quad._hostColumns(factor)
-    σ = solveTriangular(factor.TE, TW.(multiply(factor.QE', T.(r)));
-                        upper = true)
-    errors = Quad._adjointWide(U[:, 1:p], Ut[1:p, :], x, TW)
-    rhs === nothing && (errors .+= factor.φ)
-    return T.(r .- Quad._timesWide(U, σ)), .-σ[p+1:end], errors
+    r = _quadraticErrors(setup.q, setup.bare, x, rhs)
+    held === nothing && return r, nothing
+    errors = Quad._adjointWide(held.F, held.Ft, x, TW)
+    rhs === nothing && (errors .+= held.φ)
+    return r, errors
 end
 
 # A correction, or nothing where its inner solve did not converge.
@@ -340,20 +361,20 @@ _finished(δ::Vector, tally::Tally)::Union{Nothing, Vector} =
 # its least eigenvalue.
 function _softDirection(setup::ComplementSetup)::Vector
     values, vectors = hermitianEigen(setup.H)
-    v = eltype(setup.q).(vectors[:, argmin(values)])
-    direction = multiply(setup.factor.QE[:, setup.factor.p+1:end], v)
+    v = vectors[:, argmin(values)]
+    direction = eltype(setup.q).(multiply(setup.V, v))
     return direction ./ norm(direction)
 end
 
 # A direction d of negative curvature of K as one of A: Πd − Q_U H⁻¹BᴴΠd.
 function _complementDirection(setup::ComplementSetup, d::AbstractVector
                               )::Vector
-    (; factor, B, Bt, F, projector) = setup
+    (; V, B, Bt, F, projector) = setup
     T = eltype(setup.q)
     TW = extendedType(T)
     y = vec(Quad._ontoEqualities!(reshape(TW.(d), :, 1), projector, false))
     a = _small(F, Quad._adjointWide(B, Bt, y, TW))
-    direction = T.(y .- Quad._timesWide(factor.QE[:, factor.p+1:end], a))
+    direction = T.(y .- multiply(V, a))
     return direction ./ norm(direction)
 end
 
