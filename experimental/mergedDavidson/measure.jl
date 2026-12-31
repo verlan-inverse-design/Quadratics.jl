@@ -12,6 +12,7 @@
 #     method    TwoPathDavidson end to end, both ways (4)
 #     inverted  ShiftInvertDavidson without rule parts, both ways (4)
 #     long      TwoPathDavidson with a package side of many rows
+#     longCoupled   the same with couplings (5)
 #     deep      a shift with many entries of the diagonal below it (5)
 #     coupled   couplings on the package side, below and above the dense
 #               solve's rows (5)
@@ -35,8 +36,8 @@ const LeastEigen = MergedDavidson.MergedEigen
 
 # The shifted systems of the package side `Qy`: the package's, or with
 # `options` the merged points'.
-bordered(Qy, method) = _ShiftedSystems(Qy, method, Workspace(),
-                                       blockPlan(Qy; path = :whole))
+bordered(Qy, method)::_ShiftedSystems =
+    _ShiftedSystems(Qy, method, Workspace(), blockPlan(Qy; path = :whole))
 function merged(Qy, method; options...)::_ShiftedSystems
     systems = onMergedPoints(() -> _ShiftedSystems(Qy, method, Workspace());
                              options...)
@@ -223,7 +224,8 @@ function outcome(q, method, exact, normA, T, prefix::String)::NamedTuple
 end
 
 # The method on q as it is, on merged points, and on merged points with the
-# guard's bound at Inf, as one line's columns. `times`: whether to time.
+# guard's bound at Inf or with one round of correction, as one line's
+# columns. `times`: whether to time.
 function besides(q, method, T; exact = nothing, times::Bool = true
                  )::NamedTuple
     normA = Float64(Quadratics.normBound(q))
@@ -232,7 +234,9 @@ function besides(q, method, T; exact = nothing, times::Bool = true
                 onMergedPoints(() -> outcome(q, method, exact, normA, T,
                                              "m")),
                 onMergedPoints(() -> outcome(q, method, exact, normA, T,
-                                             "i"); amplification = Inf))
+                                             "i"); amplification = Inf),
+                onMergedPoints(() -> outcome(q, method, exact, normA, T,
+                                             "r"); rounds = 1))
     times || return row
     bTime, mTime = alternately(check, () -> onMergedPoints(check))
     return merge(row, (; bTime, mTime, ratio = mTime / bTime))
@@ -243,9 +247,10 @@ leastOf(q)::BigFloat = first(hermitianEigen(
 
 const OUTCOMES = (:bError, :mError, :bIterations, :mIterations, :bProducts,
                   :mProducts, :bSolves, :mSolves, :bCounts, :mCounts, :bOpen,
-                  :mOpen)
+                  :mOpen, :rError, :rIterations, :rProducts)
 const TIMED = (:bTime, :mTime, :ratio)
-const STATUSES = (:bStatus, :mStatus, :iStatus, :bHolds, :mHolds, :iHolds)
+const STATUSES = (:bStatus, :mStatus, :iStatus, :rStatus)
+const HOLDS = (:bHolds, :mHolds, :iHolds, :rHolds)
 
 function method()::Nothing
     table = Table("method")
@@ -255,7 +260,7 @@ function method()::Nothing
     end
     summarize(table, (:name,), (OUTCOMES..., TIMED...))
     summarize(table, (:T,), (OUTCOMES..., :iError, :iIterations, TIMED...))
-    tally(table, (:name,), STATUSES)
+    tally(table, (:name,), (STATUSES..., HOLDS...))
     return nothing
 end
 
@@ -273,18 +278,23 @@ function inverted()::Nothing
             q, ShiftInvertDavidson(T), T; exact)))
     end
     summarize(table, (:n,), (OUTCOMES..., :iError, TIMED...))
-    tally(table, (:n,), STATUSES)
+    tally(table, (:n,), (STATUSES..., HOLDS...))
     return nothing
 end
 
 # A package side of many rows: no reference; the two results beside each
 # other in ε‖A‖.
-function long()::Nothing
-    table = Table("long")
-    seed = 36_000
-    for rows in (100, 1000, 10_000), T in TYPES, rank in (4, 20)
+long()::Nothing = longer("long", (100, 1000, 10_000), (4, 20); seed = 36_000)
+# The same with couplings, on more rows than the dense solve takes: no way
+# of the points certifies a count there.
+longCoupled()::Nothing = longer("longCoupled", (300, 1000), (4,);
+                                seed = 42_000, couplings = true)
+function longer(name::String, sizes, ranks; seed::Integer, options...
+                )::Nothing
+    table = Table(name)
+    for rows in sizes, T in TYPES, rank in ranks
         seed += 1
-        q = longInstance(seed, T, rows; rank)
+        q = longInstance(seed, T, rows; rank, options...)
         Qmethod = TwoPathDavidson(T)
         line = besides(q, Qmethod, T)
         λ, μ = definiteCheck(q; method = Qmethod).λ,
@@ -293,7 +303,7 @@ function long()::Nothing
         record!(table, merge((; seed, rows, T, rank, apart), line))
     end
     summarize(table, (:rows, :rank), (:apart, OUTCOMES[3:end]..., TIMED...))
-    tally(table, (:rows,), STATUSES[1:3])
+    tally(table, (:rows,), STATUSES)
     return nothing
 end
 
@@ -312,9 +322,10 @@ function questionTimes(Qy, method, B, σ)::NamedTuple
 end
 
 # The package side of a long instance at a shift with a given part of its
-# diagonal below: half-way between two entries.
+# diagonal below: half-way between two entries, or one off either end.
 function between(d::AbstractVector, under::Integer)::Real
     sorted = sort(d)
+    under == 0 && return first(sorted) - 1
     under == length(d) && return last(sorted) + 1
     return (sorted[under] + sorted[under+1]) / 2
 end
@@ -342,10 +353,13 @@ function limited(name::String, sizes, parts; types = TYPES, seed::Integer,
                                   :point))
     return nothing
 end
-deep() = limited("deep", (100, 240), (0.0, 0.1, 0.5, 0.9, 1.0); seed = 37_000)
-coupled() = limited("coupled", (60, 240, 330), (0.0, 0.1, 0.5);
+deep()::Nothing =
+    limited("deep", (100, 240), (0.0, 0.1, 0.5, 0.9, 1.0); seed = 37_000)
+coupled()::Nothing =
+    limited("coupled", (60, 240, 330), (0.0, 0.1, 0.5);
                     seed = 38_000, couplings = true)
-most() = limited("most", (330,), (0.1, 0.5, 0.9, 1.0); seed = 39_000)
+most()::Nothing =
+    limited("most", (330,), (0.1, 0.5, 0.9, 1.0); seed = 39_000)
 
 # A stiff core: one more column over the package side's rows and the rule's,
 # at the stiffness given.
@@ -373,7 +387,7 @@ function stiff()::Nothing
     summarize(table, (:stiffness,), (
         :condition, OFFS..., OUTCOMES..., TIMED...))
     tally(table, (:stiffness,), (:bJudge, :own, :eliminated, :all,
-                                 STATUSES...))
+                                 STATUSES..., HOLDS...))
     return nothing
 end
 
@@ -390,7 +404,7 @@ function single()::Nothing
             q, TwoPathDavidson(T), T; exact = leastOf(q))))
     end
     summarize(table, (:T,), (OUTCOMES..., :iError, TIMED...))
-    tally(table, (:T,), STATUSES)
+    tally(table, (:T,), (STATUSES..., HOLDS...))
     return nothing
 end
 
@@ -438,6 +452,7 @@ end
 
 const DAVIDSON_MODES = Dict(
     "ask" => ask, "method" => method, "inverted" => inverted, "long" => long,
+    "longCoupled" => longCoupled,
     "deep" => deep, "coupled" => coupled, "most" => most, "stiff" => stiff,
     "single" => single, "sign" => sign_)
 setprecision(BigFloat, 256) do

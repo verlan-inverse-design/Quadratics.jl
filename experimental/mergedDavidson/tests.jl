@@ -7,9 +7,8 @@ using Quadratics: _countBelow, _packageSolve, _packageQuadratic, blockPlan
 const LeastEigen = MergedDavidson.MergedEigen
 
 # A package side's systems on merged points.
-merged(Qy, T; options...) = onMergedPoints(; options...) do
-    _ShiftedSystems(Qy, TwoPathDavidson(T), Workspace())
-end
+merged(Qy, T; options...)::_ShiftedSystems = onMergedPoints(
+    () -> _ShiftedSystems(Qy, TwoPathDavidson(T), Workspace()); options...)
 
 @testset "solves and counts at a shift ($T, couplings: $couplings)" for
         T in TYPES, couplings in (false, true)
