@@ -398,7 +398,9 @@ _isOnDevice(q::Quadratic)::Bool = _isOnDevice(_prototype(q))
 # are; a real vector over q's rows as a point takes it (a host Vector of
 # its own on the host, the device's array where it has the real type).
 (_hostDiagonal(q::Quadratic{T})::Vector{real(T)}) where {T} =
-    q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
+    q.D === nothing ? zeros(real(T), q.n) :
+    q.D.diag isa Vector{real(T)} ? copy(q.D.diag) :
+    Vector{real(T)}(Array(q.D.diag))
 (_rowsDiagonal(q::Quadratic{T})::AbstractVector{real(T)}) where {T} =
     !_isOnDevice(q) ? _hostDiagonal(q) :
     q.D === nothing ? fill!(similar(_prototype(q), real(T), q.n), 0) :
@@ -420,8 +422,9 @@ _workingQuadratic(q::Quadratic)::Quadratic = isMixed(q) ? _realification(q) : q
 # once. (The groups' offsets go by the force f, in the wide type.)
 function _ownSide(q::Quadratic{T})::AbstractVector{T} where {T}
     like = _prototype(q)
-    # (On a device without centres: b where it is.)
-    _isOnDevice(q) && q.offsets === nothing &&
+    # (Without centres: b where it is, which the sum in the wide type would
+    # return to the bit.)
+    q.offsets === nothing &&
         return _explicitLinear!(similar(like, T, q.n), q)
     return _movedTo(like, T.(_explicitLinear!(zeros(extendedType(T), q.n), q;
                                               on = _onHost)))

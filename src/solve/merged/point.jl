@@ -54,7 +54,8 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
         reading = _guardReading(setup, small, d̂; amplification)
         left, tied = reading.left, reading.tied
         swept == sweeps && break
-        higher = _raisedDiagonal(setup, small, d̂, reading; amplification,
+        higher = reading.quiet ? nothing :
+                 _raisedDiagonal(setup, small, d̂, reading; amplification,
                                  level = largest,
                                  final = swept == sweeps - 1, most)
         higher === nothing && break
@@ -483,17 +484,38 @@ function _guardReading(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
                        d̂::AbstractVector{RealT}; amplification::Real = 16
                        )::NamedTuple where {T, RealT}
     H, soft = _heldAgainst(small)
-    ρ, read, left, open = _amplified(setup, small, soft, d̂, H,
-                                     _tieNorm(small))
+    tie = _tieNorm(small)
+    # (`quiet`: no row is read, which is the rule. Every row is then
+    # amplified by two at the most and by its bound, the equalities leave
+    # all of each, and the largest of the bounds is that of the largest
+    # share: one pass over the rows that forms no array, where the
+    # readings are a dozen. Nothing is raised from such a reading under a
+    # bound of two or more.)
+    share = _largestShare(setup, d̂, opnorm(H, 1))
+    if amplification >= 2 && share <= RealT(1) / 2 &&
+       (iszero(tie) || _largestShare(setup, d̂, RealT(tie)) <= RealT(1) / 2)
+        return (; soft, quiet = true,
+                left = 1 / (1 - min(share, RealT(1) / 2)), tied = one(RealT))
+    end
+    ρ, read, left, open = _amplified(setup, small, soft, d̂, H, tie)
     rounding = 8 * size(setup.QE, 2) * eps(RealT)
     theirs = _unread(setup, read, open,
                      min(amplification, 1 / sqrt(rounding)))
     lost = _unread(setup, read, left) .& .!theirs
     ties = ifelse.(theirs, one(RealT), inv.(open))
     cores = ifelse.(theirs, one(RealT), ρ .* open)
-    return (; soft, ρ, read, readings = left, open, theirs, lost, ties, cores,
-            left = maximum(abs, cores), tied = maximum(ties))
+    return (; soft, quiet = false, ρ, read, readings = left, open, theirs,
+            lost, ties, cores, left = maximum(abs, cores),
+            tied = maximum(ties))
 end
+
+# The largest over the rows of ‖q_Eᵢ‖² · by / d̂ᵢ, a row's leverage in the
+# held factor against a small matrix's norm (`_amplified`'s `share`, each
+# row's as it is computed there), on the host: a reduction of the
+# broadcast, on a device too (`_columnMaxima`).
+(_largestShare(setup::_ColumnFactor{T, RealT}, d̂::AbstractVector{RealT},
+               by::RealT)::RealT) where {T, RealT} =
+    only(_onHost(_columnMaxima((ℓ, d) -> ℓ * by / d, setup.leverage, d̂)))
 
 # The norm of H with the cores taken out, P = diag(I, 0): its one block
 # that is not zero is N₁₁⁻¹ = T₁₁⁻¹T₁₁⁻ᴴ, of the equalities' columns (T_D's
