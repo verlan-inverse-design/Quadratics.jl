@@ -103,15 +103,20 @@
 # The subspaces up to which a quadratic with as many stored columns as free
 # rows is solved densely before anything else (`_DENSE_FIRST`), and up to
 # which the dense solve takes one more than half of whose rows would be
-# raised (`_DENSE_ROWS`). A dense solve in the wide type is of the order of
-# the cube of the subspace's dimension, in an arithmetic some twenty times
-# the working precision's: on seven columns it is 1.6 times the bordered
-# systems' solve at 12 rows, 12 times at 32 and 61 times at 64, where the
-# factored form stays at one (developer notes §6, "The merged solve"). It
-# is the faster where the columns' basis is most of a solve, as many
-# columns as rows on a dozen rows or so (a dual solve's slots), and it is
-# the solve where nearly every row is raised.
-const _DENSE_FIRST = 16
+# raised (`_DENSE_ROWS`). The dense point forms its matrix in the wide
+# type, of the order of the cube of the subspace's dimension, and solves
+# by refinement on its factorization in the working precision. On one
+# block of n rows under n columns with a positive core, the merged solve
+# with one right-hand side took 0.15 ms by the dense point against 0.22 by
+# the factored one at 12 rows, 0.96 against 1.35 at 32, 2.5 against 2.5 at
+# 48 and 5.3 against 5.1 at 64; with 8 or 40 right-hand sides the dense
+# point was the faster up to 96 rows (16 ms against 33 with 8, 20 against
+# 123 with 40), and with half or a quarter as many columns as rows the
+# factored point was the faster with one (experimental/mergedScaling, the
+# study `dense`; efficiency cores at work, indications). It is the faster
+# where the columns' basis is most of a solve (a dual solve's slots), and
+# it is the solve where nearly every row is raised.
+const _DENSE_FIRST = 48
 const _DENSE_ROWS = 256
 
 # The point of q: with rule parts, the rule's (`_rulePoint`); the dense one
