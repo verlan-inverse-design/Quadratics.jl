@@ -220,7 +220,8 @@ end
     @test leftToBordered(B.to(Quadratic{T}(
         2m; D = Diagonal(RealT.(1 .+ rand(rng, 2m))),
         couplings = PointwiseCoupling(1, 2, rnd(rng, T, m) ./ 8),
-        lowRank = LowRank(rnd(rng, T, m, 1), T(2); support = [1]),
+        lowRank = LowRank(rnd(rng, T, m, 1), Matrix{T}(2I, 1, 1);
+                          support = [1]),
         blockSizes = [m, m])))
     # Equalities that leave no direction are refused, as without it.
     none = B.to(Quadratic{T}(3; D = Diagonal(RealT[1, 2, 3]),
@@ -253,8 +254,10 @@ end
         L, v = wallLagrangian(rng, T, B.to; equalities, sign = -1)
         slot = L.evalSlots[1]
         ref = heldReference(slot.quadratic)
-        setup = SolveSetup()
         for wall in (nothing, B.to(v))
+            # (A setup for each: on a device a factor kept without a span is
+            # refused by the merged solve's parts beside one, on the host.)
+            setup = SolveSetup()
             solve!(L, 1; method = DirectSolve(T; merged = true), setup, wall)
             result = definiteCheck!(L, 1; method, setup, wall)
             @test haskey(result.details, :merged)

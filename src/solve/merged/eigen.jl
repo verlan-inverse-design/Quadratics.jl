@@ -183,8 +183,7 @@ function _enclosure(q::Quadratic{T}, w::AbstractVecOrMat;
      last(least) <= _EIGEN_LIMITS.clustered) ||
         return _enclosed(ritz, β, tries, misses)
     σ, K = least
-    W = _blockNear(points, method, RealT(first(ritz.θ)),
-                   reshape(_onHost(w), q.n, :), K)
+    W = _blockNear(points, method, RealT(first(ritz.θ)), K)
     W === nothing && return _enclosed(ritz, nothing, tries, misses)
     ritz = _ritzValues(q, W)
     return _enclosed(ritz, σ > last(ritz.θ) ? σ : nothing, tries, misses)
@@ -224,19 +223,20 @@ function _enclosed(ritz::NamedTuple, β, tries::Int, misses::Int)::NamedTuple
             tries, misses, status = enclosed ? :enclosed : :open)
 end
 
-# A block of K columns near the span of the K least eigenvectors: w with
-# random columns, after the method's steps of inverse iteration at the
-# point its tolerance below θ; nothing without a point there.
+# A block of K columns near the span of the K least eigenvectors: random
+# columns after the method's steps of inverse iteration at the point its
+# tolerance below θ; nothing without a point there. (All of them drawn, and
+# none the vector at hand: a search that started from the same generator's
+# first column has that column's direction already, and beside it the
+# column adds nothing.)
 function _blockNear(points::_EigenPoints, method::DirectEigen, θ::Real,
-                    w::AbstractMatrix, K::Int
-                    )::Union{Nothing, AbstractMatrix}
+                    K::Int)::Union{Nothing, AbstractMatrix}
     q = points.quadratic
     σ = θ - real(eltype(q))(method.tolerance) * _windowScale(q)
     point = _pointAt!(points, σ)
     point isa Symbol && return nothing
     solve = _solverAt(points, point, σ)
-    W = hcat(w, _randomBlock(Xoshiro(0), _prototype(q), eltype(q), q.n,
-                             K - size(w, 2)))
+    W = _randomBlock(Xoshiro(0), _prototype(q), eltype(q), q.n, K)
     for _ in 1:max(method.inverseIterations, 1)
         W = _orthonormalColumns(solve(W))
         (W === nothing || size(W, 2) < K || !all(isfinite, W)) &&
