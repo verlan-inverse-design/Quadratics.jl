@@ -67,10 +67,13 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
     status === :open && return :counts
     # (The span as it was named, in a copy, as a wall's setup keeps its
     # own: a caller's array may be written since, a slot's wall direction
-    # by a check.)
+    # by a check. The certificates' projector is that of the equalities'
+    # columns made even, as the bordered systems' is, of the solved form:
+    # of columns far down the range the Gram matrix is zero, and the
+    # certificate of a solution that was right threw out of the solve.)
     return _MergedSetup(point, working, method,
                         Float64(_pointNormBound(point, working)),
-                        _equalityProjector(working),
+                        _equalityProjector(_evenColumns(working)),
                         wall === nothing ? nothing : copy(wall),
                         negativeCount, status, reformations,
                         _factorColumns(point, working))
@@ -81,35 +84,91 @@ end
 # method's rounds (`refinementSteps`), and the certificates of what it
 # returns, taken as every solve's are, from the quadratic's own parts
 # (`_solutionCertificates`). The status is the setup's, from its count,
-# and :unsettled in place of :converged where the residual shows the
-# solution lost; where a rule block is solved by iterations it is the
+# and :unsettled in place of :converged where the solution is left open
+# (`_solutionOpen`); where a rule block is solved by iterations it is the
 # residual's, as the bordered systems' is (`_residualStatus`); and
 # :singular where the solution is not finite. `q`: the quadratic as given.
+#
+# A solution that the rounds leave open is handed on as the bordered
+# systems' refinement hands on what it does not settle: it is the whole
+# quadratic's in the extended type, where that costs little (`_handedOn!`),
+# and `details` then has `refinement` beside `merged`, as theirs states
+# such a solve: what cancelled, no rounds, and the outcome, :extended, or
+# :unsettled where that type's own refinement did not settle it either.
 function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
                        method::DirectSolve, q::Quadratic, W,
                        workspace::Workspace; projector = nothing,
                        given::Quadratic = q,
                        accuracy::Union{Nothing, Real} = nothing
                        )::SolveResult
-    (; point, quadratic, negativeCount) = setup
+    (; point, quadratic, negativeCount, status) = setup
     Wmatrix = _columns(quadratic, W)
     X = _asMatrix(Xout)
     taken, (_, residual, equalityError) =
         _settledSolve!(X, setup, method, Wmatrix, workspace)
-    status = _residualStatus(setup, method, residual, setup.status)
-    return SolveResult(Xout, status, residual, taken.rounds + taken.stored,
-                       size(X, 2) + taken.products, nothing, negativeCount,
+    open = _solutionOpen(setup, method, residual, taken)
+    details = (; merged = merge(point.done, taken))
+    products = size(X, 2) + taken.products
+    # (Compiled when a solve first comes to it: behind it is the whole
+    # solve in the extended type, which few solves need.)
+    handed = open ? Base.inferencebarrier(_handedOn!)(
+        X, setup, method, q, Wmatrix)::Union{Nothing, NamedTuple} : nothing
+    if handed !== nothing
+        _, residual, equalityError = _solutionCertificates(
+            quadratic, X, Wmatrix, setup.projector, setup.normA, workspace,
+            :mergedErrors)
+        products += size(X, 2)
+        open = handed.outcome === :unsettled
+        handed.counted === nothing ||
+            ((; negativeCount, status) = handed.counted)
+        refinement = (; cancellation = Float64(taken.cancellation),
+                      rounds = 0, handed.outcome)
+        details = merge(details, (; refinement))
+    end
+    return SolveResult(Xout,
+                       _residualStatus(setup, method, residual, status, open),
+                       residual, taken.rounds + taken.stored, products,
+                       nothing, negativeCount,
                        _setupFactorizationError(setup),
                        _setupCoreRank(setup), equalityError,
-                       _setupReformations(setup),
-                       (; merged = merge(point.done, taken)))
+                       _setupReformations(setup), details)
+end
+
+# The solutions X of a merged setup that its rounds leave open
+# (`_solutionOpen`), for the right-hand sides W (nothing: q's own), as the
+# whole quadratic's in the extended type, on the host, where that costs
+# little (`_solvedInExtended`, the bordered systems' refinement's last
+# resort, which solves and refines there as any solve of that type is, and
+# hands on in its turn): into X, with the outcome, :extended or
+# :unsettled, and the count taken there where the setup's is open. Nothing
+# where it is not taken: without rounds asked for, with rule parts (whose
+# errors the extended type does not reach), beside a wall's span (that
+# solve would need the span's part made for it), for the cost, or where
+# the extended solve breaks down or refuses the quadratic (it is the
+# bordered systems' while the merged solve declines the wide types: a
+# solution that is left open is not an error).
+function _handedOn!(X::AbstractMatrix{T}, setup::_MergedSetup,
+                    method::DirectSolve, q::Quadratic, W
+                    )::Union{Nothing, NamedTuple} where {T}
+    (method.refinementSteps > 0 && q.rules === nothing &&
+     setup.span === nothing) || return nothing
+    whole = try
+        _solvedInExtended(method, setup, q, _movedTo(T[], q),
+                          W === nothing ? nothing : Array(W), real(T))
+    catch err
+        err isa Union{SingularException, ArgumentError} || rethrow()
+        nothing
+    end
+    whole === nothing && return nothing
+    _copyColumns!(X, axes(X, 2), whole.X)
+    return (; whole.outcome, whole.counted)
 end
 
 # The solve of a caller's columns from a merged setup, AZ = G (a Lagrangian's
 # evaluation slot's, src/qcqp/slots.jl), reported as the split solve of the
 # bordered systems reports its own (`_splitSolveCertified!`): the status
-# :converged (:unsettled where the residual shows a solution lost; the
-# residual's where a rule block is solved by iterations,
+# :converged (:unsettled where the solution is left open, `_solutionOpen`;
+# the residual's where a rule block is solved by iterations,
 # `_residualStatus`), or :singular where the solution is not finite, and
 # no count, the setup's being its own solve's. For a refinement's
 # `correction`, G the errors of solutions, no round is taken, and with the
@@ -135,7 +194,8 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
             _settledSolve!(Z, setup, method, columns, workspace)
     end
     status = correction ? (isfinite(residual) ? :converged : :singular) :
-             _residualStatus(setup, method, residual, :converged)
+             _residualStatus(setup, method, residual, :converged,
+                             _solutionOpen(setup, method, residual, taken))
     return SolveResult(Z, status, residual, taken.rounds + taken.stored,
                        size(Z, 2) + taken.products, nothing,
                        nothing, _setupZeroShiftError(setup), nothing,
@@ -150,27 +210,43 @@ end
 # beyond it, as the direct solve of the bordered systems reports such a
 # solve (`_directSolve!`, src/solve/direct/solve.jl); and for any other
 # setup `otherwise`, with :unsettled in place of :converged where the
-# residual shows the solution lost: above `_LOST` roundings, as the
-# bordered systems' solve reads a residual (src/solve/refinement.jl), whose
-# status is :unsettled then too.
+# solution is left `open` (`_solutionOpen`), as the bordered systems'
+# status is :unsettled where their refinement leaves one.
 function _residualStatus(setup::_MergedSetup, method::DirectSolve,
-                         residual::Real, otherwise::Symbol)::Symbol
+                         residual::Real, otherwise::Symbol, open::Bool
+                         )::Symbol
     isfinite(residual) || return :singular
     _setupInexact(setup) && return _inexactStatus(residual, method)
-    lost = residual > _LOST * eps(real(eltype(setup.quadratic)))
-    return otherwise === :converged && lost ? :unsettled : otherwise
+    return otherwise === :converged && open ? :unsettled : otherwise
+end
+
+# Whether a solve from a merged setup leaves a solution open, by its largest
+# `residual` and what the point's solve `taken` reports. A residual above
+# `_LOST` roundings shows a solution lost, as the bordered systems' solve
+# reads one (src/solve/refinement.jl). And where rounds were asked for, a
+# solution whose sum cancels is open where they leave more than as many
+# roundings of it (`open`, `_pointRounds`): the residual is measured
+# against the right-hand side, and of a solution that is small against it
+# says nothing. Never where a rule block is solved by iterations, whose
+# residual the method's `ruleTolerance` judges, nor of a solution that is
+# not finite.
+function _solutionOpen(setup::_MergedSetup, method::DirectSolve,
+                       residual::Real, taken::NamedTuple)::Bool
+    (isfinite(residual) && !_setupInexact(setup)) || return false
+    lost = _LOST * eps(real(eltype(setup.quadratic)))
+    return residual > lost || method.refinementSteps > 0 && taken.open > lost
 end
 
 # The solves of a merged setup for the right-hand sides `columns` (nothing:
 # the quadratic's own), into X, with the method's rounds, and their
 # certificates (`_solutionCertificates`). Where rounds were asked for and
-# the residual still shows a solution lost (`_residualStatus`), the rounds
-# go on while they contract, `_EXTENDED_ROUNDS` at the most, as the
-# refinement of the bordered systems' solve does in twice the working
-# precision, and what they reach is kept where its residual is the
-# smaller. Not where a rule block is solved by iterations, whose residual
-# the method's `ruleTolerance` judges. Returns what the solves took and the
-# certificates.
+# they leave a solution open (`_solutionOpen`), the rounds go on while they
+# contract, `_EXTENDED_ROUNDS` at the most, as the refinement of the
+# bordered systems' solve does in twice the working precision, and what
+# they reach is kept where it is the better: of a solution that the
+# residual shows lost, where its residual is the smaller; of one whose sum
+# cancels, where less of it is left open at a residual that is not lost.
+# Returns what the solves took and the certificates.
 function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
                         method::DirectSolve, columns, workspace::Workspace
                         )::Tuple
@@ -182,16 +258,18 @@ function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
                                 rounds = method.refinementSteps)
     X .= _asMatrix(solved)
     certificates = certified()
-    lost = _LOST * eps(real(eltype(setup.quadratic)))
     if 0 < method.refinementSteps < _EXTENDED_ROUNDS &&
-       !_setupInexact(setup) && lost < certificates[2] < Inf
+       _solutionOpen(setup, method, certificates[2], taken)
         asked = copy(X)
         again, more = _pointSolve(point, quadratic, columns;
                                   rounds = _EXTENDED_ROUNDS)
         X .= _asMatrix(again)
         settled = certified()
         products = taken.products + more.products + size(X, 2)
-        if settled[2] < certificates[2]
+        lost = _LOST * eps(real(eltype(quadratic)))
+        better = certificates[2] > lost ? settled[2] < certificates[2] :
+                 settled[2] <= lost && more.open < taken.open
+        if better
             taken, certificates = merge(more, (; products)), settled
         else
             X .= asked

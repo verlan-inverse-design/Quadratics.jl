@@ -172,10 +172,21 @@ system.
   have no part in it (there is no small set and no compression), but
   beside rule parts, where they are those of the solve of the pointwise
   part and the rule blocks. A solve's `accuracy` is not read. A residual
-  above 16ε shows a solution lost, as it does to the unmerged method: the
-  rounds, where any were asked for, then go on while they contract, and
-  the status is `:unsettled` in place of `:converged` where the residual
-  stays there. `details.merged.estimate` is the last correction's size
+  above 16ε shows a solution lost, as it does to the unmerged method. Of
+  a solution that is small against its right-hand side the residual says
+  nothing: where rounds were asked for, such a solution is left open
+  where the rounds leave more than 16ε of it, or where twice the working
+  precision cannot show less (`details.merged.cancellation` is how far
+  the sum that forms x cancels, and `open` what is left of the columns
+  that cancel). The rounds then go on while they contract. A solution
+  that they still leave open is the whole quadratic's in the extended
+  type where that costs little, as the unmerged method's refinement
+  hands on what it does not settle: `details` then has `refinement`
+  beside `merged`, with the outcome `:extended`. The status is
+  `:unsettled` in place of `:converged` where neither settles it. A
+  solution that is zero (a right-hand side that the equalities take, a
+  linear part that the offsets cancel) is returned as zero, without a
+  round. `details.merged.estimate` is the last correction's size
   relative to x (`Inf` without rounds).
   A result then reads so: `coreRank` is the rank of the factor groups'
   columns, the equalities' and a span's among them, as the columns' factor

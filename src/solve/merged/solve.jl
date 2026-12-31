@@ -325,8 +325,8 @@ function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
 end
 
 # x of a quadratic in parts: each part's own, on its rows; what the solves
-# took, the least of the rounds kept, the most of the estimate and of the
-# cancellation, and the sums of the rest.
+# took, the least of the rounds kept, the most of the estimate, of the
+# cancellation and of what the rounds leave open, and the sums of the rest.
 function _pointSolve(point::_SplitPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false)::Tuple
@@ -350,6 +350,7 @@ function _pointSolve(point::_SplitPoint, q::Quadratic,
                stored = minimum(t -> t.stored, takens),
                estimate = maximum(t -> t.estimate, takens),
                cancellation = maximum(t -> t.cancellation, takens),
+               open = maximum(t -> t.open, takens),
                products = sum(t -> t.products, takens),
                steps = sum(t -> t.steps, takens),
                widened = sum(t -> t.widened, takens))

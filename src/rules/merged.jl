@@ -268,7 +268,10 @@ end
 # a matrix's columns), with the rounds (`_ruleSolve`). `rounds`, `stored`:
 # the rounds kept of each kind (the fewest of the columns);
 # `cancellation`: the most that a column's step cancelled; `products`: the
-# errors formed for the rounds, over all the columns.
+# errors formed for the rounds, over all the columns. (`open`: zero, here
+# and at a rule's span point: what a factored point's rounds leave open of
+# a solution whose sum cancels, `_pointRounds`, is not read beside rule
+# parts.)
 function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
                      rounds::Integer = 0, complement::Bool = false
@@ -293,7 +296,7 @@ function _pointSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
         x = w isa AbstractMatrix ? X : vec(X)
     end
     return x, (; rounds = kept, stored = later, estimate, cancellation,
-               products, steps = 0, widened = 1)
+               open = 0.0, products, steps = 0, widened = 1)
 end
 
 # The count at a rule point (on the equalities' subspace), from the
@@ -558,5 +561,5 @@ function _ruleSpanSolve(point::_SpanPoint, q::Quadratic{T},
         x = w isa AbstractMatrix ? X : vec(X)
     end
     return x, (; rounds = kept, stored = kept, estimate, cancellation,
-               products, steps = 0, widened = 1)
+               open = 0.0, products, steps = 0, widened = 1)
 end
