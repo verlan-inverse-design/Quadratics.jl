@@ -105,7 +105,8 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
 - `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
-  refining it did not settle it, `details` below); `:notConcave` (direct: A
+  refining it did not settle it, `details` below; the merged solve: a
+  residual that its rounds leave above 16ε); `:notConcave` (direct: A
   has an eigenvalue below −singularTolerance·d_max, so x is a stationary
   point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,

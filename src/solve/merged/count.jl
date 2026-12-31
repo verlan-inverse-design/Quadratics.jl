@@ -146,9 +146,7 @@ function _countModel(point::_FactoredPoint{T, RealT, TW};
                      extra::Float64 = 0.0
                      )::Union{Nothing, NamedTuple} where {T, RealT, TW}
     (; setup, d, d̂, raised, small, form) = point
-    (setup.rung === :basis && form !== nothing &&
-     point.pointwise === nothing && point.done.factor === :held) ||
-        return nothing
+    _hasCountModel(point) || return nothing
     u, uw = _boundRoundoff(T), _wideRoundoff(TW)
     n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
     m = k - p
@@ -283,6 +281,33 @@ function _modelCount(model::NamedTuple, σ::Real)::Union{Nothing, _Count}
     low <= high || return nothing
     return _Count(low, low, high)
 end
+
+# Whether a point has what its certificate stands on (`_countModel`): a
+# factor read off the basis in one pass, the point's factor Cholesky's own,
+# and no couplings (the certificate does not hold the error of the
+# pointwise factorization, in whose basis the point is made then).
+_hasCountModel(point::_FactoredPoint)::Bool =
+    point.setup.rung === :basis && point.form !== nothing &&
+    point.pointwise === nothing && point.done.factor === :held
+
+# Whether a point has a way to certify a count that the quadratic's parts
+# do not give by themselves (`_definiteFloor`): its own certificate, or the
+# dense solve in the wide type, which takes the subspaces of `_DENSE_ROWS`
+# directions at the most (`_pointCounter`). A point with neither leaves
+# such a count open, and the status read from it is :singular whatever the
+# quadratic: a setup whose status is left so declines (`_mergedSetup`). (A
+# rule's point has no certified count; its status goes by its own rule,
+# `_ruleStatus`.)
+_certifiesCounts(point::_FactoredPoint, q::Quadratic)::Bool =
+    _hasCountModel(point) ||
+    _directionCount(_workingQuadratic(q)) <= _DENSE_ROWS
+_certifiesCounts(point::_HostPoint, q::Quadratic)::Bool =
+    _certifiesCounts(point.point, point.quadratic)
+_certifiesCounts(point::_SplitPoint, q::Quadratic)::Bool =
+    all(part -> _certifiesCounts(part.point, part.quadratic), point.parts)
+_certifiesCounts(point::_SpanPoint, q::Quadratic)::Bool =
+    _certifiesCounts(point.inner, point.held)
+_certifiesCounts(point, q::Quadratic)::Bool = true
 
 # The count below a shift by the point at the shifted diagonal, on the same
 # factor: the point's own certificate there, with the rounding of the

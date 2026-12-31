@@ -40,11 +40,15 @@ _takesColumns(q::Quadratic, W)::Bool =
 # and the status that it gives; where the merged solve declines, why:
 # :eltype for an element type beyond the machine's floats (the small
 # systems are solved in twice the working precision, which is a type of the
-# hardware's or the package's double words only for those), and else what
-# the point's making says (`_mergedPoint`). A pointwise part that is not
-# finite is refused as the bordered systems refuse it (`_checkFinite`)
-# before a point is made, and so are columns and cores where their Gram
-# matrix is read (`_checkFiniteForm`).
+# hardware's or the package's double words only for those); :counts where
+# the status's counts leave it open (:singular) at a point that had no way
+# to certify one (`_certifiesCounts`: beside couplings, beyond the
+# directions that the dense solve takes), since that status says nothing
+# of the quadratic; and else what the point's making says
+# (`_mergedPoint`). A pointwise part that is not finite is refused as the
+# bordered systems refuse it (`_checkFinite`) before a point is made, and
+# so are columns and cores where their Gram matrix is read
+# (`_checkFiniteForm`).
 function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
                       held::Union{Nothing, _HeldFactor} = nothing
                       )::Union{Symbol, _MergedSetup}
@@ -58,6 +62,8 @@ function _mergedSetup(method::DirectSolve, q::Quadratic; wall = nothing,
     working = _workingQuadratic(q)
     negativeCount, status, reformations =
         _mergedStatus(point, working, method; wall, held)
+    status === :singular && !_certifiesCounts(point, working) &&
+        return :counts
     # (The span as it was named, in a copy, as a wall's setup keeps its
     # own: a caller's array may be written since, a slot's wall direction
     # by a check.)
@@ -73,10 +79,11 @@ end
 # for x⊛ or a vector W, otherwise a matrix): the solve at the point with the
 # method's rounds (`refinementSteps`), and the certificates of what it
 # returns, taken as every solve's are, from the quadratic's own parts
-# (`_solutionCertificates`). The status is the setup's, from its count;
-# where a rule block is solved by iterations it is the residual's, as the
-# bordered systems' is (`_residualStatus`); and :singular where the
-# solution is not finite. `q`: the quadratic as given.
+# (`_solutionCertificates`). The status is the setup's, from its count,
+# and :unsettled in place of :converged where the residual shows the
+# solution lost; where a rule block is solved by iterations it is the
+# residual's, as the bordered systems' is (`_residualStatus`); and
+# :singular where the solution is not finite. `q`: the quadratic as given.
 function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
                        method::DirectSolve, q::Quadratic, W,
                        workspace::Workspace; projector = nothing,
@@ -86,12 +93,8 @@ function _directSolve!(Xout::AbstractVecOrMat, setup::_MergedSetup,
     (; point, quadratic, negativeCount) = setup
     Wmatrix = _columns(quadratic, W)
     X = _asMatrix(Xout)
-    solved, taken = _pointSolve(point, quadratic, Wmatrix;
-                                rounds = method.refinementSteps)
-    X .= _asMatrix(solved)
-    residuals, residual, equalityError = _solutionCertificates(
-        quadratic, X, Wmatrix, setup.projector, setup.normA, workspace,
-        :mergedErrors)
+    taken, (_, residual, equalityError) =
+        _settledSolve!(X, setup, method, Wmatrix, workspace)
     status = _residualStatus(setup, method, residual, setup.status)
     return SolveResult(Xout, status, residual, taken.rounds + taken.stored,
                        size(X, 2) + taken.products, nothing, negativeCount,
@@ -104,7 +107,8 @@ end
 # The solve of a caller's columns from a merged setup, AZ = G (a Lagrangian's
 # evaluation slot's, src/qcqp/slots.jl), reported as the split solve of the
 # bordered systems reports its own (`_splitSolveCertified!`): the status
-# :converged (the residual's where a rule block is solved by iterations,
+# :converged (:unsettled where the residual shows a solution lost; the
+# residual's where a rule block is solved by iterations,
 # `_residualStatus`), or :singular where the solution is not finite, and
 # no count, the setup's being its own solve's. For a refinement's
 # `correction`, G the errors of solutions, no round is taken, and with the
@@ -118,15 +122,17 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
                          )::SolveResult
     (; point, quadratic) = setup
     columns = _columns(quadratic, G)
-    solved, taken = correction ?
-        _pointSolve(point, quadratic, columns; rounds = 0,
-                    complement = true) :
-        _pointSolve(point, quadratic, columns;
-                    rounds = method.refinementSteps)
-    Z .= _asMatrix(solved)
-    _, residual, equalityError = _solutionCertificates(
-        quadratic, Z, columns, setup.projector, setup.normA, workspace,
-        :mergedErrors)
+    if correction
+        solved, taken = _pointSolve(point, quadratic, columns; rounds = 0,
+                                    complement = true)
+        Z .= _asMatrix(solved)
+        _, residual, equalityError = _solutionCertificates(
+            quadratic, Z, columns, setup.projector, setup.normA, workspace,
+            :mergedErrors)
+    else
+        taken, (_, residual, equalityError) =
+            _settledSolve!(Z, setup, method, columns, workspace)
+    end
     status = correction ? (isfinite(residual) ? :converged : :singular) :
              _residualStatus(setup, method, residual, :converged)
     return SolveResult(Z, status, residual, taken.rounds + taken.stored,
@@ -141,13 +147,57 @@ end
 # are inexact, a rule block being solved by iterations, :converged for a
 # residual of at most the method's `ruleTolerance` and :maxIterations
 # beyond it, as the direct solve of the bordered systems reports such a
-# solve (`_directSolve!`, src/solve/direct/solve.jl); `otherwise` for any
-# other setup.
+# solve (`_directSolve!`, src/solve/direct/solve.jl); and for any other
+# setup `otherwise`, with :unsettled in place of :converged where the
+# residual shows the solution lost: above `_LOST` roundings, as the
+# bordered systems' solve reads a residual (src/solve/refinement.jl), whose
+# status is :unsettled then too.
 function _residualStatus(setup::_MergedSetup, method::DirectSolve,
                          residual::Real, otherwise::Symbol)::Symbol
     isfinite(residual) || return :singular
-    _setupInexact(setup) || return otherwise
-    return _inexactStatus(residual, method)
+    _setupInexact(setup) && return _inexactStatus(residual, method)
+    lost = residual > _LOST * eps(real(eltype(setup.quadratic)))
+    return otherwise === :converged && lost ? :unsettled : otherwise
+end
+
+# The solves of a merged setup for the right-hand sides `columns` (nothing:
+# the quadratic's own), into X, with the method's rounds, and their
+# certificates (`_solutionCertificates`). Where rounds were asked for and
+# the residual still shows a solution lost (`_residualStatus`), the rounds
+# go on while they contract, `_EXTENDED_ROUNDS` at the most, as the
+# refinement of the bordered systems' solve does in twice the working
+# precision, and what they reach is kept where its residual is the
+# smaller. Not where a rule block is solved by iterations, whose residual
+# the method's `ruleTolerance` judges. Returns what the solves took and the
+# certificates.
+function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
+                        method::DirectSolve, columns, workspace::Workspace
+                        )::Tuple
+    (; point, quadratic) = setup
+    certified()::Tuple = _solutionCertificates(
+        quadratic, X, columns, setup.projector, setup.normA, workspace,
+        :mergedErrors)
+    solved, taken = _pointSolve(point, quadratic, columns;
+                                rounds = method.refinementSteps)
+    X .= _asMatrix(solved)
+    certificates = certified()
+    lost = _LOST * eps(real(eltype(setup.quadratic)))
+    if 0 < method.refinementSteps < _EXTENDED_ROUNDS &&
+       !_setupInexact(setup) && lost < certificates[2] < Inf
+        asked = copy(X)
+        again, more = _pointSolve(point, quadratic, columns;
+                                  rounds = _EXTENDED_ROUNDS)
+        X .= _asMatrix(again)
+        settled = certified()
+        products = taken.products + more.products + size(X, 2)
+        if settled[2] < certificates[2]
+            taken, certificates = merge(more, (; products)), settled
+        else
+            X .= asked
+            taken = merge(taken, (; products))
+        end
+    end
+    return taken, certificates
 end
 
 # The count of A's negative eigenvalues (on the equalities' subspace) that
