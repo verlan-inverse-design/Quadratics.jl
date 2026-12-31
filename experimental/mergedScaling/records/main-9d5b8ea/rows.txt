@@ -1,0 +1,17 @@
+rows: 4 Julia threads, 1 of BLAS, the least of 3 calls; load 9.67 10.15 11.23 9/1188 239735
+rows: 1000                         merged, no plan                    0.0005 s        1.9 MiB  converged  merged  residual 1.8e-17
+rows: 1000                         merged, the package's plan         0.0005 s        1.9 MiB  converged  merged  residual 1.8e-17
+rows: 1000                         bordered, whole path               0.0001 s        0.1 MiB  converged  other   residual 3.8e-17
+rows: 1000                         bordered, the package's plan       0.0001 s        0.1 MiB  converged  other   residual 3.8e-17
+rows: 10000                        merged, no plan                    0.0044 s       17.6 MiB  converged  merged  residual 7.8e-18
+rows: 10000                        merged, the package's plan         0.0041 s       17.6 MiB  converged  merged  residual 7.8e-18
+rows: 10000                        bordered, whole path               0.0007 s        1.5 MiB  converged  other   residual 1.5e-17
+rows: 10000                        bordered, the package's plan       0.0007 s        1.5 MiB  converged  other   residual 1.5e-17
+rows: 100000                       merged, no plan                    0.0617 s      174.4 MiB  converged  merged  residual 4.1e-18
+rows: 100000                       merged, the package's plan         0.0496 s      174.4 MiB  converged  merged  residual 4.1e-18
+rows: 100000                       bordered, whole path               0.0041 s        6.7 MiB  converged  other   residual 6.2e-18
+rows: 100000                       bordered, the package's plan       0.0038 s        6.7 MiB  converged  other   residual 6.2e-18
+rows: 1000000                      merged, no plan                    0.6414 s     1741.4 MiB  converged  merged  residual 1.5e-18
+rows: 1000000                      merged, the package's plan         0.6572 s     1741.4 MiB  converged  merged  residual 1.5e-18
+rows: 1000000                      bordered, whole path               0.0444 s       48.8 MiB  converged  other   residual 1.6e-18
+rows: 1000000                      bordered, the package's plan       0.0462 s       48.8 MiB  converged  other   residual 1.6e-18

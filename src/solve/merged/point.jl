@@ -2,11 +2,13 @@
 
 # The point of a setup at the diagonal d and the core and force W, f on the
 # setup's columns (`_factorCore`); or :unsupported (no positive entry in the
-# diagonal), :dense (more than `most` rows would be raised: half of them
-# unless the caller says otherwise), or :singular (the columns' factor at
-# the diagonal, where the Gram matrix's Cholesky factorization gave none,
-# has a zero on its diagonal: the columns are dependent there to the
-# working precision).
+# diagonal), :dense (more than `most` rows would be raised: half of them,
+# and `_GUARD_LIMITS.raised` at the most, unless the caller says
+# otherwise; counted before a Gram matrix is made of them and inside each
+# sweep, so that what a point costs is what its limit allows), or :singular
+# (the columns' factor at the diagonal, where the Gram matrix's Cholesky
+# factorization gave none, has a zero on its diagonal: the columns are
+# dependent there to the working precision).
 # `amplification`: the bound τ; `from`: the point before it on the same
 # setup, whose raised rows start raised here where they still are far above
 # their entries. Rows are raised and the factor is made again
@@ -17,8 +19,9 @@
 function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                         d::AbstractVector{RealT}, W::Matrix{TW}, f::Vector{TW};
                         amplification::Real = 16,
-                        from = nothing, form = nothing,
-                        pointwise = nothing, most::Integer = length(d) ÷ 2
+                        from = nothing, form = nothing, pointwise = nothing,
+                        most::Integer = min(length(d) ÷ 2,
+                                            _GUARD_LIMITS.raised)
                         )::Union{Symbol, _FactoredPoint} where {T, RealT, TW}
     d = _movedTo(setup.QE, d)
     any(>(0), d) || return :unsupported
@@ -37,6 +40,7 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
                  for a in eachindex(rows)]
         _writeEntries!(d̂, rows[still], before[still])
     end
+    count(d̂ .!= d) > most && return :dense
     grams, swept, rung = 0, 0, :held
     small, left, tied = nothing, one(RealT), one(RealT)
     (; sweeps) = _GUARD_LIMITS
@@ -52,8 +56,9 @@ function _factoredPoint(setup::_ColumnFactor{T, RealT, TW},
         swept == sweeps && break
         higher = _raisedDiagonal(setup, small, d̂, reading; amplification,
                                  level = largest,
-                                 final = swept == sweeps - 1)
+                                 final = swept == sweeps - 1, most)
         higher === nothing && break
+        higher === :dense && return :dense
         d̂ = higher
         count(d̂ .!= d) > most && return :dense
         swept += 1
@@ -542,11 +547,15 @@ end
 # twofold at the least, and where the model shows the raise to bring the
 # rows' amplification down: the rows that a tie holds level are amplified
 # by its size, which no entry changes, and stay as they are.
+#
+# :dense where a pass would raise more than `most` rows (`_sweptRaise`).
 function _raisedDiagonal(setup::_ColumnFactor{T, RealT},
                          small::_SmallSystem{T}, d̂::AbstractVector{RealT},
                          reading::NamedTuple; amplification::Real = 16,
-                         level::Real = Inf, final::Bool = false
-                         )::Union{Nothing, AbstractVector} where {T, RealT}
+                         level::Real = Inf, final::Bool = false,
+                         most::Integer = setup.n
+                         )::Union{Nothing, Symbol, AbstractVector
+                                  } where {T, RealT}
     (; soft, ρ, read, readings, open, theirs, lost, ties, cores) = reading
     higher = d̂
     low = d̂ .< RealT(level) / 2
@@ -554,14 +563,18 @@ function _raisedDiagonal(setup::_ColumnFactor{T, RealT},
         k = size(small.TD, 1) - small.p
         higher = _sweptRaise(setup, small, Matrix{T}(I, k, k), d̂,
                              ifelse.(theirs .& low, RealT(level), d̂), ties,
-                             read, open, theirs; amplification, level)
+                             read, open, theirs; amplification, level, most)
+        higher === nothing && return :dense
     end
     if any(lost) || any(abs.(cores) .> amplification)
         start = _restarted.(lost, setup.leverage, d̂, ρ, maximum(d̂),
                             1 - 1 / amplification)
-        higher = max.(higher, _sweptRaise(
+        against = _sweptRaise(
             setup, small, soft, d̂, start, ρ, read, readings, lost .| theirs;
-            amplification, final, share = ifelse.(theirs, one(RealT), open)))
+            amplification, final, share = ifelse.(theirs, one(RealT), open),
+            most)
+        against === nothing && return :dense
+        higher = max.(higher, against)
     end
     return any(higher .!= d̂) ? higher : nothing
 end
@@ -601,6 +614,18 @@ end
 # halve what the rows that it raises are amplified by, and to leave no row
 # amplified by more than the largest was, or than the bound. The first
 # round that does not is undone, and ends the pass.
+#
+# What it costs. Ĝ's columns of the s raised rows over the rows are an
+# array of the rows by s, and a round's readings a product of the rows by
+# s². They are kept while s is at most the factor's columns k, where that
+# is the factor's own size and less than a Gram matrix's work. Beyond, the
+# columns are not formed (`_droppedBy`): the one thing read of them is the
+# diagonal of B·inner⁻¹·Bᴴ, off the raised rows qᵢNqᵢᴴ/d̂₀ᵢ with
+# N = Y·inner⁻¹·Yᴴ of the columns' order and Y = T_D⁻¹(PV_S), one product
+# Q_E N over the rows and a sum along each row: the factor's size and a
+# Gram matrix's work a round, whatever s. `most`: the most rows that the
+# pass may raise; nothing where it would raise more, before anything of
+# their number is made.
 function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
                      soft::Matrix{T}, d̂₀::AbstractVector{RealT},
                      start::AbstractVector{RealT}, ρ₀::AbstractVector{RealT},
@@ -608,17 +633,18 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
                      left₀::AbstractVector{RealT}, lost::AbstractVector{Bool};
                      amplification::Real = 16, final::Bool = false,
                      share::Union{Nothing, AbstractVector{RealT}} = nothing,
-                     level::Real = Inf
-                     )::AbstractVector{RealT} where {T, RealT}
+                     level::Real = Inf, most::Integer = setup.n
+                     )::Union{Nothing, AbstractVector{RealT}} where {T, RealT}
     n, k, p, QE = setup.n, size(setup.QE, 2), small.p, setup.QE
     largest = maximum(d̂₀)
     capped = isfinite(level)
     d̂ = copy(start)
     ρ = ifelse.(lost, one(RealT), ρ₀)
     known, left = copy(read₀), copy(left₀)
-    # (B: Ĝ's columns of the raised rows, over the rows; `own`: its rows of
-    # them, Ĝ_SS, on the host.)
-    S, V = Int[], zeros(T, k, 0)
+    # (Y: the raised rows' columns in the point's factor, T_D⁻¹(PV_S); B:
+    # Ĝ's columns of them over the rows, while they are at most k; `own`:
+    # Ĝ's rows of them, Ĝ_SS, on the host.)
+    S, V, Y = Int[], zeros(T, k, 0), zeros(T, k, 0)
     B, own = similar(QE, T, n, 0), zeros(T, 0, 0)
     for _ in 1:_GUARD_LIMITS.raises
         if capped
@@ -638,24 +664,30 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
         before = (; entries = _entriesAt(d̂, over), ρ = copy(ρ))
         _writeEntries!(d̂, over, higher)
         new = setdiff(over, S)
+        length(S) + length(new) > most && return nothing
         if !isempty(new)
             Vn = first(_leftOf(setup, small, soft, d̂₀, new))
             PV = copy(Vn)
             PV[p+1:k, :] .-= multiply(soft, Vn[p+1:k, :])
-            columns = .-multiply(
-                QE, _movedTo(QE, solveTriangular(small.TD, PV;
-                                                 upper = true))) ./
-                      sqrt.(d̂₀)
-            B, S, V = hcat(B, columns), [S; new], hcat(V, Vn)
+            Yn = solveTriangular(small.TD, PV; upper = true)
+            S, V, Y = [S; new], hcat(V, Vn), hcat(Y, Yn)
             Vlo = V[p+1:k, :]
             own = (I - multiply(V', V)) .+
                   multiply(Vlo', multiply(soft, Vlo))
-            _writeRows!(B, S, own)
+            if length(S) <= k
+                columns = .-multiply(QE, _movedTo(QE, Yn)) ./ sqrt.(d̂₀)
+                B = _writeRows!(hcat(B, columns), S, own)
+            else
+                B = similar(QE, T, n, 0)
+            end
         end
         inner = Matrix(Diagonal(
             _entriesAt(d̂₀, S) ./
             (_entriesAt(d̂, S) .- _entriesAt(d̂₀, S)))) .+ own
-        drop = real.(vec(sum(_rightDivided(B, inner) .* conj.(B); dims = 2)))
+        drop = length(S) <= k ?
+               real.(vec(sum(_rightDivided(B, inner) .* conj.(B);
+                             dims = 2))) :
+               _droppedBy(QE, d̂₀, Y, own, inner, S)
         fresh = _hostIndices(.!known .& .!lost .&
                              (abs.(drop) .> RealT(1) / 4))
         if !isempty(fresh)
@@ -670,6 +702,25 @@ function _sweptRaise(setup::_ColumnFactor{T, RealT}, small::_SmallSystem{T},
         end
     end
     return d̂
+end
+
+# The diagonal of B·inner⁻¹·Bᴴ for Ĝ's columns B of the raised rows S,
+# without B (`_sweptRaise`): off the raised rows its row i is −qᵢY/√d̂₀ᵢ, so
+# that the entry is qᵢNqᵢᴴ/d̂₀ᵢ with N = Y·inner⁻¹·Yᴴ on the host, one
+# product Q_E N over the rows and a sum along each row; on the raised rows
+# it is that of own·inner⁻¹·ownᴴ, on the host. (Y and `own` one above the
+# other: one factorization of `inner` for both.)
+function _droppedBy(QE::AbstractMatrix{T}, d̂₀::AbstractVector{RealT},
+                    Y::Matrix{T}, own::Matrix{T}, inner::Matrix{T},
+                    S::Vector{Int})::AbstractVector{RealT} where {T, RealT}
+    k = size(Y, 1)
+    over = _rightDivided([Y; own], inner)
+    N = multiply(over[1:k, :], Matrix(Y'))
+    N = (N .+ N') ./ 2
+    drop = real.(vec(sum(multiply(QE, _movedTo(QE, N)) .* conj.(QE);
+                         dims = 2))) ./ d̂₀
+    return _writeEntries!(drop, S, real.(vec(sum(
+        over[k+1:end, :] .* conj.(own); dims = 2))))
 end
 
 # Whether a round of the pass against the equalities brought the
@@ -690,8 +741,14 @@ end
 # solve"). `raises`: the most rounds in which one sweep's model raises the
 # rows still beyond the bound, each by the most a reading raises
 # (`_raisedBy`: twofold at the least); what they leave the next sweep
-# reads again.
-const _GUARD_LIMITS = (; sweeps = 3, raises = 12)
+# reads again. `raised`: the most rows that a point raises unless its caller
+# says otherwise (`_factoredPoint`'s `most`). The raised rows' own systems
+# are of their order, factored at each round of a sweep and once more in
+# the wide type for the solves (`_raisedCorrection`), so that their work
+# grows with the cube of their number whatever the rows and the columns: a
+# quarter of a second at this many, as the dense solve's limit is
+# (`_DENSE_ROWS`).
+const _GUARD_LIMITS = (; sweeps = 3, raises = 12, raised = 256)
 
 # A row's entry where the sweep against the cores starts from: its own; and
 # for a row that is not read (`lost`) the largest entry where its leverage

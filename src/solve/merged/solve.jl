@@ -192,9 +192,15 @@ function _mergedPoint(q::Quadratic{T};
         _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
     if point === :dense
         point = free <= _DENSE_ROWS ? densely() : nothing
+        # (Where the dense solve does not take it: the factored form with
+        # as many rows raised as it takes, while the rows are few enough
+        # for that to cost little, twice the limit on the raised rows; and
+        # beyond them the merged solve declines, :raised, since the raised
+        # rows' systems grow with the cube of their number.)
         point === nothing &&
-            (point = _factoredPoint(setup, d, W, f; amplification, from,
-                                    form, pointwise, most = q.n))
+            (point = q.n <= 2 * _GUARD_LIMITS.raised ?
+                     _factoredPoint(setup, d, W, f; amplification, from,
+                                    form, pointwise, most = q.n) : :raised)
     elseif point === :unsupported && 0 < free <= _DENSE_ROWS
         # (No entry of the diagonal is positive: nothing to factor about.)
         point = something(densely(), :unsupported)

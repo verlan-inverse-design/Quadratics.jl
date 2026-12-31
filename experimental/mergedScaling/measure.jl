@@ -22,12 +22,13 @@
 #   device   `rows` on a device beside the host (CuArrays where CUDA is in
 #            the environment and works, else JLArrays).
 #
-# Each line is the second call's seconds (the least of TURNS calls, 3
-# unless the environment says otherwise), what one call allocates, the
-# status, whether the merged solve ran (`details` has `merged`) and the
-# result's residual. One BLAS thread unless BLAS_THREADS says otherwise: a
-# machine at work makes a threaded BLAS call wait. A timing is a
-# measurement only with nothing else running beside it.
+# Each line is a call's seconds after the first (the least of TURNS calls,
+# 3 unless the environment says otherwise, and of as many more as a
+# twentieth of a second holds, for the solves of a few microseconds), what
+# one call allocates, the status, whether the merged solve ran (`details`
+# has `merged`) and the result's residual. One BLAS thread unless
+# BLAS_THREADS says otherwise: a machine at work makes a threaded BLAS call
+# wait. A timing is a measurement only with nothing else running beside it.
 using Quadratics, LinearAlgebra, Random, Printf
 const Quad = Quadratics
 BLAS.set_num_threads(parse(Int, get(ENV, "BLAS_THREADS", "1")))
@@ -54,8 +55,13 @@ end
 # call allocates, and what the result says.
 function measured(solve::Function, W)::NamedTuple
     solve(W)
-    runs = [@timed(solve(W)) for _ in 1:TURNS]
-    best = runs[argmin([run.time for run in runs])]
+    best = @timed solve(W)
+    spent, turns = best.time, 1
+    while turns < TURNS || (spent < 0.05 && turns < 5000)
+        run = @timed solve(W)
+        spent, turns = spent + run.time, turns + 1
+        run.time < best.time && (best = run)
+    end
     result = best.value
     return (; seconds = best.time, mebibytes = best.bytes / 2^20,
             status = result.status,
@@ -68,7 +74,7 @@ function report(label::String, q::Quad.Quadratic, W = nothing;
     for (name, solve) in paths(q)
         only === nothing || name in only || continue
         m = measured(solve, W)
-        @printf("%-34s %-30s %10.4f s %10.1f MiB  %-10s %-7s residual %.1e\n",
+        @printf("%-34s %-30s %11.6f s %10.2f MiB  %-10s %-7s residual %.1e\n",
                 label, name, m.seconds, m.mebibytes, m.status,
                 m.merged ? "merged" : "other", m.residual)
         flush(stdout)
@@ -146,17 +152,25 @@ function main()::Nothing
                    only = ["merged, no plan", "bordered, whole path"])
         end
     elseif study == "device"
-        to = deviceArray()
-        for n in sizes((10_000, 100_000, 1_000_000))
-            q = rowsQuadratic(T, n)
-            report(@sprintf("device: %d rows, host", n), q;
-                   only = ["merged, no plan", "bordered, whole path"])
-            report(@sprintf("device: %d rows, %s", n, nameof(to)),
-                   Quad.Adapt.adapt(to, q);
-                   only = ["merged, no plan", "bordered, whole path"])
-        end
+        # (Called as the latest methods have it: the device's package is
+        # loaded while this runs, and a call under way would not see what
+        # it defines, so that `adapt` left the quadratic on the host.)
+        Base.invokelatest(deviceStudy, deviceArray(), T)
     else
         error("no such study: $study")
+    end
+    return nothing
+end
+
+function deviceStudy(to::Type, ::Type{T})::Nothing where {T}
+    for n in sizes((10_000, 100_000, 1_000_000))
+        q = rowsQuadratic(T, n)
+        report(@sprintf("device: %d rows, host", n), q;
+               only = ["merged, no plan", "bordered, whole path"])
+        moved = Quad.Adapt.adapt(to, q)
+        moved.D.diag isa to || error("the quadratic is not on the device")
+        report(@sprintf("device: %d rows, %s", n, nameof(to)), moved;
+               only = ["merged, no plan", "bordered, whole path"])
     end
     return nothing
 end
@@ -172,4 +186,4 @@ function deviceArray()::Type
     return Base.require(Main, :JLArrays).JLArray
 end
 
-main()
+abspath(PROGRAM_FILE) == @__FILE__() && main()

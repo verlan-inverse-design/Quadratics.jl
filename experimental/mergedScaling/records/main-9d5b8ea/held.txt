@@ -1,0 +1,17 @@
+held: 4 Julia threads, 1 of BLAS, the least of 3 calls; load 9.69 10.43 11.49 9/1187 239378
+held: 64 blocks, 1024 rows         merged, no plan                    0.0167 s       38.3 MiB  converged  merged  residual 1.9e-17
+held: 64 blocks, 1024 rows         merged, the package's plan         0.0109 s       38.3 MiB  converged  merged  residual 1.9e-17
+held: 64 blocks, 1024 rows         bordered, whole path               0.0015 s        3.1 MiB  converged  other   residual 4.3e-17
+held: 64 blocks, 1024 rows         bordered, the package's plan       0.0015 s        3.1 MiB  converged  other   residual 4.3e-17
+held: 128 blocks, 2048 rows        merged, no plan                    0.0688 s      148.5 MiB  converged  merged  residual 1.3e-17
+held: 128 blocks, 2048 rows        merged, the package's plan         0.0777 s      148.5 MiB  converged  merged  residual 1.3e-17
+held: 128 blocks, 2048 rows        bordered, whole path               0.0047 s        9.8 MiB  converged  other   residual 3.9e-17
+held: 128 blocks, 2048 rows        bordered, the package's plan       0.0047 s        9.8 MiB  converged  other   residual 3.9e-17
+held: 256 blocks, 4096 rows        merged, no plan                    0.3692 s      588.8 MiB  converged  merged  residual 1.5e-17
+held: 256 blocks, 4096 rows        merged, the package's plan         0.3635 s      588.8 MiB  converged  merged  residual 1.5e-17
+held: 256 blocks, 4096 rows        bordered, whole path               0.0158 s       33.6 MiB  converged  other   residual 3.3e-17
+held: 256 blocks, 4096 rows        bordered, the package's plan       0.0150 s       33.6 MiB  converged  other   residual 3.3e-17
+held: 512 blocks, 8192 rows        merged, no plan                    2.2749 s     2363.3 MiB  converged  merged  residual 1.2e-17
+held: 512 blocks, 8192 rows        merged, the package's plan         2.3293 s     2363.3 MiB  converged  merged  residual 1.2e-17
+held: 512 blocks, 8192 rows        bordered, whole path               0.0854 s      124.6 MiB  converged  other   residual 3.0e-17
+held: 512 blocks, 8192 rows        bordered, the package's plan       0.0890 s      124.6 MiB  converged  other   residual 3.0e-17
