@@ -154,8 +154,13 @@ system.
   It declines an element type beyond the machine's floats (its small
   systems are solved in twice the working precision), columns of a wider
   type than the quadratic's or complex ones of a real quadratic, a block
-  plan's chunks, a diagonal without a positive entry beyond what its dense
-  solve takes, equalities beside columns whose basis gives no factor, a
+  plan's chunks (the caller's, and without a plan the package's own where
+  it sets groups aside as a border: all the columns of such a quadratic
+  would be one factor over all its rows, where the block path's work is
+  the sum of its chunks'), a diagonal without a positive entry beyond what
+  its dense solve takes, more than 256 rows to raise on more than 512 (the
+  small system of the raised rows is of their order, and its work their
+  number's cube), equalities beside columns whose basis gives no factor, a
   small system that is singular, a point at whose diagonal the columns'
   factor loses a column (scales beyond the working precision), what the
   direct method refuses of rule
@@ -577,7 +582,8 @@ within the window, so that the check costs nothing beside the solve
 ([`definiteCheck!`](@ref)); without one the point is made for the check,
 with `amplification` (16) as `DirectSolve`'s. What these counts do not
 decide goes to the bordered systems, with their result: rule parts, a
-block plan's chunks, an element type beyond Float32, Float64 and their
+block plan's chunks (the caller's, or the package's own with a border,
+as for the solve), an element type beyond Float32, Float64 and their
 complex types, what the merged solve declines, and a verdict that a count
 which is not certified would leave open.
 """

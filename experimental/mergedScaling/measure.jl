@@ -14,6 +14,9 @@
 #   held     the same with one equality over all the rows.
 #   rows     one block of n rows under 6 columns; SIZE: the rows
 #            (1000 10000 100000 1000000).
+#   counted  the same with one core of the other sign, small enough to
+#            leave the quadratic definite: the status is then the count's
+#            certificate, where `rows` has it by the parts alone.
 #   raised   100 000 rows under 6 columns, s of them with an entry that is
 #            not positive, which the merged solve raises; SIZE: the numbers
 #            of such rows (0 30 100 300 1000 3000).
@@ -106,17 +109,20 @@ function blocksQuadratic(::Type{T}, K::Integer; rows::Integer = 16,
 end
 
 # One block of n rows under k columns with a positive core; `low` of the
-# rows with an entry that is not positive.
+# rows with an entry that is not positive; `signed`: the last column's core
+# of the other sign, a quarter of what the diagonal's least entry holds
+# against it.
 function rowsQuadratic(::Type{T}, n::Integer; k::Integer = 6,
-                       low::Integer = 0, seed::Integer = 1
-                       )::Quad.Quadratic{T} where {T}
+                       low::Integer = 0, signed::Bool = false,
+                       seed::Integer = 1)::Quad.Quadratic{T} where {T}
     rng = Xoshiro(seed)
     d = real(T).(1 .+ rand(rng, n))
     d[randperm(rng, n)[1:low]] .= -real(T)(1) / 2
+    U = T.(randn(rng, n, k))
+    C = Matrix{T}(I, k, k)
+    signed && (C[k, k] = -1 / (4 * sum(abs2, view(U, :, k))))
     return Quad.Quadratic{T}(n; b = T.(randn(rng, n)), D = Diagonal(d),
-                             lowRank = Quad.LowRank(
-                                 T.(randn(rng, n, k)), T.(randn(rng, k)),
-                                 Matrix{T}(I, k, k)))
+                             lowRank = Quad.LowRank(U, T.(randn(rng, k)), C))
 end
 
 sizes(default)::Vector{Int} =
@@ -134,9 +140,12 @@ function main()::Nothing
                                 held = study == "held" ? 1 : 0)
             report(@sprintf("%s: %d blocks, %d rows", study, K, q.n), q)
         end
-    elseif study == "rows"
+    elseif study in ("rows", "counted")
         for n in sizes((1000, 10_000, 100_000, 1_000_000))
-            report(@sprintf("rows: %d", n), rowsQuadratic(T, n))
+            report(@sprintf("%s: %d", study, n),
+                   rowsQuadratic(T, n; signed = study == "counted");
+                   only = study == "rows" ? nothing :
+                          ["merged, no plan", "bordered, whole path"])
         end
     elseif study == "raised"
         for low in sizes((0, 30, 100, 300, 1000, 3000))

@@ -11,8 +11,8 @@
 # merged method declined, the bordered systems' beneath it.
 using Printf
 
-const STUDIES = ["blocks", "joined", "held", "rows", "raised", "sides",
-                 "device"]
+const STUDIES = ["blocks", "joined", "held", "rows", "counted", "raised",
+                 "sides", "device"]
 const LINE = Regex(raw"^(\w+): (.*?)\s{2,}(\S.*?)\s+([\d.]+) s\s+" *
                    raw"([\d.]+) MiB\s+(\S+)\s+(\S+)\s+residual (\S+)$")
 

@@ -5,7 +5,8 @@
 #     julia --project=ENV --threads=1 experimental/mergedScaling/profile.jl \
 #         KIND:SIZE[:SIDES[:bordered]] ...
 #
-# KIND: `rows` (one block of SIZE rows under 6 columns), `small` (SIZE
+# KIND: `rows` (one block of SIZE rows under 6 columns), `counted` (the
+# same with one core of the other sign: measure.jl), `small` (SIZE
 # rows under a tenth as many columns), `raised` (100 000 rows under 6
 # columns, SIZE of them with an entry that is not positive), `blocks` (SIZE
 # blocks of 16 rows with 2 columns each) or `joined` (the same with one
@@ -84,6 +85,7 @@ function profiled(spec::String)::Nothing
     bordered = "bordered" in parts
     T = Float64
     q = kind == "rows" ? rowsQuadratic(T, size) :
+        kind == "counted" ? rowsQuadratic(T, size; signed = true) :
         kind == "small" ? rowsQuadratic(T, size; k = max(1, size ÷ 10)) :
         kind == "raised" ? rowsQuadratic(T, 100_000; low = size) :
         blocksQuadratic(T, size; joined = kind == "joined" ? 1 : 0)
