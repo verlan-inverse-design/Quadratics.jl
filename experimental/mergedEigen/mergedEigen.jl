@@ -23,6 +23,8 @@ using Quadratics: Quadratics, DirectEigen, EigenResult, Quadratic
 # wide type, made when a count first asks. `reach`: how near a shift the
 # last certificate decides an eigenvalue. `escalate`: whether a count that
 # a point's own certificate leaves open goes to the dense solve.
+# `eliminated`: whether it goes to the count by the diagonal first
+# (`_eliminatedCount`), before the dense solve.
 mutable struct _Points{TQ<:Quadratic}
     const quadratic::TQ
     const columns::Union{Nothing, NamedTuple}
@@ -30,12 +32,14 @@ mutable struct _Points{TQ<:Quadratic}
     const wall::Any
     const amplification::Float64
     const escalate::Bool
+    const eliminated::Bool
     last::Any
     dense::Any
     reach::Float64
     made::Int            # points made
     grams::Int           # Gram matrices over the rows that they took
     denseCounts::Int     # counts taken again in the wide type
+    eliminations::Int    # counts taken by the diagonal first
     open::Int            # counts that no certificate decided
     raised::Int          # the most rows raised at a point
     declined::Vector{Pair{Float64, Symbol}}    # shifts without a point
@@ -53,14 +57,16 @@ end
 #   method: DirectEigen's tolerance, most counts and inverse iterations;
 #   wall: the wall's span (a vector or n × K), eliminated at every point;
 #   reach: whether the resolution of the search is no finer than what the
-#     certificates resolve, where no dense solve stands behind them (false:
-#     DirectEigen's own, whatever n);
+#     certificates resolve (false: DirectEigen's own, whatever n);
 #   escalate: whether an open count goes to the dense solve in the wide
-#     type (up to `_DENSE_ROWS` free rows).
+#     type (up to `_DENSE_ROWS` free rows);
+#   eliminated: whether an open count goes to the count that eliminates the
+#     rows through their diagonal first, in the wide type, at any number of
+#     rows (`_eliminatedCount`: the remedy that README.md measures).
 function mergedEigen(q::Quadratic{T}; method::DirectEigen = DirectEigen(T),
                      wall = nothing, amplification::Real = 16,
                      rng::AbstractRNG = Xoshiro(0), reach::Bool = true,
-                     escalate::Bool = true
+                     escalate::Bool = true, eliminated::Bool = false
                      )::Union{Symbol, EigenResult} where {T}
     # (What `_mergedCheck` declines, by name. MISFIT: with rule parts no
     # point certifies a count, so that there is nothing to search on.)
@@ -71,7 +77,7 @@ function mergedEigen(q::Quadratic{T}; method::DirectEigen = DirectEigen(T),
     Quadratics._directionCount(q) > 0 || throw(ArgumentError(
         "the equalities leave no direction: A on S has no eigenvalue"))
     working = Quadratics._workingQuadratic(q)
-    points = _pointsOf(working, wall, amplification, escalate)
+    points = _pointsOf(working, wall, amplification, escalate; eliminated)
     points isa Symbol && return points
     RealT = real(eltype(working))
     dMax = RealT(Quadratics._windowScale(working))
@@ -84,10 +90,12 @@ function mergedEigen(q::Quadratic{T}; method::DirectEigen = DirectEigen(T),
     # grows with n, and a bracket asked to close further is bisected on open
     # counts to the end (`reach = false` measures that).
     finest(x...)::RealT = tolerance * max(maximum(abs, x), dMax)
-    # (A subspace that the dense solve takes has counts as sharp as it asks.)
-    coarser = reach && !_takesDense(points)
+    # (Where the dense solve stands behind them, only once it too has left a
+    # count open, which it does where ‖A‖ is beyond 10¹⁴ of the diagonal: it
+    # rounds at ε_w‖A‖, and the factored form each part at its own size.)
     resolution(x...)::RealT =
-        coarser ? max(finest(x...), RealT(points.reach)) : finest(x...)
+        reach && (!(_takesDense(points) || eliminated) || points.open > 0) ?
+        max(finest(x...), RealT(points.reach)) : finest(x...)
     taken = Dict{RealT, Quadratics._Count}()
     function structureAt(σ)::Tuple
         point = _pointAt!(points, σ)
@@ -136,7 +144,8 @@ function mergedEigen(q::Quadratic{T}; method::DirectEigen = DirectEigen(T),
         working, method, dMax, normA, λ, lo, hi, w, projector; solverAt,
         product = v -> Quadratics.applyA(working, v))
     merged = (; points = points.made, ends, grams = points.grams,
-              denseCounts = points.denseCounts, open = points.open,
+              denseCounts = points.denseCounts,
+              eliminations = points.eliminations, open = points.open,
               raised = points.raised, reach = points.reach,
               resolved = hi - lo <= finest(lo, hi),
               declined = points.declined,
@@ -289,13 +298,14 @@ end
 # =============================================================================
 
 # What the points of a quadratic share, or why there are none.
-function _pointsOf(q::Quadratic, wall, amplification::Real, escalate::Bool
-                   )::Union{Symbol, _Points}
+function _pointsOf(q::Quadratic, wall, amplification::Real, escalate::Bool;
+                   eliminated::Bool = false)::Union{Symbol, _Points}
     held = Quadratics._HeldFactor()
     columns = _factoredColumns(q, held, wall)
     columns isa Symbol && return columns
     return _Points{typeof(q)}(q, columns, held, wall, Float64(amplification),
-                              escalate, nothing, nothing, 0.0, 0, 0, 0, 0, 0,
+                              escalate, eliminated, nothing, nothing, 0.0,
+                              0, 0, 0, 0, 0, 0,
                               Pair{Float64, Symbol}[])
 end
 
@@ -324,7 +334,8 @@ end
 # The point of A − σ, or why there is none. MISFIT: `_shiftedCount` makes
 # this point for its count alone and drops it, and makes none with
 # couplings; and it takes half the rows raised for the most
-# (`_factoredPoint`'s default), where `_mergedPoint` goes on to all.
+# (`_factoredPoint`'s default), where `_mergedPoint` goes on to all: at 10⁵
+# rows either is a dense system of more than memory holds.
 function _pointAt!(points::_Points, σ::Real)::Any
     (; quadratic, columns, amplification) = points
     if columns === nothing
@@ -334,12 +345,9 @@ function _pointAt!(points::_Points, σ::Real)::Any
     else
         (; setup, W, f, form, d) = columns
         shifted = d .- eltype(d)(σ)
-        point = Quadratics._factoredPoint(setup, shifted, W, f; amplification,
-                                          from = points.last, form)
-        point === :dense &&
-            (point = Quadratics._factoredPoint(
-                 setup, shifted, W, f; amplification, from = points.last,
-                 form, most = quadratic.n))
+        point = Quadratics._factoredPoint(
+            setup, shifted, W, f; amplification, from = points.last, form,
+            most = min(quadratic.n, _MOST_RAISED))
     end
     if point isa Symbol
         push!(points.declined, Float64(σ) => point)
@@ -352,6 +360,10 @@ function _pointAt!(points::_Points, σ::Real)::Any
     return point
 end
 
+# The most rows that a shift's point raises (:dense beyond): their system
+# is dense in the wide type, some seconds at this many.
+const _MOST_RAISED = 1024
+
 # The certified count of A's eigenvalues below σ from the point there
 # (`_Count`): what the parts say, the point's own certificate, and where
 # that leaves it open the dense solve's in the wide type.
@@ -359,9 +371,14 @@ function _countAt!(points::_Points, point, σ::Real)::Quadratics._Count
     count = point isa Symbol ? nothing :
             points.columns === nothing ? _generalCount(points, point, σ) :
             _factoredCount!(points, point)
-    if count === nothing || !Quadratics._isCertain(count)
-        wide = _denseCount!(points, σ)
-        wide === nothing || (count = wide)
+    for further in (_eliminatedCount!, _denseCount!)
+        count !== nothing && Quadratics._isCertain(count) && break
+        wide = further(points, σ)
+        # (Each holds the count: so does what they share.)
+        wide === nothing || (count = count === nothing ? wide :
+                             Quadratics._Count(wide.value,
+                                               max(count.low, wide.low),
+                                               min(count.high, wide.high)))
     end
     count === nothing &&
         (count = Quadratics._Count(
@@ -421,6 +438,78 @@ function _denseCount!(points::_Points, σ::Real
     end
     points.denseCounts += 1
     return points.dense(σ)
+end
+
+# The count below σ with every row eliminated through its own entry of the
+# diagonal first, D and the columns never added: with S the rows whose entry
+# is σ itself, U the m factor columns, C their cores, F the p equalities'
+# columns, δ = d − σ (exact in the wide type) and B = [U F],
+#
+#     #{λ < σ} = #{i ∉ S: δᵢ < 0} + i₋(K) − m − p,
+#
+#         [ C  −I  0     0    ]
+#     K = [ −I               ] ,   G = B_S̄ᴴ diag(1/δ_S̄)B_S̄
+#         [ 0    −G     B_Sᴴ ]
+#         [ 0           0    ]
+#
+# (Haynsworth, as `exactCounts` of references.jl has it; C stays as it is
+# stored and may be singular). G alone is rounded: one weighted Gram matrix
+# over the rows in the wide type, entry by entry within γ of its terms'
+# magnitudes, and the count is the package's certified one of every matrix
+# within that (`_countWithin`). MISFIT: the package's own form of this is
+# `_borderedSystem` with `_Formation` and its bound, which read the
+# compression, Λ's inverse and a small set by a threshold.
+function _eliminatedCount!(points::_Points, σ::Real
+                           )::Union{Nothing, Quadratics._Count}
+    q = points.quadratic
+    (points.eliminated && q.couplings === nothing) || return nothing
+    T = eltype(q)
+    TW = Quadratics._extendedType(T)
+    n, groups = q.n, something(q.lowRank, ())
+    cores = [TW.(Array(g.C)) for g in groups if !g.hard]
+    m = sum(C -> size(C, 1), cores; init = 0)
+    B = zeros(T, n, sum(g -> size(g.U, 2), groups; init = 0))
+    at = 0
+    for g in [filter(g -> !g.hard, collect(groups));
+              filter(g -> g.hard, collect(groups))]
+        rows = Quadratics._supportRows(collect(1:n), q.layout, g.support)
+        B[rows, at+1:at+size(g.U, 2)] .= Array(g.U)
+        at += size(g.U, 2)
+    end
+    δ = real(TW).(Quadratics._hostDiagonal(q)) .- real(TW)(σ)
+    S, rest = findall(iszero, δ), findall(!iszero, δ)
+    k, s, uw = size(B, 2), length(S), Quadratics._wideRoundoff(TW)
+    G = Quadratics._wideTimes(Matrix(B[rest, :]'), B[rest, :] ./ δ[rest])
+    absB = Quadratics._magnitudes(B[rest, :])
+    sizes = Quadratics.multiply(absB', absB ./ abs.(Float64.(δ[rest])))
+    K, E = zeros(TW, m + k + s, m + k + s), zeros(m + k + s, m + k + s)
+    K[1:m, 1:m] .= Quadratics._blockDiagonal(TW, cores)
+    ys, xs = m+1:m+k, m+k+1:m+k+s
+    for a in 1:m
+        K[a, m+a] = K[m+a, a] = -1
+    end
+    K[ys, ys] .= .-(G .+ G') ./ 2
+    K[ys, xs] .= B[S, :]'
+    K[xs, ys] .= B[S, :]
+    # (The sum's length, the quotient, the products and a complex one's.)
+    E[ys, ys] .= (1 + 1e-6) * Quadratics._γ(n + 10, uw) .* sizes
+    # Scaled by powers of two, which round nothing.
+    e = ones(m + k + s)
+    for a in 1:k
+        top = max(sizes[a, a], floatmin(Float64))
+        e[m+a] = exp2(-round(log2(top) / 2))
+        a <= m && (e[a] = inv(e[m+a]))
+        a <= m && !iszero(K[a, a]) &&
+            (e[a] = min(e[a], exp2(-round(log2(abs(Float64(real(K[a, a]))))
+                                          / 2))))
+    end
+    counted = Quadratics._countWithin(
+        real(TW).(e) .* K .* transpose(real(TW).(e)),
+        z -> e .* Quadratics.multiply(E, e .* z))
+    points.eliminations += 1
+    offset, free = count(<(0), δ[rest]) - k, Quadratics._directionCount(q)
+    return Quadratics._Count(clamp.((counted.value, counted.low, counted.high)
+                                    .+ offset, 0, free)...)
 end
 
 _takesDense(points::_Points)::Bool =

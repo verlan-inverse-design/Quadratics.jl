@@ -24,6 +24,7 @@ function takeFunctions(file::String, names)::Nothing
     end
     return nothing
 end
+using Quadratics: LiftedFamily, DefinitionFamily, realified
 takeFunctions("test_mergedSolve.jl", ("mergedProgram", "mergedProgramAt"))
 takeFunctions("test_stress.jl", ("wallCase", "liftedWallCase",
                                  "complexLiftedWallCase"))
@@ -37,44 +38,52 @@ const SCRATCH = get(ENV, "MERGED_EIGEN_OUT",
 
 # The exact counts of A's eigenvalues below a shift on the equalities'
 # directions, σ ↦ #{λ < σ}, for a diagonal with factor groups and equalities
-# on every row: with B = [U F] the columns, the matrix
+# on every row. With U the m factor columns of all groups, C their cores, F
+# the p equalities' columns and z = Uᴴx, the matrix
 #
-#     [D − σ  B; Bᴴ  diag(−C⁻¹, 0)]
+#     [D − σ  0   U  F
+#      0      C  −I  0
+#      Uᴴ    −I   0  0
+#      Fᴴ     0   0  0]
 #
-# has the inertia of D − σ and of M(σ) = diag(−C⁻¹, 0) − Bᴴ(D − σ)⁻¹B, and
-# that of −C⁻¹ and of the saddle-point matrix of A − σ and F, whose is A's
-# on S with p positive and p negative more (Haynsworth, twice): so
+# has m negative eigenvalues more than the saddle-point matrix of A − σ and
+# F (its middle block's, whatever C, singular too), which has p more than A
+# − σ on S; and by the elimination of its first block those of D − σ and of
+# M(σ), what is left (Haynsworth, twice): so
 #
-#     #{λ < σ} = #{dᵢ < σ} + neg M(σ) − pos C − p.
+#     #{λ < σ} = #{dᵢ < σ} + neg M(σ) − m − p.
 #
 # By loops in BigFloat over the stored parts.
 function exactCounts(q)::Function
     T = eltype(q) <: Complex ? Complex{BigFloat} : BigFloat
-    d = big.(q.D.diag)
+    d = q.D.diag
     soft = [g for g in q.lowRank if !g.hard]
     hard = [g for g in q.lowRank if g.hard]
-    B = Matrix{T}(reduce(hcat, [g.U for g in [soft; hard]]))
+    B = Matrix{eltype(q)}(reduce(hcat, [g.U for g in [soft; hard]]))
     m, p = sum(g -> size(g.U, 2), soft; init = 0),
            sum(g -> size(g.U, 2), hard; init = 0)
-    Z = zeros(T, m + p, m + p)
-    at, positive = 0, 0
+    Z = zeros(T, 2m + p, 2m + p)
+    at = 0
     for g in soft
         k = size(g.U, 2)
-        C = Matrix{T}(g.C)
-        Z[at+1:at+k, at+1:at+k] .= -inv(C)
-        positive += count(>(0), hermitianEigenvalues(JuliaBackend(), C))
+        Z[at+1:at+k, at+1:at+k] .= g.C
         at += k
+    end
+    for a in 1:m
+        Z[a, m+a] = Z[m+a, a] = -1
     end
     Bt = permutedims(B)                           # its rows as columns
     function below(σ::Real)::Int
         σ = big(σ)
         M = copy(Z)
         for i in eachindex(d)
-            r = inv(d[i] - σ)
-            for a in axes(M, 2)
+            # (BigFloat's garbage, which the collector undercounts.)
+            i % 20_000 == 0 && GC.gc()
+            r = inv(big(d[i]) - σ)
+            for a in axes(Bt, 1)
                 t = r * conj(Bt[a, i])
                 for b in 1:a
-                    M[a, b] -= t * Bt[b, i]
+                    M[m+a, m+b] -= t * Bt[b, i]
                 end
             end
         end
@@ -82,7 +91,7 @@ function exactCounts(q)::Function
             M[b, a] = conj(M[a, b])
         end
         return count(<(σ), d) +
-               hermitianInertia(JuliaBackend(), M)[2] - positive - p
+               hermitianInertia(JuliaBackend(), M)[2] - m - p
     end
     return below
 end
@@ -117,11 +126,11 @@ end
 # reference: here by `exactLeast`, so that n may be thousands. Returns the
 # program and its least eigenvalue in BigFloat, of the diagonal as rounded.
 function programAt(rng, T, n, relative; decades = 0, stiffness = 1e4,
-                   negative = 1, options...)
+                   negative = 1, digits = 40, options...)
     start = mergedProgram(rng, T, n; decades, stiffness, negative,
                           options...)
     guess = definiteCheck(start).λ
-    λ₀ = exactLeast(start; near = guess, width = 1e-12 * n)
+    λ₀ = exactLeast(start; near = guess, width = 1e-12 * n, digits)
     top = maximum(big.(start.D.diag))
     rel = big(relative)
     shift = rel * (top - λ₀) / (1 - rel) - λ₀
@@ -129,7 +138,8 @@ function programAt(rng, T, n, relative; decades = 0, stiffness = 1e4,
     q = Quadratic{T}(n; b = start.b, D = Diagonal(d), lowRank = start.lowRank,
                      completeSquares = false)
     scale = Float64(maximum(abs, d))
-    return q, exactLeast(q; near = λ₀ + shift, width = 1e-15 * scale), scale
+    exact = exactLeast(q; near = λ₀ + shift, width = 1e-15 * scale, digits)
+    return q, exact, scale
 end
 
 # The table's columns of one result beside the reference: the error of λ,

@@ -2,15 +2,20 @@
 # DirectEigen's (README.md has the tables). From the repository's root, in
 # an environment with the test dependencies:
 #
-#     julia --project=ENV --threads=2 experimental/mergedEigen/measure.jl MODE
+#     julia --project=ENV --threads=2 experimental/mergedEigen/measure.jl MODES
 #
-# with MODE one of
+# with MODES any of
 #     programs   the points taken, the errors of λ and the brackets, on
 #                programs with the least eigenvalue placed (1 and 2)
-#     walls      the same on the tests' subset-sum Lagrangians at the wall,
-#                and with a wall's span named
+#     walls      the same on the tests' subset-sum Lagrangians at the wall
+#     longWalls  the same at more rows, and with a wall's span named
 #     inside     shifts inside the diagonal's spectrum (3a)
+#     deeper     points at shifts deeper inside it than the search goes
 #     reach      the certificate's reach at many rows (3b)
+#     farBelow   the diagonal far below the norm (3d)
+#     remedy     the search with open counts taken by the diagonal first
+#     remedyWalls  the same on the walls of the largest columns
+#     guards     the bound of the points' guard
 #     others     couplings and rule parts (3c)
 #     times      times beside DirectEigen (4)
 #     enclosure  the enclosure below the working precision (5: W31)
@@ -22,8 +27,6 @@
 # `miss`: how far the reference lies outside the bracket, zero inside.
 include(joinpath(@__DIR__, "references.jl"))
 using Statistics: median
-
-const MODE = isempty(ARGS) ? "programs" : ARGS[1]
 
 # A table that is written line by line, its columns the first line's.
 mutable struct Table
@@ -176,7 +179,13 @@ function walls()::Nothing
                              compared(q, BigFloat(values[1]), Float64(dMax),
                                       real(eltype(q)))))
     end
-    for n in (100, 1000), target in targets, seed in 1:3
+    summarizeWalls(table)
+    return nothing
+end
+
+function longWalls()::Nothing
+    table = Table("longWalls")
+    for n in (100, 1000), target in (1e-5, 1e-8, 1e-11, -1e-8), seed in 1:3
         q, check, dMax = levelOneAt(seed, Float64, n, target)
         exact = exactLeast(q; near = check.λ, width = 1e-13 * dMax)
         record!(table, merge((; kind = :levelOneLong, seed, n, target),
@@ -195,9 +204,14 @@ function walls()::Nothing
         record!(table, merge((; kind, seed, n, target),
                              compared(q, exact, scale, T; wall)))
     end
+    summarizeWalls(table)
+    return nothing
+end
+
+function summarizeWalls(table::Table)::Nothing
     of = (:dCounts, :mPoints, :nPoints, :dError, :mError, :dWidth, :mWidth,
           :dMiss, :mMiss)
-    println("by kind"); summarize(table, (:kind,), of)
+    println("by kind and n"); summarize(table, (:kind, :n), of)
     println("statuses")
     summarize(table, (:kind, :dStatus, :mStatus, :mResolved),
               (:n, :mDense, :mOpen, :mRaised))
@@ -217,22 +231,30 @@ function inside()::Nothing
     for n in (100, 300, 1000, 3000), decades in (1, 6, 12),
         (families, width) in ((1, 2), (3, 2), (3, 8), (4, 20)),
         equalities in (0, 2)
-        families * width + equalities < n || continue
+        # (The reference costs n columns² a count in BigFloat.)
+        families * width < (n < 3000 ? n : 80) || continue
         seed = 7000 + length(table.rows)
         q, exact, scale = programAt(Xoshiro(seed), Float64, n, 1e-5;
                                     decades, families, width, negative = 0,
-                                    equalities)
+                                    equalities, digits = 24)
         rows = count(<(exact), big.(q.D.diag))
         record!(table, merge((; seed, n, decades, columns = families * width,
                               equalities, rows),
                              compared(q, exact, scale, Float64;
-                                      naive = false)))
+                                      naive = false),
+                             mergedColumns(q, exact, scale, Float64, "e";
+                                           amplification = Inf,
+                                           eliminated = true)))
     end
     of = (:rows, :mRaised, :dCounts, :mPoints, :mGrams, :dError, :mError,
-          :dWidth, :mWidth, :mMiss)
+          :dWidth, :mWidth, :mMiss, :ePoints, :eError, :eWidth, :eMiss)
     println("the least eigenvalue inside the diagonal's spectrum")
     summarize(table, (:columns, :n), of)
     summarize(table, (:decades, :dStatus, :mStatus), of)
+    return nothing
+end
+
+function deeper()::Nothing
     deeper = Table("deeper")
     for n in (300, 1000), columns in (6, 60), below in
         (0, 1, 5, 10, 20, 50, 100, 200, 400, 600, 900)
@@ -271,9 +293,75 @@ function programNear(rng, T, n, least; options...)::Tuple
     return q, maximum(abs, q.D.diag)
 end
 
+# The search with the count by the diagonal first in place of an open one
+# (`eliminated`), on the programs of the same seeds as `programs`.
+function remedy()::Nothing
+    table = Table("remedy")
+    seed = 1000
+    for n in (48, 300, 1000, 4000), T in TYPES, equalities in (0, 2),
+        stiffness in (n < 4000 ? (1.0, 1e4, 1e8) : (1e4,)), least in LEASTS
+        seed += 1
+        (isodd(seed) && n > 48) || continue
+        q, exact, scale = programAt(Xoshiro(seed), T, n, least; stiffness,
+                                    equalities)
+        r = mergedEigen(q; eliminated = true)
+        taken = r isa Symbol ? -1 : r.details.merged.eliminations
+        record!(table, merge((; seed, n, T, equalities, stiffness, least,
+                              eTaken = taken),
+                             mergedColumns(q, exact, scale, T, "e";
+                                           eliminated = true)))
+    end
+    of = (:ePoints, :eCounts, :eTaken, :eOpen, :eError, :eWidth, :eMiss)
+    summarize(table, (:n, :eStatus, :eResolved), of)
+    summarize(table, (:n, :least), of)
+    return nothing
+end
+
+# The same on the Lagrangians of `walls` whose columns are the largest.
+function remedyWalls()::Nothing
+    table = Table("remedyWalls")
+    for target in (1e-5, 1e-8, 1e-11, -1e-8), seed in 1:10
+        q, _, values, dMax = wallCase(seed, Float64; target, large = true)
+        record!(table, merge((; seed, n = q.n, target),
+                             mergedColumns(q, BigFloat(values[1]),
+                                           Float64(dMax), Float64, "e";
+                                           eliminated = true)))
+    end
+    summarize(table, (:target, :eStatus, :eResolved),
+              (:ePoints, :eOpen, :eError, :eWidth, :eMiss))
+    return nothing
+end
+
+# The bound that a point's guard holds its rows to (`amplification`): 16 is
+# the merged solve's, and Inf raises only the rows whose entry is not
+# positive or not told from zero.
+function guards()::Nothing
+    table = Table("guards")
+    seed = 1000
+    for n in (48, 300, 1000), T in TYPES, equalities in (0, 2),
+        stiffness in (1.0, 1e4, 1e8), least in LEASTS
+        seed += 1
+        (seed % 4 == 0 && n > 48) || continue
+        q, exact, scale = programAt(Xoshiro(seed), T, n, least; stiffness,
+                                    equalities, digits = 24)
+        for amplification in (16, 1e6, Inf)
+            record!(table, merge((; seed, n, T, equalities, stiffness, least,
+                                  amplification),
+                                 mergedColumns(q, exact, scale, T, "m";
+                                               amplification)))
+        end
+    end
+    of = (:mPoints, :mGrams, :mOpen, :mRaised, :mError, :mWidth, :mMiss,
+          :mResidual)
+    summarize(table, (:n, :amplification), of)
+    summarize(table, (:least, :amplification), of)
+    return nothing
+end
+
 # The certified count below zero as the least eigenvalue nears it, at many
 # rows, and the bracket that the search closes to. The bracket is checked
-# by two exact counts, at its ends.
+# by two exact counts, at its ends. (No row is raised for the guard's sake,
+# `amplification = Inf`: README.md, "Many rows".)
 function reach()::Nothing
     table = Table("reach")
     T = Float64
@@ -281,7 +369,7 @@ function reach()::Nothing
         for least in (1e-4, 1e-6, 1e-8, 1e-9, 1e-10, 1e-11, 1e-12, 1e-13)
             seed = 9000 + length(table.rows)
             q, scale = programNear(Xoshiro(seed), T, n, least)
-            points = MergedEigen._pointsOf(q, nothing, 16, false)
+            points = MergedEigen._pointsOf(q, nothing, Inf, false)
             zero_ = MergedEigen._countAt!(
                 points, MergedEigen._pointAt!(points, 0.0), 0.0)
             c = points.last === nothing ? nothing :
@@ -294,7 +382,8 @@ function reach()::Nothing
                    reformed = bordered.reformations)
             if least in (1e-6, 1e-10)
                 unit = ε(T) * scale
-                m = mergedEigen(q)
+                m = mergedEigen(q; amplification = Inf)
+                e = mergedEigen(q; amplification = Inf, eliminated = true)
                 d = definiteCheck(q; method = DirectEigen(T))
                 below = exactCounts(q)
                 holds(r) = below(r.bracket[1]) == 0 && below(r.bracket[2]) > 0
@@ -304,20 +393,78 @@ function reach()::Nothing
                     (; mPoints = m.details.merged.points,
                      mOpen = m.details.merged.open, mWidth = wide(m),
                      mHolds = holds(m)),
+                    e isa Symbol ?
+                    (; ePoints = 0, eTaken = 0, eWidth = NaN,
+                     eHolds = false) :
+                    (; ePoints = e.details.merged.points,
+                     eTaken = e.details.merged.eliminations,
+                     eWidth = wide(e), eHolds = holds(e)),
                     (; dCounts = d.iterations, dWidth = wide(d),
                      dHolds = holds(d), dStatus = d.status,
                      apart = m isa Symbol ? NaN :
                              Float64(abs(big(m.λ) - d.λ) / unit)))
             else
                 row = merge(row, (; mPoints = -1, mOpen = -1, mWidth = NaN,
-                                  mHolds = "-", dCounts = -1, dWidth = NaN,
-                                  dHolds = "-", dStatus = "-", apart = NaN))
+                                  mHolds = "-", ePoints = -1, eTaken = -1,
+                                  eWidth = NaN, eHolds = "-", dCounts = -1,
+                                  dWidth = NaN, dHolds = "-", dStatus = "-",
+                                  apart = NaN))
             end
             record!(table, row)
             println(join(shown.(values(row)), '\t'))
             flush(stdout)
         end
     end
+    return nothing
+end
+
+# The family of the tests' signs below the norm's rounding
+# (test/test_solve.jl): one column s = 2²⁰(1, …, n) beside the diagonal δ,
+# whose first entry is δ too, lowered or negated, for δ from 10⁻¹⁹ to 10¹⁰,
+# so that ‖A‖/d_max runs over some thirty decades. `off`: by how much the
+# farther end of the bracket lies from the exact λ_min, in ε·d_max and in
+# ε‖A‖ (the stress campaign asks 10³ε·d_max of DirectEigen's).
+function farBelow()::Nothing
+    table = Table("farBelow")
+    T = Float64
+    for n in (12, 300), (kind, first_) in ((:definite, 1.0),
+                                           (:lowered, 2.5e-4),
+                                           (:negated, -0.25)),
+        power in (-19, -16, -13, -10, -7, -4, -1, 2, 5, 8, 10)
+        d = fill(4 * 10.0^power, n)
+        d[1] *= first_
+        q = Quadratic(n; D = d, lowRank = LowRank(
+                          collect(1.0:n) .* 2.0^20, 0.0))
+        scale = maximum(abs, d)
+        normA = Float64(sum(g -> sum(abs2, g.U), q.lowRank)) + scale
+        exact = exactLeast(q; near = 0, width = scale)
+        off(r) = Float64(max(abs(big(r.bracket[1]) - exact),
+                             abs(big(r.bracket[2]) - exact)) / ε(T))
+        direct = definiteCheck(q; method = DirectEigen(T))
+        merged = mergedEigen(q)
+        ends = merged isa Symbol ? NaN : off(merged)
+        remedied = mergedEigen(q; eliminated = true)
+        remedy = remedied isa Symbol ? (; eTaken = -1, eOff = NaN) :
+                 (; eTaken = remedied.details.merged.eliminations,
+                  eOff = off(remedied) / scale)
+        record!(table, merge((; kind, n, δ = 4 * 10.0^power,
+                              ratio = normA / scale, exact = Float64(exact),
+                              dOff = off(direct) / scale,
+                              dOffA = off(direct) / normA,
+                              mOff = ends / scale, mOffA = ends / normA),
+                             remedy, compared(q, exact, scale, T),
+                             mergedColumns(q, exact, scale, T, "e";
+                                           eliminated = true)))
+    end
+    of = (:dOff, :mOff, :mOffA, :mError, :dMiss, :mMiss, :mPoints, :mCounts,
+          :mDense, :mOpen, :nPoints, :nOpen, :nWidth)
+    remedied = (:eOff, :eError, :eWidth, :eMiss, :ePoints, :eCounts, :eTaken,
+                :eOpen)
+    println("with the count by the diagonal first")
+    summarize(table, (:n, :kind, :eStatus), remedied)
+    summarize(table, (:n, :kind), of)
+    summarize(table, (:n, :kind, :δ, :dStatus, :mStatus, :dNegative,
+                      :mNegative), of)
     return nothing
 end
 
@@ -379,6 +526,7 @@ end
 function times()::Nothing
     table = Table("times")
     T = Float64
+    searched(q; o...) = mergedEigen(q; amplification = Inf, o...)
     best(f)::Float64 = (f(); minimum(@elapsed(f()) for _ in 1:5))
     for n in (1000, 10_000, 100_000), columns in (6, 30), equalities in (0, 2),
         least in (1e-2, 1e-8)
@@ -386,15 +534,16 @@ function times()::Nothing
         q, _ = programNear(Xoshiro(seed), T, n, least; width = columns ÷ 3,
                            equalities)
         direct = definiteCheck(q; method = DirectEigen(T))
-        merged = mergedEigen(q)
+        merged = searched(q)
         seconds = (; direct = best(() -> definiteCheck(
                                        q; method = DirectEigen(T))),
-                   merged = best(() -> mergedEigen(q)),
-                   naive = best(() -> mergedEigen(q; reach = false)),
+                   merged = best(() -> searched(q)),
+                   naive = best(() -> searched(q; reach = false)),
+                   eliminated = best(() -> searched(q; eliminated = true)),
                    factor = best(() -> MergedEigen._pointsOf(
-                                     q, nothing, 16, true)),
+                                     q, nothing, Inf, true)),
                    point = best() do
-                       points = MergedEigen._pointsOf(q, nothing, 16, true)
+                       points = MergedEigen._pointsOf(q, nothing, Inf, true)
                        MergedEigen._countAt!(
                            points, MergedEigen._pointAt!(points, 0.0), 0.0)
                    end)
@@ -409,7 +558,7 @@ function times()::Nothing
     end
     println(join(keys(first(table.rows)), '\t'), "   (milliseconds)")
     summarize(table, (:n, :columns), (:ratio, :direct, :merged, :naive,
-                                      :factor, :point))
+                                      :eliminated, :factor, :point))
     return nothing
 end
 
@@ -490,10 +639,18 @@ function enclosures()::Nothing
 end
 
 const MODES = Dict("programs" => programs, "walls" => walls,
-                   "inside" => inside, "reach" => reach, "others" => others,
-                   "times" => times, "enclosure" => enclosures)
+                   "longWalls" => longWalls, "inside" => inside,
+                   "deeper" => deeper,
+                   "reach" => reach, "farBelow" => farBelow, "remedy" => remedy, "guards" => guards,
+                   "remedyWalls" => remedyWalls,
+                   "others" => others, "times" => times,
+                   "enclosure" => enclosures)
 setprecision(BigFloat, 256) do
-    haskey(MODES, MODE) || error("a mode of $(sort(collect(keys(MODES))))")
-    MODES[MODE]()
+    for mode in ARGS
+        haskey(MODES, mode) || error("$mode is none of $(keys(MODES))")
+        println("===== ", mode)
+        flush(stdout)
+        MODES[mode]()
+    end
 end
 println("DONE")

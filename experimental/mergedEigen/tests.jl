@@ -98,3 +98,27 @@ end
     @test e.status === :enclosed && e.columns == 2
     @test e.lo <= first(ref.values) <= e.hi
 end
+
+@testset "the count by the diagonal first ($T)" for T in
+        (Float64, ComplexF64)
+    rng = Xoshiro(59)
+    for equalities in (0, 2), stiffness in (1.0, 1e8)
+        q = mergedProgram(rng, T, 40; equalities, negative = 1, decades = 1,
+                          stiffness)
+        ref = heldReference(q)
+        points = MergedEigen._pointsOf(q, nothing, 16, true; eliminated = true)
+        shifts = [Float64.(ref.values[1:6]) .* (1 - 1e-13);
+                  Float64.(ref.values[1:6]) .* (1 + 1e-13);
+                  q.D.diag[1:3]; 0.0]
+        for σ in shifts
+            count_ = MergedEigen._eliminatedCount!(points, σ)
+            @test count_.low == count_.high == count(<(σ), ref.values)
+        end
+        result = mergedEigen(q; eliminated = true)
+        λ = ref.values[1]
+        @test result.bracket[1] <= λ <= result.bracket[2]
+        # (DirectEigen's resolution.)
+        @test abs(result.λ - λ) <=
+              4 * eps() * max(maximum(abs, q.D.diag), abs(λ))
+    end
+end
