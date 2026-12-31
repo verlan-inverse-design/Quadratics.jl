@@ -130,6 +130,21 @@ function _smallSystem(TD::Matrix{T}, setup::_ColumnFactor{T, RealT, TW},
                                0, 0)
 end
 
+# A small system for a task of its own (`_pointRounds`): the same matrices
+# and factorization, with counts from zero and the factorization in the
+# wide type that there is so far; and a task's counts added to the system
+# that it was made of, with that factorization where the task made it (it
+# is the system's own, whichever task makes it).
+(_slotSystem(small::_SmallSystem{T, TW})::_SmallSystem{T, TW}) where {T, TW} =
+    _SmallSystem{T, TW}(small.p, small.TD, small.TDt, small.TE, small.TEt,
+                        small.W, small.F, small.definite, small.wide, 0, 0)
+function _addCounts!(small::_SmallSystem, task::_SmallSystem)::Nothing
+    small.steps += task.steps
+    small.widened += task.widened
+    small.wide === nothing && (small.wide = task.wide)
+    return nothing
+end
+
 # The Cholesky factor R of a Hermitian matrix, A = RᴴR with R upper
 # triangular, and whether A is positive definite to the working precision
 # (the factor is not to be read where it is not); of no column, the matrix

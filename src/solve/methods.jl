@@ -132,11 +132,13 @@ system.
   at the last factorization, `left` and `tied`). `refinementSteps` is
   then the most rounds of each of two kinds, on the solution's errors in
   factored form and then on those of the quadratic as stored, each kept
-  while it contracts. Without rounds the solve alone is within a few tens
-  of roundings as a rule; where equalities hold a row under an entry many
-  decades from the others', or beside ties on a diagonal spread over
-  eight decades or more, it can be off by far more, at a residual of a
-  rounding as often as not, which one round takes back: keep it there.
+  where the correction after it is at most half of its own or leaves the
+  solution within a rounding. Without rounds the solve alone is within a
+  few tens of roundings as a rule; where equalities hold a row under an
+  entry many decades from the others', or beside ties on a diagonal
+  spread over eight decades or more, it can be off by far more, at a
+  residual of a rounding as often as not, which one round takes back:
+  keep it there.
   `statusCounts` is whether the count is certified and the status taken
   from it. It holds equalities beside rule parts and
   eliminates the wall's span beside them, which the unmerged method

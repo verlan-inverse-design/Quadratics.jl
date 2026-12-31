@@ -1548,7 +1548,7 @@ DEBUGGING &&
     @test result.residual <= tolerance(T)
     @test Quadratics._mergedSetup(merged, q).normA ≈ normBound(q)
     # The products are the certificate's and the errors that the rounds
-    # formed, two at the least for each kind of round and column.
+    # formed, one at the least for each kind of round and column.
     W = B.to(rnd(rng, T, 24, 3))
     fields = solve(q, W; method = merged)
     @test fields.products >= 3 * (1 + 2)

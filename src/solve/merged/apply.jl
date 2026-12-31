@@ -5,7 +5,8 @@
 # directions for a column w, or the columns of a matrix. With `rounds`, the
 # rounds are taken column by column (`_refinedRounds`): on the errors of
 # the form on the basis, in factored form (`_factoredErrors`), and then as
-# many on those of the quadratic as stored (`_storedErrors`).
+# many on those of the quadratic as stored (`_storedErrors`), whose first
+# correction is also what shows the form's last round kept.
 # Returns x and (; rounds, stored, estimate, cancellation, open, products,
 # steps, widened): the rounds kept of each kind (the fewest of the
 # columns), their estimate of x's error (Inf without rounds),
@@ -71,7 +72,8 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         # (On a device too: the rounds' products in the wide type are
         # passes over the rows there, `_timesWide` and `_adjointWide`.)
         x, kept, stored, estimate, leftOpen, products = _pointRounds(
-            point, q, given, b, x, own; rounds, reach, vanished, arrays)
+            point, q, given, b, x, own; rounds, reach, vanished, arrays,
+            workspace)
     elseif rounds > 0
         # With couplings the rounds are the host's (the package's own
         # refinement brings a device's quadratic there too): the point's
@@ -80,7 +82,7 @@ function _pointSolve(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         refined, kept, stored, estimate, leftOpen, products = _pointRounds(
             there.point, there.quadratic, _onHost(given),
             _onHost(b), _onHost(x), own; rounds, reach, vanished,
-            arrays = _roundArrays(workspace, _onHost(b), TW))
+            arrays = _roundArrays(workspace, _onHost(b), TW), workspace)
         x = _movedTo(setup.QE, refined)
     end
     return _fromFactorBasis(pointwise, x),
@@ -135,7 +137,12 @@ end
 # `given` (b in that basis); with the rounds kept of each kind (the fewest
 # of the columns), their estimate, what they leave open, and the errors
 # formed for them, over all the columns. The columns `vanished` take none
-# (`_vanishing`).
+# (`_vanishing`). A column's rounds are its own (`_columnRounds`): on the
+# host, with the solve's `workspace`, the columns go to tasks on Julia's
+# threads where there are several of both (`_runSlots`, `_eachRun`: half as
+# many tasks as columns at the most), each task with arrays over the rows
+# and a small system's counts of its own, and every column's result is to
+# the bit what one task alone gives it.
 #
 # What the stored errors can tell. They are formed in the wide type, and are
 # right to that type's rounding of what they are the sum of: the
@@ -180,25 +187,74 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
                       x::AbstractVecOrMat{T}, own::Bool; rounds::Integer,
                       reach::Vector{<:Real} = zeros(RealT, size(x, 2)),
                       vanished::Vector{Int} = Int[],
-                      arrays::NamedTuple = _roundArrays(Workspace(), b, TW)
+                      arrays::NamedTuple = _roundArrays(Workspace(), b, TW),
+                      workspace::Union{Nothing, Workspace} = nothing
                       )::Tuple where {T, RealT, TW}
     length(vanished) == size(x, 2) && return x, 0, 0, 0.0, 0.0, 0
-    kept, stored, estimate, leftOpen, formed = rounds, rounds, 0.0, 0.0, 0
-    through(errors)::AbstractVector = _applyPoint(point, errors..., arrays)
     held = _factorEqualities(point.setup)
-    # (Of a column's stored rounds: the size of the last correction formed,
-    # and the last errors' rounding relative to the solution.)
+    if x isa AbstractVector
+        y, taken = _columnRounds(point, q, given, b, x, own, held; rounds,
+                                 reach = only(reach), arrays)
+        return y, taken.kept, taken.stored, taken.estimate, taken.open,
+               taken.formed
+    end
+    columns = [j for j in axes(x, 2) if !(j in vanished)]
+    slots = workspace === nothing || _isOnDevice(x) ? 1 :
+            _runSlots(length(columns) ÷ 2)
+    # (What a task has of its own: the solve's arrays over the rows, and
+    # the small system's counts and its factorization in the wide type,
+    # which a solve writes; what is made when first asked for and shared,
+    # the columns' adjoint, is made before the tasks are.)
+    slots > 1 &&
+        foreach(_wideColumns,
+                (point.setup, something(point.setup.base, point.setup)))
+    points = [slot == 1 ? point : _slotPoint(point) for slot in 1:slots]
+    slotArrays = [slot == 1 ? arrays :
+                  _roundArrays(_subWorkspace(workspace, (:mergedSlot, slot)),
+                               b, TW) for slot in 1:slots]
+    taken = Vector{NamedTuple}(undef, length(columns))
+    _eachRun(1:length(columns), 1, slots) do c, slot
+        j = columns[c]
+        y, taken[c] = _columnRounds(points[slot], q, given[:, j], b[:, j],
+                                    x[:, j], own, held; rounds,
+                                    reach = reach[j],
+                                    arrays = slotArrays[slot])
+        x[:, j] .= y
+    end
+    foreach(other -> _addCounts!(point.small, other.small), points[2:end])
+    return x, minimum(column -> column.kept, taken; init = rounds),
+           minimum(column -> column.stored, taken; init = rounds),
+           maximum(column -> column.estimate, taken; init = 0.0),
+           maximum(column -> column.open, taken; init = 0.0),
+           sum(column -> column.formed, taken; init = 0)
+end
+
+# One column's rounds (`_pointRounds`): its solution y for the right-hand
+# side `side` (rhs in the basis of the pointwise factorization where there
+# is one), from the point's first solve y; with the rounds kept of each
+# kind, their estimate, the errors formed for them, and what they leave
+# open of a column whose sum cancels (zero for one whose sum does not).
+# `reach`: the column's own, max|rhsᵢ/d̂ᵢ|. `held`: the setup's equalities
+# in the wide type (`_factorEqualities`). `arrays`: the arrays over the rows
+# that the column works in, its task's own.
+function _columnRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
+                       side::AbstractVector{T}, rhs::AbstractVector{T},
+                       y::AbstractVector{T}, own::Bool, held;
+                       rounds::Integer, reach::Real, arrays::NamedTuple
+                       )::Tuple where {T, RealT, TW}
+    through(errors)::AbstractVector = _applyPoint(point, errors..., arrays)
+    # (Of the stored rounds: the size of the last correction formed, and
+    # the last errors' rounding relative to the solution.)
     previous, lost = Ref(0.0), Ref(0.0)
     # (The stored quadratic's errors at the solution on the equalities' set
-    # in the wide type: `_ontoSet`. `reached`: the column's of `reach`.)
-    function onStored(z::AbstractVector, side::AbstractVector{T},
-                      reached::Real)::Union{Nothing, AbstractVector}
+    # in the wide type: `_ontoSet`.)
+    function later(z::AbstractVector)::Union{Nothing, AbstractVector}
         back = _ontoSet(held, eltype(z) === TW ? z : TW.(z), own,
                         arrays.column)
         ρ₀, force, errors, sizes =
             _storedErrors(point, q, side, back, own, held, arrays)
         answer = through((ρ₀, force, errors))
-        rounding = Float64(eps(real(TW)) * (reached + sizes.stiff))
+        rounding = Float64(eps(real(TW)) * (reach + sizes.stiff))
         step = Float64(only(_columnTops(answer)))
         # (Errors that are not finite could not be formed.)
         relative = rounding / Float64(sizes.top)
@@ -208,43 +264,42 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         previous[] = step
         return T.((back .- TW.(z)) .+ answer)
     end
-    for j in axes(x, 2)
-        j in vanished && continue
-        rhs = b isa AbstractVector ? b : b[:, j]
-        side = given isa AbstractVector ? given : given[:, j]
-        y = x isa AbstractVector ? x : x[:, j]
-        later(z::AbstractVector)::Union{Nothing, AbstractVector} =
-            onStored(z, side, reach[j])
-        # (The last of the form's rounds is seen to contract by the stored
-        # errors' first correction, which the rounds on them then start
-        # from: `_refinedRounds`.)
-        previous[], lost[] = 0.0, 0.0
-        y, k, e, m, ahead = _refinedRounds(
-            z -> through(_factoredErrors(point, rhs, z, own, arrays)), y,
-            _unitRoundoff(T), rounds; after = later)
-        # (The stored errors' rounds on a solution of the wide type,
-        # rounded once after the last: each correction moves it onto the
-        # stiff columns' own planes to that correction's rounding, where
-        # the next errors hold no more of a stiff term than its
-        # multiplier's worth; rounded in between, it would lie off them by
-        # ε again and the corrections would not fall below that.)
-        ahead === missing && ((previous[], lost[]) = (0.0, 0.0))
-        # (An iterate of the wide type's length is its rounding's, taken
-        # in the solve's array.)
-        wide, k₂, e₂, m₂ = _refinedRounds(
-            later, TW.(y), _unitRoundoff(T), rounds, T;
-            rounded = arrays.rounded, from = ahead)
-        k₂ > 0 && ((y, e) = (T.(wide), e₂))
-        x isa AbstractVector ? (x = y) : (x[:, j] .= y)
-        kept, stored = min(kept, k), min(stored, k₂)
-        estimate, formed = max(estimate, e), formed + m + m₂
-        cancels = iszero(only(_columnTops(y))) && !iszero(reach[j]) ? Inf :
-                  only(_sumsCancelled(reach[j:j], y))
-        cancels > _CANCELLED && (leftOpen = max(
-            leftOpen, k₂ > 0 || !isfinite(e₂) ? e : max(e, e₂), lost[],
-            Float64(cancels * eps(real(TW)))))
-    end
-    return x, kept, stored, estimate, leftOpen, formed
+    # (The last of the form's rounds is seen kept by the stored errors'
+    # first correction, which the rounds on them then start from:
+    # `_refinedRounds`.)
+    y, k, e, m, ahead = _refinedRounds(
+        z -> through(_factoredErrors(point, rhs, z, own, arrays)), y,
+        _unitRoundoff(T), rounds; after = later)
+    # (The stored errors' rounds on a solution of the wide type, rounded
+    # once after the last: each correction moves it onto the stiff columns'
+    # own planes to that correction's rounding, where the next errors hold
+    # no more of a stiff term than its multiplier's worth; rounded in
+    # between, it would lie off them by ε again and the corrections would
+    # not fall below that.)
+    ahead === missing && ((previous[], lost[]) = (0.0, 0.0))
+    # (An iterate of the wide type's length is its rounding's, taken in the
+    # column's array.)
+    wide, k₂, e₂, m₂ = _refinedRounds(
+        later, TW.(y), _unitRoundoff(T), rounds, T;
+        rounded = arrays.rounded, from = ahead)
+    k₂ > 0 && ((y, e) = (T.(wide), e₂))
+    cancels = iszero(only(_columnTops(y))) && !iszero(reach) ? Inf :
+              only(_sumsCancelled([reach], y))
+    open = cancels > _CANCELLED ?
+           max(k₂ > 0 || !isfinite(e₂) ? e : max(e, e₂), lost[],
+               Float64(cancels * eps(real(TW)))) : 0.0
+    return y, (; kept = k, stored = k₂, estimate = e, formed = m + m₂, open)
+end
+
+# A point for a task of its own: the same in all that a solve reads, with a
+# small system whose counts and whose factorization in the wide type, which
+# a solve writes, are the task's (`_slotSystem`).
+function _slotPoint(point::_FactoredPoint{T, RealT, TW}
+                    )::_FactoredPoint{T, RealT, TW} where {T, RealT, TW}
+    return _FactoredPoint{T, RealT, TW}(
+        point.setup, point.d, point.d̂, point.raised,
+        _slotSystem(point.small), point.f, point.correction, point.form,
+        point.pointwise, point.done)
 end
 
 # A point on a device as the same point on the host, with the quadratic
