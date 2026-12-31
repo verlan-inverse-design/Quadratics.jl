@@ -133,9 +133,11 @@ end
 # itself), the factorization of fl(A) in the working precision (`F`:
 # Cholesky's upper factor where it is positive definite, `definite`, else
 # its LU factorization), and A's LU factorization in the wide type, formed
-# where a solve first needs it or where the condition number is read in
-# that type (`_denseCondition`). `steps`, `widened`: the steps of
-# refinement and of GMRES taken, and the solves taken in the wide type.
+# where a solve first needs it (the first solve of a system of at most
+# `_DENSE_WIDE` rows, each of whose solves is by it) or where the
+# condition number is read in that type (`_denseCondition`). `steps`,
+# `widened`: the steps of refinement and of GMRES taken, and the solves
+# taken in the wide type.
 mutable struct _DenseSystem{T<:Number, TW<:Number} <: _RefinedSystem{T, TW}
     const A::Matrix{TW}
     const words::Union{Matrix{T}, Matrix{TW}}

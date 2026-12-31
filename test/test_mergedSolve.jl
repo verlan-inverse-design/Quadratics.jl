@@ -470,9 +470,9 @@ end
     @test result.details.merged.factor === :dense
     @test mergedError(result.x, onS(ref), T) <= 64
     @test result.negativeCount == exactCount(ref)
-    # (By refinement on its factorization in the working precision: a step
-    # or more, and no solve in the wide type.)
-    @test result.details.merged.widened == 0 < result.details.merged.steps
+    # (A dense system of so few rows is solved by its factorization in the
+    # wide type: that solve, and no step of refinement.)
+    @test result.details.merged.steps == 0 < result.details.merged.widened
     # Blocks in sets that nothing joins, each solved as a quadratic of its
     # own: the solution of all of them, without rounds too (the rounds,
     # against the whole quadratic, would mend a part's right-hand side).
@@ -487,20 +487,25 @@ end
 end
 
 DEBUGGING &&
-@testset "the merged solve: the dense point by refinement \
+@testset "the merged solve: the dense point's solves \
           ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(20261231)
     n = 12
     merged = DirectSolve(T; merged = true)
     TW = Quadratics.extendedType(T)
     limit = ε(T) / (Quadratics._DENSE_GROWTH * eps(real(TW)))
+    inBig(x) = T <: Complex ? complex(BigFloat(real(x)), BigFloat(imag(x))) :
+                              BigFloat(x)
     # Definite and indefinite, far from the limit on the condition number
     # and near it, where the limit is read in the wide type: the solutions
     # of q's own right-hand side and of columns within a rounding or two of
-    # the reference. Refinement settles the definite systems and GMRES the
-    # indefinite ones, a step or more each, and nothing is solved in the
-    # wide type, whose factorization is made only where the limit is read
-    # in it.
+    # the reference. A system of so few rows is solved by its factorization
+    # in the wide type, made at the first solve (or where the limit is read
+    # in it) and kept: a solve of it a column, and no step of refinement.
+    # The same system by refinement, which a larger one takes, gives the
+    # same solution to the working precision's rounding: refinement on the
+    # definite systems and GMRES on the indefinite ones, a step or more
+    # each, and no solve in the wide type.
     for spread in (1e2, limit / 8), negative in (0, 1)
         host = conditionedProgram(rng, T, n, spread; negative)
         ref = heldReference(host)
@@ -518,9 +523,31 @@ DEBUGGING &&
         @test point.system.definite == (negative == 0)
         @test (point.system.wide !== nothing) ==
               (point.done.κ > limit / Quadratics._DENSE_MARGIN)
-        _, taken = Quadratics._pointSolve(point, host, W)
-        @test taken.widened == 0 && taken.steps >= 3
+        X, taken = Quadratics._pointSolve(point, host, W)
+        @test taken.steps == 0 && taken.widened == 3
+        @test point.system.wide !== nothing
+        # A column's solution is the one it has alone.
+        @test all(Quadratics._pointSolve(point, host, W[:, j:j])[1] ==
+                  X[:, j:j] for j in 1:3)
+        v = TW.(rnd(rng, T, n))
+        exact = inBig.(point.system.A) \ inBig.(v)
+        offBy(z) = Float64(norm(inBig.(z) .- exact) / norm(exact)) / ε(T)
+        refined = Quadratics._solveSmall!(point.system, v)
+        @test point.system.steps >= 1 && point.system.widened == 6
+        @test offBy(refined) <= 1
+        @test offBy(Quadratics._luSolution(point.system.wide, v)) <= 1
     end
+    # A dense system beyond `_DENSE_WIDE` rows: each column by refinement,
+    # and no factorization in the wide type.
+    wider = Quadratics._DENSE_WIDE + 8
+    host = conditionedProgram(rng, T, wider, 1e2)
+    W = rnd(rng, T, wider, 3)
+    point = Quadratics._densePoint(host)
+    X, taken = Quadratics._pointSolve(point, host, W)
+    @test taken.widened == 0 && taken.steps >= 3
+    @test point.system.wide === nothing
+    exact = fieldsOnS(heldReference(host), W)
+    @test all(mergedError(X[:, j], exact[:, j], T) <= 2 for j in 1:3)
     # Beyond the limit the dense point declines.
     host = conditionedProgram(rng, T, n, 4 * limit)
     @test Quadratics._densePoint(host) === nothing
@@ -534,8 +561,6 @@ DEBUGGING &&
                             Quadratics.factorLU(zeros(T, n, n)), false,
                             nothing, 0, 0)
     v = TW.(rnd(rng, T, n))
-    inBig(x) = T <: Complex ? complex(BigFloat(real(x)), BigFloat(imag(x))) :
-                              BigFloat(x)
     exact = inBig.(system.A) \ inBig.(v)
     z = Quadratics._solveSmall!(broken, v)
     @test broken.widened == 1 && broken.wide !== nothing

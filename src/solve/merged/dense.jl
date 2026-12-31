@@ -215,6 +215,27 @@ end
 (_timesWords(words::Matrix, X::AbstractVecOrMat{TW}
              )::Matrix{TW}) where {TW} = _wideTimes(words, [X; X])
 
+# The rows up to which a dense point's system is solved by its LU
+# factorization in the wide type, made at the first solve and kept, and
+# beyond which by refinement on the working precision's (`_solveSmall!`).
+# Refinement spares a solve that factorization, of the order of the cube
+# of the rows in the wide type's arithmetic, and takes two products in the
+# wide type and three solves in the working precision a right-hand side,
+# where the factorization takes two substitutions. On one block of n rows
+# under n columns (an efficiency core): at 12 rows the factorization is 5
+# µs, 3 % of a merged solve, and a right-hand side 1.2 µs by it against
+# 3.7 by refinement; at 32 rows 79 µs, 8 %, and 8.2 against 15.7; at 48
+# rows 0.26 ms, 11 %, and 18 against 31, so that it pays from twenty
+# right-hand sides there and from two at 12 rows; at 96 rows 2.1 ms, 18 %,
+# and 72 against 110. A dual solve asks a few hundred right-hand sides of
+# a point: with refinement at every size its solves on quadratics of 12 to
+# 30 rows took a quarter to a half more than with the factorization
+# (experimental/mergedScaling). The rule is the system's size alone, so
+# that a column's solution does not depend on what is solved with it: the
+# two ways round the same solution in the wide type, and agree but for a
+# tie in the last place.
+const _DENSE_WIDE = 48
+
 # What a dense solve in the wide type may lose beside the condition number
 # of its matrix, in that type's roundings: the solve is taken where
 # κ·`_DENSE_GROWTH`·ε_w ≤ ε, so that the working precision's digits are
@@ -249,13 +270,26 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
     (; N, origin, system) = point
     lifted(Y::Matrix{TW})::Matrix{TW} =
         N === nothing ? Y : _timesWords(point.Nwords, Y)
-    # (Each column by `_solveSmall!`, the steps and solves in the wide type
-    # counted on the point's system.)
+    # (A system of at most `_DENSE_WIDE` rows by its factorization in the
+    # wide type, every column of every solve; a larger one each column by
+    # `_solveSmall!`. The steps and the solves in the wide type are counted
+    # on the point's system. The package's own substitutions take a column
+    # as they take it alone; a library's, of the hardware's wide type, are
+    # given one column at a time, so that a column's solution is the same
+    # whatever is solved with it.)
     function solved(V::AbstractVecOrMat{TW})::Matrix{TW}
         V = reshape(V, size(V, 1), :)
+        direct = size(V, 1) <= _DENSE_WIDE
+        if direct
+            system.wide === nothing && (system.wide = factorLU(system.A))
+            system.widened += size(V, 2)
+            system.wide.backend isa JuliaBackend &&
+                return _luSolution(system.wide, V)
+        end
         Y = similar(V, TW, size(V))
         for j in axes(V, 2)
-            Y[:, j] .= _solveSmall!(system, V[:, j])
+            Y[:, j] .= direct ? _luSolution(system.wide, V[:, j]) :
+                                _solveSmall!(system, V[:, j])
         end
         return Y
     end
