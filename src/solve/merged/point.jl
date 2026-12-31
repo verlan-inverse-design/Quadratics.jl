@@ -155,8 +155,9 @@ function _upperCholesky(A::Matrix{T})::Tuple{Matrix{T}, Bool} where {T}
     return R, definite
 end
 
-# F⁻¹B for the factorization of fl(I + Ŝ) in the working precision.
-function _smallFactorSolve(small::_SmallSystem{T}, B::AbstractVecOrMat{T}
+# F⁻¹B for the factorization of fl(I + Ŝ) in the working precision (of
+# fl(A) for the dense point's system).
+function _smallFactorSolve(small::_RefinedSystem{T}, B::AbstractVecOrMat{T}
                            )::AbstractVecOrMat{T} where {T}
     isempty(B) && return copy(B)
     small.definite || return _luSolution(small.F, B)
@@ -226,8 +227,9 @@ end
 # as its preconditioner (`_smallGMRES`) where the refinement does not settle or
 # the system is indefinite; and I + Ŝ formed and factored in the wide type,
 # once a point, where neither settles, and for a `tight` solve that the
-# refinement does not reach.
-function _solveSmall!(small::_SmallSystem{T, TW}, v::AbstractVector{TW};
+# refinement does not reach. The dense point's system NᴴAN is solved in the
+# same way (`_RefinedSystem`).
+function _solveSmall!(small::_RefinedSystem{T, TW}, v::AbstractVector{TW};
                       tight::Bool = false)::Vector{TW} where {T, TW}
     isempty(v) && return Vector(v)
     product(y::Vector{TW})::Vector{TW} = _timesSmall(small, y)
