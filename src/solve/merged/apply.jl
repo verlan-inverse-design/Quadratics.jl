@@ -213,21 +213,27 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
         rhs = b isa AbstractVector ? b : b[:, j]
         side = given isa AbstractVector ? given : given[:, j]
         y = x isa AbstractVector ? x : x[:, j]
-        y, k, e, m = _refinedRounds(
+        later(z::AbstractVector)::Union{Nothing, AbstractVector} =
+            onStored(z, side, reach[j])
+        # (The last of the form's rounds is seen to contract by the stored
+        # errors' first correction, which the rounds on them then start
+        # from: `_refinedRounds`.)
+        previous[], lost[] = 0.0, 0.0
+        y, k, e, m, ahead = _refinedRounds(
             z -> through(_factoredErrors(point, rhs, z, own, arrays)), y,
-            _unitRoundoff(T), rounds)
+            _unitRoundoff(T), rounds; after = later)
         # (The stored errors' rounds on a solution of the wide type,
         # rounded once after the last: each correction moves it onto the
         # stiff columns' own planes to that correction's rounding, where
         # the next errors hold no more of a stiff term than its
         # multiplier's worth; rounded in between, it would lie off them by
         # ε again and the corrections would not fall below that.)
-        previous[], lost[] = 0.0, 0.0
+        ahead === missing && ((previous[], lost[]) = (0.0, 0.0))
         # (An iterate of the wide type's length is its rounding's, taken
         # in the solve's array.)
         wide, k₂, e₂, m₂ = _refinedRounds(
-            z -> onStored(z, side, reach[j]), TW.(y), _unitRoundoff(T),
-            rounds, T; rounded = arrays.rounded)
+            later, TW.(y), _unitRoundoff(T), rounds, T;
+            rounded = arrays.rounded, from = ahead)
         k₂ > 0 && ((y, e) = (T.(wide), e₂))
         x isa AbstractVector ? (x = y) : (x[:, j] .= y)
         kept, stored = min(kept, k), min(stored, k₂)
@@ -578,9 +584,14 @@ end
 # The rounds of a solve on x: `correction(y)` is the solve of the errors at
 # y through the same elimination (nothing where it cannot be formed), u the
 # working precision's unit roundoff. A round is kept where its correction
-# is below the rounding of what it corrects, or the next one is at most
-# half of it (`_SMALL_LIMITS.contraction`). Returns x, the rounds kept,
-# the estimate (the last correction formed relative to ‖x‖; Inf where none
+# is at most half the rounding of what it corrects (u/2 of its length: the
+# correction no longer changes it), or where the next correction is at most
+# half of it (`_SMALL_LIMITS.contraction`) or within that rounding itself
+# (u of the length, which is what rounding a solution leaves of it at the
+# most: a solution so near has nothing left to contract, and the next
+# correction of a first solve that is right to a rounding is the rounding
+# of their sum, seldom half of so little). Returns x, the rounds kept, the
+# estimate (the last correction formed relative to ‖x‖; Inf where none
 # could be) and the corrections formed, each of the errors at a solution: a
 # product with A. `T`: the working precision's element type, in which the
 # lengths are taken, of an iterate in the wide type by its rounding: they
@@ -590,34 +601,61 @@ end
 # the range).
 # `rounded`: an array of the working precision over the rows for that
 # rounding (a new one at each length where none is given).
+#
+# `after`: the correction of the rounds that follow these, of another kind
+# (the stored errors' after the factored form's). The last of these rounds
+# forms its next correction only to see itself kept, and applies none of
+# it; the other kind's first is formed at the same solution in any case,
+# and shows as much where it is at most half of the round's or within the
+# rounding. So it is formed in that one's place, and returned with the rest
+# (the fifth value; `missing` where none was formed at the x returned) for
+# the rounds that follow to start from (`from`: their first correction
+# where it is formed already). Where it does not show the round kept, the
+# round's own next correction is formed, as without it.
 function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
                         rounds::Integer, ::Type{T} = eltype(x);
-                        rounded::Union{Nothing, AbstractVector{T}} = nothing
+                        rounded::Union{Nothing, AbstractVector{T}} = nothing,
+                        from = missing,
+                        after::Union{Nothing, Function} = nothing
                         )::Tuple where {T}
-    roundsTaken, remaining, formed = 0, Inf, 1
+    roundsTaken, remaining = 0, Inf
     long(y::AbstractVector)::Float64 =
         Float64(norm(eltype(y) === T ? y :
                      rounded === nothing ? T.(y) : (rounded .= T.(y))))
     relative(ν::Float64, y::AbstractVector)::Float64 =
         ν / max(long(y), floatmin(Float64))
-    δ = correction(x)
+    formed = from === missing ? 1 : 0
+    δ = from === missing ? correction(x) : from
+    ahead = missing
     for round in 1:rounds
         δ === nothing && break
         ν = long(δ)
         isfinite(ν) || break
         remaining = relative(ν, x)
         moved = x .+ δ
-        if ν <= u / 2 * long(moved)
+        rounding = u * long(moved)
+        if ν <= rounding / 2
             x, roundsTaken = moved, round
             remaining = relative(ν, x)
             break
         end
+        kept = max(_SMALL_LIMITS.contraction * ν, rounding)
+        if round == rounds && after !== nothing
+            ahead = after(moved)
+            formed += 1
+            other = ahead === nothing ? Inf : long(ahead)
+            if other <= kept
+                x, roundsTaken = moved, round
+                remaining = relative(other, x)
+                break
+            end
+        end
         next = correction(moved)
         formed += 1
-        (next !== nothing &&
-         long(next) <= _SMALL_LIMITS.contraction * ν) || break
+        # (What the other kind formed is of a solution that is not kept.)
+        (next !== nothing && long(next) <= kept) || (ahead = missing; break)
         x, roundsTaken, δ = moved, round, next
         remaining = relative(long(next), x)
     end
-    return x, roundsTaken, remaining, formed
+    return x, roundsTaken, remaining, formed, ahead
 end

@@ -249,17 +249,19 @@ function _ruleSolve(point::_RulePoint{T, RealT, TW}, q::Quadratic,
         return start, 0, 0, Inf, cancelled, 0
     through(ρ₀, force, errors)::AbstractVector =
         first(_throughRules(point, _throughPackage(point, ρ₀), force, errors))
-    x, kept, estimate, formed = _refinedRounds(
-        z -> through(_ruleErrors(point, rhs, z)...), start, _unitRoundoff(T),
-        take)
-    rounds > 0 || return x, kept, 0, estimate, cancelled, formed
     function onStored(z::AbstractVector)::AbstractVector
         back = _ontoSet(held, TW.(z), own)
         return T.((back .- TW.(z)) .+
                   through(_ruleStoredSplit(point, q, rhs, back)...))
     end
+    # (The last of the form's rounds is seen kept by the stored errors'
+    # first correction, which their rounds start from: `_refinedRounds`.)
+    x, kept, estimate, formed, ahead = _refinedRounds(
+        z -> through(_ruleErrors(point, rhs, z)...), start, _unitRoundoff(T),
+        take; after = rounds > 0 ? onStored : nothing)
+    rounds > 0 || return x, kept, 0, estimate, cancelled, formed
     y, stored, later, more = _refinedRounds(onStored, x, _unitRoundoff(T),
-                                            rounds)
+                                            rounds; from = ahead)
     return y, kept, stored, stored > 0 ? later : estimate, cancelled,
            formed + more
 end

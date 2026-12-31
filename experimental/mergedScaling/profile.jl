@@ -101,4 +101,4 @@ function profiled(spec::String)::Nothing
     return nothing
 end
 
-foreach(profiled, ARGS)
+abspath(PROGRAM_FILE) == @__FILE__() && foreach(profiled, ARGS)

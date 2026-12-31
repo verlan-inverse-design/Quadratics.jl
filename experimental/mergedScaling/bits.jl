@@ -3,7 +3,7 @@
 # solutions, the statuses, the counts and what `details` reports.
 #
 #     julia --project=ENV --threads=2 experimental/mergedScaling/bits.jl OUT
-#     julia experimental/mergedScaling/bits.jl compare OUT OTHER
+#     julia experimental/mergedScaling/bits.jl compare OUT OTHER [solutions]
 #
 # from the repository's root, ENV an environment with the package by this
 # tree's path and the tests' dependencies. The first writes OUT/bits.txt, a
@@ -11,7 +11,10 @@
 # says), and OUT/solutions.jls, the solutions themselves up to 4096 rows.
 # The second names the solves whose lines differ between two such folders,
 # each with the largest difference of the two solutions in roundings of
-# their size.
+# their size. With `solutions`, for a change of the rounds, which changes
+# what `details` reports of them: it names only the solves whose solution,
+# status or count differs, and counts those whose report alone does, with
+# the products that the two folders' results formed in all.
 #
 # The quadratics are the batteries' own (test/test_mergedSolve.jl's
 # programs, read from that file without its testsets), in the four machine
@@ -28,23 +31,40 @@ if get(ARGS, 1, "") == "compare"
     one, other = lines(ARGS[2]), lines(ARGS[3])
     solved(folder)::Dict = deserialize(joinpath(folder, "solutions.jls"))
     X, Y = solved(ARGS[2]), solved(ARGS[3])
-    differing = 0
+    results = get(ARGS, 4, "") == "solutions"
+    # (A line's solution, status and count: its second to fourth fields.)
+    result(line::String)::Vector = split(line, " | ")[2:min(end, 4)]
+    products(line::String)::Int =
+        something(tryparse(Int, something(
+            match(r"products=(\d+)", line), (; captures = [""])).captures[1]),
+                  0)
+    differing, reports, most = 0, 0, 0.0
     for name in sort!(collect(union(keys(one), keys(other))))
-        get(one, name, "") == get(other, name, "") && continue
+        a, b = get(one, name, ""), get(other, name, "")
+        a == b && continue
+        if results && !isempty(a) && !isempty(b) && result(a) == result(b)
+            global reports += 1
+            continue
+        end
         global differing += 1
-        println(get(one, name, name * " | absent"))
-        println(get(other, name, name * " | absent"))
+        println(isempty(a) ? name * " | absent" : a)
+        println(isempty(b) ? name * " | absent" : b)
         if haskey(X, name) && haskey(Y, name) && size(X[name]) == size(Y[name])
             x, y = X[name], Y[name]
             top = maximum(abs, x; init = zero(real(eltype(x))))
-            println("    the solutions differ by ",
-                    Float64(maximum(abs, x .- y; init = zero(top)) /
-                            (eps(real(eltype(x))) * max(top, floatmin(top)))),
+            by = Float64(maximum(abs, x .- y; init = zero(top)) /
+                         (eps(real(eltype(x))) * max(top, floatmin(top))))
+            global most = max(most, by)
+            println("    the solutions differ by ", by,
                     " roundings of the largest entry")
         end
     end
     println(differing, " of ", length(union(keys(one), keys(other))),
-            " solves differ")
+            " solves differ", results ? " in their solution, status or " *
+            "count (by $most roundings at the most); $reports more in " *
+            "what is reported alone" : "")
+    results && println("products formed: ", sum(products, values(one)),
+                       " and ", sum(products, values(other)))
     exit()
 end
 
