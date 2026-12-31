@@ -127,17 +127,28 @@ function _smallSystem(TD::Matrix{T}, setup::_ColumnFactor{T, RealT, TW},
     return _SmallSystem{T, TW}(p, TD, Matrix(TD'), setup.TE,
                                Matrix(setup.TE'), W,
                                definite ? R : factorLU(M), definite, nothing,
-                               0, 0)
+                               0, 0, _smallWords(T, TW, k))
 end
 
+# The arrays that a small system of order k forms its products in the wide
+# type in (`_smallTimes`): in double precision the kernel's three words and
+# a column of the wide type; nothing for another type.
+_smallWords(::Type, ::Type, k::Int)::Nothing = nothing
+(_smallWords(::Type{Float64}, ::Type{Twice64}, k::Int
+             )::Tuple{Matrix{Float64}, Matrix{Float64}, Matrix{Float64},
+                      Matrix{Twice64}}) =
+    (zeros(k, 1), zeros(k, 1), zeros(k, 1), zeros(Twice64, k, 1))
+
 # A small system for a task of its own (`_pointRounds`): the same matrices
-# and factorization, with counts from zero and the factorization in the
-# wide type that there is so far; and a task's counts added to the system
-# that it was made of, with that factorization where the task made it (it
-# is the system's own, whichever task makes it).
+# and factorization, with counts from zero, the factorization in the wide
+# type that there is so far, and its own arrays for its products; and a
+# task's counts added to the system that it was made of, with that
+# factorization where the task made it (it is the system's own, whichever
+# task makes it).
 (_slotSystem(small::_SmallSystem{T, TW})::_SmallSystem{T, TW}) where {T, TW} =
     _SmallSystem{T, TW}(small.p, small.TD, small.TDt, small.TE, small.TEt,
-                        small.W, small.F, small.definite, small.wide, 0, 0)
+                        small.W, small.F, small.definite, small.wide, 0, 0,
+                        _smallWords(T, TW, size(small.TD, 1)))
 function _addCounts!(small::_SmallSystem, task::_SmallSystem)::Nothing
     small.steps += task.steps
     small.widened += task.widened
@@ -179,14 +190,37 @@ function _luSolution(F::LUFactorization, B::AbstractVecOrMat
     end
 end
 
+# My in the wide type for one of the small system's factors M, of the
+# working precision, and y in the wide type: the package's product of the
+# two (`_wideTimes`). In double precision the kernel's sums are taken on
+# the system's own words and rounded into the result as `_addTwiceTimes!`
+# rounds them, so that a product makes one array, its result, where it
+# made seven; the result is `_wideTimes`' to the bit. (A solve at a point
+# takes about ten of these products, and at a few columns they were most
+# of its time.)
+function _smallTimes(small::_SmallSystem{T, TW}, M::Matrix{T},
+                     y::AbstractVector{TW})::Vector{TW} where {T, TW}
+    words = small.words
+    (words === nothing || isempty(M)) && return vec(_wideTimes(M, y))
+    high, low, rest, column = words
+    size(M) == (length(column), length(y)) == (length(y), length(y)) ||
+        throw(DimensionMismatch("the sizes of a product differ"))
+    copyto!(column, y)
+    fill!(high, 0)
+    fill!(low, 0)
+    fill!(rest, 0)
+    _addTwiceRows!(high, low, rest, M, column, 1:size(M, 1))
+    return [TW(high[i]) + low[i] + rest[i] for i in 1:size(M, 1)]
+end
+
 # T̂y = T_D(T_E y) and T̂ᴴy for y in the wide type: the two factors one
 # after the other, so that their product is not rounded.
 (_ontoFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
               )::Vector{TW}) where {T, TW} =
-    vec(_wideTimes(small.TD, _wideTimes(small.TE, y)))
+    _smallTimes(small, small.TD, _smallTimes(small, small.TE, y))
 (_backFactors(small::_SmallSystem{T, TW}, y::AbstractVector{TW}
               )::Vector{TW}) where {T, TW} =
-    vec(_wideTimes(small.TEt, _wideTimes(small.TDt, y)))
+    _smallTimes(small, small.TEt, _smallTimes(small, small.TDt, y))
 
 # T̂₂₂y and T̂₂₂ᴴy for y on the columns' block, and (I + Ŝ)y there, by
 # products in the wide type: Ŝ is not formed. (The factors are upper
@@ -263,7 +297,7 @@ function _pointCoordinates(small::_SmallSystem{T, TW}, γ::AbstractVector{TW},
                            tight::Bool = false)::Vector{TW} where {T, TW}
     p, k = small.p, length(γ)
     lo = p+1:k
-    g = vec(_wideTimes(small.TEt, γ))
+    g = _smallTimes(small, small.TEt, γ)
     z = zeros(TW, k)
     along = g[lo]
     if p > 0

@@ -80,7 +80,10 @@ abstract type _RefinedSystem{T<:Number, TW<:Number} end
 # its LU factorization), and I + Ŝ's LU factorization in the wide type,
 # formed only where the iterations do not settle. `steps`, `widened`: the
 # steps of refinement and of GMRES taken, and the solves taken in the wide
-# type.
+# type. `words`: in double precision the arrays that a product of a factor
+# with a vector of the wide type is formed in (`_smallTimes`: the kernel's
+# three words and a column of that type, of the factors' order), a
+# system's own; nothing for another type.
 mutable struct _SmallSystem{T<:Number, TW<:Number} <: _RefinedSystem{T, TW}
     const p::Int
     const TD::Matrix{T}
@@ -93,6 +96,8 @@ mutable struct _SmallSystem{T<:Number, TW<:Number} <: _RefinedSystem{T, TW}
     wide::Union{Nothing, LUFactorization}
     steps::Int
     widened::Int
+    const words::Union{Nothing, Tuple{Matrix{Float64}, Matrix{Float64},
+                                      Matrix{Float64}, Matrix{TW}}}
 end
 
 # A point: the setup at a diagonal d, raised to d̂ on the rows `raised`,
