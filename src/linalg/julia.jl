@@ -573,7 +573,11 @@ _bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector} =
 
 # The elimination: the matrix it leaves (a 1 × 1 pivot's column below it the
 # Schur complement's, a 2 × 2 pivot's its multipliers), d, s, and the
-# product of the swaps, `order`.
+# product of the swaps, `order`. A step works on the rows that its pivot
+# reaches, those with an entry below it that is not zero: the others have
+# zero multipliers, and their rows and columns of the Schur complement stay
+# as they are. So a matrix of separate blocks costs the sum of its blocks'
+# eliminations, where taking every row costs the cube of its order.
 function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
                                                   Vector{Int}}
     n = _checkSquare(A)
@@ -582,6 +586,7 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
     α = _bunchKaufmanα(RealT)
     d, s = zeros(RealT, n), zeros(T, n)      # the diagonal and subdiagonal of B
     order = collect(1:n)
+    reached = Int[]                          # a step's rows, ascending
     swap!(i, j)::Nothing = (_swapRowsColumns!(H, i, j);
                             (order[i], order[j]) = (order[j], order[i]);
                             nothing)
@@ -599,10 +604,16 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
                                                 (swap!(k + 1, r); step = 2)
             end
         end
+        empty!(reached)
+        for i in k+step:n
+            (iszero(H[i, k]) && (step == 1 || iszero(H[i, k+1]))) ||
+                push!(reached, i)
+        end
         if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(Hⱼₖ)/p
             p = d[k] = real(H[k, k])
-            if !iszero(p)      # (a zero pivot has a zero column)
-                for j in k+1:n, i in j:n
+            iszero(p) && empty!(reached)     # (a zero pivot has a zero column)
+            for (at, j) in enumerate(reached)
+                for i in view(reached, at:length(reached))
                     H[i, j] -= H[i, k] * conj(H[j, k]) / p
                 end
             end
@@ -611,7 +622,7 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
             d[k], d[k+1], s[k] = a, c, b
             det = a * c - abs2(b)
             # The multipliers [lᵢ₁ lᵢ₂] = [Hᵢₖ Hᵢ,ₖ₊₁] P⁻¹.
-            for i in k+2:n
+            for i in reached
                 w₁, w₂ = H[i, k], H[i, k+1]
                 H[i, k], H[i, k+1] = (w₁ * c - w₂ * b) / det,
                                      (w₂ * a - w₁ * conj(b)) / det
@@ -619,19 +630,21 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
             # Hᵢⱼ −= lᵢ₁ conj(Hⱼₖ) + lᵢ₂ conj(Hⱼ,ₖ₊₁), the conjugates of
             # the columns before the multipliers replaced them, which rows k
             # and k + 1 hold.
-            for j in k+2:n, i in j:n
-                H[i, j] -= H[i, k] * H[k, j] + H[i, k+1] * H[k+1, j]
+            for (at, j) in enumerate(reached)
+                for i in view(reached, at:length(reached))
+                    H[i, j] -= H[i, k] * H[k, j] + H[i, k+1] * H[k+1, j]
+                end
             end
         end
         # The Schur complement's upper triangle, the mirror of the lower one
-        # just formed, which the next pivot's search and a 2 × 2 pivot's
-        # update read. (The triangles were updated apart until 2026-12-13: a
-        # 1 × 1 pivot does that symmetrically, Hᵢₖconj(Hⱼₖ) being the
-        # conjugate of Hⱼₖconj(Hᵢₖ) bit for bit, and a 2 × 2 pivot does not,
-        # so they drifted apart, by 10⁴ε at n = 150.)
-        for j in k+step:n
+        # where the step changed it, which the next pivot's search and a
+        # 2 × 2 pivot's update read. (The triangles were updated apart until
+        # 2026-12-13: a 1 × 1 pivot does that symmetrically, Hᵢₖconj(Hⱼₖ)
+        # being the conjugate of Hⱼₖconj(Hᵢₖ) bit for bit, and a 2 × 2 pivot
+        # does not, so they drifted apart, by 10⁴ε at n = 150.)
+        for (at, j) in enumerate(reached)
             H[j, j] = real(H[j, j])
-            for i in j+1:n
+            for i in view(reached, at+1:length(reached))
                 H[j, i] = conj(H[i, j])
             end
         end
