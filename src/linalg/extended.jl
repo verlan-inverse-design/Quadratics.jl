@@ -77,6 +77,9 @@ function _addTimes!(Y::AbstractMatrix{TE}, M::AbstractMatrix,
 end
 _addTimes!(Y::AbstractMatrix{Twice64}, M::AbstractMatrix{Float64},
            X::Matrix{Twice64}) = _addTwiceTimes!(Y, Matrix(M), X)
+# (A matrix as it is, without a copy: the kernel only reads it.)
+_addTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
+           X::Matrix{Twice64}) = _addTwiceTimes!(Y, M, X)
 function _addTimes!(Y::AbstractMatrix{Complex{Twice64}},
                     M::AbstractMatrix{<:Union{Float64, ComplexF64}},
                     X::Matrix{Complex{Twice64}})
