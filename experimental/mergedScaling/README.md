@@ -35,8 +35,13 @@ In the order they were taken. Each has what stood behind it in the code, and wha
 6. **Limits that are figures in the code**: the dense solve's rows (`_DENSE_ROWS`), the extended solve's work (`_EXTENDED_WORK`), the raised rows' number (`_GUARD_LIMITS.raised`). *Proposed* as options of `DirectSolve`, which is not this study's to change.
 7. **A solve's arrays over the rows**, made at every solve and not taken from the workspace. *Done for the solves and their rounds* (`_roundArrays`: one set a solve, looked up once, a task's own where the columns go to tasks; a column's iterates, corrections and errors' remainders formed in them and a host's column refined in its place; the wide products without copies of their operands; the first solve without a copy of the caller's columns nor an array of all of them over the diagonal; the form's unit columns in one array; the guard's reading in one reduction where no row is read): at 100 000 rows under 6 columns a solve made 106 arrays of the rows' order, 160 of its 173 MiB, and makes 17 now, 34 of 40 (`allocations.jl` names each by its line; "The arrays over the rows", below). *Left:* the five arrays of the rows by the columns (the unit columns, the same in the basis's order, $`\mathbf{Q}_{E}`$, its scaled copy for the point's Gram matrix and the columns' adjoint for the wide products: the first two could be one), what the package's own errors allocate inside a round (`_solveErrors!`: the adjoint of each piece of the columns, laid out again at every call, and the three words of each product), and on a device the copies of the whole quadratic to the host (`_hostPoint`, `_hostTwin`).
 8. **The rounds' formations.** A right-hand side took three or four formations of its errors, each two or three products of the rows by the columns in the wide type. *Done:* two in the common case (below).
-9. **The constant at a few dozen rows.** Measured on the dual solves below: the merged default allocates three to eight times what the bordered systems do, a third of its samples are in dispatch and the runtime, and on Max-Cut at 32 rows a third of the whole dual solve is the small system's products in the wide type, taken one right-hand side at a time and one triangular factor at a time. *Done:* the dense point solved by refinement on a factorization in the working precision and taken first up to 48 free rows (the branch `claude/merged-dense`, merged; below); and a small system's products with its factors on arrays of its own (`_smallTimes`: the kernel's three words and a column, a task's system its own), one array a product where there were seven, the same result to the bit.
-10. **Many right-hand sides** (Sean, 2026-12-31: "the solve should also be capable of accepting multiple right hand sides---with the solve cost per source dropping"). The columns of one solve share the factor, the Gram matrix, the guard and the small system, and their rounds go to tasks on Julia's threads (`_pointRounds`); what does not drop is a column's own rounds, two formations of its errors in the wide type (below, "By the right-hand sides"). *Done:* the tasks, the arrays, the small system's products, the first solve's copies and the columns' adjoint in rows of four (`_laidAdjoint`), all to the bit. *For Sean to decide:* whether the sources keep verified rounds.
+9. **The constant at a few dozen rows.** Measured on the dual solves below: the merged default allocates three to eight times what the bordered systems do, a third of its samples are in dispatch and the runtime, and on Max-Cut at 32 rows a third of the whole dual solve is the small system's products in the wide type, taken one right-hand side at a time and one triangular factor at a time. *Done:* the dense point taken first up to 48 free rows, its condition number read off the working precision's inverse, a system of at most 48 rows solved by its LU factorization in the wide type and a larger one by refinement (the branch `claude/merged-dense`, merged, and `_DENSE_WIDE` after it: refinement at every size made the dual solves' many right-hand sides a quarter to a half dearer; below); and a small system's products with its factors on arrays of its own (`_smallTimes`: the kernel's three words and a column, a task's system its own), one array a product where there were seven, the same result to the bit.
+10. **Many right-hand sides** (Sean, 2026-12-31: "the solve should also be capable of accepting multiple right hand sides---with the solve cost per source dropping"). The columns of one solve share the factor, the Gram matrix, the guard and the small system, and their rounds go to tasks on Julia's threads (`_pointRounds`); what does not drop is a column's own rounds, two formations of its errors in the wide type (below, "By the right-hand sides"). *Done:* the tasks (a task of $2^{11}$ terms of work at the least, `_TASK_TERMS`, by measurement), the arrays, the small system's products, the first solve's copies and the columns' adjoint in rows of four (`_laidAdjoint`), all to the bit. *For Sean to decide:* whether the sources keep verified rounds.
+11. **The span's part of a solve** (`_spanPart`, `src/solve/merged/span.jl`). With a wall's span named, $`\mathbf{V}\boldsymbol{\Theta}^{-1}\mathbf{V}^{\dagger}\mathbf{R}`$ in the extended precision by the package's product of two matrices of that type, term by term: a quarter of a slot's solve at 81 rows under a span of 13 columns. *Done:* the kernel's sums on $\mathbf{V}$'s words, which the span's point keeps. `bits.jl` had no solve beside a wall; it has 1152, and all 3624 are the same to the bit.
+12. **A small quadratic beside a wall** (`_mergedPoint`, `_DENSE_FIRST`). The dual barrier's small slots name a wall's span at nearly every solve, and the span's point costs a held quadratic's point, the span's fields and a Schur complement in the extended precision before the first right-hand side. *Done:* the dense point is first up to 48 directions wherever a wall's span is named, whatever the columns, two substitutions a right-hand side; beyond its limit on the condition number the span's point as before. It moves the results of those solves (256 of `bits.jl`'s 1152 beside a wall), within what BigFloat shows of either (below).
+13. **A refinement's correction beside a wall** (`_heldCorrection`). *A defect, mended.* The dense point answered a slot's correction of stale fields with its own solve of the errors, which are formed in the working precision: the fields' part along the wall, right to a rounding, was left $\varepsilon\kappa(\mathbf{A})$ off ($10^{4}$ to $10^{11}$ roundings at walls of $10^{-3}$ to $10^{-9}$), at a residual that a slot accepts. On `main` for quadratics of at most 16 rows with as many stored columns; items 9 and 12 had widened where it applied. The dense point keeps its wall, and a correction is the held quadratic's, as the span's point makes it. No solve moves.
+14. **One setup on both sides of a device** (`_heldOn!`). *A defect, mended* (the restructuring session's finding on `main`, 2026-12-31). A slot on a device solved without the wall's span and then with it from one `SolveSetup`, or in the other order, threw: what the setup held from the device was offered on the host, and the reverse. A held factor records its side and is dropped on the other.
+15. **One start says little** (`dualStarts.jl`, `tables.jl starts`). The ten cases are one start each, and a dual solve's path turns on its solves' last digits: 115 and 124 steps against 95 and 97 read as a cost of the merged solve on the two dependent programs, and over 24 starts there is none (below). A change is read over starts, by medians.
 
 ## What each stage of the rounds buys
 
@@ -96,7 +101,128 @@ Sampled with the merged default: sum21 allocates 957 MiB a dual solve (311 with 
 | joint | 1.711 | 1.715 | 1.00 | 124 | 35656 | 0.110 / 0.150 | 0.512 / 0.489 |
 | all | 11.34 | 9.29 | 0.82 | | | | |
 
-The solves of sum21, sum81 and cut32 are a point's with its rounds: the small system's products on its own arrays, the rounds in the solve's arrays, two formations a right-hand side. Those of knap12, lifted3, lifted5, own and joint are the dense point's, with a few hundred right-hand sides a solve: there the solves were a quarter to a half dearer than on `main`, by the refinement that the dense point had taken up (item 9), while the checks gained by the wide products' copies. The dense point's rule by its size (`_DENSE_WIDE`) answers that, and the columns' tasks by their work (`_TASK_TERMS`) what the profile of sum21 showed (22 % of its solves' samples in the making of tasks and the waits for them, 7 % in the rounds they shared out):
+The solves of sum21, sum81 and cut32 are a point's with its rounds: the small system's products on its own arrays, the rounds in the solve's arrays, two formations a right-hand side. Those of knap12, lifted3, lifted5, own and joint are the dense point's, with a few hundred right-hand sides a solve: there the solves were a quarter to a half dearer than on `main`, by the refinement that the dense point had taken up (item 9), while the checks gained by the wide products' copies. The dense point's rule by its size (`_DENSE_WIDE`) answers that:
+
+The dense point's small systems by their factorization in the wide type (`491ec11`):
+
+| case | `dc1b79a`, s | `491ec11`, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.408 | 0.400 | 0.98 | 87 | 3553 | 0.173 / 0.154 | 0.196 / 0.206 |
+| sum81 | 1.282 | 1.316 | 1.03 | 89 | 6667 | 0.442 / 0.418 | 0.725 / 0.799 |
+| cut32 | 0.316 | 0.309 | 0.98 | 96 | 3493 | 0.072 / 0.083 | 0.204 / 0.189 |
+| knap12 | 0.132 | 0.131 | 0.99 | 76 | 3626 | 0.028 / 0.025 | 0.060 / 0.061 |
+| lifted3 | 0.231 | 0.227 | 0.98 | 65 | 9661 | 0.054 / 0.063 | 0.108 / 0.093 |
+| lifted5 | 3.676 | 3.467 | 0.94 | 145 | 112979 | 1.084 / 0.907 | 1.591 / 1.542 |
+| sum21 by products | 0.132 | 0.129 | 0.98 | 100 | 6501 | 0.042 / 0.041 | 0.043 / 0.043 |
+| cut32 by products | 0.323 | 0.334 | 1.03 | 96 | 3253 | 0.087 / 0.074 | 0.178 / 0.199 |
+| own | 1.100 | 1.107 | 1.01 | 115 | 32427 | 0.147 / 0.095 | 0.357 / 0.377 |
+| joint | 1.640 | 1.596 | 0.97 | 124 | 35656 | 0.145 / 0.095 | 0.440 / 0.455 |
+| all | 9.24 | 9.02 | 0.98 | | | | |
+
+The columns' tasks by their work, a task of 2¹² terms at the least where it was one to every two columns (`3c50fc1`): no difference.
+
+| case | `491ec11`, s | `3c50fc1`, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.403 | 0.398 | 0.99 | 87 | 3553 | 0.139 / 0.166 | 0.226 / 0.193 |
+| sum81 | 1.299 | 1.266 | 0.97 | 89 | 6667 | 0.442 / 0.412 | 0.748 / 0.726 |
+| cut32 | 0.313 | 0.307 | 0.98 | 96 | 3493 | 0.071 / 0.070 | 0.204 / 0.187 |
+| knap12 | 0.124 | 0.126 | 1.02 | 76 | 3626 | 0.023 / 0.024 | 0.058 / 0.058 |
+| lifted3 | 0.221 | 0.221 | 1.00 | 65 | 9661 | 0.043 / 0.043 | 0.110 / 0.109 |
+| lifted5 | 3.433 | 3.426 | 1.00 | 145 | 112979 | 0.815 / 0.803 | 1.586 / 1.589 |
+| sum21 by products | 0.129 | 0.131 | 1.02 | 100 | 6501 | 0.041 / 0.042 | 0.042 / 0.043 |
+| cut32 by products | 0.320 | 0.330 | 1.03 | 96 | 3253 | 0.071 / 0.107 | 0.192 / 0.165 |
+| own | 1.053 | 1.096 | 1.04 | 115 | 32427 | 0.071 / 0.075 | 0.379 / 0.347 |
+| joint | 1.557 | 1.584 | 1.02 | 124 | 35656 | 0.103 / 0.091 | 0.454 / 0.474 |
+| all | 8.85 | 8.88 | 1.00 | | | | |
+
+And a task of 2¹⁵ terms at the least, half a millisecond, which leaves the thirteen right-hand sides of a slot's solve at 21 and at 81 rows on one task (sum21, sum81, cut32 and knap12): the slots' solves are the slower without their tasks, so that the rule stays low (2¹¹ terms since `7c0252e`, by the sides below).
+
+| case | 2¹² terms, s | 2¹⁵ terms, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.407 | 0.412 | 1.01 | 87 | 3553 | 0.150 / 0.192 | 0.215 / 0.180 |
+| sum81 | 1.329 | 1.339 | 1.01 | 89 | 6667 | 0.427 / 0.461 | 0.797 / 0.767 |
+| cut32 | 0.326 | 0.326 | 1.00 | 96 | 3493 | 0.086 / 0.100 | 0.198 / 0.184 |
+| knap12 | 0.130 | 0.128 | 0.98 | 76 | 3626 | 0.024 / 0.024 | 0.060 / 0.059 |
+| all | 2.19 | 2.20 | 1.01 | | | | |
+
+The dense point first beside a wall's span up to 48 rows, whatever the columns (sum21 is the one case of the ten that it moves; the others are the control):
+
+| case | `3c50fc1`, s | dense beside a wall, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.395 | 0.336 | 0.85 | 87 / 81 | 3553 / 4031 | 0.178 / 0.030 | 0.177 / 0.271 |
+| sum81 | 1.300 | 1.305 | 1.00 | 89 | 6667 | 0.417 / 0.396 | 0.760 / 0.787 |
+| cut32 | 0.322 | 0.315 | 0.98 | 96 | 3493 | 0.074 / 0.084 | 0.194 / 0.193 |
+| knap12 | 0.127 | 0.125 | 0.98 | 76 | 3626 | 0.024 / 0.024 | 0.059 / 0.059 |
+| own | 1.081 | 1.079 | 1.00 | 115 | 32427 | 0.074 / 0.071 | 0.373 / 0.355 |
+| all | 3.23 | 3.16 | 0.98 | | | | |
+
+The bordered default on `main` beside the merged default on the branch at `dc1b79a`, at the same two threads:
+
+| case | bordered, `main`, s | merged, `dc1b79a`, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.272 | 0.408 | 1.50 | 78 / 87 | 3263 / 3553 | 0.059 / 0.157 | 0.178 / 0.210 |
+| sum81 | 1.204 | 1.308 | 1.09 | 96 / 89 | 7453 / 6667 | 0.205 / 0.435 | 0.880 / 0.774 |
+| cut32 | 0.325 | 0.317 | 0.98 | 96 | 3493 | 0.135 / 0.073 | 0.145 / 0.205 |
+| knap12 | 0.160 | 0.129 | 0.81 | 76 | 3626 | 0.058 / 0.028 | 0.036 / 0.058 |
+| lifted3 | 0.320 | 0.241 | 0.75 | 65 | 10660 / 9661 | 0.168 / 0.078 | 0.043 / 0.092 |
+| lifted5 | 7.718 | 3.646 | 0.47 | 138 / 145 | 118176 / 112979 | 5.536 / 1.076 | 1.176 / 1.575 |
+| sum21 by products | 0.140 | 0.133 | 0.95 | 100 | 6501 | 0.044 / 0.042 | 0.046 / 0.044 |
+| cut32 by products | 0.337 | 0.330 | 0.98 | 96 | 3253 | 0.080 / 0.074 | 0.190 / 0.196 |
+| own | 1.009 | 1.142 | 1.13 | 95 / 115 | 23278 / 32427 | 0.269 / 0.136 | 0.278 / 0.401 |
+| joint | 0.813 | 1.657 | 2.04 | 97 / 124 | 24240 / 35656 | 0.161 / 0.167 | 0.285 / 0.463 |
+| all | 12.30 | 9.31 | 0.76 | | | | |
+
+And beside the merged default on the branch as it stands (`7c0252e`), which is the figure for the default's switch:
+
+| case | bordered, `main`, s | merged, `7c0252e`, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.239 | 0.301 | 1.26 | 78 / 81 | 3263 / 4031 | 0.049 / 0.025 | 0.149 / 0.248 |
+| sum81 | 1.126 | 1.172 | 1.04 | 96 / 89 | 7453 / 6667 | 0.190 / 0.377 | 0.807 / 0.706 |
+| cut32 | 0.292 | 0.281 | 0.96 | 96 | 3493 | 0.088 / 0.088 | 0.169 / 0.162 |
+| knap12 | 0.120 | 0.113 | 0.94 | 76 | 3626 | 0.047 / 0.021 | 0.033 / 0.053 |
+| lifted3 | 0.237 | 0.194 | 0.82 | 65 | 10660 / 9661 | 0.121 / 0.038 | 0.052 / 0.079 |
+| lifted5 | 6.711 | 3.074 | 0.46 | 138 / 145 | 118176 / 112979 | 4.697 / 0.802 | 1.112 / 1.403 |
+| sum21 by products | 0.118 | 0.118 | 1.00 | 100 | 6501 | 0.037 / 0.038 | 0.040 / 0.040 |
+| cut32 by products | 0.299 | 0.274 | 0.92 | 96 | 3253 | 0.066 / 0.067 | 0.183 / 0.156 |
+| own | 0.877 | 0.972 | 1.11 | 95 / 115 | 23278 / 32427 | 0.189 / 0.060 | 0.257 / 0.351 |
+| joint | 0.711 | 1.425 | 2.00 | 97 / 124 | 24240 / 35656 | 0.114 / 0.064 | 0.284 / 0.437 |
+| all | 10.73 | 7.92 | 0.74 | | | | |
+
+### The dual solves by their starts
+
+`dualStarts.jl`: own, joint and sum21 from the starts 1 to 24, a dual solve each; the pairs are the first record's and the second's. A dual solve's path turns on its solves' last digits, and one start's steps say little: the timings above are the first start's, where the bordered default takes 95, 97 and 78 steps. The seconds and the rates are medians over the starts at which neither record's solve compiled.
+
+On `main` at `9d5b8ea`, the bordered default and the merged one (`records/starts-main-9d5b8ea`; one efficiency core, so that the seconds are indications):
+
+| case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
+|---|---|---|---|---|---|---|---|---|---|
+| own | 24 | 113.0 / 114.5 | 106.5 / 105.0 | 13 / 11 | 31766 / 35151 | 2.79 / 2.46 | 25.99 / 23.12 | – / – | – / – |
+| joint | 24 | 114.8 / 119.3 | 108.0 / 104.0 | 13 / 9 | 34360 / 35274 | 2.46 / 2.41 | 22.14 / 22.73 | – / – | – / – |
+| sum21 | 24 | 91.2 / 93.5 | 89.0 / 92.0 | 8 / 15 | 4131 / 4505 | 0.66 / 1.36 | 7.45 / 14.52 | – / – | – / – |
+
+On two performance cores, the bordered default on `main` and the merged one on the branch at `3c50fc1`:
+
+| case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
+|---|---|---|---|---|---|---|---|---|---|
+| own | 24 | 113.0 / 114.5 | 106.5 / 105.0 | 13 / 11 | 31766 / 35151 | 1.53 / 1.26 | 14.45 / 12.01 | 3.34 / 0.80 | 3.15 / 3.34 |
+| joint | 24 | 114.8 / 120.2 | 108.0 / 104.0 | 13 / 9 | 34360 / 35522 | 1.30 / 1.25 | 11.74 / 11.72 | 1.95 / 0.75 | 3.11 / 3.62 |
+| sum21 | 24 | 91.2 / 93.5 | 89.0 / 92.0 | 8 / 15 | 4131 / 4505 | 0.35 / 0.57 | 3.91 / 6.11 | 0.84 / 2.49 | 2.10 / 2.51 |
+
+the merged default on the branch at `3c50fc1` without and with the dense point first beside a wall (own and joint are the control: their slots were the dense point's already):
+
+| case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
+|---|---|---|---|---|---|---|---|---|---|
+| own | 24 | 114.5 / 114.5 | 105.0 / 105.0 | 0 / 0 | 35151 / 35151 | 1.19 / 1.19 | 11.94 / 12.00 | 0.79 / 0.76 | 3.33 / 3.22 |
+| joint | 24 | 120.2 / 120.2 | 104.0 / 104.0 | 0 / 0 | 35522 / 35522 | 1.25 / 1.27 | 11.72 / 11.82 | 0.75 / 0.73 | 3.62 / 3.72 |
+| sum21 | 24 | 93.5 / 84.0 | 92.0 / 83.5 | 22 / 2 | 4505 / 3852 | 0.57 / 0.34 | 6.11 / 3.94 | 2.50 / 0.36 | 2.51 / 2.51 |
+
+and the bordered default on `main` beside the merged one with the dense point first beside a wall, which is the comparison for the default's switch:
+
+| case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
+|---|---|---|---|---|---|---|---|---|---|
+| own | 24 | 113.0 / 114.5 | 106.5 / 105.0 | 13 / 11 | 31766 / 35151 | 1.53 / 1.27 | 14.45 / 12.01 | 3.34 / 0.75 | 3.15 / 3.25 |
+| joint | 24 | 114.8 / 120.2 | 108.0 / 104.0 | 13 / 9 | 34360 / 35522 | 1.30 / 1.27 | 11.74 / 11.82 | 1.95 / 0.73 | 3.11 / 3.72 |
+| sum21 | 24 | 91.2 / 84.0 | 89.0 / 83.5 | 19 / 5 | 4131 / 3852 | 0.37 / 0.34 | 4.04 / 3.94 | 0.81 / 0.36 | 2.16 / 2.51 |
 
 ### By the sizes
 
@@ -278,6 +404,29 @@ And without rounds (`ROUNDS=0`), on one thread, seconds and what a call allocate
 | 81 | 3.31 µs | 0.41 µs |
 | 10000 | 91.8 µs | 52.7 µs |
 
+The columns' tasks by their work, a task of 2¹¹ terms at the least (`7c0252e`) beside one of 2¹² (`3c50fc1`), two threads: eight right-hand sides at 21 rows and four at 81 are the two cases that the lower threshold gives a second task.
+
+| size | merged, no plan | bordered, whole path |
+|---|---|---|
+| 21 rows, 1 sides | 48 µs, 48 µs (1.00) | 18 µs, 17 µs (1.06) |
+| 21 rows, 2 sides | 57 µs, 56 µs (1.02) | 19 µs, 17 µs (1.12) |
+| 21 rows, 4 sides | 73 µs, 71 µs (1.03) | 18 µs, 17 µs (1.06) |
+| 21 rows, 8 sides | 85 µs, 106 µs (0.80) | 18 µs, 17 µs (1.06) |
+| 21 rows, 16 sides | 137 µs, 128 µs (1.07) | 20 µs, 18 µs (1.11) |
+| 21 rows, 40 sides | 262 µs, 254 µs (1.03) | 22 µs, 20 µs (1.10) |
+| 81 rows, 1 sides | 83 µs, 82 µs (1.01) | 28 µs, 27 µs (1.04) |
+| 81 rows, 2 sides | 103 µs, 105 µs (0.98) | 30 µs, 29 µs (1.03) |
+| 81 rows, 4 sides | 116 µs, 146 µs (0.79) | 30 µs, 29 µs (1.03) |
+| 81 rows, 8 sides | 168 µs, 168 µs (1.00) | 32 µs, 30 µs (1.07) |
+| 81 rows, 16 sides | 258 µs, 268 µs (0.96) | 35 µs, 33 µs (1.06) |
+| 81 rows, 40 sides | 554 µs, 556 µs (1.00) | 43 µs, 42 µs (1.02) |
+| 10000 rows, 1 sides | 1.72 ms, 1.83 ms (0.94) | 379 µs, 392 µs (0.97) |
+| 10000 rows, 2 sides | 1.59 ms, 1.73 ms (0.92) | 445 µs, 454 µs (0.98) |
+| 10000 rows, 4 sides | 2.68 ms, 2.89 ms (0.93) | 936 µs, 508 µs (1.84) |
+| 10000 rows, 8 sides | 4.7 ms, 4.81 ms (0.98) | 605 µs, 634 µs (0.95) |
+| 10000 rows, 16 sides | 9.63 ms, 9.39 ms (1.03) | 1.06 ms, 1.09 ms (0.98) |
+| 10000 rows, 40 sides | 27.5 ms, 26.4 ms (1.04) | 2.46 ms, 2.74 ms (0.90) |
+
 ### The rounds' options on the dual solves
 
 Two options for the sources' rounds, each a few lines changed on the branch at `dc1b79a` for the measurement and not kept (`records/dual-unrefined`, `records/dual-one`: the patch beside the records). The machine was at work beside these runs, and the checks' seconds, which neither patch touches, moved by a tenth and more: the steps and the columns are what to read, and the solves' share.
@@ -317,6 +466,18 @@ The form's correction taken alone where it is at most 64 roundings of the soluti
 | all | 9.14 | 9.82 | 1.07 | | | | |
 
 Every dual solve takes the steps and the columns that it took, and the solves of sum21, sum81 and cut32 a quarter to a sixth less.
+
+### Beside a wall, against BigFloat
+
+`walledAccuracy.jl`: 1728 drawn quadratics with the wall's span named (8 to 64 rows under 2 and 6 columns; the least eigenvalue on the equalities' directions $10^{-3}$ to $10^{-12}$ from zero, $10^{-3}$ and $10^{-5}$ in single precision, above it and below it; with and without an equality; a span of the least eigenvector alone, with two directions more, and with half as many as the rows), the errors of the solutions of the quadratic's own right-hand side and of three columns in roundings of the reference's length. The branch at `9356eb1`, where the span's point takes every one, and at `584de4c`, where the dense point is first up to 48 rows (`records/walled-accuracy`; `compare` lists beneath the table the quadratics whose largest error grew by more than two roundings and those with another status or count: none):
+
+```
+type         points (first file; second file), the largest and the middle error of each
+Float64      span 576; factor 345, span 231; 0.427 and 0.246; 0.427 and 0.246
+ComplexF64   span 576; factor 348, span 228; 0.362 and 0.235; 0.362 and 0.235
+Float32      span 288; factor 81, span 207; 0.365 and 0.244; 0.365 and 0.244
+ComplexF32   span 288; factor 78, span 210; 0.333 and 0.233; 0.333 and 0.233
+```
 
 ### The dense point (item 9)
 
