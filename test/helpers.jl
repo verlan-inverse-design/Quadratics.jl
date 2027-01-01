@@ -523,6 +523,39 @@ function coupledQuadratic(rng, T, shift; rank = 2, n₁ = 4)
                         lowRank = groups, couplings, blockSizes = sizes)
 end
 
+# A definite quadratic whose blocks fall into chunks that nothing joins: 12
+# blocks, factor groups on single blocks and on pairs, 25 columns in all
+# (more than one chunk takes of them, developer notes §6, "Many small
+# chunks"), and blocks 4 and 8 without a group. Seven columns are stiff, of
+# cores about `stiff` beside a diagonal of order one, on blocks 1, 2 and 3,
+# 9 and 12; block 9's has the sign `sign`. With `offsets` the diagonal is
+# in two parts of offsets of their own, one on some blocks alone.
+function stiffBlocksQuadratic(rng, T; stiff = 1e10, sign = 1, offsets = false)
+    RealT = real(T)
+    sizes = [6, 4, 7, 5, 8, 4, 6, 5, 7, 4, 6, 8]
+    n = sum(sizes)
+    cores = [[1] => stiff .* [1, 2, 3], [2, 3] => [stiff, 5stiff, 1, 0.5],
+             [5] => [1, 0.5, 2, 1], [6, 7] => [1, 2, 0.5, 1],
+             [9] => [sign * stiff, 1, 2], [10, 11] => [1, 2, 1, 0.5, 1.5],
+             [12] => [2stiff, 1]]
+    groups = [LowRank(rnd(rng, T, sum(sizes[support]), length(core)),
+                      rnd(rng, T, length(core)),
+                      Matrix{T}(Diagonal(RealT.(core))); support)
+              for (support, core) in cores]
+    d = RealT.(1 .+ rand(rng, n))
+    some = [2, 5, 12]
+    layout = BlockLayout(sizes)
+    o, d₂ = zeros(T, n), zeros(RealT, n)
+    for k in some
+        o[blockRange(layout, k)] .= rnd(rng, T, sizes[k])
+        d₂[blockRange(layout, k)] .= 1
+    end
+    D = offsets ? [OffsetDiagonal(d, rnd(rng, T, n)),
+                   OffsetDiagonal(d₂, o; support = some)] : Diagonal(d)
+    return Quadratic{T}(n; b = rnd(rng, T, n), D, lowRank = groups,
+                        blockSizes = sizes, completeSquares = false)
+end
+
 # A quadratic whose couplings form larger, irregular components: random partial
 # maps on three blocks, several on one pair, with a group on blocks 1 and 3 and
 # one on every block.

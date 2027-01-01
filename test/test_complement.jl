@@ -372,3 +372,56 @@ end
           relativeError(bare.x, onS(heldReference(host))) <=
           2 * bare.details.complement.estimate + ε(T)
 end
+
+@testset "columns' complement, by the chunks: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # Blocks that nothing joins: each chunk takes the form with its own
+    # columns (developer notes §7, "Held columns by the chunks").
+    rng = Xoshiro(3207)
+    for offsets in (false, true)
+        host = stiffBlocksQuadratic(rng, T; offsets)
+        q = B.to(host)
+        A, rhs = exactSystem(host)
+        W = rnd(rng, T, q.n, 2)
+        x = solve(q; method = onComplement(T))
+        Y = solve(q, B.to(W); method = onComplement(T))
+        both = solve!(similar(x.x), similar(Y.x), q, B.to(W);
+                      method = onComplement(T))
+        for (result, reference) in ((x, A \ rhs), (Y, A \ big.(W)),
+                                    (both[1], A \ rhs),
+                                    (both[2], A \ big.(W)))
+            @test taken(result) && result.status === :converged
+            @test relativeError(result.x, reference) <= 64ε(T)
+            @test B.name == "CPU" || result.x isa B.array
+        end
+        @test x.details.chunks > 1
+        @test x.details.complement.chunks == x.details.chunks
+        @test x.details.complement.columns == 25
+        @test x.details.complement.named == 0
+        @test x.residual <= 16ε(T)
+        # The limit of the columns is each chunk's. By the components, 8
+        # chunks, the one without a group has no column to hold, and the one
+        # of 5 columns too many: both go on without the form.
+        plan = blockPlan(q; path = :blocks, border = Int[])
+        for (complementColumns, chunks, columns) in ((128, 7, 25), (4, 6, 20))
+            method = onComplement(T; complementColumns)
+            for (result, reference) in zip(
+                    solve!(similar(x.x), similar(x.x, q.n, 2), q, B.to(W);
+                           method, plan), (A \ rhs, A \ big.(W)))
+                @test result.status === :converged
+                @test result.details.chunks == 8
+                @test result.details.complement.chunks == chunks
+                @test result.details.complement.columns == columns
+                @test relativeError(result.x, reference) <=
+                      1e4 * method.tolerance
+            end
+        end
+        # Named columns lie over every row, and the solve stays whole.
+        directions = B.to(rnd(rng, T, q.n, 1))
+        for options in ((; deflation = directions), (; wall = directions),
+                        (; plan = blockPlan(q; path = :whole)))
+            whole, _ = checkComplement(q, host, B, T; options...)
+            @test !haskey(whole.details, :chunks)
+        end
+    end
+end

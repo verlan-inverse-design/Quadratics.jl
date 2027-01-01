@@ -3629,6 +3629,204 @@ DEBUGGING &&
     @test !haskey(plain.details, :stiffColumns)
 end
 
+@testset "conjugate gradients hold the stiff columns by the chunks: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # Blocks that nothing joins hold their stiff columns chunk by chunk
+    # (developer notes §7, "Held columns by the chunks"; its battery is
+    # below), the solution and the fields from one call.
+    rng = Xoshiro(3301)
+    host = stiffBlocksQuadratic(rng, T)
+    W = rnd(rng, T, host.n, 2)
+    A, rhs = exactSystem(host)
+    method = ConjugateGradient(T)
+    q, x = B.to(host), B.to(zeros(T, host.n))
+    Y = similar(x, host.n, 2)
+    for (result, reference) in zip(solve!(x, Y, q, B.to(W); method),
+                                   (A \ rhs, A \ big.(W)))
+        @test result.status === :converged
+        @test relativeError(result.x, reference) <= 1e4 * method.tolerance
+        @test result.details.chunks > 1
+        @test result.details.stiffColumns == 7
+    end
+end
+
+DEBUGGING &&
+@testset "conjugate gradients by the chunks: what goes by them and what \
+          stays whole: $(B.name), $T" for B in BACKENDS,
+                                            T in machineTypes(B)
+    # Where stiff columns are held and nothing joins the chunks, each chunk
+    # is a solve of its own (developer notes §7, "Held columns by the
+    # chunks"): by the structure's grouped chunks, or by the plan given.
+    rng = Xoshiro(3302)
+    method = ConjugateGradient(T)
+    allowed = 1e4 * method.tolerance
+    for offsets in (false, true)
+        host = stiffBlocksQuadratic(rng, T; offsets)
+        A, rhs = exactSystem(host)
+        q = B.to(host)
+        reference = A \ rhs
+        grouped = blockPlan(q; path = :grouped, border = Int[])
+        plans = (nothing => length(grouped.chunks), grouped =>
+                 length(grouped.chunks),
+                 blockPlan(q; path = :blocks, border = Int[]) => 8)
+        for (plan, chunks) in plans
+            x = solve(q; method, plan)
+            @test x.status === :converged && x.direction === nothing
+            @test x.details == (; chunks, stiffColumns = 7)
+            @test relativeError(x.x, reference) <= allowed
+            @test x.residual <= method.tolerance
+            @test B.name == "CPU" || x.x isa B.array
+            # The fields, several and one as a vector, complex ones of a
+            # real quadratic, and those from one call with the solution.
+            fields = Any[rnd(rng, T, q.n, 3), rnd(rng, T, q.n)]
+            T <: Real && push!(fields, rnd(rng, Complex{T}, q.n, 2))
+            for W in fields
+                Y = solve(q, B.to(W); method, plan)
+                @test Y.status === :converged
+                @test Y.details == (; chunks, stiffColumns = 7)
+                @test relativeError(Y.x, A \ big.(W)) <= allowed
+                both = solve!(similar(x.x), similar(Y.x), q, B.to(W); method,
+                              plan)
+                @test relativeError(both[1].x, reference) <= allowed
+                @test relativeError(both[2].x, A \ big.(W)) <= allowed
+                @test all(result -> result.status === :converged &&
+                                    result.details.chunks == chunks, both)
+            end
+        end
+        # What lies over every row keeps the solve whole, and so does a plan
+        # that does not split; on the same solution.
+        directions = B.to(rnd(rng, T, q.n, 2))
+        for options in ((; deflation = directions), (; wall = directions),
+                        (; plan = blockPlan(q; path = :whole)))
+            whole = solve(q; method, options...)
+            @test whole.status === :converged
+            @test !haskey(whole.details, :chunks)
+            @test relativeError(whole.x, reference) <= allowed
+        end
+        held = Quadratic{T}(
+            q.n; b = host.b, D = something(host.offsets, host.D),
+            lowRank = LowRank[host.lowRank...,
+                              Equalities(rnd(rng, T, 5, 1), rnd(rng, T, 1);
+                                         support = [4])],
+            blockSizes = host.layout.sizes, completeSquares = false)
+        whole = solve(B.to(held); method)
+        @test whole.status === :converged &&
+              !haskey(whole.details, :chunks) &&
+              relativeError(whole.x, onS(heldReference(held))) <= allowed
+        # Without a stiff column the iteration runs on every row at once.
+        soft = solve(q; method = ConjugateGradient(T; stiffness = Inf))
+        @test !haskey(soft.details, :chunks)
+        # A right-hand side that is not finite is the fields' alone.
+        W = rnd(rng, T, q.n, 2)
+        W[3, 2] = NaN
+        x, Y = solve!(similar(whole.x), similar(whole.x, q.n, 2), q,
+                      B.to(W); method)
+        @test x.status === :converged && Y.status === :singular
+        @test relativeError(x.x, reference) <= allowed
+        @test all(isnan, Array(Y.x))
+    end
+    # Columns kept in the preconditioner: each chunk keeps its own of those
+    # that are not held.
+    host = stiffBlocksQuadratic(rng, T)
+    A, rhs = exactSystem(host)
+    kept = solve(B.to(host); method = ConjugateGradient(
+        T; preconditionerColumns = :positive))
+    @test kept.status === :converged
+    @test relativeError(kept.x, A \ rhs) <= allowed
+    @test kept.details.preconditionerColumns ==
+          (; kept = 25 - 7, negativeCount = 0, kept.details.chunks)
+    # A plan of another structure is refused.
+    other = blockPlan(B.to(coupledQuadratic(rng, T, 8.0)); path = :whole)
+    @test_throws ArgumentError solve(B.to(host); method, plan = other)
+end
+
+DEBUGGING &&
+@testset "conjugate gradients by the chunks: a stiff column of negative \
+          core: $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # The chunk that holds it has the direction, which is A's: it is zero on
+    # every other chunk.
+    rng = Xoshiro(3303)
+    host = stiffBlocksQuadratic(rng, T; sign = -1)
+    A, _ = exactSystem(host)
+    q = B.to(host)
+    plan = blockPlan(q; path = :blocks, border = Int[])
+    rows = blockRange(host.layout, 9)
+    for complement in (false, true)
+        method = ConjugateGradient(T; complement)
+        x, Y = solve!(similar(q.b), similar(q.b, q.n, 2), q,
+                      B.to(rnd(rng, T, q.n, 2)); method, plan)
+        for result in (x, Y)
+            @test result.status === :negativeCurvature
+            @test result.details.chunks == 8
+            @test B.name == "CPU" || result.direction isa B.array
+            d = big.(Array(result.direction))
+            @test within(norm(d), 1; rtol = 10ε(T))
+            @test all(iszero, d[setdiff(1:q.n, rows)])
+            @test real(d' * A * d) < 0
+        end
+    end
+end
+
+DEBUGGING &&
+@testset "a chunk's quadratic with its linear part: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # On vectors that vanish off the chunk it is q but for the constant: its
+    # A and linear part, the offsets' share with it, are q's on the chunk's
+    # rows, and its values differ from q's by one constant.
+    rng = Xoshiro(3304)
+    for offsets in (false, true)
+        host = stiffBlocksQuadratic(rng, T; offsets)
+        q = B.to(host)
+        A, rhs = exactSystem(host)
+        plan = blockPlan(q; path = :blocks, border = Int[])
+        for chunk in plan.chunks
+            Q = Quadratics._chunkQuadratic(q, chunk; linear = true)
+            rows = Array(chunk.rows)
+            # (The parts' rows summed apart round in BigFloat alone.)
+            own, ownRhs = exactSystem(Q)
+            @test norm(own - A[rows, rows]) <= 1e-60 * norm(A[rows, rows])
+            @test norm(ownRhs - rhs[rows]) <= 1e-60 * norm(rhs[rows])
+            @test B.name == "CPU" || Q.b isa B.array
+            z = rnd(rng, T, length(rows))
+            x = zeros(T, q.n)
+            x[rows] .= z
+            change(f, v) = evaluate(f, B.to(v)) - evaluate(f, B.to(zero(v)))
+            @test within(change(Q, z), change(q, x);
+                         atol = tolerance(T) * normBound(q) * sum(abs2, z))
+            # Without it, as every other caller has it.
+            bare = Quadratics._chunkQuadratic(q, chunk)
+            @test bare.b === nothing && bare.offsets === nothing
+        end
+    end
+end
+
+DEBUGGING &&
+@testset "conjugate gradients by the chunks: the details composed" begin
+    # Each key from the chunks that report it, a key that none reports left
+    # out (`_composedDetails`).
+    composed(details...) = Quadratics._composedDetails(
+        [(; details = one) for one in details])
+    @test composed((;), (;)) == (; chunks = 2)
+    @test composed((; preconditioner = :refused), (; stiffColumns = 2),
+                   (; stiffColumns = 1)) ==
+          (; chunks = 3, stiffColumns = 3, preconditioner = :refused)
+    refused = (; preconditionerColumns = :refused)
+    kept(k, c) = (; preconditionerColumns = (; kept = k, negativeCount = c))
+    @test composed(refused, refused) == (; chunks = 2, refused...)
+    @test composed(refused, kept(2, 0), kept(3, 1)).preconditionerColumns ==
+          (; kept = 5, negativeCount = 1, chunks = 2)
+    refinement(c) = (; refinement = (; cancellation = c, rounds = 0,
+                                     outcome = :extended))
+    @test composed(refinement(3.0), (;), refinement(7.0)) ==
+          (; chunks = 3, refinement(7.0)...)
+    form(columns, products, rounds, estimate) =
+        (; complement = (; columns, named = 0, products, rounds, estimate))
+    @test composed(form(3, 9, 2, 1e-17), (;), form(4, 12, 1, 1e-16)) ==
+          (; chunks = 3, complement = (; columns = 7, named = 0,
+                                       products = 21, rounds = 1,
+                                       estimate = 1e-16, chunks = 2))
+end
+
 DEBUGGING &&
 @testset "the wall's span's arithmetic, by the structure: \
           $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
