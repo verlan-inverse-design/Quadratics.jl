@@ -23,8 +23,10 @@
 # The table of dualStarts.jl's records DIR/ONE.txt and DIR/OTHER.txt: for
 # each case, over the starts that both hold, the steps' mean and median of
 # each, at how many starts OTHER takes fewer steps and at how many more,
-# the columns solved, and the milliseconds a step (those of a solve that
-# compiled, three times the median or more, left out).
+# the columns solved, the milliseconds a step (those of a solve that
+# compiled, three times the median or more, left out) and, where the
+# records have the ledger's seconds, the milliseconds of the solves a
+# step and of the checks a check.
 using Printf
 
 const STUDIES = ["blocks", "joined", "held", "rows", "counted", "raised",
@@ -185,14 +187,18 @@ function startsRecord(file::String)::Tuple{Dict, Vector{String}}
     rows, order = Dict{String, Dict{Int, NamedTuple}}(), String[]
     for line in eachline(file)
         parts = split(line)
-        (length(parts) == 16 && tryparse(Int, parts[2]) !== nothing) ||
+        (length(parts) in (16, 18) && tryparse(Int, parts[2]) !== nothing) ||
             continue
         name = String(parts[1])
         name in order || push!(order, name)
+        ledger = length(parts) == 18 ? parse.(Float64, parts[17:18]) :
+                                       [NaN, NaN]
         get!(rows, name, Dict{Int, NamedTuple}())[parse(Int, parts[2])] =
             (; steps = parse(Int, parts[6]),
+             checks = parse(Int, parts[13]),
              columns = parse(Int, parts[14]),
-             seconds = parse(Float64, parts[15]))
+             seconds = parse(Float64, parts[15]),
+             solve = ledger[1], check = ledger[2])
     end
     return rows, order
 end
@@ -207,9 +213,16 @@ function startsTable(dir::String, one::String, other::String)::Nothing
         each = [1e3 * rows[i].seconds / rows[i].steps for i in starts]
         return mean(filter(<(3 * middle(each)), each))
     end
+    # (Of the starts that did not compile, by their seconds a step.)
+    function part(rows, starts, of)::Float64
+        each = [1e3 * rows[i].seconds / rows[i].steps for i in starts]
+        kept = [i for (i, e) in zip(starts, each) if e < 3 * middle(each)]
+        return mean([1e3 * of(rows[i]) for i in kept])
+    end
     println("| case | starts | steps, mean | steps, median | fewer / more",
-            " | columns, mean | ms a step |")
-    println("|---|---|---|---|---|---|---|")
+            " | columns, mean | ms a step | solves, ms a step | ",
+            "checks, ms a check |")
+    println("|---|---|---|---|---|---|---|---|---|")
     for name in order
         haskey(b, name) || continue
         starts = sort(collect(intersect(keys(a[name]), keys(b[name]))))
@@ -218,10 +231,18 @@ function startsTable(dir::String, one::String, other::String)::Nothing
         @printf("| %s | %d | %.1f / %.1f | %.1f / %.1f | %d / %d | ", name,
                 length(starts), mean(x), mean(y), middle(Float64.(x)),
                 middle(Float64.(y)), count(y .< x), count(y .> x))
-        @printf("%.0f / %.0f | %.1f / %.1f |\n",
+        @printf("%.0f / %.0f | %.2f / %.2f | ",
                 mean([a[name][i].columns for i in starts]),
                 mean([b[name][i].columns for i in starts]),
                 rate(a[name], starts), rate(b[name], starts))
+        bySteps(row)::Float64 = row.solve / row.steps
+        byChecks(row)::Float64 = row.check / row.checks
+        # (A record without the ledger's seconds: no figure.)
+        shown(t::Float64)::String = isnan(t) ? "–" : @sprintf("%.2f", t)
+        println(shown(part(a[name], starts, bySteps)), " / ",
+                shown(part(b[name], starts, bySteps)), " | ",
+                shown(part(a[name], starts, byChecks)), " / ",
+                shown(part(b[name], starts, byChecks)), " |")
     end
     return nothing
 end

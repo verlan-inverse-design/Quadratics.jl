@@ -76,7 +76,8 @@
 # equalities' subspace as a dense matrix in the wide type (`_densePoint`),
 # where that matrix's condition number leaves the working precision's
 # digits, and by the factored form otherwise. A dozen rows with as many
-# columns go there before anything else.
+# columns go there before anything else, and so does a small quadratic
+# whose solve names a wall's span, whatever its columns (`_DENSE_FIRST`).
 #
 # The wall's span is eliminated as the bordered systems' solve eliminates
 # it (developer notes §6, "The wall's span eliminated"), by the same
@@ -117,15 +118,30 @@
 # study `dense`; efficiency cores at work, indications). It is the faster
 # where the columns' basis is most of a solve (a dual solve's slots), and
 # it is the solve where nearly every row is raised.
+#
+# With a wall's span named the dense solve is first up to those rows
+# whatever the stored columns. The other way there is the span's point,
+# which holds the quadratic to the span's complement, solves the span's
+# fields there, forms and diagonalizes their Schur complement in the
+# extended precision and solves each right-hand side on the complement
+# with its rounds; the dense solve takes the quadratic whole, the span
+# unread, at one factorization in the wide type and two substitutions a
+# right-hand side. On the playground's dual solve of 21 rows, whose slots
+# name a span of 13 columns and bring 13 right-hand sides, a slot's solve
+# took 0.61 ms by the span's point and 0.10 by the dense one (the bordered
+# systems' 0.24). Near a wall the matrix's condition number is what the
+# wall's distance makes it: beyond the dense solve's limit on it the
+# span's point is the solve, as above those rows.
 const _DENSE_FIRST = 48
 const _DENSE_ROWS = 256
 
 # The point of q: with rule parts, the rule's (`_rulePoint`); the dense one
 # in the wide type where it suits (a small subspace with as many stored
-# columns as rows, or more than half the rows raised) and its matrix is
-# well enough conditioned (`_densePoint`); with a wall, the wall's
-# (`_spanPoint`); else the form on the package's basis, the factor (held or
-# made), the core, and the point at q's diagonal; or why there is none.
+# columns as rows or beside a wall, or more than half the rows raised) and
+# its matrix is well enough conditioned (`_densePoint`); with a wall, the
+# wall's (`_spanPoint`); else the form on the package's basis, the factor
+# (held or made), the core, and the point at q's diagonal; or why there is
+# none.
 # `method`: the caller's direct method, whose options the package's own
 # parts take here, the factorization of a pointwise part with couplings
 # (`pointwise`) and, with rule parts, the solve of the quadratic without
@@ -176,7 +192,7 @@ function _mergedPoint(q::Quadratic{T};
     end
     free = _directionCount(q)
     stored = _storedColumns(q)
-    if free <= _DENSE_FIRST && 0 < free <= stored
+    if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
         point === nothing || return point
     end

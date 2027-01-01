@@ -8,7 +8,8 @@
 # solve: the case, the start, how it ended, the outer iterations, the
 # steps, the wall's sources at the end and those added, the walls
 # overshot, the directions named again, the polish's steps and columns,
-# the checks, the columns solved, the seconds and the best certified dual.
+# the checks, the columns solved, the seconds, the best certified dual,
+# and the ledger's seconds of the solves and of the checks.
 #
 #     julia --project=ENV --threads=2 PATH/dualStarts.jl N
 #
@@ -20,12 +21,12 @@ BLAS.set_num_threads(1)
 const COUNT = parse(Int, ARGS[1])
 const ROW = Printf.Format(
     "%-6s %3d %-10s %-10s %3d %4d %3d %3d %3d %3d %3d %5d %4d %7d %7.3f " *
-    "%.15e\n")
+    "%.15e %8.4f %8.4f\n")
 println("merged by default: ", Quad.DirectSolve(Float64).merged, "; ",
         Threads.nthreads(), " Julia threads, ", BLAS.get_num_threads(),
         " of BLAS; load ", readchomp("/proc/loadavg"))
 println("case start status stop outer steps K sources overshot named ",
-        "polishSteps polishColumns checks columns seconds dual")
+        "polishSteps polishColumns checks columns seconds dual solve check")
 
 function studied()::Vector{Pair{String, Function}}
     own = dependentAcross(12, 7, 1e-5)
@@ -42,10 +43,14 @@ for (name, start) in studied(), index in 1:COUNT
     timed = @timed quietly(() -> DualSolve.solveDual!(state; maxOuter = 300))
     out = timed.value
     work = DualSolve.workDone(state.ledger)
+    spent(kind::Symbol)::Float64 =
+        sum(row -> row.kind === kind ? row.seconds : 0.0, state.ledger.rows;
+            init = 0.0)
     Printf.format(stdout, ROW, name, index, String(out.status),
                   String(out.stop), out.outer, state.steps,
                   DualSolve.wallCount(state), state.sources, state.overshot,
                   state.named, out.polishSteps, out.polishColumns,
-                  work.checks, work.columns, timed.time, state.best)
+                  work.checks, work.columns, timed.time, state.best,
+                  spent(:solve), spent(:check))
     flush(stdout)
 end

@@ -598,21 +598,25 @@ end
     # certified within the window) is the bordered systems' to decide.
     # With couplings a point has no certificate for its counts, which are
     # then the dense solve's in the wide type: beyond the 256 directions
-    # that it takes there is none; beside a wall's span the span's count
-    # has none of the held quadratic to stand on; and where the diagonal is
-    # further below the norm than twice the working precision resolves, the
-    # dense solve's own is open (`gradedAuxiliary`). A solve that is not
-    # asked for the status's counts is taken.
+    # that it takes there is none; beside a wall's span, above the rows up
+    # to which the dense solve takes a quadratic whole there, the span's
+    # count has none of the held quadratic to stand on; and where the
+    # diagonal is further below the norm than twice the working precision
+    # resolves, the dense solve's own is open (`gradedAuxiliary`). A solve
+    # that is not asked for the status's counts is taken.
     merged = DirectSolve(T; merged = true)
     quiet = DirectSolve(T; merged = true, statusCounts = false)
     small = sparseCoupledQuadratic(Xoshiro(5), T, 8.0)
     span = rnd(rng, T, small.n)
+    # (Draws of their own: the instances below stay those of before.)
+    middle = sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 17)
+    beside = rnd(Xoshiro(6), T, middle.n)
     # (The first has one negative eigenvalue, its core of negative sign on
     # 270 rows.)
     for (q, wall, status, negative) in (
             (sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90), nothing,
              :notConcave, 1),
-            (small, span, :converged, 0),
+            (middle, beside, :converged, 0),
             (gradedAuxiliary(T), nothing, :converged, 0))
         bordered = solve(q; method = DirectSolve(T), wall)
         declined = solve(q; method = merged, wall)
@@ -622,17 +626,24 @@ end
         @test declined.negativeCount == bordered.negativeCount == negative
     end
     for (q, wall) in ((sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90),
-                       nothing), (small, span))
+                       nothing), (middle, beside))
         taken = solve(q; method = quiet, wall)
         A, b = exactSystem(q)
         @test haskey(taken.details, :merged) && taken.status === :converged
         @test mergedError(taken.x, A \ b, T) <= 64
     end
     # (Without a span the small one's counts are the dense solve's, and the
-    # solve the merged solve's.)
+    # solve the merged solve's; with one both are the dense solve's, which
+    # takes so small a quadratic whole and leaves the span unread.)
     counted = solve(small; method = merged)
     @test haskey(counted.details, :merged) && counted.reformations > 0
     @test counted.status === :converged && counted.negativeCount == 0
+    walled = solve(small; method = merged, wall = span)
+    @test haskey(walled.details, :merged)
+    @test walled.details.merged.factor === :dense
+    @test walled.status === :converged && walled.negativeCount == 0
+    A, b = exactSystem(small)
+    @test mergedError(walled.x, A \ b, T) <= 16
     # The third, taken: its round on the stored errors is kept and right. A
     # solution of the working precision lies off the stiff column's plane
     # by its rounding, and the column's term of the stored errors is that
@@ -1124,12 +1135,15 @@ DEBUGGING &&
     rng = Xoshiro(47)
     merged = DirectSolve(T; merged = true)
     RealT = real(T)
-    n = 36
     # A quadratic whose least eigenvalue on S's directions is `gap`, above
     # zero and below it; the status is the exact one or :singular, by the
     # window as the solve has it, and where it is not :singular the count
-    # is the exact one.
-    for gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
+    # is the exact one. Above the dense solve's rows the point is the
+    # span's; up to them the dense solve takes the quadratic whole, the
+    # span unread, where its matrix's condition number lets it (with the
+    # least eigenvalue 10⁻¹⁰ under cores of 10⁴ it does not in double
+    # precision, and the span's point is the solve).
+    for n in (36, 60), gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
         host = mergedProgramAt(rng, T, n, gap; equalities)
         ref = heldReference(host)
         wall = T.(ref.vectors[:, 1:1])
@@ -1137,7 +1151,9 @@ DEBUGGING &&
                  Quadratics._windowScale(B.to(host))
         result = solve(B.to(host); method = merged, wall = B.to(wall))
         @test haskey(result.details, :merged)
-        @test result.details.merged.span == 1
+        taken = result.details.merged
+        @test taken.factor === :dense || taken.span == 1
+        n > Quadratics._DENSE_FIRST && @test taken.span == 1
         @test mergedError(result.x, onS(ref), T) <= 64
         @test result.status in (exactStatus(ref, window), :singular)
         result.status === :singular ||
@@ -1146,6 +1162,19 @@ DEBUGGING &&
         fields = solve(B.to(host), B.to(W); method = merged,
                        wall = B.to(wall))
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
+    end
+    # (Up to those rows the dense solve is the point beside a wall whatever
+    # the quadratic's columns: two of them under 24 rows.)
+    if T <: Union{Float64, ComplexF64}
+        host = mergedProgramAt(rng, T, 24, 1e-6; families = 1, width = 2)
+        ref = heldReference(host)
+        wall = B.to(T.(ref.vectors[:, 1:1]))
+        @test solve(B.to(host); method = merged).details.merged.factor !==
+              :dense
+        result = solve(B.to(host); method = merged, wall)
+        @test result.details.merged.factor === :dense
+        @test mergedError(result.x, onS(ref), T) <= 16
+        @test result.negativeCount == exactCount(ref)
     end
 end
 
@@ -1783,12 +1812,13 @@ DEBUGGING &&
     unsettledChecks(B.to(loose), loose, T)
     # The core's rank with a wall's span: the span's columns beside the
     # groups'. (A graded diagonal: under a flat one the least eigenvector
-    # is in the columns' span.)
+    # is in the columns' span. Above the dense solve's rows, which takes a
+    # smaller quadratic whole beside a wall, the span unread.)
     for equalities in (0, 2)
-        start = mergedProgram(rng, T, 36; decades = 2, stiffness = 1e4,
+        start = mergedProgram(rng, T, 60; decades = 2, stiffness = 1e4,
                               negative = 1, equalities)
         least = first(heldReference(start).values)
-        host = Quadratic{T}(36; b = start.b,
+        host = Quadratic{T}(60; b = start.b,
                             D = Diagonal(real(T).(big.(start.D.diag) .+
                                                   (big(1e-6) - least))),
                             lowRank = start.lowRank,
