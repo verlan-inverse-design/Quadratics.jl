@@ -2989,7 +2989,7 @@ $p$ columns of the equalities and $m$ of the groups, $k = p + m$, and a solution
 
 *Why the errors are not split.* The merged solve's rounds split the errors onto the factor (`_splitErrors`), a stiff column's force $\boldsymbol{\sigma}$ in the core's coordinates. $`\mathbf{U}' = \mathbf{Q}_{U}\mathbf{T}_{E}`$ holds to the working precision only, so that the split leaves $`\varepsilon\lVert\mathbf{U}'\rVert\lVert\boldsymbol{\sigma}\rVert`$ beside the stored columns, which $\mathbf{H}^{-1}$ divides by the wall's eigenvalue. In the prototype, with the split 82 of 112 solves beside a core of $10^{20}$ and 44 of 56 at large weights ended `:unsettled` and others were off by up to $10^{5}\varepsilon$ and `:converged`; with the errors whole all of them converge.
 
-*What it declines* (`_complementSetup`, each reason a symbol; the solve is then the one without the option, bit for bit): an element type beyond the machine's floats (`:eltype`); a quadratic with couplings or rule parts on a device, whose errors in the wide type are formed on the host alone (`:device`); columns, named or on the right, of another element type (`:columns`); no column to hold (`:noColumns`); parts that are not finite (`:range`); an $\mathbf{H}$ singular to its factorization (`:singular`); and equalities one of which depends on the others (`:equalities`). A refinement's correction beside a wall's span takes the elimination above (`_refineFields!`), and `WallComplement`'s own solves do not read the option.
+*What it declines* (`_complementSetup`, each reason a symbol; the solve is then the one without the option, bit for bit): an element type beyond the machine's floats (`:eltype`); a quadratic with couplings or rule parts on a device, whose errors in the wide type are formed on the host alone (`:device`); columns, named or on the right, of another element type (`:columns`); no column to hold (`:noColumns`); more than 128 of them (`:manyColumns`, `_COMPLEMENT_LIMITS.columns`), counted as they are given and before any work on them, so that the decline costs nothing (their basis may fold some, but on one group over $n$ rows it is itself $O(nk^{2})$: declined after it, a program of 512 blocks and a joining column took 0.56 s where conjugate gradients take 0.03; §9, *By the columns*, has what the limit is set by); parts that are not finite (`:range`); an $\mathbf{H}$ singular to its factorization (`:singular`); and equalities one of which depends on the others (`:equalities`). A refinement's correction beside a wall's span takes the elimination above (`_refineFields!`), and `WallComplement`'s own solves do not read the option.
 
 *A poor span very near the wall* (`_innerTolerance`). The columns go first here, so that what a span misses of the wall's direction is left in $\mathbf{K}$: for an angle $\tau$ and a wall at $\theta$ its least eigenvalue is about $\theta/(\theta + \tau^{2})$ of the next one. A run stopped at a residual of $\sqrt{\varepsilon}\lVert\mathbf{g}\rVert$ leaves up to $\sqrt{\varepsilon}\lVert\mathbf{g}\rVert/\lambda_{\min}(\mathbf{K})$ along that direction, in every round, and the length of the correction that it returns does not show what it left. The prototype, whose runs all stop at $\sqrt{\varepsilon}$, loses up to four digits to this and says `:converged` (`wallQuadratic`, its span turned by 0.1, $\theta = 10^{-14}\lVert\mathbf{A}\rVert$, seeds 1 and 2: up to $1500\varepsilon$ at estimates of 2 to $13\varepsilon$). Every solution $\mathbf{y}$ of a right-hand side $\mathbf{g}$ has a curvature $`\rho = \mathbf{g}^{\dagger}\mathbf{y}/\lVert\mathbf{y}\rVert^{2}`$, which is near $`\lambda_{\min}(\mathbf{K})`$ where $\mathbf{y}$ is mostly along the soft direction, as the first solve's is. The runs after the first stop at $`\rho/(64\lVert\mathbf{K}\rVert)`$ where that is below $\sqrt{\varepsilon}$ (not below $\varepsilon$), so that a round leaves at most a sixty-fourth of its correction, and the estimate takes the last run's residual over $\rho$ where that is above the last correction. On those instances the errors are a few tenths of $\varepsilon$ then and the estimate is the error to three digits (§9).
 
@@ -2997,7 +2997,7 @@ $p$ columns of the equalities and $m$ of the groups, $k = p + m$, and a solution
 
 *On a slot* the set-up is a sixth kind that a kept setup holds (`_ComplementSetup`; `_complementSlotSetup`), with the columns' factor kept from one assembly to the next where the columns are the same (`_HeldFactor`), as the merged solve has it. A solve outside a slot keeps nothing from call to call; the point and the columns of one call share a set-up.
 
-*Cost, by the rows and the columns*, $n$ and $k = p + m$. The set-up takes $m$ products with the stored quadratic in the wide type and $p + 2m$ with $\mathcal{P}$'s (the $m$ again in `_restricted`, which has no argument for them), $O(nk^{2})$ work for the factor and the Gram matrices, and $O(k^{3})$ for the factorizations in the wide type. A product of $\mathbf{K}$ is one of $\mathcal{P}$ and $O(nk)$, and a way back $O(nk + k^{2})$ in the wide type. In memory it holds a few arrays of the rows by the columns, $`\mathbf{Q}_{E}`$, $`[\mathbf{F}'\ \mathbf{Q}_{U}]`$, $\mathbf{B}$ and the restricted quadratic's own, and some of the columns' order squared; none of the rows by the rows. With a low-rank group on every block $k$ grows with the blocks, so that the memory grows as the square of their number and the time as its cube (§9, "The columns' complement in the package", has the table): the sets of columns that share no row, which the factor may have, are lost in `_setsFactor`'s dense layout, in `_restricted`, which lays the equalities out on every row, in $\mathbf{H}$ and the Gram matrices, which are dense, and where a span is named, whose group is on every row.
+*Cost, by the rows and the columns*, $n$ and $k = p + m$. The set-up takes $m$ products with the stored quadratic in the wide type and $p + 2m$ with $\mathcal{P}$'s (the $m$ again in `_restricted`, which has no argument for them), $O(nk^{2})$ work for the factor and the Gram matrices, and $O(k^{3})$ for the factorizations in the wide type. A product of $\mathbf{K}$ is one of $\mathcal{P}$ and $O(nk)$, and a way back $O(nk + k^{2})$ in the wide type. In memory it holds a few arrays of the rows by the columns, $`\mathbf{Q}_{E}`$, $`[\mathbf{F}'\ \mathbf{Q}_{U}]`$, $\mathbf{B}$ and the restricted quadratic's own, and some of the columns' order squared; none of the rows by the rows. With a low-rank group on every block $k$ grows with the blocks, so that the memory would grow as the square of their number and the time as its cube (§9, "The columns' complement in the package", has the table), and the limit of 128 columns declines such a program: the sets of columns that share no row, which the factor may have, are lost in `_setsFactor`'s dense layout, in `_restricted`, which lays the equalities out on every row, in $\mathbf{H}$ and the Gram matrices, which are dense, and where a span is named, whose group is on every row.
 
 **Cost.** Lanczos at $n = 10^{6}$: about 0.4 s uncoupled; with $10^{6}$ pairs 1.3 s; on chains of 4 at $4\times 10^{5}$ coordinates 4.1 s and on random maps at $3\times 10^{5}$ 2.7 s, where every outer iteration factors $\mathbf{P} - \sigma$ anew (§9).
 
@@ -4873,20 +4873,62 @@ The option `complement` of `ConjugateGradient` (§7, "The columns' complement") 
 
 - **The runs stopped by the curvature** (`_innerTolerance`) are what differs in the last rows. Over these instances, the point and each of the two fields solved by itself (1224 solves), the package's first form, every run to $\sqrt{\varepsilon}$, left errors up to $1500\varepsilon$ under estimates of at most $104\varepsilon$ that did not follow them ($1200\varepsilon$ at an estimate of 5.8, $30\varepsilon$ at 0.31); with the runs stopped at $1/64$ of the curvature met, the largest error is $0.54\varepsilon$, and the estimate is the error to three digits among the largest. It costs iterations where $\mathbf{K}$ is nearly singular alone: a field of the Lagrangians takes 54 / 89 / 110 products at $10^{-14}$ with a span turned by $10^{-3}$ and 150 / 170 / 240 by $0.1$, beside 26 / 30 / 38 with the exact one.
 - **Without a span** the same 136 points at the four distances are all right to $0.45\varepsilon$ down to $10^{-12}$ (up to 180 iterations); at $10^{-14}$ 24 of 34 are, 2 (the Lagrangians with equalities, complex) are `:converged` at 202 and $230\varepsilon$ with estimates that say so, 6 are `:unsettled` and 2 `:unresolvedCurvature`. With a span turned by $0.5$ all 136 are `:converged`, within $3.1\varepsilon$.
-- **By the number of blocks.** $K$ blocks of 16 rows, $n = 16K$, a diagonal in $[1, 2]$, on each block a group of two columns of standard normal entries with a diagonal core in $[1, 2]$, and the same with one more column over all the rows ($`\mathbf{u}/\sqrt{n}`$, core 2); Float64, the seed 1, two threads. Seconds and what is allocated in the second call (for the form from 256 blocks on in the only one), beside other work on the machine; the errors are against the direct solve.
+- **By the columns**, what the limit of 128 is set by. Float64, a diagonal in $[1, 2]$, $k$ columns of standard normal entries, as groups of two on blocks of 16 rows each or as one group over all the rows (divided by $\sqrt{n}$), cores in $[1, 2]$ times 1 (*soft*), times $10^{10}$ (*stiff*), or times $10^{10}$, $10^{5}$ and 1 in turn (*mixed*, a third of them stiff); the least time of several calls after the first, two threads, beside other work on the machine, so that a ratio is good to some tens of percent, and in one run that was beside more of it, the stiff and mixed cores at 1024 and 16384 rows and at 256 columns, to a factor of two or three. How many times as long as conjugate gradients without the option the whole solve takes:
 
-| blocks | rows | columns | conjugate gradients | | on the complement | |
-|---|---|---|---|---|---|---|
-| 64 | 1024 | 128 | 0.0025 s | 3.8 MiB | 0.75 s | 0.6 GiB |
-| | | 129, one over all | 0.0028 s | 4.1 MiB | 0.46 s | 0.5 GiB |
-| 128 | 2048 | 256 | 0.0055 s | 8.6 MiB | 3.1 s | 4.2 GiB |
-| | | 257 | 0.0063 s | 9.6 MiB | 3.2 s | 3.7 GiB |
-| 256 | 4096 | 512 | 0.013 s | 21 MiB | 29 s | 31 GiB |
-| | | 513 | 0.013 s | 22 MiB | 22 s | 27 GiB |
-| 512 | 8192 | 1024 | 0.034 s | 50 MiB | 330 s | 240 GiB |
-| | | 1025 | 0.033 s | 53 MiB | 310 s | 200 GiB |
+| cores | rows | | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| soft | 1024 | blocks | 30 | 22 | 23 | 26 | 25 | 56 | | |
+| | | one group | 17 | 20 | 20 | 26 | 37 | 76 | | |
+| soft | 4096 | blocks | 23 | 22 | 24 | 30 | 41 | 141 | 325 | |
+| | | one group | 16 | 17 | 19 | 30 | 48 | 80 | 93 | |
+| soft | 16384 | blocks | 73 | 63 | 67 | 58 | 94 | 217 | | |
+| | | one group | 32 | 33 | 35 | 41 | 53 | 83 | | |
+| stiff | 4096 | blocks | 3.3 | 3.1 | 3.4 | 3.1 | 4.3 | 5.0 | 5.1 | 5.0 |
+| | | one group | 3.5 | 3.5 | 4.2 | 4.7 | 6.1 | 7.1 | 7.4 | 3.3 |
+| stiff | 1024, 16384 | blocks | | | | | 3.2, 5.4 | | 1.9, 3.4 | |
+| | | one group | | | | | 3.6, 9.5 | | 1.9, 6.8 | |
+| mixed | 4096 | blocks | | | | 3.6 | 3.1 | 3.1 | 3.6 | 5.1 |
+| | | one group | | | | 4.8 | 5.2 | 6.5 | 9.1 | 7.7 |
+| mixed | 1024, 16384 | blocks | | | | | 3.8, 4.3 | | 4.1, 4.2 | |
+| | | one group | | | | | 5.2, 7.5 | | 3.1, 8.7 | |
 
-  Conjugate gradients take 34 to 49 iterations there and leave $5\times 10^{-12}$ to $9\times 10^{-12}$, their tolerance's; the form takes 9 to 13 and leaves $1.4\times 10^{-16}$ at the most. Its time and what it allocates grow by 4 to 14 at each doubling, towards the cube of the blocks, all of it the set-up's (0.73 s of 0.75 at 64 blocks): one vector in the wide type for each column against all of them. What it allocates is mostly passing: each product of the kernel in twice the precision copies its matrix (`_addTimes!`, `src/linalg/extended.jl`). So the option is for quadratics of few columns, whatever their cores; for a program with a group on every block it has to keep the sets of columns that share no row, which is open.
+  The seconds at 4096 rows, and what the second call allocates, for the set-up alone and for the solve with it:
+
+| cores | | columns | conjugate gradients | | the set-up | | on the complement | |
+|---|---|---|---|---|---|---|---|---|
+| soft | blocks | 2 | 0.00020 s | 0.6 MiB | 0.0020 s | 4.9 MiB | 0.0047 s | 11 MiB |
+| | | 16 | 0.00077 s | 1.7 MiB | 0.015 s | 32 MiB | 0.023 s | 38 MiB |
+| | | 32 | 0.0014 s | 3.0 MiB | 0.047 s | 67 MiB | 0.058 s | 74 MiB |
+| | | 64 | 0.0021 s | 4.1 MiB | 0.24 s | 150 MiB | 0.30 s | 157 MiB |
+| | | 128 | 0.0032 s | 6.0 MiB | 0.89 s | 396 MiB | 1.1 s | 406 MiB |
+| | one group | 2 | 0.00036 s | 0.8 MiB | 0.0023 s | 5.5 MiB | 0.0058 s | 13 MiB |
+| | | 16 | 0.0011 s | 1.3 MiB | 0.022 s | 52 MiB | 0.034 s | 65 MiB |
+| | | 32 | 0.0021 s | 1.4 MiB | 0.083 s | 136 MiB | 0.10 s | 149 MiB |
+| | | 64 | 0.0056 s | 2.0 MiB | 0.37 s | 406 MiB | 0.45 s | 425 MiB |
+| | | 128 | 0.017 s | 4.0 MiB | 1.4 s | 1360 MiB | 1.6 s | 1390 MiB |
+| stiff | blocks | 128 | 0.14 s | 143 MiB | 0.68 s | 396 MiB | 0.72 s | 403 MiB |
+| | one group | 128 | 0.16 s | 144 MiB | 1.2 s | 1360 MiB | 1.2 s | 1390 MiB |
+
+  What decides the ratio is whether there are stiff cores, not how many columns there are or on how many rows. Conjugate gradients hold the stiff columns too, at work of the same order, so that the form stays within ten times of them at every number measured; without a stiff core they hold nothing and take 4 to 35 products, and the form is 16 times as long or more at two columns already, which is its rounds and its products in twice the precision, and grows away from 32 columns on, where the set-up takes four fifths of the solve. No number of columns is therefore a crossing of ten times on soft cores, and none up to 256 on the others. The limit is set at 128, the largest number at which the stiff and the mixed programs were measured within ten times on all three numbers of rows, since these are what the form is for: against the merged solve, conjugate gradients without the option are off by $5000\varepsilon$ to $10^{9}\varepsilon$ on the mixed cores and by $60\varepsilon$ to $7200\varepsilon$ on the stiff ones, from 16 columns on, and the form not by a bit on any of these programs. On soft cores they are off by $1600\varepsilon$ to $7\times 10^{4}\varepsilon$, their tolerance's. A lower limit, such as 32, would spare the soft programs of 64 and 128 columns their 50 to 330 times and would give up these digits on the others.
+- **By the number of blocks**, what the limit is for. $K$ blocks of 16 rows, $n = 16K$, a diagonal in $[1, 2]$, on each block a group of two columns of standard normal entries with a diagonal core in $[1, 2]$, and the same with one more column over all the rows ($`\mathbf{u}/\sqrt{n}`$, core 2); Float64, the seed 1, two threads. Seconds, the least of three calls after the first, and what the second allocates, beside other work on the machine; the last columns are the form without the limit, before the kernel's copy below went (from 256 blocks on one call).
+
+| blocks | rows | columns | conjugate gradients | | with the option | | the form without the limit | |
+|---|---|---|---|---|---|---|---|---|
+| 16 | 256 | 32 | 0.0007 s | 0.9 MiB | 0.010 s | 11 MiB | | |
+| | | 33, one over all | 0.0010 s | 1.0 MiB | 0.010 s | 10 MiB | | |
+| 32 | 512 | 64 | 0.0013 s | 1.8 MiB | 0.12 s | 47 MiB | | |
+| | | 65 | 0.0014 s | 1.9 MiB | 0.11 s | 38 MiB | | |
+| 64 | 1024 | 128 | 0.0026 s | 3.8 MiB | 0.55 s | 220 MiB | 0.75 s | 0.6 GiB |
+| | | 129 | 0.0027 s | 4.1 MiB | declined: 0.0027 s | 4.1 MiB | 0.46 s | 0.5 GiB |
+| 128 | 2048 | 256 | 0.0057 s | 8.6 MiB | declined: 0.0063 s | 8.6 MiB | 3.1 s | 4.2 GiB |
+| | | 257 | 0.0097 s | 9.6 MiB | declined: 0.0059 s | 9.6 MiB | 3.2 s | 3.7 GiB |
+| 256 | 4096 | 512 | 0.019 s | 21 MiB | declined: 0.020 s | 21 MiB | 29 s | 31 GiB |
+| | | 513 | 0.018 s | 22 MiB | declined: 0.018 s | 22 MiB | 22 s | 27 GiB |
+| 512 | 8192 | 1024 | 0.047 s | 50 MiB | declined: 0.052 s | 50 MiB | 330 s | 240 GiB |
+| | | 1025 | 0.056 s | 53 MiB | declined: 0.050 s | 53 MiB | 310 s | 200 GiB |
+
+  Conjugate gradients take 25 to 49 iterations there and leave $6\times 10^{-13}$ to $9\times 10^{-12}$ against the direct solve, their tolerance's; the form takes 9 to 13 and leaves $1.5\times 10^{-16}$ at the most. Without the limit its time and what it allocates grow by 4 to 14 at each doubling, towards the cube of the blocks, all of it the set-up's: one vector in the wide type for each column against all of them. For a program with a group on every block the form has to keep the sets of columns that share no row, which is open.
+- **The kernel's copy.** Each product in twice the precision copied its matrix (`_addTimes!`, `src/linalg/extended.jl`, before 2027-01-01), also where it was a `Matrix{Float64}` already, which the kernel only reads. With the copy and without it, in one process, the solve took 0.44 s and 0.32 s at 64 blocks (0.41 and 0.27 with the joining column), 3.1 s and 2.2 s at 128 (2.4 and 1.8), and allocated 629 and 220 MiB (562 and 147), 4345 and 1173 MiB (3778 and 582): the copy was a quarter to a third of the time and 65 to 85 percent of the allocation. Of the 220 MiB that are left at 64 blocks the largest piece is the count of $\mathbf{H}$'s eigenvalues, 75 MiB, whose factorization in the wide type divides scalar by scalar through a type that allocates (`_bunchKaufman`, `_ieee` of `twice.jl`); the rest is spread over the results of the wide products and the factored part's Gram matrix.
 - **The tests** (`test/test_complement.jl`, the debugging tier; one check of the option and of what it declines stands in the standard tier, `test_solve.jl`): 908 of 908 on the host and JLArrays, on faer and on LAPACK with Julia 1.13.5 and on faer with Julia 1.10.14. On a GPU the option has not been run.
 
 ### Levers measured and not taken, and what is open
