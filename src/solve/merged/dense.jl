@@ -29,6 +29,8 @@
 # false for the matrix whatever its condition number, which the count's
 # certificate reads where the factored form's does not hold: the signs of
 # the eigenvalues ask less of the matrix than the solution does.
+# `wall`: the columns of a wall's span that the solve names, which the
+# point keeps and does not read (`_heldCorrection`).
 #
 # For the counts (`_pointCounter`) the point keeps what its matrix may
 # differ by from the quadratic as given on its equalities' directions: the
@@ -40,7 +42,8 @@
 # complement of F is congruent to one within (2ζ + ζ²)‖A‖ of that on the
 # complement of F + ΔF, ζ = ‖ΔF‖/σ_min(F) (x ↦ x − F(FᴴF)⁻¹ΔFᴴx maps the one
 # onto the other).
-function _densePoint(q::Quadratic; conditioned::Bool = true
+function _densePoint(q::Quadratic; conditioned::Bool = true,
+                     wall::Union{Nothing, AbstractVecOrMat} = nothing
                      )::Union{Nothing, _DensePoint}
     q = _workingQuadratic(q)
     T = eltype(q)
@@ -140,6 +143,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true
         n, N, Nwords, Ntwords, origin, A, system, vec(onN(h)), bound,
         interval,
         (1 + 1e-6) * maximum(scale; init = 0.0),
+        wall === nothing ? nothing :
+        Matrix{T}(reshape(wall, size(wall, 1), :)),
         (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κ,
          factor = :dense, setup = :dense))
 end
@@ -268,6 +273,10 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
                      rounds::Integer = 0, complement::Bool = false,
                      workspace::Workspace = Workspace()
                      )::Tuple where {T, TW}
+    # (A refinement's correction beside the wall's span: the complement's
+    # part alone, which is the held quadratic's to solve.)
+    complement && w !== nothing && point.wall !== nothing &&
+        return _heldCorrection(q, point.wall, w, workspace)
     (; N, origin, system) = point
     lifted(Y::Matrix{TW})::Matrix{TW} =
         N === nothing ? Y : _timesWords(point.Nwords, Y)

@@ -24,9 +24,10 @@
 # each case, over the starts that both hold, the steps' mean and median of
 # each, at how many starts OTHER takes fewer steps and at how many more,
 # the columns solved, the milliseconds a step (those of a solve that
-# compiled, three times the median or more, left out) and, where the
-# records have the ledger's seconds, the milliseconds of the solves a
-# step and of the checks a check.
+# compiled, three times the median or more, left out), the median of a
+# dual solve's seconds over the starts at which neither record's solve
+# compiled and, where the records have the ledger's seconds, the
+# milliseconds of the solves a step and of the checks a check.
 using Printf
 
 const STUDIES = ["blocks", "joined", "held", "rows", "counted", "raised",
@@ -219,10 +220,15 @@ function startsTable(dir::String, one::String, other::String)::Nothing
         kept = [i for (i, e) in zip(starts, each) if e < 3 * middle(each)]
         return mean([1e3 * of(rows[i]) for i in kept])
     end
+    # (The starts whose solve did not compile.)
+    function ran(rows, starts)::Vector{Int}
+        each = [1e3 * rows[i].seconds / rows[i].steps for i in starts]
+        return [i for (i, e) in zip(starts, each) if e < 3 * middle(each)]
+    end
     println("| case | starts | steps, mean | steps, median | fewer / more",
-            " | columns, mean | ms a step | solves, ms a step | ",
-            "checks, ms a check |")
-    println("|---|---|---|---|---|---|---|---|---|")
+            " | columns, mean | ms a step | seconds, median | ",
+            "solves, ms a step | checks, ms a check |")
+    println("|---|---|---|---|---|---|---|---|---|---|")
     for name in order
         haskey(b, name) || continue
         starts = sort(collect(intersect(keys(a[name]), keys(b[name]))))
@@ -231,10 +237,13 @@ function startsTable(dir::String, one::String, other::String)::Nothing
         @printf("| %s | %d | %.1f / %.1f | %.1f / %.1f | %d / %d | ", name,
                 length(starts), mean(x), mean(y), middle(Float64.(x)),
                 middle(Float64.(y)), count(y .< x), count(y .> x))
-        @printf("%.0f / %.0f | %.2f / %.2f | ",
+        both = intersect(ran(a[name], starts), ran(b[name], starts))
+        @printf("%.0f / %.0f | %.2f / %.2f | %.2f / %.2f | ",
                 mean([a[name][i].columns for i in starts]),
                 mean([b[name][i].columns for i in starts]),
-                rate(a[name], starts), rate(b[name], starts))
+                rate(a[name], starts), rate(b[name], starts),
+                middle([a[name][i].seconds for i in both]),
+                middle([b[name][i].seconds for i in both]))
         bySteps(row)::Float64 = row.solve / row.steps
         byChecks(row)::Float64 = row.check / row.checks
         # (A record without the ledger's seconds: no figure.)

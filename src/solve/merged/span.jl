@@ -118,10 +118,53 @@ function _pointSolve(point::_SpanPoint, q::Quadratic,
         return T.(TW.(vec(X)) .+ vec(along)), merge(taken, (; open = 0.0))
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds,
-                           workspace)
-    _offSpan!(X, span.Z)
+    X, taken = _complementPart(inner, held, span.Z, C; rounds, workspace)
     complement || (X = T.(TW.(X) .+ _spanPart(point, TW.(C))))
+    return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
+end
+
+# The complement's part of the columns C's solve beside a span with the
+# orthonormal basis Z: the held quadratic's solve of C taken off the span,
+# taken off the span, with what that solve took.
+function _complementPart(inner, held::Quadratic, Z::AbstractMatrix,
+                         C::Matrix; rounds::Integer = 0,
+                         workspace::Workspace = Workspace())::Tuple
+    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), Z); rounds,
+                           workspace)
+    return _offSpan!(X, Z), taken
+end
+
+# A refinement's correction beside a wall's span from a point that took
+# the quadratic whole, the span unread (the dense point: `_mergedPoint`):
+# the complement's part of the solve of w, a solution's errors, as a
+# span's point returns it (`_pointSolve` there, `complement`). The point's
+# own solve of them would divide their part along the wall by the wall's
+# distance; they are formed in the working precision, ε‖A‖‖x‖ of rounding
+# in them, which that makes εκ(A) of the solution along the wall, where
+# the solve itself left it right to a rounding, and the residual, which
+# hardly sees the wall, accepts it (fields right to 4ε along a wall at
+# 1e-9 were 2e10ε off after such a correction, at a fifth of the
+# residual: developer notes §6, "Refinement leaves the span alone"). So
+# the correction is the held quadratic's, by the package's parts as the
+# span's point makes them (`_wallSpan`, `_heldToSpan`), made when one is
+# asked for: a correction is rare, and a solve pays nothing for it. Not
+# finite where the held quadratic has no point or its solve breaks down,
+# which a caller reads as no correction.
+function _heldCorrection(q::Quadratic, wall::Matrix, w::AbstractVecOrMat,
+                         workspace::Workspace)::Tuple
+    q = _workingQuadratic(q)
+    T = eltype(q)
+    C = Matrix{T}(reshape(w, size(w, 1), :))
+    span = _wallSpan(q, Matrix{T}(wall), nothing; normA = normBound(q))
+    held = _heldToSpan(q, span.Z)
+    inner = Base.inferencebarrier(_mergedPoint)(held)
+    if inner isa Symbol
+        X = fill!(similar(C), T(NaN))
+        taken = (; rounds = 0, stored = 0, estimate = Inf,
+                 cancellation = NaN, products = 0)
+    else
+        X, taken = _complementPart(inner, held, span.Z, C; workspace)
+    end
     return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
 end
 

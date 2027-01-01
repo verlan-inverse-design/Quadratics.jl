@@ -1176,6 +1176,38 @@ DEBUGGING &&
         @test mergedError(result.x, onS(ref), T) <= 16
         @test result.negativeCount == exactCount(ref)
     end
+    # A refinement's correction beside the wall (a slot's, of fields that a
+    # recombination left stale: `_refineFields!`) is the complement's part
+    # alone from the dense point as from the span's: off the span, so that
+    # the fields' part along the wall, which a solve leaves right to a
+    # rounding, stays so. The dense point's own solve of the errors, which
+    # are formed in the working precision, left it εκ(A) off at a lower
+    # residual (10⁷ roundings and more at these walls in double precision).
+    for n in (24, 60)
+        host = mergedProgramAt(rng, T, n, RealT === Float32 ? 1e-3 : 1e-6)
+        ref = heldReference(host)
+        v = ref.vectors[:, 1]
+        wall = T.(ref.vectors[:, 1:1])
+        setup = Quadratics._mergedSetup(merged, B.to(host);
+                                        wall = B.to(wall))
+        @test setup isa Quadratics._MergedSetup
+        W = rnd(rng, T, n, 2)
+        exact = fieldsOnS(ref, W)
+        C = rnd(rng, T, 2, 2) + 3I
+        stale = (T.(exact) * C) / C
+        E = similar(B.to(W))
+        Quadratics._solveErrors!(E, B.to(host), B.to(stale), B.to(W))
+        Δ = similar(E)
+        Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
+                                   correction = true)
+        Δ = Array(Δ)
+        @test all(isfinite, Δ)
+        @test norm(wall' * Δ) <= 64 * eps(RealT) * norm(Δ)
+        along(Y)::Float64 = Float64(maximum(
+            abs(dot(v, big.(Y[:, j]) .- exact[:, j])) /
+            abs(dot(v, exact[:, j])) for j in 1:2))
+        @test along(stale .+ Δ) <= along(stale) + 16 * eps(RealT)
+    end
 end
 
 DEBUGGING &&

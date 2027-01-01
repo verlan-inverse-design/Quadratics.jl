@@ -1,0 +1,11 @@
+merged by default: true; 2 Julia threads, 1 of BLAS; load 1.52 2.14 2.83 1/1112 341470
+sum21              n  21  least   0.3012 s  middle   0.3045 s  converged after 81 steps of 15 outer, K 12, 4031 columns, 105 checks; ledger s: check 0.2482, solve 0.0254, eval 0.0015, other 0.0011, product 0.0005
+sum81              n  81  least   1.1716 s  middle   1.1813 s  converged after 89 steps of 17 outer, K 12, 6667 columns, 113 checks; ledger s: check 0.7058, solve 0.3773, eval 0.0021, other 0.0016, product 0.0008
+cut32              n  32  least   0.2810 s  middle   0.2830 s  converged after 96 steps of 24 outer, K 6, 3493 columns, 131 checks; ledger s: check 0.1624, solve 0.0878, eval 0.0021, other 0.0009, product 0.0006
+knap12             n  12  least   0.1130 s  middle   0.1247 s  converged after 76 steps of 19 outer, K 2, 3626 columns, 100 checks; ledger s: check 0.0532, solve 0.0215, eval 0.0029, product 0.0009, other 0.0009
+lifted3            n  12  least   0.1941 s  middle   0.2002 s  converged after 65 steps of 11 outer, K 2, 9661 columns, 75 checks; ledger s: check 0.0786, solve 0.0380, product 0.0196, eval 0.0103, other 0.0025
+lifted5            n  30  least   3.0738 s  middle   3.0972 s  converged after 145 steps of 20 outer, K 6, 112979 columns, 154 checks; ledger s: check 1.4031, solve 0.8021, eval 0.0621, product 0.0405, other 0.0105
+sum21 by products  n  21  least   0.1181 s  middle   0.1312 s  converged after 100 steps of 21 outer, K 14, 6501 columns, 118 checks; ledger s: check 0.0395, solve 0.0376, eval 0.0022, product 0.0018, other 0.0009
+cut32 by products  n  32  least   0.2738 s  middle   0.3000 s  converged after 96 steps of 25 outer, K 5, 3253 columns, 131 checks; ledger s: check 0.1563, solve 0.0671, product 0.0020, eval 0.0019, other 0.0013
+own                n  12  least   0.9719 s  middle   0.9787 s  converged after 115 steps of 14 outer, K 11, 32427 columns, 124 checks; ledger s: check 0.3508, solve 0.0601, eval 0.0095, product 0.0049, other 0.0023
+joint              n  12  least   1.4255 s  middle   1.4286 s  converged after 124 steps of 13 outer, K 11, 35656 columns, 139 checks; ledger s: check 0.4374, solve 0.0643, eval 0.0108, product 0.0049, other 0.0022

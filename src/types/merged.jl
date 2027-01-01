@@ -156,7 +156,10 @@ end
 # right-hand side on N. For the counts: the bounds of the matrix's
 # formation, entry by entry (`bound`), what the basis's rounding may change
 # of the quadratic on those directions, as a part of ‖A‖ (`interval`), and
-# a bound of ‖A‖ (`scale`).
+# a bound of ‖A‖ (`scale`). `wall`: the columns of the wall's span that
+# the point was made beside, a copy of them as they were named, or nothing:
+# the solve takes the quadratic whole and does not read them, and a
+# refinement's correction is the held quadratic's (`_heldCorrection`).
 struct _DensePoint{T<:Number, TW<:Number}
     n::Int
     N::Union{Nothing, Matrix{TW}}
@@ -169,6 +172,7 @@ struct _DensePoint{T<:Number, TW<:Number}
     bound::Matrix{Float64}
     interval::Float64
     scale::Float64
+    wall::Union{Nothing, Matrix{T}}
     done::NamedTuple
 end
 
