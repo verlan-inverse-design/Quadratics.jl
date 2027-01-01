@@ -193,7 +193,10 @@ end
 # norm off that span and a bound of the values' rounding, from the stored
 # parts in the wide type, on the equalities' directions: by the wall's span
 # (`_wallSpan`, `_wallParts`: VᴴAV and r = P⊥AV), with the rounding by the
-# terms that A's products are summed of (`_termsRounding`).
+# terms that A's products are summed of (`_termsRounding`). Beside rule
+# parts the span is in the working precision, which is all that a rule's
+# products give (`_spanArithmetic`), and the rules' terms round at their
+# norm's bound (`_rulesNormBound`).
 function _ritzValues(q::Quadratic{T}, w::AbstractVecOrMat
                      )::NamedTuple where {T}
     span = _wallSpan(q, reshape(w, size(w, 1), :), nothing;
@@ -205,8 +208,10 @@ function _ritzValues(q::Quadratic{T}, w::AbstractVecOrMat
         # (One sum's rounding, as `_wallParts` has it.)
         unit = 8 * (q.n + size(span.complement.gram, 1) + 10) *
                eps(real(eltype(V)))
+        rules = q.rules === nothing ? zero(unit) :
+                unit * _rulesNormBound(q) * sum(abs2, V)
         (; θ = sort(θ), ρ = sqrt(parts.ρ²),
-         allowance = _termsRounding(span.host, V, unit))
+         allowance = _termsRounding(span.host, V, unit) + rules)
     end
 end
 
