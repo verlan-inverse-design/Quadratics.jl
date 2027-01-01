@@ -1,0 +1,17 @@
+diff --git a/src/solve/merged/apply.jl b/src/solve/merged/apply.jl
+index 5150cf9..2febd70 100644
+--- a/src/solve/merged/apply.jl
++++ b/src/solve/merged/apply.jl
+@@ -772,6 +772,12 @@ function _refinedRounds(correction::Function, x::AbstractVector, u::Float64,
+             remaining = relative(ν, x)
+             break
+         end
++        if after !== nothing && ν <= 64 * rounding
++            x, roundsTaken = moved, round
++            remaining = relative(ν, x)
++            ahead = nothing
++            break
++        end
+         kept = max(_SMALL_LIMITS.contraction * ν, rounding)
+         if round == rounds && after !== nothing
+             ahead = at(after, moved, other)

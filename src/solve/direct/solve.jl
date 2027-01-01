@@ -95,14 +95,14 @@ function _directSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
         projector = missing
     end
     # The merged solve, on the quadratic as given
-    # (src/solve/merged/setup.jl), unless the caller's block plan splits
-    # the quadratic into chunks; where it declines, the bordered systems,
-    # on the solved form, which the entries leave to be made here
-    # (`_solveEntry`): but for a wall's span beside rule parts, which they
-    # do not take (`_declinedSpan`).
+    # (src/solve/merged/setup.jl), unless a block plan splits the quadratic
+    # into chunks with a border (`_mergedTakes`); where it declines, the
+    # bordered systems, on the solved form, which the entries leave to be
+    # made here (`_solveEntry`): but for a wall's span beside rule parts,
+    # which they do not take (`_declinedSpan`).
     if method.merged
         merged = :chunks
-        (plan === nothing || !_isChunked(plan)) &&
+        _mergedTakes(given, plan) &&
             (merged = _mergedSolves!(x, Y, given, W, method, workspace;
                                      wall))
         merged isa Symbol || return merged
@@ -159,6 +159,7 @@ _declineName(q::Quadratic, declined::Symbol)::String =
     declined === :singular ? "a singular system" :
     declined === :equalities ?
         "equalities beside columns whose basis has no factor" :
+    declined === :raised ? "more rows to raise than a point takes" :
     "no entry of the diagonal is positive"
 
 # What every right-hand side of a direct solve shares, at σ = 0 (with

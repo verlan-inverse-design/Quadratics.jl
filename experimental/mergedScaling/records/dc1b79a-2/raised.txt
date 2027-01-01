@@ -1,0 +1,13 @@
+raised: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 13.04 11.20 10.79 8/1262 296877
+raised: 0 of 100000 rows           merged, no plan                   0.028881 s      39.82 MiB  converged  merged  residual 4.0e-18
+raised: 0 of 100000 rows           bordered, whole path              0.004556 s       2.44 MiB  converged  other   residual 3.2e-18
+raised: 30 of 100000 rows          merged, no plan                   0.029043 s      41.01 MiB  notConcave merged  residual 4.4e-18
+raised: 30 of 100000 rows          bordered, whole path              0.003906 s       2.44 MiB  notConcave other   residual 6.9e-18
+raised: 100 of 100000 rows         merged, no plan                   0.038064 s      49.10 MiB  notConcave merged  residual 3.6e-18
+raised: 100 of 100000 rows         bordered, whole path              0.003698 s       2.44 MiB  notConcave other   residual 4.9e-18
+raised: 300 of 100000 rows         merged, no plan                   0.008210 s      20.04 MiB  notConcave other   residual 4.7e-18
+raised: 300 of 100000 rows         bordered, whole path              0.003823 s       2.44 MiB  notConcave other   residual 4.7e-18
+raised: 1000 of 100000 rows        merged, no plan                   0.008295 s      20.04 MiB  notConcave other   residual 4.5e-18
+raised: 1000 of 100000 rows        bordered, whole path              0.004032 s       2.44 MiB  notConcave other   residual 4.5e-18
+raised: 3000 of 100000 rows        merged, no plan                   0.007951 s      20.04 MiB  notConcave other   residual 4.4e-18
+raised: 3000 of 100000 rows        bordered, whole path              0.003942 s       2.44 MiB  notConcave other   residual 4.4e-18

@@ -1,0 +1,17 @@
+joined: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 12.66 11.67 11.02 11/1262 297394
+joined: 64 blocks, 1024 rows       merged, no plan                   0.001718 s       3.10 MiB  converged  other   residual 1.3e-17
+joined: 64 blocks, 1024 rows       merged, the package's plan        0.001188 s       2.65 MiB  converged  other   residual 1.3e-17
+joined: 64 blocks, 1024 rows       bordered, whole path              0.001813 s       2.95 MiB  converged  other   residual 2.4e-17
+joined: 64 blocks, 1024 rows       bordered, the package's plan      0.001219 s       2.65 MiB  converged  other   residual 1.3e-17
+joined: 128 blocks, 2048 rows      merged, no plan                   0.003476 s       6.17 MiB  converged  other   residual 1.1e-17
+joined: 128 blocks, 2048 rows      merged, the package's plan        0.002264 s       5.29 MiB  converged  other   residual 1.1e-17
+joined: 128 blocks, 2048 rows      bordered, whole path              0.006050 s       9.13 MiB  converged  other   residual 1.3e-17
+joined: 128 blocks, 2048 rows      bordered, the package's plan      0.002414 s       5.29 MiB  converged  other   residual 1.1e-17
+joined: 256 blocks, 4096 rows      merged, no plan                   0.006889 s      12.21 MiB  converged  other   residual 1.7e-17
+joined: 256 blocks, 4096 rows      merged, the package's plan        0.005286 s      10.49 MiB  converged  other   residual 1.7e-17
+joined: 256 blocks, 4096 rows      bordered, whole path              0.017199 s      33.25 MiB  converged  other   residual 1.6e-17
+joined: 256 blocks, 4096 rows      bordered, the package's plan      0.005644 s      10.49 MiB  converged  other   residual 1.7e-17
+joined: 512 blocks, 8192 rows      merged, no plan                   0.013410 s      24.83 MiB  converged  other   residual 1.6e-18
+joined: 512 blocks, 8192 rows      merged, the package's plan        0.012189 s      21.33 MiB  converged  other   residual 1.6e-18
+joined: 512 blocks, 8192 rows      bordered, whole path              0.107143 s     123.93 MiB  converged  other   residual 8.9e-18
+joined: 512 blocks, 8192 rows      bordered, the package's plan      0.010323 s      21.33 MiB  converged  other   residual 1.6e-18

@@ -26,6 +26,24 @@ function _mergedSolves!(x, Y, q::Quadratic, W, method::DirectSolve,
     return stationary, fields, setup
 end
 
+# Whether the merged solve takes a quadratic: not where the caller's block
+# plan splits it into chunks, and without a plan not where the package's
+# own sets groups aside as a border (`blockPlan`, by its cost model of the
+# structure: groups over many blocks, around chunks that would otherwise
+# be apart). All of such a quadratic's columns are one factor over all its
+# rows here, the rows times the square of all the columns, where the block
+# path's work is the sum of its chunks' and a border's of the border's
+# order. Blocks that nothing joins are no such case: they are the merged
+# solve's own parts (`_splitPoint`). Without a group that reaches two
+# blocks there is no border to offer, and no plan is made.
+function _mergedTakes(q::Quadratic, plan::Union{Nothing, BlockPlan})::Bool
+    plan === nothing || return !_isChunked(plan)
+    (q.rules === nothing && q.lowRank !== nothing &&
+     any(g -> length(_supportBlocks(q.layout, g.support)) > 1, q.lowRank)) ||
+        return true
+    return isempty(blockPlan(q).border)
+end
+
 # Whether the columns W of a solve are the merged solve's to take: none
 # (the quadratic's own right-hand side), and those of the quadratic's
 # element type or of one that it holds (real columns of a complex
@@ -184,7 +202,7 @@ function _mergedColumns!(Z::AbstractMatrix, setup::_MergedSetup,
     columns = _columns(quadratic, G)
     if correction
         solved, taken = _pointSolve(point, quadratic, columns; rounds = 0,
-                                    complement = true)
+                                    complement = true, workspace)
         Z .= _asMatrix(solved)
         _, residual, equalityError = _solutionCertificates(
             quadratic, Z, columns, setup.projector, setup.normA, workspace,
@@ -255,14 +273,14 @@ function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
         quadratic, X, columns, setup.projector, setup.normA, workspace,
         :mergedErrors)
     solved, taken = _pointSolve(point, quadratic, columns;
-                                rounds = method.refinementSteps)
+                                rounds = method.refinementSteps, workspace)
     X .= _asMatrix(solved)
     certificates = certified()
     if 0 < method.refinementSteps < _EXTENDED_ROUNDS &&
        _solutionOpen(setup, method, certificates[2], taken)
         asked = copy(X)
         again, more = _pointSolve(point, quadratic, columns;
-                                  rounds = _EXTENDED_ROUNDS)
+                                  rounds = _EXTENDED_ROUNDS, workspace)
         X .= _asMatrix(again)
         settled = certified()
         products = taken.products + more.products + size(X, 2)

@@ -1,0 +1,9 @@
+counted: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 12.60 10.87 10.48 14/1246 292767
+counted: 1000                      merged, no plan                   0.000228 s       0.52 MiB  converged  merged  residual 5.7e-18
+counted: 1000                      bordered, whole path              0.000057 s       0.05 MiB  converged  other   residual 2.7e-17
+counted: 10000                     merged, no plan                   0.002341 s       4.11 MiB  converged  merged  residual 1.2e-17
+counted: 10000                     bordered, whole path              0.000444 s       0.29 MiB  converged  other   residual 2.5e-17
+counted: 100000                    merged, no plan                   0.025647 s      39.87 MiB  converged  merged  residual 2.0e-18
+counted: 100000                    bordered, whole path              0.003845 s       2.44 MiB  converged  other   residual 2.0e-18
+counted: 1000000                   merged, no plan                   0.313918 s     397.47 MiB  converged  merged  residual 1.2e-18
+counted: 1000000                   bordered, whole path              0.051316 s      23.93 MiB  converged  other   residual 1.2e-18

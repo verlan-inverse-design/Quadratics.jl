@@ -76,7 +76,8 @@ function _addTimes!(Y::AbstractMatrix{TE}, M::AbstractMatrix,
     return Y
 end
 _addTimes!(Y::AbstractMatrix{Twice64}, M::AbstractMatrix{Float64},
-           X::Matrix{Twice64}) = _addTwiceTimes!(Y, Matrix(M), X)
+           X::Matrix{Twice64}) =
+    _addTwiceTimes!(Y, M isa Matrix{Float64} ? M : Matrix(M), X)
 function _addTimes!(Y::AbstractMatrix{Complex{Twice64}},
                     M::AbstractMatrix{<:Union{Float64, ComplexF64}},
                     X::Matrix{Complex{Twice64}})

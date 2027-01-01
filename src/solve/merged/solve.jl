@@ -76,7 +76,8 @@
 # equalities' subspace as a dense matrix in the wide type (`_densePoint`),
 # where that matrix's condition number leaves the working precision's
 # digits, and by the factored form otherwise. A dozen rows with as many
-# columns go there before anything else.
+# columns go there before anything else, and so does a small quadratic
+# whose solve names a wall's span, whatever its columns (`_DENSE_FIRST`).
 #
 # The wall's span is eliminated as the bordered systems' solve eliminates
 # it (developer notes §6, "The wall's span eliminated"), by the same
@@ -103,23 +104,44 @@
 # The subspaces up to which a quadratic with as many stored columns as free
 # rows is solved densely before anything else (`_DENSE_FIRST`), and up to
 # which the dense solve takes one more than half of whose rows would be
-# raised (`_DENSE_ROWS`). A dense solve in the wide type is of the order of
-# the cube of the subspace's dimension, in an arithmetic some twenty times
-# the working precision's: on seven columns it is 1.6 times the bordered
-# systems' solve at 12 rows, 12 times at 32 and 61 times at 64, where the
-# factored form stays at one (developer notes §6, "The merged solve"). It
-# is the faster where the columns' basis is most of a solve, as many
-# columns as rows on a dozen rows or so (a dual solve's slots), and it is
-# the solve where nearly every row is raised.
-const _DENSE_FIRST = 16
+# raised (`_DENSE_ROWS`). The dense point forms its matrix in the wide
+# type, of the order of the cube of the subspace's dimension, and solves
+# by its factorization there up to `_DENSE_WIDE` rows and by refinement on
+# its factorization in the working precision beyond. On one
+# block of n rows under n columns with a positive core, the merged solve
+# with one right-hand side took 0.15 ms by the dense point against 0.22 by
+# the factored one at 12 rows, 0.96 against 1.35 at 32, 2.5 against 2.5 at
+# 48 and 5.3 against 5.1 at 64; with 8 or 40 right-hand sides the dense
+# point was the faster up to 96 rows (16 ms against 33 with 8, 20 against
+# 123 with 40), and with half or a quarter as many columns as rows the
+# factored point was the faster with one (experimental/mergedScaling, the
+# study `dense`; efficiency cores at work, indications). It is the faster
+# where the columns' basis is most of a solve (a dual solve's slots), and
+# it is the solve where nearly every row is raised.
+#
+# With a wall's span named the dense solve is first up to those rows
+# whatever the stored columns. The other way there is the span's point,
+# which holds the quadratic to the span's complement, solves the span's
+# fields there, forms and diagonalizes their Schur complement in the
+# extended precision and solves each right-hand side on the complement
+# with its rounds; the dense solve takes the quadratic whole, the span
+# unread, at one factorization in the wide type and two substitutions a
+# right-hand side. On the playground's dual solve of 21 rows, whose slots
+# name a span of 13 columns and bring 13 right-hand sides, a slot's solve
+# took 0.61 ms by the span's point and 0.10 by the dense one (the bordered
+# systems' 0.24). Near a wall the matrix's condition number is what the
+# wall's distance makes it: beyond the dense solve's limit on it the
+# span's point is the solve, as above those rows.
+const _DENSE_FIRST = 48
 const _DENSE_ROWS = 256
 
 # The point of q: with rule parts, the rule's (`_rulePoint`); the dense one
 # in the wide type where it suits (a small subspace with as many stored
-# columns as rows, or more than half the rows raised) and its matrix is
-# well enough conditioned (`_densePoint`); with a wall, the wall's
-# (`_spanPoint`); else the form on the package's basis, the factor (held or
-# made), the core, and the point at q's diagonal; or why there is none.
+# columns as rows or beside a wall, or more than half the rows raised) and
+# its matrix is well enough conditioned (`_densePoint`); with a wall, the
+# wall's (`_spanPoint`); else the form on the package's basis, the factor
+# (held or made), the core, and the point at q's diagonal; or why there is
+# none.
 # `method`: the caller's direct method, whose options the package's own
 # parts take here, the factorization of a pointwise part with couplings
 # (`pointwise`) and, with rule parts, the solve of the quadratic without
@@ -156,6 +178,7 @@ function _mergedPoint(q::Quadratic{T};
     # type, and moved by `adapt` it would come out a complex quadratic.)
     _isOnDevice(q) && (wall !== nothing || q.rules !== nothing) &&
         return _hostPoint(q, _mergedPoint; held, wall, amplification, method)
+    held === nothing || _heldOn!(held, q)
     # (Blocks that nothing joins are quadratics of their own, a span beside
     # them each one's own part of it.)
     parts = _solveComponents(q)
@@ -170,8 +193,10 @@ function _mergedPoint(q::Quadratic{T};
     end
     free = _directionCount(q)
     stored = _storedColumns(q)
-    if free <= _DENSE_FIRST && 0 < free <= stored
-        point = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
+    if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
+        # (A quadratic on a device with a wall's span is on the host here.)
+        point = _isOnDevice(q) ? _hostPoint(q, _densePoint) :
+                _densePoint(q; wall, amplification, method)
         point === nothing || return point
     end
     wall === nothing || return _spanPoint(q, wall; amplification, method)
@@ -192,9 +217,15 @@ function _mergedPoint(q::Quadratic{T};
         _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
     if point === :dense
         point = free <= _DENSE_ROWS ? densely() : nothing
+        # (Where the dense solve does not take it: the factored form with
+        # as many rows raised as it takes, while the rows are few enough
+        # for that to cost little, twice the limit on the raised rows; and
+        # beyond them the merged solve declines, :raised, since the raised
+        # rows' systems grow with the cube of their number.)
         point === nothing &&
-            (point = _factoredPoint(setup, d, W, f; amplification, from,
-                                    form, pointwise, most = q.n))
+            (point = q.n <= 2 * _GUARD_LIMITS.raised ?
+                     _factoredPoint(setup, d, W, f; amplification, from,
+                                    form, pointwise, most = q.n) : :raised)
     elseif point === :unsupported && 0 < free <= _DENSE_ROWS
         # (No entry of the diagonal is positive: nothing to factor about.)
         point = something(densely(), :unsupported)
@@ -241,13 +272,20 @@ function _solveComponents(q::Quadratic)::Vector{Vector{Int}}
 end
 
 # The point of a quadratic whose blocks fall into the sets `parts`: each
-# set's own quadratic (the package's `retract`, the other blocks at zero,
-# which they are for it) with its own point, held part by part. A wall's
-# span beside them is each part's own (`_spanWithin`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ
-# holds for any span, and that of the columns' rows in each part has the
-# columns' own span in it, so what the caller named is eliminated, at each
-# part's cost and with nothing over all the rows. Or why a part has no
-# point.
+# set's own quadratic (the other blocks at zero, which they are for it)
+# with its own point, held part by part. A wall's span beside them is each
+# part's own (`_spanWithin`): A⁻¹ = B⁺ + VΘ⁻¹Vᴴ holds for any span, and
+# that of the columns' rows in each part has the columns' own span in it,
+# so what the caller named is eliminated, at each part's cost and with
+# nothing over all the rows. Or why a part has no point.
+#
+# A part's quadratic is made in the order of the part, from the block
+# plan's chunk of its blocks (`_blockChunks`, `_partQuadratic`), where q
+# is of one field, without rule parts, and with one factor group of each
+# support and kind (`_splitsByChunks`): the quadratic that `retract` makes,
+# value for value, but for the constant, which no point reads. Any other
+# quadratic, a mixed one or one with rule parts, takes `retract`, which
+# reads all of q for each part.
 function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
                      held::Union{Nothing, _HeldFactor} = nothing,
                      wall::Union{Nothing, AbstractVecOrMat} = nothing, o...
@@ -260,15 +298,20 @@ function _splitPoint(q::Quadratic, parts::Vector{Vector{Int}};
     before = held === nothing ? 0 : sum(part -> part.made, held.parts)
     columns = wall === nothing ? nothing :
               Matrix(reshape(wall, size(wall, 1), :))
+    norms = columns === nothing ? nothing : _columnLengths(columns)
+    chunks = _splitsByChunks(q) ?
+             _blockChunks(q, parts, _groupSupports(q)) : nothing
+    covered = chunks === nothing ? nothing : _offsetBlocks(q)
     made = NamedTuple[]
     for (c, blocks) in enumerate(parts)
         rows = _globalRows(q.layout, blocks)
-        quadratic = retract(q, blocks)
+        quadratic = chunks === nothing ? retract(q, blocks) :
+                    _partQuadratic(q, chunks[c], covered)
         point = Base.inferencebarrier(_mergedPoint)(
             quadratic; o...,
             held = held === nothing ? nothing : held.parts[c],
             wall = columns === nothing ? nothing :
-                   _spanWithin(columns, rows, quadratic))
+                   _spanWithin(columns, rows, quadratic; norms))
         point isa Symbol && return point
         push!(made, (; blocks, rows,
                      quadratic = _workingQuadratic(quadratic), point))
@@ -301,22 +344,23 @@ end
 # the equalities' columns span, to the same measure), and of what is left
 # an orthonormal basis of the independent ones (the package's
 # `_orthonormalColumns`, as its own span's basis is made), at most one
-# fewer than the part has directions; nothing where none is left.
-function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic
+# fewer than the part has directions; nothing where none is left. `norms`:
+# the columns' lengths (`_columnLengths`), which the caller takes once for
+# all the parts.
+function _spanWithin(columns::Matrix, rows::Vector{Int}, quadratic::Quadratic;
+                     norms::Vector = _columnLengths(columns)
                      )::Union{Nothing, Matrix}
     q = _workingQuadratic(quadratic)
     T = eltype(q)
     least = _spanPiece(real(T))
-    lengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
-    keep = findall(norm.(eachcol(view(columns, rows, :))) .>
-                   least .* lengths(columns))
+    keep = findall(norm.(eachcol(view(columns, rows, :))) .> least .* norms)
     isempty(keep) && return nothing
     Z = Matrix{T}(columns[rows, keep])
     projector = _equalityProjector(q)
     if projector !== nothing
-        given = lengths(Z)
+        given = _columnLengths(Z)
         _ontoEqualities!(Z, projector, false)
-        Z = Z[:, findall(lengths(Z) .> least .* given)]
+        Z = Z[:, findall(_columnLengths(Z) .> least .* given)]
     end
     basis = _orthonormalColumns(Z)
     basis === nothing && return nothing
@@ -329,13 +373,14 @@ end
 # cancellation and of what the rounds leave open, and the sums of the rest.
 function _pointSolve(point::_SplitPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace())::Tuple
     solved = map(point.parts) do part
         there = w === nothing ? nothing : _indexSet(w, part.rows)
         _pointSolve(part.point, part.quadratic,
                     w === nothing ? nothing :
                     w isa AbstractVector ? w[there] : w[there, :];
-                    rounds, complement)
+                    rounds, complement, workspace)
     end
     one = first(first(solved))
     x = fill!(w isa AbstractMatrix ?
@@ -374,10 +419,105 @@ end
 # Helpers
 # =============================================================================
 
+# Whether the parts of q's split take their quadratics from the block
+# plan's chunks (`_splitPoint`): q of one field, without rule parts, and
+# with no two factor groups of one support and kind, which `retract` would
+# merge and a chunk's template would refuse.
+_splitsByChunks(q::Quadratic)::Bool =
+    !isMixed(q) && q.rules === nothing && q.undefinedRule === nothing &&
+    allunique((group.support, group.hard)
+              for group in something(q.lowRank, ()))
+
+# Each factor group's support as a list of blocks, as the block plan takes
+# them.
+_groupSupports(q::Quadratic)::Vector{Vector{Int}} =
+    Vector{Int}[_supportBlocks(q.layout, group.support)
+                for group in something(q.lowRank, ())]
+
+# The quadratic of one part of a split, the chunk `chunk` of q's blocks
+# (`_blockChunks`), as `retract` makes it but for the constant: the chunk's
+# quadratic (the package's `_chunkQuadratic`, q's groups and couplings
+# shared), with b on its rows and the diagonal's parts on its blocks
+# (`_partOffsets`), which the point's right-hand side reads. A part with no
+# other part holds a zero b, as a retraction does. Its constant is zero: no
+# point reads one. `covered`: the blocks of q's diagonal parts
+# (`_offsetBlocks`).
+function _partQuadratic(q::Quadratic{T}, chunk::_PlanChunk,
+                        covered)::Quadratic{T} where {T}
+    part = _chunkQuadratic(q, chunk)
+    b = q.b === nothing ? nothing : q.b[chunk.rows]
+    offsets = _partOffsets(q, chunk, part.layout, covered)
+    like = _deviceArray(q)
+    like === nothing || b !== nothing ||
+        !all(isnothing, (part.D, offsets, part.lowRank, part.couplings)) ||
+        (b = fill!(similar(like, T, part.n), 0))
+    return Quadratic{T}(part, zero(real(T)), b, part.D, part.lowRank,
+                        part.couplings, offsets, nothing)
+end
+
+# The blocks of each of q's diagonal parts with centres, as flags over the
+# blocks (nothing for a part on every block); nothing without such parts.
+function _offsetBlocks(q::Quadratic)::Union{Nothing, Vector}
+    q.offsets === nothing && return nothing
+    K = blockCount(q.layout)
+    flags(support)::Union{Nothing, BitVector} =
+        support === nothing ? nothing : (on = falses(K); on[support] .= true;
+                                         on)
+    return [flags(part.support) for part in q.offsets]
+end
+
+# The diagonal's parts on a chunk's blocks, as `retract` keeps them: each
+# part's rows there, its support among the chunk's blocks (nothing where it
+# covers them all), those with none of them dropped, those whose offsets
+# come to agree merged (`_mergeOffsets!`); nothing where none is left or
+# the one left has no offset. In the order of the chunk, by the flags
+# `covered` (`_offsetBlocks`).
+function _partOffsets(q::Quadratic, chunk::_PlanChunk, layout::BlockLayout,
+                      covered)::Union{Nothing, Vector}
+    q.offsets === nothing && return nothing
+    blocks = chunk.blocks
+    parts = OffsetDiagonal[]
+    for (part, on) in zip(q.offsets, covered)
+        kept = on === nothing ? collect(eachindex(blocks)) :
+               findall(k -> on[k], blocks)
+        isempty(kept) && continue
+        _mergeOffsets!(parts,
+                       OffsetDiagonal(part.d[chunk.rows], part.o[chunk.rows],
+                                      length(kept) == length(blocks) ?
+                                      nothing : kept),
+                       layout)
+    end
+    (isempty(parts) || (length(parts) == 1 && all(iszero, only(parts).o))) &&
+        return nothing
+    return _vectorLike(q.offsets, parts)
+end
+
+# The lengths of a host matrix's columns, by `norm`, as a span's part in
+# the rows of a part is measured against its column's (`_spanWithin`).
+_columnLengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
+
 # Nothing held yet.
 _HeldFactor()::_HeldFactor =
     _HeldFactor(Dict{Int, _HeldBasis}(), nothing, nothing, nothing, 0, 0,
-                nothing, _HeldFactor[])
+                nothing, _HeldFactor[], false)
+
+# What a caller holds is of the side that it was made on, the host or a
+# device, and q's point is made where q is: on the other side it is
+# dropped, the parts' with it. One caller's quadratic comes on both: on a
+# device it is solved there, and on the host beside a wall's span or rule
+# parts (`_hostPoint`, which hands the caller's held on). A slot of a
+# Lagrangian on a device solved without the span and then with it, from
+# one `SolveSetup`, compared the host's columns with the device's held
+# ones, entry by entry; in the other order the device's point was made of
+# the host's bases, and its rounds' errors were a broadcast over arrays of
+# both sides (the restructuring session's finding of 2026-12-31).
+function _heldOn!(held::_HeldFactor, q::Quadratic)::Nothing
+    there = _isOnDevice(q)
+    held.device == there && return nothing
+    _forget!(held, nothing)
+    held.device = there
+    return nothing
+end
 
 # The number of q's stored columns that are not equalities' (the dimension
 # of the equalities' subspace beside it is the package's `_directionCount`).
@@ -391,7 +531,9 @@ _isOnDevice(q::Quadratic)::Bool = _isOnDevice(_prototype(q))
 # are; a real vector over q's rows as a point takes it (a host Vector of
 # its own on the host, the device's array where it has the real type).
 (_hostDiagonal(q::Quadratic{T})::Vector{real(T)}) where {T} =
-    q.D === nothing ? zeros(real(T), q.n) : Vector{real(T)}(Array(q.D.diag))
+    q.D === nothing ? zeros(real(T), q.n) :
+    q.D.diag isa Vector{real(T)} ? copy(q.D.diag) :
+    Vector{real(T)}(Array(q.D.diag))
 (_rowsDiagonal(q::Quadratic{T})::AbstractVector{real(T)}) where {T} =
     !_isOnDevice(q) ? _hostDiagonal(q) :
     q.D === nothing ? fill!(similar(_prototype(q), real(T), q.n), 0) :
@@ -413,8 +555,9 @@ _workingQuadratic(q::Quadratic)::Quadratic = isMixed(q) ? _realification(q) : q
 # once. (The groups' offsets go by the force f, in the wide type.)
 function _ownSide(q::Quadratic{T})::AbstractVector{T} where {T}
     like = _prototype(q)
-    # (On a device without centres: b where it is.)
-    _isOnDevice(q) && q.offsets === nothing &&
+    # (Without centres: b where it is, which the sum in the wide type would
+    # return to the bit.)
+    q.offsets === nothing &&
         return _explicitLinear!(similar(like, T, q.n), q)
     return _movedTo(like, T.(_explicitLinear!(zeros(extendedType(T), q.n), q;
                                               on = _onHost)))
