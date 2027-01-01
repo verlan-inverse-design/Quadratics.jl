@@ -432,7 +432,7 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
         _startVector(s, lastWall, "lastWall"),
         _startVector(s, ruleVector, "ruleVector")))
     systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
-    # By the merged counts, of the slot's quadratic as it is assembled and
+    # By the merged points, of the slot's quadratic as it is assembled and
     # before any solved form: from the setup of the slot's merged solve
     # where the caller holds it and it serves, or a point made here on the
     # columns' factor that the caller keeps (`_mergedCheck`). What those
@@ -443,9 +443,11 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                               systems isa _MergedSetup ? systems : nothing;
                               wall = span,
                               held = setup === nothing ? nothing :
-                                     setup.factor)
+                                     setup.factor,
+                              _startKeyword(method, rng)...)
         if result !== nothing
-            s.hasWall = false
+            result = _eigenvectorInto!(s.wall, result, s.quadratic)
+            s.hasWall = result.w !== nothing
             s.check = result
             s.definiteness = _definitenessLabel(result, method)
             return result
