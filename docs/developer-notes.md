@@ -2935,6 +2935,25 @@ Against BigFloat, errors of $\mathbf{x}$ in $\varepsilon$, median and largest of
 Every solve converges, in one iteration or two.
 (`test_columnBasis.jl`, "conjugate gradients: stiff columns of different groups that depend on each other"; the direct methods' side of the same quadratics is §6's, "Terms that cancel".)
 
+*The test, by groups first* (2026-12-31; `_noneStiff`, with `_groupwiseCompressed` of `src/solve/iterative/preconditioners.jl`; found by a sweep of the package's operations by the number of blocks, the plan's *What does not grow with the size*).
+Whether any column is stiff was read from the compression of all the groups at once, and that compression holds the Gram matrix of every group's columns stacked, $p\times p$ for $p$ columns in all, whatever the test then finds.
+With a group of two columns on each of $K$ blocks a solve allocated $64K^{2}$ bytes for it, to learn that no column is stiff: at 2048 blocks, 240 of a solve's 402 MiB.
+The test reads nothing between two groups. A column's weight $`\lvert\Lambda_{i}\rvert\lVert\mathbf{u}_{+i}\rVert^{2}`$ is its own group's, and a group compressed on its own with the test's scales has the columns and the core values that it has in the compression of all at once, bit for bit (`_groupwiseCompressed`, with which the preconditioner by the block plan compresses its groups, in batches of 256 columns at most, and which takes the test's $d_{\max}$ now).
+So the groups are compressed one at a time first, and where none is stiff the search stops there.
+Where one is, the search runs as it did, on all the groups at once; and so it does where a caller holds the Gram matrix already (it is that matrix), and where a group holds equalities, onto whose directions the compression of all at once takes the columns.
+
+Blocks of 16 rows with 2 columns each, a solve's second call (39 to 51 iterations; one machine at work, so the times are indications):
+
+| blocks | 128 | 256 | 512 | 1024 | 2048 |
+|---|---|---|---|---|---|
+| before, MiB | 8.6 | 20.7 | 50.4 | 136.0 | 401.8 |
+| now, MiB | 8.6 | 18.6 | 38.5 | 80.0 | 161.7 |
+| before, s | 0.006 | 0.019 | 0.029 | 0.078 | 0.241 |
+| now, s | 0.007 | 0.013 | 0.027 | 0.053 | 0.118 |
+
+The solutions are the same to the bit, on these quadratics and in `test_solve.jl`'s "the stiff columns' test by groups is that of all the groups at once", which compares the two compressions and the two tests on either side of the largest weights.
+*Left*: with a stiff column among many groups the compression of all at once still forms that matrix. The complement form (the plan's W32) holds every column without a test, and takes this search's place where it becomes the default.
+
 **The set-up kept** (2026-12-22; `_CGKept`, `_keptStiff!`, `_keptRestricted!`, `_keptCGSetup!`; the plan's W22, i).
 What conjugate gradients' solves of one quadratic share was made by every call: the stiff columns' structure (the compression that finds them, the $k$ products of $\mathbf{C}$, the coarse matrix and the restricted quadratic of the held one); the restricted quadratic of a quadratic held to equalities, where no caller held it; and the iteration's set-up (`_cgSetup`: with couplings a factorization of the pointwise part, held to the directions the preconditioner's applications to the equalities' columns, with `preconditionerColumns` a direct setup of the thinned quadratic).
 One call shares them among its right-hand sides. But a slot's solves of a caller's columns, the Hessian's and each product of a full dual's Newton step, are calls of their own, and so is every solve through a setup with the wall's span by products, whose complement's solves are held solves: each made the whole set-up again.
