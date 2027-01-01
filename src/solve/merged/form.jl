@@ -249,9 +249,10 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
     if found === nothing
         keep = [j for j in axes(group.U, 2) if !iszero(gram[j, j])]
         units = _unitScales(gram)[keep]
-        U′ = host ? Matrix(group.U[:, keep]) .* transpose(units) :
-             group.U[:, _indexSet(group.U, keep)] .*
-             _deviceRow(group.U, units)
+        U′ = !host ? group.U[:, _indexSet(group.U, keep)] .*
+                     _deviceRow(group.U, units) :
+             group.U isa Matrix ? _scaledColumns(group.U, keep, units) :
+             Matrix(group.U[:, keep]) .* transpose(units)
         R̃ = zeros(TW, length(keep), size(group.U, 2))
         for (a, j) in enumerate(keep)
             R̃[a, j] = inv(TW(units[a]))
@@ -274,3 +275,8 @@ function _reducedForm(q::Quadratic{T}, g::Integer,
             left, rounding, basis = alone, columns = U′, gram, full = basis,
             fullColumns, F, φ, stored = group.U)
 end
+
+# The columns `keep` of a host matrix, each times its scale: one array over
+# the rows (the columns taken first and scaled then are two more).
+_scaledColumns(U::Matrix, keep::Vector{Int}, scales::Vector)::Matrix =
+    (keep == axes(U, 2) ? U : view(U, :, keep)) .* transpose(scales)

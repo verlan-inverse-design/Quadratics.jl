@@ -44,6 +44,33 @@ end
 mergedError(x, reference, T)::Float64 =
     Float64(norm(big.(Array(x)) .- reference) / norm(reference)) / ε(T)
 
+# A quadratic of five blocks in four sets that nothing joins: a group and
+# an equality on the first block, a group on the third, one on the fourth
+# and fifth, and the second block with its diagonal alone; the diagonal in
+# two parts with centres, the second on blocks 1, 3 and 4. Each part's
+# quadratic needs its rows of b, its centres and its groups.
+function splitProgram(rng, T)
+    RealT = real(T)
+    sizes = [6, 5, 7, 4, 6]
+    n = sum(sizes)
+    group(rows, blocks) =
+        LowRank(rnd(rng, T, rows, 2), rnd(rng, T, 2),
+                Matrix{T}(Diagonal(RealT.(1e6 .^ rand(rng, 2))));
+                support = blocks)
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = [OffsetDiagonal(RealT.(1 .+ rand(rng, n)),
+                                            rnd(rng, T, n)),
+                             OffsetDiagonal(RealT.(rand(rng, n)),
+                                            rnd(rng, T, n);
+                                            support = [1, 3, 4])],
+                        lowRank = [group(6, [1]), group(7, [3]),
+                                   group(10, [4, 5]),
+                                   Quadratics.Equalities(rnd(rng, T, 6, 1),
+                                                         rnd(rng, T, 1);
+                                                         support = [1])],
+                        blockSizes = sizes)
+end
+
 # The count of A's negative eigenvalues on S's directions, from the
 # reference.
 exactCount(ref)::Int = count(<(0), ref.values)
@@ -71,6 +98,23 @@ function foldedStiffProgram(rng, T, n)
     return Quadratic{T}(n; b = rnd(rng, T, n),
                         D = Diagonal(RealT.(1 .+ rand(rng, n))),
                         lowRank = [LowRank(U, rnd(rng, T, 4), C)],
+                        completeSquares = false)
+end
+
+# A quadratic of n rows that the dense point takes before anything else,
+# as many stored columns as rows: A = D + UCUᴴ with U's columns
+# orthonormal, the core's entries spread geometrically over `spread` (the
+# first `negative` of them of the other sign) and a diagonal of 10⁻⁸, so
+# that A's condition number is a few times `spread`.
+function conditionedProgram(rng, T, n, spread; negative = 0)
+    RealT = real(T)
+    U = Matrix(qr(rnd(rng, T, n, n)).Q)
+    c = RealT.(spread .^ range(0, 1; length = n))
+    c[1:negative] .*= -1
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(fill(RealT(1e-8), n)),
+                        lowRank = LowRank(U, rnd(rng, T, n),
+                                          Matrix{T}(Diagonal(c))),
                         completeSquares = false)
 end
 
@@ -305,6 +349,39 @@ function heldDrawChecks(q, host, T; options...)
     @test mergedError(result.x, onS(ref), T) <= 16
 end
 
+# A refinement's correction beside a wall through a merged setup (a
+# slot's, of fields that a recombination left stale: `_refineFields!`),
+# for the wall's span of the reference's least eigenvector: the setup's
+# answer to the errors of such fields, which are formed in the working
+# precision, is off the span (the complement's part alone), so that the
+# fields' part along the wall, which a solve leaves right to a rounding,
+# stays as right as it was.
+function correctionChecks(host, ref, B, T, rng)
+    RealT = real(T)
+    merged = DirectSolve(T; merged = true)
+    v = ref.vectors[:, 1]
+    wall = T.(ref.vectors[:, 1:1])
+    setup = Quadratics._mergedSetup(merged, B.to(host); wall = B.to(wall))
+    @test setup isa Quadratics._MergedSetup
+    W = rnd(rng, T, host.n, 2)
+    exact = fieldsOnS(ref, W)
+    C = rnd(rng, T, 2, 2) + 3I
+    stale = (T.(exact) * C) / C
+    E = similar(B.to(W))
+    Quadratics._solveErrors!(E, B.to(host), B.to(stale), B.to(W))
+    Δ = similar(E)
+    Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
+                               correction = true)
+    Δ = Array(Δ)
+    @test all(isfinite, Δ)
+    @test norm(wall' * Δ) <= 64 * eps(RealT) * norm(Δ)
+    along(Y)::Float64 = Float64(maximum(
+        abs(dot(v, big.(Y[:, j]) .- exact[:, j])) /
+        abs(dot(v, exact[:, j])) for j in 1:2))
+    @test along(stale .+ Δ) <= along(stale) + 16 * eps(RealT)
+    return nothing
+end
+
 # A quadratic with rule parts (`ruleQuadratic`) whose least eigenvalue on
 # S's directions is `least` to the rounding of its diagonal: the diagonal
 # shifted by the reference's.
@@ -426,6 +503,114 @@ end
     @test result.details.merged.factor === :dense
     @test mergedError(result.x, onS(ref), T) <= 64
     @test result.negativeCount == exactCount(ref)
+    # (A dense system of so few rows is solved by its factorization in the
+    # wide type: that solve, and no step of refinement.)
+    @test result.details.merged.steps == 0 < result.details.merged.widened
+    # Blocks in sets that nothing joins, each solved as a quadratic of its
+    # own: the solution of all of them, without rounds too (the rounds,
+    # against the whole quadratic, would mend a part's right-hand side).
+    host = splitProgram(Xoshiro(20261231), T)
+    ref = heldReference(host)
+    result = solve(B.to(host); method = merged)
+    @test haskey(result.details, :merged)
+    @test mergedError(result.x, onS(ref), T) <= 32
+    plain = solve(B.to(host); method = DirectSolve(T; merged = true,
+                                                   refinementSteps = 0))
+    @test mergedError(plain.x, onS(ref), T) <= 256
+end
+
+DEBUGGING &&
+@testset "the merged solve: the dense point's solves \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(20261231)
+    n = 12
+    merged = DirectSolve(T; merged = true)
+    TW = Quadratics.extendedType(T)
+    limit = ε(T) / (Quadratics._DENSE_GROWTH * eps(real(TW)))
+    inBig(x) = T <: Complex ? complex(BigFloat(real(x)), BigFloat(imag(x))) :
+                              BigFloat(x)
+    # Definite and indefinite, far from the limit on the condition number
+    # and near it, where the limit is read in the wide type: the solutions
+    # of q's own right-hand side and of columns within a rounding or two of
+    # the reference. A system of so few rows is solved by its factorization
+    # in the wide type, made at the first solve (or where the limit is read
+    # in it) and kept: a solve of it a column, and no step of refinement.
+    # The same system by refinement, which a larger one takes, gives the
+    # same solution to the working precision's rounding: refinement on the
+    # definite systems and GMRES on the indefinite ones, a step or more
+    # each, and no solve in the wide type.
+    for spread in (1e2, limit / 8), negative in (0, 1)
+        host = conditionedProgram(rng, T, n, spread; negative)
+        ref = heldReference(host)
+        W = rnd(rng, T, n, 3)
+        result = solve(B.to(host); method = merged)
+        fields = solve(B.to(host), B.to(W); method = merged)
+        @test result.details.merged.factor === :dense
+        @test fields.details.merged.factor === :dense
+        @test mergedError(result.x, onS(ref), T) <= 2
+        exact = fieldsOnS(ref, W)
+        @test all(mergedError(Array(fields.x)[:, j], exact[:, j], T) <= 2
+                  for j in 1:3)
+        @test result.negativeCount == exactCount(ref) == negative
+        point = Quadratics._densePoint(host)
+        @test point.system.definite == (negative == 0)
+        @test (point.system.wide !== nothing) ==
+              (point.done.κ > limit / Quadratics._DENSE_MARGIN)
+        X, taken = Quadratics._pointSolve(point, host, W)
+        @test taken.steps == 0 && taken.widened == 3
+        @test point.system.wide !== nothing
+        # A column's solution is the one it has alone.
+        @test all(Quadratics._pointSolve(point, host, W[:, j:j])[1] ==
+                  X[:, j:j] for j in 1:3)
+        v = TW.(rnd(rng, T, n))
+        exact = inBig.(point.system.A) \ inBig.(v)
+        offBy(z) = Float64(norm(inBig.(z) .- exact) / norm(exact)) / ε(T)
+        refined = Quadratics._solveSmall!(point.system, v)
+        @test point.system.steps >= 1 && point.system.widened == 6
+        @test offBy(refined) <= 1
+        @test offBy(Quadratics._luSolution(point.system.wide, v)) <= 1
+        # Beside a column that is not finite the others are what they are
+        # alone: the package's substitution answers a block that holds
+        # such a column by none that is finite, and each is then solved
+        # alone.
+        beside = copy(W)
+        beside[1, 2] = T(NaN)
+        Y = first(Quadratics._pointSolve(point, host, beside))
+        @test Y[:, [1, 3]] == X[:, [1, 3]]
+        @test !any(isfinite, Y[:, 2])
+    end
+    # A dense system beyond `_DENSE_WIDE` rows: each column by refinement,
+    # and no factorization in the wide type.
+    wider = Quadratics._DENSE_WIDE + 8
+    host = conditionedProgram(rng, T, wider, 1e2)
+    W = rnd(rng, T, wider, 3)
+    point = Quadratics._densePoint(host)
+    X, taken = Quadratics._pointSolve(point, host, W)
+    @test taken.widened == 0 && taken.steps >= 3
+    @test point.system.wide === nothing
+    exact = fieldsOnS(heldReference(host), W)
+    @test all(mergedError(X[:, j], exact[:, j], T) <= 2 for j in 1:3)
+    # Beyond the limit the dense point declines.
+    host = conditionedProgram(rng, T, n, 4 * limit)
+    @test Quadratics._densePoint(host) === nothing
+    result = solve(B.to(host); method = merged)
+    @test get(get(result.details, :merged, (;)), :factor, nothing) !== :dense
+    # Where the factorization in the working precision breaks down (an LU
+    # factorization of zeros stands in for it), each solve is the wide
+    # type's, its factorization made at the first and kept.
+    system = Quadratics._densePoint(conditionedProgram(rng, T, n, 1e2)).system
+    broken = typeof(system)(system.A, system.words,
+                            Quadratics.factorLU(zeros(T, n, n)), false,
+                            nothing, 0, 0)
+    v = TW.(rnd(rng, T, n))
+    exact = inBig.(system.A) \ inBig.(v)
+    z = Quadratics._solveSmall!(broken, v)
+    @test broken.widened == 1 && broken.wide !== nothing
+    made = broken.wide
+    @test Quadratics._solveSmall!(broken, v) == z
+    @test broken.widened == 2 && broken.wide === made
+    @test Float64(norm(inBig.(z) .- exact) / norm(exact)) <=
+          1e3 * eps(real(TW))
 end
 
 @testset "the merged solve: what it declines goes to the bordered \
@@ -455,21 +640,25 @@ end
     # certified within the window) is the bordered systems' to decide.
     # With couplings a point has no certificate for its counts, which are
     # then the dense solve's in the wide type: beyond the 256 directions
-    # that it takes there is none; beside a wall's span the span's count
-    # has none of the held quadratic to stand on; and where the diagonal is
-    # further below the norm than twice the working precision resolves, the
-    # dense solve's own is open (`gradedAuxiliary`). A solve that is not
-    # asked for the status's counts is taken.
+    # that it takes there is none; beside a wall's span, above the rows up
+    # to which the dense solve takes a quadratic whole there, the span's
+    # count has none of the held quadratic to stand on; and where the
+    # diagonal is further below the norm than twice the working precision
+    # resolves, the dense solve's own is open (`gradedAuxiliary`). A solve
+    # that is not asked for the status's counts is taken.
     merged = DirectSolve(T; merged = true)
     quiet = DirectSolve(T; merged = true, statusCounts = false)
     small = sparseCoupledQuadratic(Xoshiro(5), T, 8.0)
     span = rnd(rng, T, small.n)
+    # (Draws of their own: the instances below stay those of before.)
+    middle = sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 17)
+    beside = rnd(Xoshiro(6), T, middle.n)
     # (The first has one negative eigenvalue, its core of negative sign on
     # 270 rows.)
     for (q, wall, status, negative) in (
             (sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90), nothing,
              :notConcave, 1),
-            (small, span, :converged, 0),
+            (middle, beside, :converged, 0),
             (gradedAuxiliary(T), nothing, :converged, 0))
         bordered = solve(q; method = DirectSolve(T), wall)
         declined = solve(q; method = merged, wall)
@@ -479,17 +668,24 @@ end
         @test declined.negativeCount == bordered.negativeCount == negative
     end
     for (q, wall) in ((sparseCoupledQuadratic(Xoshiro(5), T, 8.0; m = 90),
-                       nothing), (small, span))
+                       nothing), (middle, beside))
         taken = solve(q; method = quiet, wall)
         A, b = exactSystem(q)
         @test haskey(taken.details, :merged) && taken.status === :converged
         @test mergedError(taken.x, A \ b, T) <= 64
     end
     # (Without a span the small one's counts are the dense solve's, and the
-    # solve the merged solve's.)
+    # solve the merged solve's; with one both are the dense solve's, which
+    # takes so small a quadratic whole and leaves the span unread.)
     counted = solve(small; method = merged)
     @test haskey(counted.details, :merged) && counted.reformations > 0
     @test counted.status === :converged && counted.negativeCount == 0
+    walled = solve(small; method = merged, wall = span)
+    @test haskey(walled.details, :merged)
+    @test walled.details.merged.factor === :dense
+    @test walled.status === :converged && walled.negativeCount == 0
+    A, b = exactSystem(small)
+    @test mergedError(walled.x, A \ b, T) <= 16
     # The third, taken: its round on the stored errors is kept and right. A
     # solution of the working precision lies off the stiff column's plane
     # by its rounding, and the column's term of the stored errors is that
@@ -533,6 +729,34 @@ end
         @test haskey(solve(q; method = merged, wall = v).details, :merged)
     end
     @test_throws ArgumentError solve(held; method = merged, wall = F[:, 1])
+    # A plan's border. Without a plan, blocks with groups of their own and
+    # one group more over all of them are asked of the package's plan, and
+    # where that sets the joining group aside the merged solve leaves the
+    # quadratic to the block path, as it leaves a caller's chunks (all the
+    # columns would be one factor over all the rows); a few such blocks,
+    # which the package's plan keeps whole, are the merged solve's, and so
+    # are the many where the caller's plan says whole.
+    joined(K) = Quadratic{T}(
+        16K; b = rnd(rng, T, 16K), D = Diagonal(1 .+ rand(rng, 16K)),
+        blockSizes = fill(16, K),
+        lowRank = [[LowRank(rnd(rng, T, 16, 2), rnd(rng, T, 2),
+                            Matrix{T}(I, 2, 2); support = [k]) for k in 1:K];
+                   LowRank(rnd(rng, T, 16K, 1), rnd(rng, T, 1),
+                           Matrix{T}(I, 1, 1))])
+    many, few = joined(64), joined(3)
+    @test !isempty(blockPlan(many).border) && isempty(blockPlan(few).border)
+    @test !Quadratics._mergedTakes(many, nothing)
+    @test Quadratics._mergedTakes(few, nothing)
+    bordered = solve(many; method = DirectSolve(T))
+    declined = solve(many; method = merged)
+    @test !haskey(declined.details, :merged) && declined.x == bordered.x
+    @test !haskey(definiteCheck(many; method = check).details, :merged)
+    @test haskey(solve(few; method = merged).details, :merged)
+    @test haskey(definiteCheck(few; method = check).details, :merged)
+    whole = solve(many; method = merged,
+                  plan = blockPlan(many; path = :whole))
+    @test haskey(whole.details, :merged) && whole.status === :converged
+    @test norm(whole.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)
@@ -756,6 +980,38 @@ DEBUGGING &&
     result = solve(B.to(host); method = merged)
     @test result.details.merged.raised >= 1
     @test mergedError(result.x, onS(ref), T) <= 64
+    # More rows raised in one pass than the factor has columns: a column
+    # with a core of the other sign, −c, and equal entries on m rows of a
+    # flat diagonal holds each of them alike, λ = c/((c − 1)m) of its
+    # entry, and amplifies them 25 times at these numbers. The pass's
+    # readings are then one product of the factor's size (`_droppedBy`),
+    # where up to as many rows as columns they are read off the rows' own
+    # columns over all the rows.
+    R = real(T)
+    m = 12
+    u = zeros(T, n, 1)
+    u[1:m] .= 1 / sqrt(R(m))
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(ones(R, n)),
+                        lowRank = LowRank(u, rnd(rng, T, 1), R[-1.095;;]),
+                        completeSquares = false)
+    ref = heldReference(host)
+    result = solve(B.to(host); method = merged)
+    @test result.details.merged.raised >= m
+    @test mergedError(result.x, onS(ref), T) <= 64
+    @test result.negativeCount == exactCount(ref) == 1
+    # That product against the columns formed: the diagonal of
+    # B·inner⁻¹·Bᴴ for B = −D̂₀^(-1/2)Q_E Y with the rows S set to `own`.
+    k, s = 3, 7
+    QE, d̂₀ = rnd(rng, T, n, k), R.(1 .+ rand(rng, n))
+    Y, S = rnd(rng, T, k, s), sort(randperm(rng, n)[1:s])
+    own = rnd(rng, T, s, s)
+    own = (own .+ own') ./ 2
+    inner = own + (s + 1) * I
+    columns = .-(QE * Y) ./ sqrt.(d̂₀)
+    columns[S, :] .= own
+    formed = real.(diag(columns * (inner \ Matrix(columns'))))
+    product = Quadratics._droppedBy(B.to(QE), B.to(d̂₀), Y, own, inner, S)
+    @test Array(product) ≈ formed rtol = 1e3 * ε(T)
     # The dense point as the solve's: as many stored columns as rows (the
     # dense solve before anything else), held to equalities too, and no
     # positive entry of the diagonal (nothing to factor about); with the
@@ -795,6 +1051,30 @@ DEBUGGING &&
         @test !haskey(declined.details, :merged)
         @test declined.x == bordered.x
         @test declined.status === bordered.status
+        # A point raises `_GUARD_LIMITS.raised` rows at the most, whatever
+        # the rows: the raised rows' own systems are of their order, and
+        # their work its cube. On more than twice as many rows, a diagonal
+        # with more entries that are not positive is declined in the same
+        # way; with fewer it is the merged solve's, which agrees with the
+        # bordered systems' (cores of order one: both are right to a few
+        # roundings there).
+        most = Quadratics._GUARD_LIMITS.raised
+        rows = 2 * most + 40
+        for (low, taken) in ((most + 1, false), (most - 20, true))
+            host = mergedProgram(rng, T, rows; decades = 0, stiffness = 1,
+                                 nonpositive = collect(1:low))
+            result = solve(host; method = merged)
+            bordered = solve(host; method = DirectSolve(T))
+            @test haskey(result.details, :merged) == taken
+            @test result.status === bordered.status === :notConcave
+            if taken
+                @test low <= result.details.merged.raised <= most
+                @test norm(result.x - bordered.x) <=
+                      1e3 * ε(T) * norm(bordered.x)
+            else
+                @test result.x == bordered.x
+            end
+        end
     end
 end
 
@@ -839,7 +1119,7 @@ DEBUGGING &&
         @test mergedError(result.x, onS(ref), T) <= 32
         @test result.status === exactStatus(ref, 0)
         @test result.negativeCount == exactCount(ref)
-        W = rnd(rng, T, n, 2)
+        W = rnd(rng, T, host.n, 2)
         fields = solve(B.to(host), B.to(W); method = merged)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 32
         mergedVerdictChecks(B.to(host), host, T)
@@ -871,6 +1151,24 @@ DEBUGGING &&
                         couplings = [pairs, joins], blockSizes = sizes)
     @test length(Quadratics._solveComponents(host)) == 1
     @test exactCount(checks(host)) == 0
+    # Five blocks in four sets, a diagonal in parts with centres and an
+    # equality in one block: the split's solution against the reference,
+    # with right-hand sides and the counts too, and each part's rows of the
+    # solution without rounds (which, against the whole quadratic, would
+    # mend a part's right-hand side) against that part's own reference
+    # (its retraction's), which a part that lost its rows of b, its
+    # centres or a group would miss.
+    host = splitProgram(Xoshiro(44), T)
+    parts = Quadratics._solveComponents(host)
+    @test parts == [[1], [3], [4, 5], [2]]
+    ref = checks(host)
+    x = big.(Array(solve(B.to(host); method = DirectSolve(
+        T; merged = true, refinementSteps = 0)).x))
+    for blocks in parts
+        rows = Quadratics._globalRows(host.layout, blocks)
+        own = heldReference(Quadratics.retract(host, blocks))
+        @test mergedError(x[rows], onS(own), T) <= 256
+    end
 end
 
 DEBUGGING &&
@@ -879,12 +1177,15 @@ DEBUGGING &&
     rng = Xoshiro(47)
     merged = DirectSolve(T; merged = true)
     RealT = real(T)
-    n = 36
     # A quadratic whose least eigenvalue on S's directions is `gap`, above
     # zero and below it; the status is the exact one or :singular, by the
     # window as the solve has it, and where it is not :singular the count
-    # is the exact one.
-    for gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
+    # is the exact one. Above the dense solve's rows the point is the
+    # span's; up to them the dense solve takes the quadratic whole, the
+    # span unread, where its matrix's condition number lets it (with the
+    # least eigenvalue 10⁻¹⁰ under cores of 10⁴ it does not in double
+    # precision, and the span's point is the solve).
+    for n in (36, 60), gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
         host = mergedProgramAt(rng, T, n, gap; equalities)
         ref = heldReference(host)
         wall = T.(ref.vectors[:, 1:1])
@@ -892,7 +1193,9 @@ DEBUGGING &&
                  Quadratics._windowScale(B.to(host))
         result = solve(B.to(host); method = merged, wall = B.to(wall))
         @test haskey(result.details, :merged)
-        @test result.details.merged.span == 1
+        taken = result.details.merged
+        @test taken.factor === :dense || taken.span == 1
+        n > Quadratics._DENSE_FIRST && @test taken.span == 1
         @test mergedError(result.x, onS(ref), T) <= 64
         @test result.status in (exactStatus(ref, window), :singular)
         result.status === :singular ||
@@ -902,6 +1205,59 @@ DEBUGGING &&
                        wall = B.to(wall))
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
     end
+    # (Up to those rows the dense solve is the point beside a wall whatever
+    # the quadratic's columns: two of them under 24 rows.)
+    if T <: Union{Float64, ComplexF64}
+        host = mergedProgramAt(rng, T, 24, 1e-6; families = 1, width = 2)
+        ref = heldReference(host)
+        wall = B.to(T.(ref.vectors[:, 1:1]))
+        @test solve(B.to(host); method = merged).details.merged.factor !==
+              :dense
+        result = solve(B.to(host); method = merged, wall)
+        @test result.details.merged.factor === :dense
+        @test mergedError(result.x, onS(ref), T) <= 16
+        @test result.negativeCount == exactCount(ref)
+    end
+    # A refinement's correction beside the wall is the complement's part
+    # alone from the dense point as from the span's (`correctionChecks`):
+    # the dense point's own solve of the errors left the fields' part
+    # along the wall εκ(A) off at a lower residual (10⁷ roundings and more
+    # at these walls in double precision).
+    for n in (24, 60)
+        host = mergedProgramAt(rng, T, n, RealT === Float32 ? 1e-3 : 1e-6)
+        correctionChecks(host, heldReference(host), B, T, rng)
+    end
+    # A correction that has none to give, in a quadratic in parts: three
+    # rows with the matrix [0 1 0; 1 0 0; 0 0 1], a core's alone (no entry
+    # of their diagonal is positive), which the dense point takes whole
+    # beside their piece of the span, the first row's direction, and which
+    # held off that direction are singular and have no point; beside six
+    # rows that the span does not reach. The solve stands; the correction
+    # is not finite on the three rows, which a caller reads as none, and
+    # is the other part's own on its rows. (What it reported of the part
+    # that has none lacked what a quadratic in parts reads of each part's
+    # solve, and threw.)
+    apart = Quadratic{T}(
+        9; b = rnd(rng, T, 9),
+        D = Diagonal(RealT.(vcat(zeros(3), 2 .+ rand(rng, 6)))),
+        lowRank = [LowRank(Matrix{T}(I, 3, 3), zeros(T, 3),
+                           T[0 1 0; 1 0 0; 0 0 1]; support = [1]),
+                   LowRank(rnd(rng, T, 6, 1), rnd(rng, T, 1),
+                           fill(T(3), 1, 1); support = [2])],
+        blockSizes = [3, 6])
+    wall = zeros(T, 9, 1)
+    wall[1] = 1
+    @test haskey(solve(B.to(apart); method = merged,
+                       wall = B.to(wall)).details, :merged)
+    setup = Quadratics._mergedSetup(merged, B.to(apart); wall = B.to(wall))
+    @test setup isa Quadratics._MergedSetup
+    E = B.to(rnd(rng, T, 9, 2))
+    Δ = similar(E)
+    result = Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
+                                        correction = true)
+    @test result.status === :singular
+    @test !any(isfinite, Array(Δ)[1:3, :])
+    @test all(isfinite, Array(Δ)[4:9, :])
 end
 
 DEBUGGING &&
@@ -929,6 +1285,14 @@ DEBUGGING &&
         fields = solve(B.to(host), B.to(W); method = merged, wall)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
     end
+    # A refinement's correction beside a wall is the complement's part
+    # alone from a rule's span point too, which answered with the whole
+    # solve: at a wall of 1e-6 the fields' part along it was 1e5 to 1e6
+    # roundings off after it.
+    near = ruleQuadraticAt(Xoshiro(55), T,
+                           real(T) === Float32 ? 1e-3 : 1e-6;
+                           first(RULE_SHAPES)...)
+    correctionChecks(near, heldReference(near), B, T, Xoshiro(56))
     for shape in RULE_SHAPES
         host = ruleQuadratic(rng, T; shape..., shift = 6.0)
         ref = heldReference(host)
@@ -1095,10 +1459,72 @@ DEBUGGING &&
     sums = Quadratics._adjointWide(B.to(X), Matrix(X'), B.to(x), TW)
     @test maximum(abs, big.(sums) .- big.(X)' * big.(x)) <=
           1e3 * Float64(eps(real(TW))) * Float64(norm(X) * norm(x))
+    # The adjoint as the host's kernel takes it, in double precision with
+    # rows of zeros to a multiple of four: the sums of the columns' own rows
+    # to the bit, of a vector of the working precision and of the wide type.
+    wide = TW.(x) .+ TW.(rnd(rng, T, n)) .* eps(real(T))
+    for k in (1, 3, 6, 8)
+        M = X[:, 1:k]
+        laid = Quadratics._laidAdjoint(M)
+        @test laid[1:k, :] == Matrix(M') && all(iszero, laid[k+1:end, :])
+        @test size(laid, 1) == (T === Float64 ? 4 * cld(k, 4) : k)
+        @test all(Quadratics._adjointWide(M, laid, y, TW) ==
+                  Quadratics._adjointWide(M, Matrix(M'), y, TW)
+                  for y in (x, wide))
+    end
     # QᴴD⁻¹Q, Hermitian to rounding.
     d = real(T).(1 .+ rand(rng, n))
     N = Quadratics._weightedColumnsGram(B.to(X), B.to(d), B.to(sqrt.(d)))
     @test within(N, Matrix(X' * (X ./ d)); rtol = tolerance(T))
+    # A solve's columns are each that column's own solve, to the bit. Their
+    # rounds go to tasks on Julia's threads, each with arrays of its own
+    # from the workspace (with a variable that the tasks shared, columns
+    # came back with each other's solutions), and a second solve finds
+    # those arrays as the first left them.
+    host = mergedProgram(Xoshiro(62), T, 60; equalities = 1)
+    sides = rnd(Xoshiro(63), T, 60, 24)
+    q, method = B.to(host), DirectSolve(T; merged = true)
+    workspace = Workspace()
+    given = B.to(sides)
+    for turn in 1:4
+        fields = solve(q, given; method, workspace)
+        @test haskey(fields.details, :merged)
+        alone = reduce(hcat, [Array(solve(q, B.to(sides[:, j:j]); method).x)
+                              for j in axes(sides, 2)])
+        @test alone == Array(fields.x)
+    end
+    # The caller's columns are read where they are, and are theirs still.
+    @test Array(given) == sides
+    # The same of a quadratic solved in parts, a few rows each, whose
+    # columns' tasks end together: it is there, at the tests' BLAS
+    # threads, that the shared variable showed (180 to 227 of 2472 solves
+    # other from one run to the next, experimental/mergedScaling's
+    # bits.jl), where the solve above passed with it. (Columns enough for
+    # two tasks of so little work each, `_TASK_TERMS`.)
+    apart = heldDraw(Xoshiro(404), T)
+    sides = rnd(Xoshiro(77), T, apart.n, 24)
+    q = B.to(apart)
+    alone = reduce(hcat, [Array(solve(q, B.to(sides[:, j:j]); method).x)
+                          for j in axes(sides, 2)])
+    for turn in 1:8
+        fields = solve(q, B.to(sides); method)
+        @test haskey(fields.details, :merged)
+        @test Array(fields.x) == alone
+    end
+    # A product of the small system's factors with a vector of the wide
+    # type, on the system's own arrays: the package's product to the bit,
+    # again and again.
+    point = Quadratics._mergedPoint(host)
+    if point isa Quadratics._FactoredPoint
+        small = point.small
+        y = TW.(rnd(rng, T, size(small.TD, 1))) .*
+            (TW(1) + TW(eps(real(T)) / 3))
+        for M in (small.TD, small.TE, small.TDt, small.TEt), turn in 1:2
+            @test Quadratics._smallTimes(small, M, y) ==
+                  vec(Quadratics._wideTimes(M, y))
+        end
+        @test (small.words === nothing) == (T !== Float64)
+    end
 end
 
 DEBUGGING &&
@@ -1401,6 +1827,38 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the merged solve: one setup with the span and without it \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # A slot solved without the wall's span and then with it, and in the
+    # other order, from one `SolveSetup`. A quadratic on a device is solved
+    # there without a span and on the host beside one, and what the setup
+    # holds from one side is not the other's (`_heldOn!`): both orders
+    # threw on a device (the restructuring session's finding of
+    # 2026-12-31). Each solve and its columns are right as those of a setup
+    # of their own are.
+    merged = DirectSolve(T; merged = true, statusCounts = false)
+    own = Xoshiro(89)
+    for spanFirst in (false, true)
+        L, v = wallLagrangian(Xoshiro(67), T, B.to; sign = -1)
+        slot, setup = L.evalSlots[1], SolveSetup()
+        ref = heldReference(slot.quadratic)
+        wall = B.to(reshape(copy(v), :, 1))
+        for w in (spanFirst ? (wall, nothing) : (nothing, wall))
+            stationary, _ = solve!(L, 1; method = merged, setup, wall = w)
+            @test setup.setup isa Quadratics._MergedSetup
+            @test haskey(stationary.details, :merged)
+            @test stationary.status === :converged
+            @test mergedError(moments(L, 1)[1], onS(ref), T) <= 16
+            G = B.to(rnd(own, T, L.objective.n, 3))
+            Z = similar(G)
+            columns = solve!(Z, L, 1, G; method = merged, setup)
+            @test columns.status === :converged
+            @test mergedError(Z, fieldsOnS(ref, Array(G)), T) <= 16
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "the merged solve: what a kept setup answers ($(B.name), $T)" for
         B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(83)
@@ -1464,7 +1922,7 @@ DEBUGGING &&
     @test result.residual <= tolerance(T)
     @test Quadratics._mergedSetup(merged, q).normA ≈ normBound(q)
     # The products are the certificate's and the errors that the rounds
-    # formed, two at the least for each kind of round and column.
+    # formed, one at the least for each kind of round and column.
     W = B.to(rnd(rng, T, 24, 3))
     fields = solve(q, W; method = merged)
     @test fields.products >= 3 * (1 + 2)
@@ -1476,12 +1934,13 @@ DEBUGGING &&
     unsettledChecks(B.to(loose), loose, T)
     # The core's rank with a wall's span: the span's columns beside the
     # groups'. (A graded diagonal: under a flat one the least eigenvector
-    # is in the columns' span.)
+    # is in the columns' span. Above the dense solve's rows, which takes a
+    # smaller quadratic whole beside a wall, the span unread.)
     for equalities in (0, 2)
-        start = mergedProgram(rng, T, 36; decades = 2, stiffness = 1e4,
+        start = mergedProgram(rng, T, 60; decades = 2, stiffness = 1e4,
                               negative = 1, equalities)
         least = first(heldReference(start).values)
-        host = Quadratic{T}(36; b = start.b,
+        host = Quadratic{T}(60; b = start.b,
                             D = Diagonal(real(T).(big.(start.D.diag) .+
                                                   (big(1e-6) - least))),
                             lowRank = start.lowRank,

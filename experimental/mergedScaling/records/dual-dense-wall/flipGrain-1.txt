@@ -1,0 +1,6 @@
+merged by default: true; 2 Julia threads, 1 of BLAS; load 3.05 3.97 4.42 3/1156 332244
+sum21              n  21  least   0.4062 s  middle   0.4299 s  converged after 87 steps of 15 outer, K 12, 3553 columns, 102 checks; ledger s: check 0.1996, solve 0.1656, eval 0.0025, other 0.0015, product 0.0009
+sum81              n  81  least   1.3251 s  middle   1.3282 s  converged after 89 steps of 17 outer, K 12, 6667 columns, 113 checks; ledger s: check 0.7643, solve 0.4433, eval 0.0036, other 0.0019, product 0.0014
+cut32              n  32  least   0.3220 s  middle   0.3343 s  converged after 96 steps of 24 outer, K 6, 3493 columns, 131 checks; ledger s: check 0.1944, solve 0.0738, eval 0.0155, other 0.0012, product 0.0010
+knap12             n  12  least   0.1294 s  middle   0.1429 s  converged after 76 steps of 19 outer, K 2, 3626 columns, 100 checks; ledger s: check 0.0599, solve 0.0242, eval 0.0030, other 0.0013, product 0.0011
+own                n  12  least   1.1055 s  middle   1.1267 s  converged after 115 steps of 14 outer, K 11, 32427 columns, 124 checks; ledger s: check 0.3941, solve 0.0773, eval 0.0130, product 0.0066, other 0.0028

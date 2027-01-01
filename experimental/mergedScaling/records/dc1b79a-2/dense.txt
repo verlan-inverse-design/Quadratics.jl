@@ -1,0 +1,109 @@
+dense: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 11.69 11.24 10.98 13/1237 298127
+dense: 12 rows, 12 columns, 1 sides merged, dense first               0.000068 s       0.14 MiB  converged  dense     residual 2.3e-17
+dense: 12 rows, 12 columns, 1 sides merged, factored                  0.000104 s       0.20 MiB  converged  held      residual 2.3e-17
+dense: 12 rows, 12 columns, 1 sides bordered, whole path              0.000035 s       0.08 MiB  converged  other   residual 1.6e-16
+dense: 12 rows, 12 columns, 1 sides the dense point                   0.000019 s
+dense: 12 rows, 12 columns, 1 sides its solves                        0.000002 s
+dense: 12 rows, 12 columns, 1 sides its count at zero                 0.000006 s
+dense: 12 rows, 12 columns, 8 sides merged, dense first               0.000084 s       0.18 MiB  converged  dense     residual 4.3e-17
+dense: 12 rows, 12 columns, 8 sides merged, factored                  0.000197 s       0.45 MiB  converged  held      residual 4.3e-17
+dense: 12 rows, 12 columns, 8 sides bordered, whole path              0.000040 s       0.09 MiB  converged  other   residual 4.8e-17
+dense: 12 rows, 12 columns, 8 sides the dense point                   0.000019 s
+dense: 12 rows, 12 columns, 8 sides its solves                        0.000014 s
+dense: 12 rows, 12 columns, 8 sides its count at zero                 0.000006 s
+dense: 12 rows, 12 columns, 40 sides merged, dense first               0.000151 s       0.36 MiB  converged  dense     residual 4.3e-17
+dense: 12 rows, 12 columns, 40 sides merged, factored                  0.000649 s       1.63 MiB  converged  held      residual 4.3e-17
+dense: 12 rows, 12 columns, 40 sides bordered, whole path              0.000055 s       0.16 MiB  converged  other   residual 5.6e-17
+dense: 12 rows, 12 columns, 40 sides the dense point                   0.000019 s
+dense: 12 rows, 12 columns, 40 sides its solves                        0.000071 s
+dense: 12 rows, 12 columns, 40 sides its count at zero                 0.000006 s
+dense: 16 rows, 16 columns, 1 sides merged, dense first               0.000111 s       0.21 MiB  converged  dense     residual 4.0e-17
+dense: 16 rows, 16 columns, 1 sides merged, factored                  0.000280 s       0.41 MiB  converged  held      residual 4.0e-17
+dense: 16 rows, 16 columns, 1 sides bordered, whole path              0.000217 s       0.33 MiB  converged  other   residual 1.7e-16
+dense: 16 rows, 16 columns, 1 sides the dense point                   0.000032 s
+dense: 16 rows, 16 columns, 1 sides its solves                        0.000003 s
+dense: 16 rows, 16 columns, 1 sides its count at zero                 0.000012 s
+dense: 16 rows, 16 columns, 8 sides merged, dense first               0.000131 s       0.26 MiB  converged  dense     residual 5.3e-17
+dense: 16 rows, 16 columns, 8 sides merged, factored                  0.000445 s       0.74 MiB  converged  held      residual 5.3e-17
+dense: 16 rows, 16 columns, 8 sides bordered, whole path              0.000230 s       0.35 MiB  converged  other   residual 4.9e-17
+dense: 16 rows, 16 columns, 8 sides the dense point                   0.000031 s
+dense: 16 rows, 16 columns, 8 sides its solves                        0.000020 s
+dense: 16 rows, 16 columns, 8 sides its count at zero                 0.000012 s
+dense: 16 rows, 16 columns, 40 sides merged, dense first               0.000225 s       0.48 MiB  converged  dense     residual 5.3e-17
+dense: 16 rows, 16 columns, 40 sides merged, factored                  0.001186 s       2.17 MiB  converged  held      residual 5.3e-17
+dense: 16 rows, 16 columns, 40 sides bordered, whole path              0.000249 s       0.43 MiB  converged  other   residual 6.7e-17
+dense: 16 rows, 16 columns, 40 sides the dense point                   0.000031 s
+dense: 16 rows, 16 columns, 40 sides its solves                        0.000102 s
+dense: 16 rows, 16 columns, 40 sides its count at zero                 0.000012 s
+dense: 24 rows, 24 columns, 1 sides merged, dense first               0.000245 s       0.42 MiB  converged  dense     residual 3.5e-17
+dense: 24 rows, 24 columns, 1 sides merged, factored                  0.000257 s       0.59 MiB  converged  held      residual 3.5e-17
+dense: 24 rows, 24 columns, 1 sides bordered, whole path              0.000080 s       0.17 MiB  converged  other   residual 3.8e-17
+dense: 24 rows, 24 columns, 1 sides the dense point                   0.000069 s
+dense: 24 rows, 24 columns, 1 sides its solves                        0.000004 s
+dense: 24 rows, 24 columns, 1 sides its count at zero                 0.000030 s
+dense: 24 rows, 24 columns, 8 sides merged, dense first               0.000282 s       0.49 MiB  converged  dense     residual 4.7e-17
+dense: 24 rows, 24 columns, 8 sides merged, factored                  0.000531 s       1.01 MiB  converged  held      residual 4.7e-17
+dense: 24 rows, 24 columns, 8 sides bordered, whole path              0.000089 s       0.20 MiB  converged  other   residual 5.9e-17
+dense: 24 rows, 24 columns, 8 sides the dense point                   0.000067 s
+dense: 24 rows, 24 columns, 8 sides its solves                        0.000035 s
+dense: 24 rows, 24 columns, 8 sides its count at zero                 0.000030 s
+dense: 24 rows, 24 columns, 40 sides merged, dense first               0.000439 s       0.79 MiB  converged  dense     residual 6.4e-17
+dense: 24 rows, 24 columns, 40 sides merged, factored                  0.001732 s       2.99 MiB  converged  held      residual 6.4e-17
+dense: 24 rows, 24 columns, 40 sides bordered, whole path              0.000115 s       0.32 MiB  converged  other   residual 8.5e-17
+dense: 24 rows, 24 columns, 40 sides the dense point                   0.000068 s
+dense: 24 rows, 24 columns, 40 sides its solves                        0.000173 s
+dense: 24 rows, 24 columns, 40 sides its count at zero                 0.000030 s
+dense: 32 rows, 32 columns, 1 sides merged, dense first               0.000449 s       0.71 MiB  converged  dense     residual 2.5e-17
+dense: 32 rows, 32 columns, 1 sides merged, factored                  0.000696 s       1.30 MiB  converged  held      residual 2.5e-17
+dense: 32 rows, 32 columns, 1 sides bordered, whole path              0.000528 s       0.97 MiB  converged  other   residual 3.8e-17
+dense: 32 rows, 32 columns, 1 sides the dense point                   0.000131 s
+dense: 32 rows, 32 columns, 1 sides its solves                        0.000006 s
+dense: 32 rows, 32 columns, 1 sides its count at zero                 0.000062 s
+dense: 32 rows, 32 columns, 8 sides merged, dense first               0.000513 s       0.79 MiB  converged  dense     residual 4.9e-17
+dense: 32 rows, 32 columns, 8 sides merged, factored                  0.001167 s       1.81 MiB  converged  held      residual 4.9e-17
+dense: 32 rows, 32 columns, 8 sides bordered, whole path              0.000546 s       1.01 MiB  converged  other   residual 7.3e-17
+dense: 32 rows, 32 columns, 8 sides the dense point                   0.000130 s
+dense: 32 rows, 32 columns, 8 sides its solves                        0.000052 s
+dense: 32 rows, 32 columns, 8 sides its count at zero                 0.000061 s
+dense: 32 rows, 32 columns, 40 sides merged, dense first               0.000724 s       1.17 MiB  converged  dense     residual 5.3e-17
+dense: 32 rows, 32 columns, 40 sides merged, factored                  0.003578 s       4.26 MiB  converged  held      residual 5.3e-17
+dense: 32 rows, 32 columns, 40 sides bordered, whole path              0.000583 s       1.16 MiB  converged  other   residual 1.0e-16
+dense: 32 rows, 32 columns, 40 sides the dense point                   0.000131 s
+dense: 32 rows, 32 columns, 40 sides its solves                        0.000264 s
+dense: 32 rows, 32 columns, 40 sides its count at zero                 0.000062 s
+dense: 48 rows, 48 columns, 1 sides merged, dense first               0.001234 s       1.52 MiB  converged  dense     residual 4.3e-17
+dense: 48 rows, 48 columns, 1 sides merged, factored                  0.001341 s       2.74 MiB  converged  held      residual 4.3e-17
+dense: 48 rows, 48 columns, 1 sides bordered, whole path              0.000936 s       1.99 MiB  converged  other   residual 4.2e-17
+dense: 48 rows, 48 columns, 1 sides the dense point                   0.000337 s
+dense: 48 rows, 48 columns, 1 sides its solves                        0.000012 s
+dense: 48 rows, 48 columns, 1 sides its count at zero                 0.000172 s
+dense: 48 rows, 48 columns, 8 sides merged, dense first               0.001305 s       1.64 MiB  converged  dense     residual 5.4e-17
+dense: 48 rows, 48 columns, 8 sides merged, factored                  0.002350 s       3.57 MiB  converged  held      residual 5.4e-17
+dense: 48 rows, 48 columns, 8 sides bordered, whole path              0.000945 s       2.04 MiB  converged  other   residual 8.6e-17
+dense: 48 rows, 48 columns, 8 sides the dense point                   0.000344 s
+dense: 48 rows, 48 columns, 8 sides its solves                        0.000098 s
+dense: 48 rows, 48 columns, 8 sides its count at zero                 0.000173 s
+dense: 48 rows, 48 columns, 40 sides merged, dense first               0.001681 s       2.20 MiB  converged  dense     residual 5.4e-17
+dense: 48 rows, 48 columns, 40 sides merged, factored                  0.007099 s       7.15 MiB  converged  held      residual 5.4e-17
+dense: 48 rows, 48 columns, 40 sides bordered, whole path              0.001005 s       2.27 MiB  converged  other   residual 9.2e-17
+dense: 48 rows, 48 columns, 40 sides the dense point                   0.000346 s
+dense: 48 rows, 48 columns, 40 sides its solves                        0.000491 s
+dense: 48 rows, 48 columns, 40 sides its count at zero                 0.000173 s
+dense: 64 rows, 64 columns, 1 sides merged, dense first               0.002438 s       2.64 MiB  converged  dense     residual 2.9e-17
+dense: 64 rows, 64 columns, 1 sides merged, factored                  0.002565 s       5.80 MiB  converged  held      residual 2.9e-17
+dense: 64 rows, 64 columns, 1 sides bordered, whole path              0.001454 s       3.28 MiB  converged  other   residual 5.3e-17
+dense: 64 rows, 64 columns, 1 sides the dense point                   0.000698 s
+dense: 64 rows, 64 columns, 1 sides its solves                        0.000019 s
+dense: 64 rows, 64 columns, 1 sides its count at zero                 0.000380 s
+dense: 64 rows, 64 columns, 8 sides merged, dense first               0.002647 s       2.79 MiB  converged  dense     residual 5.7e-17
+dense: 64 rows, 64 columns, 8 sides merged, factored                  0.004681 s       6.99 MiB  converged  held      residual 5.7e-17
+dense: 64 rows, 64 columns, 8 sides bordered, whole path              0.001484 s       3.34 MiB  converged  other   residual 8.4e-17
+dense: 64 rows, 64 columns, 8 sides the dense point                   0.000703 s
+dense: 64 rows, 64 columns, 8 sides its solves                        0.000158 s
+dense: 64 rows, 64 columns, 8 sides its count at zero                 0.000381 s
+dense: 64 rows, 64 columns, 40 sides merged, dense first               0.003355 s       3.49 MiB  converged  dense     residual 5.8e-17
+dense: 64 rows, 64 columns, 40 sides merged, factored                  0.012948 s      12.26 MiB  converged  held      residual 5.8e-17
+dense: 64 rows, 64 columns, 40 sides bordered, whole path              0.001589 s       3.65 MiB  converged  other   residual 1.3e-16
+dense: 64 rows, 64 columns, 40 sides the dense point                   0.000708 s
+dense: 64 rows, 64 columns, 40 sides its solves                        0.000791 s
+dense: 64 rows, 64 columns, 40 sides its count at zero                 0.000381 s
