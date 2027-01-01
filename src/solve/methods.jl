@@ -132,11 +132,13 @@ system.
   at the last factorization, `left` and `tied`). `refinementSteps` is
   then the most rounds of each of two kinds, on the solution's errors in
   factored form and then on those of the quadratic as stored, each kept
-  while it contracts. Without rounds the solve alone is within a few tens
-  of roundings as a rule; where equalities hold a row under an entry many
-  decades from the others', or beside ties on a diagonal spread over
-  eight decades or more, it can be off by far more, at a residual of a
-  rounding as often as not, which one round takes back: keep it there.
+  where the correction after it is at most half of its own or leaves the
+  solution within a rounding. Without rounds the solve alone is within a
+  few tens of roundings as a rule; where equalities hold a row under an
+  entry many decades from the others', or beside ties on a diagonal
+  spread over eight decades or more, it can be off by far more, at a
+  residual of a rounding as often as not, which one round takes back:
+  keep it there.
   `statusCounts` is whether the count is certified and the status taken
   from it. It holds equalities beside rule parts and
   eliminates the wall's span beside them, which the unmerged method
@@ -154,8 +156,13 @@ system.
   It declines an element type beyond the machine's floats (its small
   systems are solved in twice the working precision), columns of a wider
   type than the quadratic's or complex ones of a real quadratic, a block
-  plan's chunks, a diagonal without a positive entry beyond what its dense
-  solve takes, equalities beside columns whose basis gives no factor, a
+  plan's chunks (the caller's, and without a plan the package's own where
+  it sets groups aside as a border: all the columns of such a quadratic
+  would be one factor over all its rows, where the block path's work is
+  the sum of its chunks'), a diagonal without a positive entry beyond what
+  its dense solve takes, more than 256 rows to raise on more than 512 (the
+  small system of the raised rows is of their order, and its work their
+  number's cube), equalities beside columns whose basis gives no factor, a
   small system that is singular, a point at whose diagonal the columns'
   factor loses a column (scales beyond the working precision), what the
   direct method refuses of rule
@@ -164,9 +171,12 @@ system.
   eigenvalue within the window, and otherwise the bordered systems decide
   (so with couplings, where its certified counts are its dense solve's in
   twice the working precision: on more than the 256 directions that this
-  takes, beside a wall's span, and where the diagonal lies further below
-  the norm than that precision resolves). A wall's span beside rule parts
-  is its alone:
+  takes, beside a wall's span on more than 48, and where the diagonal lies
+  further below the norm than that precision resolves). A quadratic of at
+  most 48 directions whose solve names a wall's span is solved densely in
+  that precision, the span unread, where its matrix's condition number
+  allows (at most ε over 64 roundings of that precision: 2⁴⁸ in double
+  precision). A wall's span beside rule parts is its alone:
   where it declines that, the solve is refused by name, with the reason.
   Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
   have no part in it (there is no small set and no compression), but
@@ -643,7 +653,8 @@ within the window, so that the check costs nothing beside the solve
 ([`definiteCheck!`](@ref)); without one the point is made for the check,
 with `amplification` (16) as `DirectSolve`'s. What these counts do not
 decide goes to the bordered systems, with their result: rule parts, a
-block plan's chunks, an element type beyond Float32, Float64 and their
+block plan's chunks (the caller's, or the package's own with a border,
+as for the solve), an element type beyond Float32, Float64 and their
 complex types, what the merged solve declines, and a verdict that a count
 which is not certified would leave open.
 """

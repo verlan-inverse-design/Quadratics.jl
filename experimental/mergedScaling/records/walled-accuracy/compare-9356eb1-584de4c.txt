@@ -1,0 +1,5 @@
+type         points (first file; second file), the largest and the middle error of each
+Float64      span 576; factor 345, span 231; 0.427 and 0.246; 0.427 and 0.246
+ComplexF64   span 576; factor 348, span 228; 0.362 and 0.235; 0.362 and 0.235
+Float32      span 288; factor 81, span 207; 0.365 and 0.244; 0.365 and 0.244
+ComplexF32   span 288; factor 78, span 210; 0.333 and 0.233; 0.333 and 0.233
