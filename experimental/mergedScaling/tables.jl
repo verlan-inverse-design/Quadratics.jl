@@ -228,8 +228,8 @@ function startsTable(dir::String, one::String, other::String)::Nothing
                 length(starts), mean(x), mean(y), middle(Float64.(x)),
                 middle(Float64.(y)), count(y .< x), count(y .> x))
         # (The medians over the starts at which neither record's solve
-        # compiled: a mean follows the one solve in twenty whose polish
-        # takes a check of a quarter of a second.)
+        # compiled: in a few solves a path compiles for the first time and
+        # the solve stays under the rule above, and a mean follows them.)
         both = intersect(ran(a[name], starts), ran(b[name], starts))
         over(rows, of)::Float64 = middle([of(rows[i]) for i in both])
         bySteps(row)::Float64 = 1e3 * row.solve / row.steps
