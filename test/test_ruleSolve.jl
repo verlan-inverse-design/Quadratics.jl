@@ -267,6 +267,60 @@ end
     end
 end
 
+@testset "a counted lower end where a rule block is singular: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    RealT = real(T)
+    # A rule block whose two least eigenvalues are both r + d, which rounds
+    # upward: the block is singular at the rounded sum σ, above them both,
+    # and a count there is one just below σ. (The factor group leaves them
+    # alone; it gives the block a column to solve for, where the
+    # factorization finds itself singular.)
+    r = RealT(-1.3)
+    d = exactly(T) do
+        first(d for d in (RealT(0.1) * (1 + RealT(k) / 64) for k in 0:63)
+              if big(r) + big(d) < big(r + d))
+    end
+    σ = r + d
+    R = Matrix{T}(Diagonal(RealT[r, r, 0.5, 0.75]))
+    qc = Quadratic{T}(7; D = RealT[d, d, 0, 0, 1e3, 2e3, 3e3],
+                      b = ones(T, 7), blockSizes = [4, 3],
+                      lowRank = LowRank(T[0, 0, 1, 1, 0, 0, 0], 0, 1),
+                      rules = RuleTerm(1, DenseRule(R), DiagonalParameter(
+                          one(RealT), zeros(RealT, 4))))
+    q, least = B.to(qc), exactly(() -> first(heldReference(qc).values), T)
+    @test least < σ
+    systems = Quadratics._ShiftedSystems(q, DirectEigen(T), Workspace())
+    count, at = Quadratics._countAt(systems, σ)
+    @test at < σ && count.low <= 0
+    nudge = Quadratics._shiftNudge(systems, σ)
+    counted = Quadratics._countedEnd(systems, Quadratics._RuleSearch{RealT}(),
+                                     σ, nudge, RealT(-1e4))
+    @test σ - 1e3 * nudge < counted < least
+    for method in (DirectEigen(T), ShiftInvertDavidson(T))
+        check = definiteCheck(q; method)
+        @test first(check.bracket) <= least <= last(check.bracket)
+        @test check.details.enclosure.lower === :counted
+    end
+end
+
+@testset "a lower end that no count certifies: $(B.name), $T" for
+        B in BACKENDS, T in B.eltypes
+    # The rule's factorization reports an error of its own norm, so no count
+    # within the norm's bound is certain.
+    qc, _ = reportingRule(ruleQuadratic(Xoshiro(506), T;
+                                        first(RULE_SHAPES)...); error = 1.0)
+    q, values = B.to(qc), heldReference(qc).values
+    check = definiteCheck(q; method = DirectEigen(T))
+    @test check.details.enclosure.lower === :bound
+    @test check.details.enclosure.margin === nothing
+    @test first(check.bracket) < first(values) <= last(check.bracket)
+    @test check.negativeCount === nothing
+    check = definiteCheck(q; method = ShiftInvertDavidson(T))
+    @test check.details.enclosure.lower === :none
+    @test first(check.bracket) == -real(T)(Inf)
+    @test first(values) <= last(check.bracket)
+end
+
 @testset "the bracket beside a rule in the working precision: \
           $(B.name), $T" for B in BACKENDS, T in B.eltypes
     rng = Xoshiro(505)

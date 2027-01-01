@@ -52,12 +52,15 @@ end
 # (there is none, or it lies next to θ), one more certified count just above
 # θ may give another; and where that does not serve either (a cluster
 # closer than a count resolves), the lower end is a shift with a certified
-# count of none, from the search's lower end `lo` outward (`_countedEnd`),
-# and `outer`, the lower end that the search started from, where there is
-# none. Returns λ = θ and the bracket in the working precision, w's residual
-# ‖Aw − λw‖/‖A‖, the count of negative eigenvalues (certified, or nothing),
-# and what was done: the margin and the allowance, whether the lower end is
-# :enclosed or :counted, and the certified counts.
+# count of none, from the search's lower end `lo` outward (`_countedEnd`).
+# Where there is none either it is `outer`, the lower end that the search
+# started from, which no certified count stands behind: the bound on ‖A‖
+# (`_ruleBracket`), rigorous where every rule bounds its norm
+# (`operatorNormBound`) and an estimate otherwise. Returns λ = θ and the
+# bracket in the working precision, w's residual ‖Aw − λw‖/‖A‖, the count of
+# negative eigenvalues (certified, or nothing), and what was done: the margin
+# and the allowance, whether the lower end is :enclosed, :counted or the
+# :bound on ‖A‖, and the certified counts.
 function _ruleEnclosure(systems::_ShiftedSystems, search::_RuleSearch,
                         w::AbstractVecOrMat, lo, outer)::NamedTuple
     RealT = real(eltype(systems.q))
@@ -76,7 +79,9 @@ function _ruleEnclosure(systems::_ShiftedSystems, search::_RuleSearch,
         other > lower && ((lower, margin) = (other, nearer))
         if !(λ - lower <= within)
             counted = _countedEnd(systems, search, min(lo, λ), step, outer)
-            counted > lower && ((lower, by) = (counted, :counted))
+            other, kind = counted === nothing ? (outer, :bound) :
+                          (counted, :counted)
+            other > lower && ((lower, by) = (other, kind))
         end
     end
     negativeCount = 0
@@ -98,19 +103,20 @@ end
 # §6, "A count beside rule parts").
 const _COUNTED_END = (; multiple = 8, steps = 30)
 
-# The first of the shifts σ, σ − step, σ − 3·step, … below which a certified
-# count finds no eigenvalue, or `outer` where that is above them, or where
-# none of them has one.
+# The first of the shifts σ, σ − step, σ − 3·step, … above `outer` below
+# which a certified count finds no eigenvalue, as the shift at which that
+# count was taken (`_countAt`), or nothing where none of them has one.
 function _countedEnd(systems::_ShiftedSystems, search::_RuleSearch, σ, step,
-                     outer)::Real
+                     outer)::Union{Nothing, Real}
     for _ in 0:_COUNTED_END.steps
         σ > outer || break
         search.certified += 1
-        _noneBelow(_countBelow(systems, σ)) && return σ
+        count, at = _countAt(systems, σ)
+        _noneBelow(count) && return at
         σ -= step
         step *= 2
     end
-    return outer
+    return nothing
 end
 
 # The ends of the enclosure from the Ritz values and the margin β

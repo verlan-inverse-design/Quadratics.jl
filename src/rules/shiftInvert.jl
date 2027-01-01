@@ -64,8 +64,11 @@ rule, products certify nothing below: `bracket` is (−Inf, λ), as for
 eigenvalues below it, and once the residual meets the tolerance a closing
 count at λ − δ, δ from Kato and Temple's bound 4‖r‖²/(θ₂ − λ) (or ‖r‖ if
 that count finds an eigenvalue; only margins within the resolution
-tolerance·max(|λ|, d_max) are tried), certifies the bracket (λ − δ, λ); a
-count that finds an eigenvalue below λ − δ for every margin means the
+tolerance·max(|λ|, d_max) are tried), certifies the bracket (λ − δ, λ);
+beside rule parts, a count just above λ that finds exactly one eigenvalue
+comes first, and where there is one the bracket is enclosed from the
+vector and its residual (developer notes §6, "A count beside rule parts").
+A count that finds an eigenvalue below λ − δ for every margin means the
 iteration missed the minimum, and it carries on below it, bisecting the
 counted bracket. A count that is not certified decides neither: while none
 has found an eigenvalue, the margin steps up tenfold to the resolution, and
@@ -75,7 +78,10 @@ quotient σ + Re(yᴴu)/‖y‖² of one more exact solve (A − σ)y = u, which
 product would round at ε‖A‖, and the iteration closes only once θ₁ has
 settled to the resolution. Converged or not, the bracket is the counts':
 below, the highest shift with no eigenvalue below it; above, the smaller of
-λ and the lowest shift with one.
+λ and the lowest shift with one. Beside rule parts the upper end is the
+vector's Rayleigh quotient, which is λ, with an allowance for its rounding,
+the shifts' counts steer only, and the lower end is counted again where
+one of them gave it.
 `negativeCount` is 0 when the lower end is above zero, otherwise `nothing`.
 
 Defaults, with ε = `eps(real(T))`: `tolerance = ε^(2/3)` (on ‖Aw − λw‖/‖A‖),
@@ -425,8 +431,8 @@ function _closingCount(systems::_ShiftedSystems, λ::RealT, rnorm::RealT,
         λ - δ <= lower && return :closed, lower, upper
         cost.counts += 1
         cost.factorizations += _factorsPerShift(systems)
-        below = _countBelow(systems, λ - δ)
-        _noneBelow(below) && return :closed, λ - δ, upper
+        below, at = _countAt(systems, λ - δ)
+        _noneBelow(below) && return :closed, at, upper
         _someBelow(below) && (upper = min(upper, λ - δ); found = true)
         if k < length(margins)
             k += 1
@@ -492,7 +498,8 @@ const _CLOSING_MARGIN = (; multiple = 256, growth = 8, tries = 4)
 # iteration, from its last unit column u: above, u's Rayleigh quotient with
 # its allowance; below, `lower`, which is certified by a count here where
 # only a count that steers gave it (`steering`), and moved outward where
-# that count does not find it (`_countedEnd`).
+# that count does not find it (`_countedEnd`), to −Inf where none does: the
+# lower end is then of no kind (:none).
 function _davidsonEnds(systems::_ShiftedSystems, u::AbstractMatrix,
                        lower::RealT, steering::Bool,
                        cost::_ShiftInvertCost)::NamedTuple where {RealT}
@@ -502,13 +509,13 @@ function _davidsonEnds(systems::_ShiftedSystems, u::AbstractMatrix,
     if steering && isfinite(lower)
         search = _RuleSearch{RealT}()
         step = _COUNTED_END.multiple * _shiftNudge(systems, λ)
-        lower = _countedEnd(systems, search, lower, step,
-                            oftype(lower, -Inf))
+        counted = _countedEnd(systems, search, lower, step, RealT(-Inf))
+        lower = counted === nothing ? RealT(-Inf) : RealT(counted)
         cost.counts += search.certified
         cost.factorizations += search.certified * _factorsPerShift(systems)
     end
     return _davidsonBracket(systems, ritz, λ, (lower, upper), nothing,
-                            :counted)
+                            isfinite(lower) ? :counted : :none)
 end
 
 # What both report: λ, its bracket and residual, and what was done, as

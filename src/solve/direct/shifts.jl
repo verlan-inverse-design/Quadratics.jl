@@ -163,6 +163,16 @@ function _countBelow(systems::_ShiftedSystems, σ;
     return _tallied(systems, count(systems, σ, search)::_Count)
 end
 
+# `_countBelow`, certified, with the shift that it holds at: σ, or just below
+# it where a rule block is singular at σ (`_ruleCountAt`). For a lower end,
+# which is the shift below which a count finds none.
+function _countAt(systems::_ShiftedSystems, σ::Real)::Tuple{_Count, Real}
+    systems.rules === nothing && return _countBelow(systems, σ), σ
+    count = Base.inferencebarrier(_ruleCountAt)
+    c, at = count(systems, σ)::Tuple{_Count, Real}
+    return _tallied(systems, c), oftype(σ, at)
+end
+
 # A count of `systems`, its bordered matrices formed again added to theirs.
 function _tallied(systems::_ShiftedSystems, c::_Count)::_Count
     systems.reformations[] += c.reformed

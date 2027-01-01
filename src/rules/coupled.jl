@@ -165,9 +165,14 @@ end
 # twice that, and so on (developer notes §11, "A rule block singular at the
 # shift"). Throws the SingularException when ten such shifts have none.
 # `search`: the count steers that search (`_steeringCount!`).
-function _ruleCountBelow(systems::_ShiftedSystems, σ;
-                         search::Union{Nothing, _RuleSearch} = nothing
-                         )::_Count
+_ruleCountBelow(systems::_ShiftedSystems, σ;
+                search::Union{Nothing, _RuleSearch} = nothing)::_Count =
+    first(_ruleCountAt(systems, σ; search))
+
+# That count with the shift at which it was taken.
+function _ruleCountAt(systems::_ShiftedSystems, σ;
+                      search::Union{Nothing, _RuleSearch} = nothing
+                      )::Tuple{_Count, Real}
     atZero = iszero(σ)
     work = _subWorkspace(systems.workspace, :count)
     step = _shiftNudge(systems, σ)
@@ -175,8 +180,9 @@ function _ruleCountBelow(systems::_ShiftedSystems, σ;
         factor, compressed, σᵦ = _shiftedRules(systems, σ, work)
         try
             system = _coupledSystem(systems, factor, compressed, σᵦ, σ, work)
-            return search === nothing ? _inertiaCount(compressed, system) :
-                   _steeringCount!(search, compressed, system, σ; atZero)
+            count = search === nothing ? _inertiaCount(compressed, system) :
+                    _steeringCount!(search, compressed, system, σ; atZero)
+            return count, σ
         catch err
             err isa SingularException || rethrow()
         end
