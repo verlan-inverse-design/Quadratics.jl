@@ -35,7 +35,10 @@ end
 # path's work is the sum of its chunks' and a border's of the border's
 # order. Blocks that nothing joins are no such case: they are the merged
 # solve's own parts (`_splitPoint`). Without a group that reaches two
-# blocks there is no border to offer, and no plan is made.
+# blocks there is no border to offer, and no plan is made. (Held to
+# equalities a quadratic has the whole path's plan whatever its structure:
+# equalities over parts that would be apart without them are declined
+# where the point is made, by the factor's own size, `_heldApart`.)
 function _mergedTakes(q::Quadratic, plan::Union{Nothing, BlockPlan})::Bool
     plan === nothing || return !_isChunked(plan)
     (q.rules === nothing && q.lowRank !== nothing &&

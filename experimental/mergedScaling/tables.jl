@@ -30,8 +30,8 @@
 # the solves a step and of the checks a check.
 using Printf
 
-const STUDIES = ["blocks", "joined", "held", "rows", "counted", "raised",
-                 "sides", "sides-norounds", "dense", "device"]
+const STUDIES = ["blocks", "joined", "held", "tied", "rows", "counted",
+                 "raised", "sides", "sides-norounds", "dense", "device"]
 const MEMORY = get(ARGS, 3, "") == "memory"
 # (A path's name begins with the method's, which no size's does: a long
 # size leaves one space before it.)

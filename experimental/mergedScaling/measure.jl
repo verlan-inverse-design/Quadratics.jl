@@ -12,6 +12,13 @@
 #            SIZE: the numbers of blocks (64 128 256 512).
 #   joined   the same with one more column over all the rows.
 #   held     the same with one equality over all the rows.
+#   tied     K blocks of m rows with r columns each under one equality over
+#            all the rows, which nothing else joins: the merged solve with
+#            its one factor (the limits of `_heldApart` lifted) and as it
+#            is (declined beyond them, the bordered systems' after it),
+#            beside the bordered systems' whole path and the merged solve
+#            of the same blocks without the equality, which are its parts.
+#            SIZE: triples K m r (`TIED` unless given).
 #   rows     one block of n rows under 6 columns; SIZE: the rows
 #            (1000 10000 100000 1000000).
 #   counted  the same with one core of the other sign, small enough to
@@ -220,6 +227,13 @@ function main()::Nothing
                             size(wall, 2), m), q, W; wall,
                    only = ["merged, no plan", "bordered, whole path"])
         end
+    elseif study == "tied"
+        given = length(ARGS) > 1 ? parse.(Int, ARGS[2:end]) : Int[]
+        shapes = isempty(given) ? TIED :
+                 [Tuple(given[i:i+2]) for i in 1:3:length(given)]
+        for (K, rows, r) in shapes
+            tiedStudy(T, K, rows, r)
+        end
     elseif study == "dense"
         share = parse(Int, get(ENV, "SHARE", "1"))
         for n in sizes((12, 16, 24, 32, 48, 64)), m in (1, 8, 40)
@@ -234,6 +248,46 @@ function main()::Nothing
     else
         error("no such study: $study")
     end
+    return nothing
+end
+
+# The shapes of `tied`, (K, m, r): a few large blocks, blocks of a middle
+# size, and many small ones.
+const TIED = [(2, 10_000, 6), (4, 10_000, 6), (8, 10_000, 6), (3, 2000, 4),
+              (4, 1000, 6), (16, 256, 4), (8, 64, 4), (32, 16, 2),
+              (64, 16, 2), (128, 16, 2), (256, 16, 2), (512, 16, 2)]
+
+# K blocks of `rows` rows with r columns each under one equality over all
+# the rows: the merged solve with its one factor and as it is, the
+# bordered systems' whole path, and the merged solve of the blocks without
+# the equality, its parts. (The one factor is measured with the limits of
+# `_heldApart` lifted, by defining the constant again, which compiles
+# again what reads it, as `denseStudy` sets its own.)
+function tiedStudy(::Type{T}, K::Integer, rows::Integer,
+                   r::Integer)::Nothing where {T}
+    q = blocksQuadratic(T, K; rows, r, held = 1)
+    label = @sprintf("tied: %d blocks of %d rows, %d columns", K, rows, r)
+    method = Quad.DirectSolve(T; merged = true, refinementSteps = ROUNDS)
+    limits = Quad._HELD_LIMITS
+    function line(name::String, m::NamedTuple)::Nothing
+        @printf("%-34s %-30s %11.6f s %10.2f MiB  %-10s %-7s residual %.1e\n",
+                label, name, m.seconds, m.mebibytes, m.status,
+                m.merged ? "merged" : "other", m.residual)
+        flush(stdout)
+        return nothing
+    end
+    none = (; terms = typemax(Int), entries = typemax(Int))
+    for (name, set) in (("merged, one factor", none),
+                        ("merged, as it is", limits))
+        Core.eval(Quad, :(const _HELD_LIMITS = $set))
+        kept = Quad.Workspace()
+        line(name, Base.invokelatest(
+            measured, _ -> Quad.solve(q; method, workspace = kept), nothing))
+    end
+    report(label, q; only = ["bordered, whole path"])
+    free, kept = blocksQuadratic(T, K; rows, r), Quad.Workspace()
+    line("merged, the parts",
+         measured(_ -> Quad.solve(free; method, workspace = kept), nothing))
     return nothing
 end
 

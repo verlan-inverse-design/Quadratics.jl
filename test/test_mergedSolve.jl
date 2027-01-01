@@ -246,6 +246,23 @@ function heldRowsChecks(q, host, T, method; raised, grams)
     return taken
 end
 
+# K blocks of `rows` rows, each with a positive diagonal and a group of `r`
+# columns with a positive core, held to one equality with an offset: over
+# all the blocks, which nothing else joins, or on the blocks `on` alone.
+function tiedBlocks(rng, T, K; rows = 16, r = 2, on = nothing)
+    n = rows * K
+    held = on === nothing ? n : rows * length(on)
+    groups = [LowRank(rnd(rng, T, rows, r), rnd(rng, T, r),
+                      Matrix{T}(I, r, r); support = [k]) for k in 1:K]
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                        blockSizes = fill(rows, K),
+                        lowRank = [groups;
+                                   Quadratics.Equalities(
+                                       rnd(rng, T, held, 1), rnd(rng, T, 1);
+                                       support = on)])
+end
+
 # A drawn quadratic held to equalities, a mix of what `tiedProgram` and
 # `pinnedProgram` have one of at a time: three to twelve blocks of two to
 # four rows, a group of rank one on each and one of rank two on the first
@@ -757,6 +774,46 @@ end
                   plan = blockPlan(many; path = :whole))
     @test haskey(whole.details, :merged) && whole.status === :converged
     @test norm(whole.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
+    # Equalities over parts that would be apart without them. An equality
+    # joins the blocks of its support, and all the columns of what is
+    # joined are one factor over all its rows, where the bordered systems
+    # form their matrix block by block. Beyond a size the merged solve
+    # leaves such a quadratic to them (`_heldApart`: a factor of more than
+    # 2²⁴ terms, its rows by the square of its columns, that holds more
+    # than twice the entries of the parts' own), whatever the caller's
+    # plan says, and so does the definite check. Not so a few blocks; nor
+    # two parts alike or a large part with small ones tied to it, however
+    # large; nor an equality on one block beside blocks that are apart.
+    many, few = tiedBlocks(rng, T, 128), tiedBlocks(rng, T, 32)
+    @test Quadratics._heldApart(many) && !Quadratics._heldApart(few)
+    @test Quadratics._mergedSetup(merged, many) === :parts
+    bordered = solve(many; method = DirectSolve(T))
+    for plan in (nothing, blockPlan(many; path = :whole))
+        declined = solve(many; method = merged, plan)
+        @test !haskey(declined.details, :merged) && declined.x == bordered.x
+        @test declined.status === bordered.status === :converged
+    end
+    @test !haskey(definiteCheck(many; method = check).details, :merged)
+    taken = solve(few; method = merged)
+    @test haskey(taken.details, :merged) && taken.status === :converged
+    bordered = solve(few; method = DirectSolve(T))
+    @test norm(taken.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
+    @test haskey(definiteCheck(few; method = check).details, :merged)
+    @test Quadratics._heldApart(tiedBlocks(rng, T, 4; rows = 10_000, r = 6))
+    @test !Quadratics._heldApart(tiedBlocks(rng, T, 4; rows = 1000, r = 6))
+    @test !Quadratics._heldApart(tiedBlocks(rng, T, 2; rows = 100_000, r = 6))
+    lopsided = Quadratic{T}(
+        20_032; b = rnd(rng, T, 20_032), blockSizes = [20_000, 16, 16],
+        D = Diagonal(1 .+ rand(rng, 20_032)),
+        lowRank = [LowRank(rnd(rng, T, 20_000, 30), Matrix{T}(I, 30, 30);
+                           support = [1]);
+                   [LowRank(rnd(rng, T, 16, 2), Matrix{T}(I, 2, 2);
+                            support = [k]) for k in 2:3];
+                   Quadratics.Equalities(rnd(rng, T, 20_032, 1))])
+    @test !Quadratics._heldApart(lopsided)
+    own = tiedBlocks(rng, T, 128; on = [1])
+    @test !Quadratics._heldApart(own)
+    @test haskey(solve(own; method = merged).details, :merged)
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)
@@ -1820,6 +1877,21 @@ DEBUGGING &&
     L, _ = wallLagrangian(rng, T, B.to; blockPath = :blocks)
     setup = SolveSetup()
     solve!(L, 1; method = merged, setup)
+    @test !(setup.setup isa Quadratics._MergedSetup)
+    x = copy(Array(moments(L, 1)[1]))
+    solve!(L, 1; method = DirectSolve(T; statusCounts = false))
+    @test Array(moments(L, 1)[1]) == x
+    # So are equalities over parts that would be apart without them, which
+    # a Lagrangian's plan keeps whole: the slot's quadratic is declined at
+    # each of its solves (`_heldApart`), and the results are the same.
+    L = Lagrangian(B.to(tiedBlocks(rng, T, 128)),
+                   (binaryFamily(T, 16; into = [2]),);
+                   multipliers = [real(T)(1 // 2)])
+    assemble!(L, 1)
+    @test Quadratics._heldApart(L.evalSlots[1].quadratic)
+    setup = SolveSetup()
+    stationary, _ = solve!(L, 1; method = merged, setup)
+    @test !haskey(stationary.details, :merged)
     @test !(setup.setup isa Quadratics._MergedSetup)
     x = copy(Array(moments(L, 1)[1]))
     solve!(L, 1; method = DirectSolve(T; statusCounts = false))

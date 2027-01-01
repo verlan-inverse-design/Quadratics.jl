@@ -141,7 +141,8 @@ const _DENSE_ROWS = 256
 # its matrix is well enough conditioned (`_densePoint`); with a wall, the
 # wall's (`_spanPoint`); else the form on the package's basis, the factor
 # (held or made), the core, and the point at q's diagonal; or why there is
-# none.
+# none (:parts for equalities over parts that would be apart without them,
+# `_heldApart`, and what each point's making says).
 # `method`: the caller's direct method, whose options the package's own
 # parts take here, the factorization of a pointwise part with couplings
 # (`pointwise`) and, with rule parts, the solve of the quadratic without
@@ -191,6 +192,7 @@ function _mergedPoint(q::Quadratic{T};
             return _ruleSpanPoint(q, wall; amplification, method)
         return _rulePoint(q; held, amplification, method)
     end
+    _heldApart(q) && return :parts
     free = _directionCount(q)
     stored = _storedColumns(q)
     if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
@@ -269,6 +271,79 @@ function _solveComponents(q::Quadratic)::Vector{Vector{Int}}
     sets, loose = _blockComponents(q, joins; loose = false)
     isempty(loose) || push!(sets, loose)
     return sets
+end
+
+# The size beyond which a quadratic held to equalities over parts that
+# would be apart without them is the bordered systems' (`_heldApart`).
+# `terms`: the terms of the one factor that such a quadratic is here, its
+# rows by the square of all its columns; `entries`: how many times the
+# entries of the parts' own factors (each part's rows by its columns and
+# those of the equalities that reach it) that factor's entries are, its
+# rows by all its columns. By measurement (`_heldApart`): the largest
+# power of two under the shapes measured at 13 times the bordered
+# systems' time, and the ratio that two parts alike do not reach.
+const _HELD_LIMITS = (; terms = 2^24, entries = 2)
+
+# Whether q, whose blocks are one set (`_solveComponents`), is held to
+# equalities over parts that would be apart without them, beyond the size
+# at which that costs. An equality joins the blocks of its support as a
+# factor group does, and all the columns of what is joined are one factor
+# over all its rows here: the rows by the square of all the columns, where
+# the parts' own factors are each of its rows by the square of its
+# columns. The bordered systems form their matrix block by block whatever
+# joins the blocks, so that the gap to them grows with the parts. On one
+# block the merged solve takes 4 to 7 times their time; on 2, 4 and 8
+# blocks of 10 000 rows and 6 columns under one equality 9, 13 and 27
+# times, on 16 blocks of 256 rows and 4 columns 13, and on 64, 128, 256
+# and 512 blocks of 16 rows and 2 columns 7, 12, 22 and 27
+# (experimental/mergedScaling, the study `tied`). Sean, 2027-01-01: "the
+# one equality isn't the right move", "the performance gap is too large".
+#
+# Such a quadratic is declined where its one factor is of more than
+# `_HELD_LIMITS.terms` terms and holds more than `_HELD_LIMITS.entries`
+# times the entries of the parts' own factors, each with the columns of
+# the equalities that reach it beside its own. The parts are the sets of
+# blocks that the other groups and the couplings join, the blocks that
+# they leave alone one part more. Two parts alike are never declined
+# (their one factor holds less than twice their entries), nor is a large
+# part with small ones tied to it, nor a quadratic whose factor costs
+# little whatever its structure, a dual solve's small slots among them.
+# The form that would take what is declined is a plan's chunks on the
+# merged logic with the equalities in their border (developer notes §9,
+# "The merged solve by its sizes", *What is open*). The structure alone is
+# read, so that the answer is the same wherever q's arrays are.
+function _heldApart(q::Quadratic)::Bool
+    _hasEqualities(q) || return false
+    groups = q.lowRank
+    ranks = [size(group.U, 2) for group in groups]
+    entries = Float64(q.n) * sum(ranks)
+    entries * sum(ranks) > _HELD_LIMITS.terms || return false
+    supports = _groupSupports(q)
+    sets, loose = _blockComponents(
+        q, [group.hard ? Int[] : support
+            for (group, support) in zip(groups, supports)]; loose = false)
+    isempty(loose) || push!(sets, loose)
+    length(sets) > 1 || return false
+    # Each part's rows, and its columns: its own groups' and those of the
+    # equalities that reach it.
+    partOf = zeros(Int, blockCount(q.layout))
+    for (c, blocks) in enumerate(sets)
+        partOf[blocks] .= c
+    end
+    rows = [sum(k -> q.layout.sizes[k], blocks) for blocks in sets]
+    columns = zeros(Int, length(sets))
+    for (group, support, rank) in zip(groups, supports, ranks)
+        isempty(support) && continue
+        if group.hard
+            for c in unique!(partOf[support])
+                columns[c] += rank
+            end
+        else
+            columns[partOf[first(support)]] += rank
+        end
+    end
+    apart = sum(Float64(rows[c]) * columns[c] for c in eachindex(sets))
+    return entries > _HELD_LIMITS.entries * apart
 end
 
 # The point of a quadratic whose blocks fall into the sets `parts`: each
