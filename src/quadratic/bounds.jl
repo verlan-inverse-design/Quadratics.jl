@@ -186,7 +186,7 @@ const _GRAM_COST = 0.36
 
 # The factored part of q as a quadratic of its own: q's layout and its
 # factor groups but the equality groups, whose cores are zero.
-_factorsAlone(q::Quadratic{T}) where {T} =
+(_factorsAlone(q::Quadratic{T})::Quadratic{T}) where {T} =
     Quadratic{T}(q, zero(real(T)), nothing, nothing,
                  filter(group -> !group.hard, q.lowRank), nothing, nothing,
                  nothing; pointwise = nothing, ruleStructure = nothing)
