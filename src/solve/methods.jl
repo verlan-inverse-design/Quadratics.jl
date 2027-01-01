@@ -337,18 +337,18 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   (or of `tolerance` where that is looser, and of less where K is nearly
   singular) or after `maxIterations`, and the right-hand sides are solved
   one by one. A negative eigenvalue of H is a negative curvature of A.
-  `stiffness`, `coreTolerance` and `preconditionerColumns` are not read. For n rows and k columns in all,
-  the set-up takes about 2k products with the quadratic's parts, of the
-  order of nk² operations and k³ in the wide type; a product of K and the
-  way back take of the order of nk beside the pointwise part's; and the
-  memory is some ten arrays of n × k and a few of k × k. Columns of blocks
-  that nothing joins are laid out on all the rows, so that K blocks of r
-  columns cost as k = Kr dense ones. The result's `details.complement`
-  says what it took ([`SolveResult`](@ref)). The solves above take, as
-  without the option, what this form declines: a quadratic without a
-  column to hold, an element type beyond the machine's floats, right-hand
-  sides or named columns of a wider type than the quadratic's, on a device
-  couplings or rule parts, equalities that depend on each other, and a
+  `stiffness`, `coreTolerance` and `preconditionerColumns` are not read. For n
+  rows and k columns in all, the set-up takes about 2k products with the
+  quadratic's parts, of the order of nk² operations and k³ in the wide type; a
+  product of K and the way back take of the order of nk beside the pointwise
+  part's; and the memory is some ten arrays of n × k and a few of k × k.
+  Columns of blocks that nothing joins are laid out on all the rows, so that K
+  blocks of r columns cost as k = Kr dense ones. The result's
+  `details.complement` says what it took ([`SolveResult`](@ref)). The solves
+  above take, as without the option, what this form declines: a quadratic
+  without a column to hold, an element type beyond the machine's floats,
+  right-hand sides or named columns of a wider type than the quadratic's, on a
+  device couplings or rule parts, equalities that depend on each other, and a
   block H that is not finite or singular.
   The columns are taken out before the complement, so that what a wall's
   span misses of the wall's direction is left in K: a poor span costs
