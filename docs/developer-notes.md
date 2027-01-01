@@ -4887,6 +4887,7 @@ The option `complement` of `ConjugateGradient` (§7, "The columns' complement") 
 | | | 1025 | 0.033 s | 53 MiB | 310 s | 200 GiB |
 
   Conjugate gradients take 34 to 49 iterations there and leave $5\times 10^{-12}$ to $9\times 10^{-12}$, their tolerance's; the form takes 9 to 13 and leaves $1.4\times 10^{-16}$ at the most. Its time and what it allocates grow by 4 to 14 at each doubling, towards the cube of the blocks, all of it the set-up's (0.73 s of 0.75 at 64 blocks): one vector in the wide type for each column against all of them. What it allocates is mostly passing: each product of the kernel in twice the precision copies its matrix (`_addTimes!`, `src/linalg/extended.jl`). So the option is for quadratics of few columns, whatever their cores; for a program with a group on every block it has to keep the sets of columns that share no row, which is open.
+- **The tests** (`test/test_complement.jl`, the debugging tier; one check of the option and of what it declines stands in the standard tier, `test_solve.jl`): 908 of 908 on the host and JLArrays, on faer and on LAPACK with Julia 1.13.5 and on faer with Julia 1.10.14. On a GPU the option has not been run.
 
 ### Levers measured and not taken, and what is open
 
