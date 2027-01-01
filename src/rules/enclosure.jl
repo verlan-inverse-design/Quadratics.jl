@@ -30,9 +30,9 @@ function _steeringCount!(search::_RuleSearch, compressed::_Compressed,
                   count.reformed + certified.reformed)
 end
 
-# A count at σ for a margin, certified where it is one: the shift at which exactly one
-# eigenvalue certainly lies below (σ, or just below it where a rule block is
-# singular there), or nothing. `search`'s margin becomes that.
+# A count at σ for a margin, certified where it is one: the shift at which
+# exactly one eigenvalue certainly lies below (σ, or just below it where a
+# rule block is singular there), or nothing. `search`'s margin becomes that.
 function _marginAt!(search::_RuleSearch, systems::_ShiftedSystems,
                     σ)::Union{Nothing, Real}
     search.margin = nothing

@@ -39,14 +39,14 @@ end
 end
 
 # An operator rule around another whose factorization reports the backward
-# error `error`, or its inner one's where that is nothing, and which counts
-# its factorizations in `made`: for what the counts beside rule parts make
-# of the errors. Its products are not known to hold in the wide type
-# (`_wideProducts`), as a user's rule's are not.
+# error `error`, or its inner one's where that is nothing, and which keeps
+# the shifts of its factorizations in `made`: for what the counts beside
+# rule parts make of the errors. Its products are not known to hold in the
+# wide type (`_wideProducts`), as a user's rule's are not.
 struct ReportingRule{TR} <: OperatorRule
     inner::TR
     error::Union{Nothing, Float64}
-    made::Base.RefValue{Int}
+    made::Vector{Any}
 end
 struct ReportingFactorization{F}
     inner::F
@@ -58,7 +58,7 @@ Quadratics.operatorNormBound(rule::ReportingRule) =
     Quadratics.operatorNormBound(rule.inner)
 Quadratics.hasRuleFactorization(::ReportingRule) = true
 function Quadratics.ruleFactorization(rule::ReportingRule, ϑ, σ)
-    rule.made[] += 1
+    push!(rule.made, σ)
     return ReportingFactorization(ruleFactorization(rule.inner, ϑ, σ),
                                   rule.error)
 end
@@ -74,9 +74,9 @@ Adapt.adapt_structure(to, rule::ReportingRule) =
 denseRule(rule::ReportingRule, ϑ, W = nothing) = denseRule(rule.inner, ϑ, W)
 
 # q, whose one rule is an operator's, with that rule reporting, and the
-# number of its factorizations.
+# shifts of its factorizations.
 function reportingRule(q::Quadratic{T}; error = nothing)::Tuple where {T}
-    term, made = only(q.rules), Ref(0)
+    term, made = only(q.rules), Any[]
     rules = RuleTerm(term.blocks, ReportingRule(term.rule, error, made),
                      term.ϑ)
     return Quadratic{T}(q, q.c, q.b, q.D, q.lowRank, q.couplings, q.offsets,
@@ -185,6 +185,108 @@ end
         λmin < 0 && @test counts.negativeCount == count(<(0), values)
         λmin > 0 && @test countsAbove(method -> definiteCheck(q; method),
                                       λmin, T)
+    end
+end
+
+# A rule of m pixels beside two package blocks, block 2 coupled to it and
+# block 3 to nothing, whose two least eigenvalues are δ apart: the rule
+# block's own (with the coupling κ = 0) and the least entry of block 3.
+function closePair(rng, T; m = 8, δ = 1e-8, κ = 0.0)
+    RealT = real(T)
+    R₀, d₁ = randomHermitian(rng, T, m), RealT.(0.3 .* randn(rng, m))
+    least = exactly(() -> RealT(first(hermitianEigen(
+        JuliaBackend(), big.(R₀) + Diagonal(big.(d₁)))[1])), T)
+    d₂ = least + RealT(δ + 0.5) .+ RealT.(rand(rng, 4))
+    d₃ = [least + RealT(δ + 0.25), least + RealT(δ)]
+    couplings = κ == 0 ? nothing :
+                PointwiseCoupling(2, 1, 1:4, 1:4, κ .* rnd(rng, T, 4))
+    return Quadratic{T}(m + 6; b = rnd(rng, T, m + 6), D = [d₁; d₂; d₃],
+                        couplings, blockSizes = [m, 4, 2],
+                        rules = RuleTerm(1, DenseRule(R₀), DiagonalParameter(
+                            one(RealT), zeros(RealT, m))))
+end
+
+# What a check beside rule parts says of λ_min, `values` the eigenvalues of
+# A (on the equalities' directions) in BigFloat: its bracket holds the least
+# and its λ, and where the lower end is the enclosure's it is no wider than
+# the allowance at both ends with the rounding of the ends and the vector's
+# part, which a residual of `residual`·‖A‖ leaves.
+function enclosureChecks(check, values, T; residual = 0)
+    lower, upper = check.bracket
+    (; enclosure) = check.details
+    scale = maximum(abs, values)
+    @test lower <= first(values) <= upper
+    @test lower <= check.λ <= upper
+    @test upper - check.λ <= 2 * enclosure.allowance + 2 * ε(T) * scale
+    enclosure.lower === :enclosed && @test upper - lower <=
+        8 * enclosure.allowance + (8 * ε(T) + residual) * scale
+    return enclosure
+end
+
+@testset "the bracket beside rule parts holds λ_min: $(B.name), $T" for
+        B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(504)
+    methods = (DirectEigen(T), ShiftInvertDavidson(T))
+    for shape in RULE_SHAPES, shift in (0.0, 8.0)
+        qc = ruleQuadratic(rng, T; shape..., shift)
+        q, values = B.to(qc), heldReference(qc).values
+        for method in methods
+            check = definiteCheck(q; method)
+            @test check.status === :converged
+            enclosure = enclosureChecks(check, values, T)
+            @test enclosure.lower === :enclosed
+            @test enclosure.margin > check.λ
+            # (The dense rules' products are the wide type's.)
+            @test enclosure.allowance <= ε(T)
+            method isa DirectEigen &&
+                @test check.negativeCount == sum(values .< 0)
+        end
+    end
+    # On the directions of equalities, which the methods that count refuse
+    # beside rule parts: the Ritz values of a vector at hand.
+    qc = ruleQuadratic(rng, T; extra = sizes ->
+        [Equalities(rnd(rng, T, sum(sizes), 2), rnd(rng, T, 2))])
+    ref = heldReference(qc)
+    w = T.(ref.vectors[:, 1])
+    ritz = Quadratics._ritzValues(qc, w)
+    @test abs(only(ritz.θ) - first(ref.values)) <= ritz.allowance +
+          (ε(T) * maximum(abs, ref.values))^2 * 1e6
+    @test ritz.ρ <= 1e3 * ε(T) * maximum(abs, ref.values)
+    # Two eigenvalues 1e-8 apart and together: where no count finds one
+    # alone, the lower end is counted.
+    for δ in (1e-8, 0.0)
+        qc = closePair(rng, T; δ)
+        q, values = B.to(qc), heldReference(qc).values
+        for method in methods
+            check = definiteCheck(q; method)
+            enclosure = enclosureChecks(check, values, T)
+            δ == 0 && @test enclosure.lower === :counted
+            @test first(values) - first(check.bracket) <=
+                  1e6 * method.tolerance * maximum(abs, values)
+        end
+    end
+end
+
+@testset "the bracket beside a rule in the working precision: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    rng = Xoshiro(505)
+    for shape in RULE_SHAPES[1:3], shift in (0.0, 8.0)
+        qc, made = reportingRule(ruleQuadratic(rng, T; shape..., shift))
+        q, values = B.to(qc), heldReference(qc).values
+        empty!(made)
+        check = definiteCheck(q; method = DirectEigen(T))
+        # The search steers by counts that take the rule as exact (a search
+        # by certified ones takes several times its shifts), and those that
+        # are certified are taken at its shifts, in place: no more than one
+        # factorization beside one for each shift.
+        @test check.iterations <= (real(T) <: BigFloat ? 120 : 40)
+        @test length(made) <= length(unique(made)) + 1
+        enclosure = enclosureChecks(check, values, T)
+        @test enclosure.lower === :enclosed
+        @test 8 * qc.n * ε(T) < enclosure.allowance <
+              1e5 * ε(T) * maximum(abs, values)
+        enclosureChecks(definiteCheck(q; method = ShiftInvertDavidson(T)),
+                        values, T)
     end
 end
 
@@ -1080,7 +1182,11 @@ end
         @test lower <= λmin + 1e3 * eps(real(T)) * scale
         @test upper >= λmin - 1e3 * eps(real(T)) * scale
         @test upper - lower <= 10 * tolerance * opnorm(A)
-        @test upper <= check.λ           # a count above zero can lower it
+        # λ is the Rayleigh quotient, and the upper end is that with the
+        # allowance for its rounding.
+        @test check.λ <= upper
+        @test upper - check.λ <= 2 * check.details.enclosure.allowance +
+                                 2 * eps(real(T)) * opnorm(A)
         lower > 0 && @test check.negativeCount == 0
         # At least the closing count (a start that met the tolerance leaves
         # no shift to take), each with its factorization.
