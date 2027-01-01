@@ -191,7 +191,23 @@ end
         n; b = rnd(rng, T, n), D = Diagonal([zero(real(T)); d.diag[2:end]]),
         lowRank = [LowRank(reshape(u, :, 1), zeros(T, 1, 1))]))
     @test why(hollow) === :singular
-    cases = Any[(bare, nothing), (hollow, nothing)]
+    # As many columns as are held, 4 on each block of 5 rows; one named with
+    # them, or a group more, is too many.
+    most = Quadratics._COMPLEMENT_LIMITS.columns
+    blocks = most ÷ 4
+    groups = [LowRank(rnd(rng, T, 5, 4), rnd(rng, T, 4),
+                      Matrix{T}(I, 4, 4); support = [k]) for k in 1:blocks]
+    many(groups) = B.to(Quadratic{T}(
+        5blocks; b = rnd(Xoshiro(3206), T, 5blocks),
+        D = Diagonal(ones(real(T), 5blocks)), lowRank = groups,
+        blockSizes = fill(5, blocks)))
+    full = many(groups)
+    crowded = many([groups; LowRank(rnd(rng, T, 5blocks, 1),
+                                    Matrix{T}(I, 1, 1))])
+    @test why(full) isa Quadratics._ComplementSetup
+    @test why(full; deflation = B.to(rnd(rng, T, 5blocks))) === :manyColumns
+    @test why(crowded) === :manyColumns
+    cases = Any[(bare, nothing), (hollow, nothing), (crowded, nothing)]
     if B.name == "CPU"
         TW = Quadratics.extendedType(T)
         wide = Quadratic{TW}(n; b = TW.(rnd(rng, T, n)), D = d,

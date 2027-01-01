@@ -346,7 +346,10 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   blocks of r columns cost as k = Kr dense ones. The result's
   `details.complement` says what it took ([`SolveResult`](@ref)). The solves
   above take, as without the option, what this form declines: a quadratic
-  without a column to hold, an element type beyond the machine's floats,
+  without a column to hold, or with more than 128, each counted as often as
+  it is given (where some cores are stiff a solve takes up to about ten
+  times as long as without the option, at 128 columns too; where none is, 16
+  times and more at any number), an element type beyond the machine's floats,
   right-hand sides or named columns of a wider type than the quadratic's, on a
   device couplings or rule parts, equalities that depend on each other, and a
   block H that is not finite or singular.

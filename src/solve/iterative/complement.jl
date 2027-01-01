@@ -50,7 +50,13 @@
 # where K's least curvature, as the runs before it met it, says that a
 # residual of √ε leaves more (`_innerTolerance`); set on the same instances
 # with a span turned by 0.1 (developer notes §9).
-const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64)
+# `columns`: the most columns that are held, since the set-up's time and
+# memory grow as their square for each row. With 128 a solve took at most
+# ten times as long as without the option where a third of the cores or more
+# are stiff, on 1024 to 16384 rows, on blocks or as one group; where none is
+# it takes 16 times as long or more from two columns on, and 70 to 330 times
+# at 128 (developer notes §9, "By the columns").
+const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64, columns = 128)
 
 # The solves of one call in this form, from one set-up: x⊛ into x and the
 # fields of W into Y, either of them nothing for no such solve, with the
@@ -73,11 +79,11 @@ function _complementSolves!(x, Y, q::Quadratic, W, method::ConjugateGradient,
     setup isa Symbol && return setup
     # (The set-up's kind is known when it is made: what follows is compiled
     # for the one that arrives.)
-    solve! = Base.inferencebarrier(_complementSolve!)
+    solved = Base.inferencebarrier(_complementSolve!)
     stationary = x === nothing ? nothing :
-                 solve!(x, setup, nothing, workspace; countSetup = true)
+                 solved(x, setup, nothing, workspace; countSetup = true)
     fields = Y === nothing ? nothing :
-             solve!(Y, setup, W, workspace; countSetup = x === nothing)
+             solved(Y, setup, W, workspace; countSetup = x === nothing)
     return stationary, fields, setup
 end
 
@@ -90,6 +96,8 @@ end
 #   errors in the wide type are formed on the host alone (`_errorsOver`);
 # - :columns, named columns that are not of the quadratic's type;
 # - :noColumns, nothing to hold: K would be the quadratic itself;
+# - :manyColumns, more columns than `_COMPLEMENT_LIMITS.columns`, counted
+#   as they are given, before any work on them;
 # - :range, a norm or a block that is not finite;
 # - :singular, H singular to its factorization, which says nothing of A
 #   (H is A on the columns' span alone);
@@ -110,6 +118,8 @@ function _complementSetup(method::ConjugateGradient, q::Quadratic,
     q.lowRank === nothing && wall === nothing && deflation === nothing &&
         return :noColumns
     working = _workingQuadratic(q)
+    _givenColumns(working, wall, deflation) <= _COMPLEMENT_LIMITS.columns ||
+        return :manyColumns
     normA = normBound(working)
     isfinite(normA) || return :range
     projector = _equalityProjector(_evenColumns(working))
@@ -321,6 +331,13 @@ _setupCheckStart(::_ComplementSetup, method, workspace::Workspace)::Nothing =
 # =============================================================================
 # Helpers
 # =============================================================================
+
+# The number of columns that the form would hold, as they are given: the
+# equalities', the factor groups' and the named ones. (Their basis may fold
+# some of them, but making it costs as their number squared for each row.)
+_givenColumns(q::Quadratic, named...)::Int =
+    q.n - _directionCount(q) + _storedColumns(q) +
+    sum(X -> X === nothing ? 0 : size(X, 2), named)
 
 # The columns that a caller names, on the equalities' directions: the
 # wall's span on the package's basis of it, with its refusals

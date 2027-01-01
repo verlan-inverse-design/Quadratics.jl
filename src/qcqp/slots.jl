@@ -1237,8 +1237,8 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         if through !== nothing
             _checkSolution(s.quadratic, Z, G, "Y")
             _checkUnaliased(s.quadratic, G, Z)
-            solve! = Base.inferencebarrier(_complementSolve!)
-            return solve!(Z, through, G, ws; method,
+            solved = Base.inferencebarrier(_complementSolve!)
+            return solved(Z, through, G, ws; method,
                           countSetup = through !== _keptSetup(s, kept))
         end
         method = _withoutComplement(method)
