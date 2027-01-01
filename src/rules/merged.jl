@@ -486,7 +486,7 @@ function _ruleSpanColumn(point::_SpanPoint, r::AbstractVector, ::Type{T}
     C = _offSpan!(reshape(Vector{T}(r), :, 1), span.Z)
     Y, taken = _pointSolve(inner, held, C)
     _offSpan!(Y, span.Z)
-    return TW.(vec(Y)) .+ multiply(V, multiply(V', TW.(r)) ./ θ),
+    return TW.(vec(Y)) .+ vec(_spanPart(point, reshape(TW.(r), :, 1))),
            taken.cancellation
 end
 
@@ -521,9 +521,8 @@ function _ruleSpanOne(point::_SpanPoint, q::Quadratic{T},
         # the wide type: AV = Fμ + ZΘ holds multipliers of the core's size,
         # which what a rounding leaves of Fᴴx + φ would meet.)
         back = _onOwn(span.own, TW.(vec(Y)), true)
-        fluxes = multiply(V', _ruleStoredErrors(q, back, nothing;
-                                                bare = inner.bare))
-        start = T.(back .+ multiply(V, fluxes ./ θ))
+        errors = _ruleStoredErrors(q, back, nothing; bare = inner.bare)
+        start = T.(back .+ vec(_spanPart(point, reshape(errors, :, 1))))
     else
         wide, cancelled = _ruleSpanColumn(point, rhs, T)
         start = T.(wide)

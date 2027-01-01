@@ -71,6 +71,22 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                       vec(Array(stationary)), done)
 end
 
+# A span's point from its vectors, with their words.
+_SpanPoint(inner, held::Quadratic, span, V::Matrix, θ::Vector,
+           stationary::Vector, done::NamedTuple)::_SpanPoint =
+    _SpanPoint(inner, held, span, V, _wordsOf(V), _wordsOf(Matrix(V')), θ,
+               stationary, done)
+
+# VΘ⁻¹VᴴR for the columns R in the extended precision, the span's part of
+# their solves: both products by the kernel's sums on V's words
+# (`_timesWords`, as the dense point's with its basis), which round once.
+# (By the package's product of two matrices of that type each sum was taken
+# term by term in the type's own arithmetic, ten times the kernel's time:
+# under a span of 13 columns at 81 rows, a quarter of a solve with 13
+# right-hand sides.)
+(_spanPart(point::_SpanPoint, R::AbstractMatrix{TW})::Matrix{TW}) where {TW} =
+    _timesWords(point.Vwords, _timesWords(point.Vtwords, R) ./ point.θ)
+
 # x = X_R + VΘ⁻¹VᴴR: the complement's part from the held quadratic's point
 # (its rounds correct that part alone, as the package's do: developer notes
 # §6, "Refinement leaves the span alone"), taken off the span, and the
@@ -97,14 +113,15 @@ function _pointSolve(point::_SpanPoint, q::Quadratic,
         x, taken = _pointSolve(inner, held; rounds, workspace)
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
-        return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
-               merge(taken, (; open = 0.0))
+        along = _timesWords(point.Vwords,
+                            reshape(point.stationary ./ θ, :, 1))
+        return T.(TW.(vec(X)) .+ vec(along)), merge(taken, (; open = 0.0))
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
     X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds,
                            workspace)
     _offSpan!(X, span.Z)
-    complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
+    complement || (X = T.(TW.(X) .+ _spanPart(point, TW.(C))))
     return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
 end
 

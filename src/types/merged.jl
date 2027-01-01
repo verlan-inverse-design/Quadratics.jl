@@ -207,12 +207,16 @@ end
 # coefficients at the quadratic's own right-hand side (`stationary`; with
 # rule parts they are read at each solve, `_ruleSpanSolve`). The inner
 # point is in factored form, dense or a rule's; its solves are compiled for
-# the point that arrives, as a quadratic's own are.
+# the point that arrives, as a quadratic's own are. `Vwords`, `Vtwords`: V
+# and its adjoint as their words' matrices, which the products of a solve
+# with them take (`_wordsOf`, `_spanPart`).
 struct _SpanPoint
     inner::Any
     held::Quadratic
     span::Any
     V::Matrix
+    Vwords::Matrix
+    Vtwords::Matrix
     θ::Vector
     stationary::Vector
     done::NamedTuple
