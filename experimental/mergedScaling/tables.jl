@@ -17,6 +17,14 @@
 # The table of the playground's dual solves (dualTimes.jl's records in
 # DIR, ONE-<round>.txt and OTHER-<round>.txt), with the two columns' names
 # where given.
+#
+#     julia experimental/mergedScaling/tables.jl starts DIR ONE OTHER
+#
+# The table of dualStarts.jl's records DIR/ONE.txt and DIR/OTHER.txt: for
+# each case, over the starts that both hold, the steps' mean and median of
+# each, at how many starts OTHER takes fewer steps and at how many more,
+# the columns solved, and the milliseconds a step (those of a solve that
+# compiled, three times the median or more, left out).
 using Printf
 
 const STUDIES = ["blocks", "joined", "held", "rows", "counted", "raised",
@@ -171,10 +179,60 @@ function dualTable(dir::String, one::String, other::String,
     return nothing
 end
 
+# dualStarts.jl's lines of a file: case => start => (steps, columns,
+# seconds), with the cases in the order they come.
+function startsRecord(file::String)::Tuple{Dict, Vector{String}}
+    rows, order = Dict{String, Dict{Int, NamedTuple}}(), String[]
+    for line in eachline(file)
+        parts = split(line)
+        (length(parts) == 16 && tryparse(Int, parts[2]) !== nothing) ||
+            continue
+        name = String(parts[1])
+        name in order || push!(order, name)
+        get!(rows, name, Dict{Int, NamedTuple}())[parse(Int, parts[2])] =
+            (; steps = parse(Int, parts[6]),
+             columns = parse(Int, parts[14]),
+             seconds = parse(Float64, parts[15]))
+    end
+    return rows, order
+end
+function startsTable(dir::String, one::String, other::String)::Nothing
+    a, order = startsRecord(joinpath(dir, one * ".txt"))
+    b, _ = startsRecord(joinpath(dir, other * ".txt"))
+    mean(v)::Float64 = sum(v) / length(v)
+    middle(v)::Float64 = (s = sort(v); n = length(s);
+                          isodd(n) ? s[(n+1)÷2] : (s[n÷2] + s[n÷2+1]) / 2)
+    # (Milliseconds a step, without the solves that compiled.)
+    function rate(rows, starts)::Float64
+        each = [1e3 * rows[i].seconds / rows[i].steps for i in starts]
+        return mean(filter(<(3 * middle(each)), each))
+    end
+    println("| case | starts | steps, mean | steps, median | fewer / more",
+            " | columns, mean | ms a step |")
+    println("|---|---|---|---|---|---|---|")
+    for name in order
+        haskey(b, name) || continue
+        starts = sort(collect(intersect(keys(a[name]), keys(b[name]))))
+        x = [a[name][i].steps for i in starts]
+        y = [b[name][i].steps for i in starts]
+        @printf("| %s | %d | %.1f / %.1f | %.1f / %.1f | %d / %d | ", name,
+                length(starts), mean(x), mean(y), middle(Float64.(x)),
+                middle(Float64.(y)), count(y .< x), count(y .> x))
+        @printf("%.0f / %.0f | %.1f / %.1f |\n",
+                mean([a[name][i].columns for i in starts]),
+                mean([b[name][i].columns for i in starts]),
+                rate(a[name], starts), rate(b[name], starts))
+    end
+    return nothing
+end
+
 function main()::Nothing
     if get(ARGS, 1, "") == "dual"
         dualTable(ARGS[2], ARGS[3], ARGS[4],
                   (get(ARGS, 5, ARGS[3]), get(ARGS, 6, ARGS[4])))
+        return nothing
+    elseif get(ARGS, 1, "") == "starts"
+        startsTable(ARGS[2], ARGS[3], ARGS[4])
         return nothing
     end
     for study in STUDIES
