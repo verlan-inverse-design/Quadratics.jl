@@ -280,7 +280,7 @@ end
 # entries of the parts' own factors (each part's rows by its columns and
 # those of the equalities that reach it) that factor's entries are, its
 # rows by all its columns. By measurement (`_heldApart`): the largest
-# power of two under the shapes measured at 13 times the bordered
+# power of two under the shapes measured at 12 and 13 times the bordered
 # systems' time, and the ratio that two parts alike do not reach.
 const _HELD_LIMITS = (; terms = 2^24, entries = 2)
 
@@ -293,9 +293,9 @@ const _HELD_LIMITS = (; terms = 2^24, entries = 2)
 # columns. The bordered systems form their matrix block by block whatever
 # joins the blocks, so that the gap to them grows with the parts. On one
 # block the merged solve takes 4 to 7 times their time; on 2, 4 and 8
-# blocks of 10 000 rows and 6 columns under one equality 9, 13 and 27
+# blocks of 10 000 rows and 6 columns under one equality 8, 12 and 28
 # times, on 16 blocks of 256 rows and 4 columns 13, and on 64, 128, 256
-# and 512 blocks of 16 rows and 2 columns 7, 12, 22 and 27
+# and 512 blocks of 16 rows and 2 columns 7, 11, 22 and 29
 # (experimental/mergedScaling, the study `tied`). Sean, 2027-01-01: "the
 # one equality isn't the right move", "the performance gap is too large".
 #
