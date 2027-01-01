@@ -49,7 +49,7 @@ function _normBound(q::Quadratic{T}, pointwiseNorm::Real,
 end
 
 """
-    spectrumBounds(q)
+    spectrumBounds(q; searchedFrom = 1024, tolerance = 1e-6)
 
 Bounds (lower, upper) on the spectrum of A from its structure,
 lower·I ⪯ A ⪯ upper·I: the pointwise part by the Gershgorin intervals of
@@ -60,7 +60,12 @@ by the cores and of the cores' signs in its basis, widened by their
 rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns, chunk by chunk
 where the structure splits into chunks whose groups share no block (those
 of [`blockPlan`](@ref)'s grouped path with no group set aside), r a chunk's
-columns; and the rule parts by their bounds, as in [`normBound`](@ref), on
+columns (where groups join the blocks and have `searchedFrom` columns or
+more in all, each extreme by certified counts through the plan that sets
+those groups aside, where that costs less: a bound all the same, within
+about `tolerance` of the part's norm bound, 100ε where that is more, and
+the cores' rounding);
+and the rule parts by their bounds, as in [`normBound`](@ref), on
 both sides (for a rule that gives no norm bound they are an estimate's, as
 there, and bound nothing).
 
@@ -71,12 +76,25 @@ the norm itself, and they can exceed it by their widening. For the change
 of an operator, such as a Lagrangian's `directionQuadratic!`, `-lower`
 bounds its largest decrease and `upper` its largest increase (developer
 notes §7, "The carried split").
+
+The search by counts has two options: `searchedFrom`, the columns from which
+it may be taken, and `tolerance`, how near each searched end comes to the
+factored part's extreme, relative to its norm bound: a looser one takes
+fewer counts, and the ends bound the spectrum at any (developer notes §9,
+"The spectrum's bounds beside a border").
 """
-function spectrumBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+function spectrumBounds(q::Quadratic{T};
+                        searchedFrom::Integer = _SEARCHED_COLUMNS,
+                        tolerance::Real = _SEARCH_TOLERANCE
+                        )::Tuple{real(T), real(T)} where {T}
     _checkRules(q, "spectrumBounds")
-    isMixed(q) && return spectrumBounds(_realification(q))
+    _checkNonnegative(; searchedFrom)
+    (tolerance > 0 && isfinite(tolerance)) || throw(ArgumentError(
+        "tolerance must be positive and finite; got $tolerance"))
+    isMixed(q) &&
+        return spectrumBounds(_realification(q); searchedFrom, tolerance)
     lower, upper = _pointwiseBounds(q)
-    factorLower, factorUpper = _factorBounds(q)
+    factorLower, factorUpper = _factorBounds(q; searchedFrom, tolerance)
     rules = q.rules === nothing ? zero(real(T)) : _rulesNormBound(q)
     return lower + factorLower - rules, upper + factorUpper + rules
 end
@@ -124,23 +142,81 @@ end
 # between them: chunk by chunk where the structure splits (the chunks of
 # the grouped path with no group set aside, `_plannedFactorBounds`), whose
 # extremes are the whole's without the dense Gram matrix of every group's
-# columns, O(p²) memory and O(p³) time in their total rank p; and from that
-# Gram matrix where it does not (`_wholeFactorBounds`), as for a group on
-# every block, and with rule parts, which take no block path. The split is
-# the structure's own and not the automatic plan's, whose border would set
-# such a group aside: the chunks' extremes with a border's added bound the
-# spectrum too, as normBound's term does (`_factoredNorm`), without what
-# the border's groups cancel of the chunks' (developer notes §7, "The
-# carried split"). Zeros when the part is absent.
-function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+# columns, O(p²) memory and O(p³) time in their total rank p; and where it
+# does not, as for a group on every block, and with rule parts, which take
+# no block path, from that Gram matrix or by counts (`_joinedFactorBounds`).
+# The split is the structure's own and not the automatic plan's, whose
+# border would set such a group aside: the chunks' extremes with a border's
+# added bound the spectrum too, as normBound's term does (`_factoredNorm`),
+# without what the border's groups cancel of the chunks' (developer notes
+# §7, "The carried split"). Zeros when the part is absent.
+function _factorBounds(q::Quadratic{T};
+                       searchedFrom::Integer = _SEARCHED_COLUMNS,
+                       tolerance::Real = _SEARCH_TOLERANCE
+                       )::Tuple{real(T), real(T)} where {T}
     RealT = real(T)
     (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
         return zero(RealT), zero(RealT)
-    q.rules === nothing || return _wholeFactorBounds(q)
+    q.rules === nothing ||
+        return _joinedFactorBounds(q; searchedFrom, tolerance)
     plan = blockPlan(q; path = :grouped, border = Int[])
     _isChunked(plan) && return _plannedFactorBounds(q, plan)
-    return _wholeFactorBounds(q)
+    return _joinedFactorBounds(q; searchedFrom, tolerance)
 end
+
+# The same where the groups, or the couplings and the rule parts beside
+# them, join the blocks: from the Gram matrix of all the columns
+# (`_wholeFactorBounds`) for fewer than `searchedFrom` of them, and beyond
+# by the plan of the factored part alone (`_factorsAlone`): its chunks'
+# extremes where it needs no border, and with one a search by counts
+# (`_searchedFactorBounds`, src/solve/borderBounds.jl, to `tolerance` of the
+# part's norm bound and no finer than 100ε) where that is estimated to cost
+# less than the Gram matrix, whose cost grows with the cube of the columns
+# where the search's grows with the blocks (developer notes §9, "The
+# spectrum's bounds beside a border").
+function _joinedFactorBounds(q::Quadratic{T};
+                             searchedFrom::Integer = _SEARCHED_COLUMNS,
+                             tolerance::Real = _SEARCH_TOLERANCE
+                             )::Tuple{real(T), real(T)} where {T}
+    _rank(q.lowRank) < searchedFrom && return _wholeFactorBounds(q)
+    factors = _factorsAlone(q)
+    p = _rank(factors.lowRank)
+    p < searchedFrom && return _wholeFactorBounds(q)
+    plan = blockPlan(factors; path = :grouped)
+    _isChunked(plan) || return _wholeFactorBounds(q)
+    isempty(plan.border) && return _plannedFactorBounds(factors, plan)
+    search = _SEARCH_COST * _planCost(factors, plan.pairs, plan.chunks,
+                                      plan.border, plan.loose)
+    search < _GRAM_COST * Float64(p)^3 || return _wholeFactorBounds(q)
+    # Compiled when a quadratic first comes to it: the direct methods' whole
+    # block path, which no smaller one needs.
+    return Base.inferencebarrier(_searchedFactorBounds)(
+        factors, plan; tolerance = max(tolerance, 100 * eps(real(T))))::
+           Tuple{real(T), real(T)}
+end
+
+# The columns from which the factored part's extremes may be searched by
+# counts (the default of `spectrumBounds`' `searchedFrom`); what a search of
+# both ends is taken to cost, in direct solves with
+# their count on its plan (`_planCost`): 64, where one took 22 to 46 beside
+# a narrow border, for a margin; and the cost of the bounds from the Gram
+# matrix of p columns over p³, in that estimate's nanoseconds (measured:
+# developer notes §9, "The spectrum's bounds beside a border").
+const _SEARCHED_COLUMNS = 1024
+const _SEARCH_COST = 64
+const _GRAM_COST = 0.36
+
+# The factored part of q as a quadratic of its own: q's layout and its
+# factor groups but the equality groups, whose cores are zero.
+(_factorsAlone(q::Quadratic{T})::Quadratic{T}) where {T} =
+    Quadratic{T}(q, zero(real(T)), nothing, nothing,
+                 filter(group -> !group.hard, q.lowRank), nothing, nothing,
+                 nothing; pointwise = nothing, ruleStructure = nothing)
+
+# The tolerance of the searched ends, relative to the factored part's norm
+# bound (the default of `spectrumBounds`' `tolerance`; developer notes §9,
+# "The spectrum's bounds beside a border").
+const _SEARCH_TOLERANCE = 1e-6
 
 # The extreme eigenvalues of q's stacked groups (`_factoredExtremes`), from
 # the Gram matrix of all their columns: the factored part's of a quadratic
