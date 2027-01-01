@@ -139,6 +139,7 @@ include("solve/border.jl")           # with a border: its system and solves,
 include("solve/borderCount.jl")      # its count,
 include("solve/shifts.jl")           # the structure at a count's shifts
 include("solve/borderCheck.jl")      # and its checks,
+include("solve/borderBounds.jl")     # a factored part's extremes by them,
 include("solve/wall.jl")             # and the wall's span eliminated
 include("solve/merged/span.jl")      # by the merged solve too,
 include("solve/merged/eigen.jl")     # and its least eigenvalue

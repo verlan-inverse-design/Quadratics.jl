@@ -31,9 +31,13 @@
 @inline _stands(r::Float64x2)::Bool = _stands(r._limbs[1])
 @inline _onFirst(first::Float64)::Twice64 = Twice64(Float64x2((first, 0.0)))
 # IEEE's result of the operation f on the first words: out of line, since
-# it is taken that rarely.
-@noinline _ieee(f::F, x::Twice64...) where {F} =
-    _onFirst(f(map(_firstWord, x)...))::Twice64
+# no operation on numbers that stand takes it. It is compiled for the
+# operation and for the number of its arguments (N): an elimination takes it
+# at every zero that it divides, and a call that is not was 230 ns and 224
+# bytes there, beside 2.5 ns for a division whose result stands (developer
+# notes §8).
+@noinline (_ieee(f::F, x::Vararg{Twice64, N})::Twice64) where {F, N} =
+    _onFirst(f(map(_firstWord, x)...))
 
 # A real number: the supplier's conversion, which rounds once, and the
 # number as a Float64 where that is zero or not finite.
