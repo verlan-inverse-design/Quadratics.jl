@@ -171,9 +171,12 @@ system.
   eigenvalue within the window, and otherwise the bordered systems decide
   (so with couplings, where its certified counts are its dense solve's in
   twice the working precision: on more than the 256 directions that this
-  takes, beside a wall's span, and where the diagonal lies further below
-  the norm than that precision resolves). A wall's span beside rule parts
-  is its alone:
+  takes, beside a wall's span on more than 48, and where the diagonal lies
+  further below the norm than that precision resolves). A quadratic of at
+  most 48 directions whose solve names a wall's span is solved densely in
+  that precision, the span unread, where its matrix's condition number
+  allows (at most ε over 64 roundings of that precision: 2⁴⁸ in double
+  precision). A wall's span beside rule parts is its alone:
   where it declines that, the solve is refused by name, with the reason.
   Of the other options, `smallDiagonal`, `smallPivot` and `coreTolerance`
   have no part in it (there is no small set and no compression), but

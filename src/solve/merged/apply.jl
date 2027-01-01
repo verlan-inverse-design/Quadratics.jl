@@ -250,12 +250,15 @@ end
 # rows by 2 columns, 21 at 81 by 8, 980 at 10 000 by 6, which is 16 ns a
 # term and 500 terms' time beside them (experimental/mergedScaling, the
 # study `sides`). A task costs its making and, where its thread sleeps,
-# the wait for it, tens of microseconds: with a task to every two columns,
-# a dual solve on a quadratic of 21 rows, whose solves bring a few columns
-# each, had three times its rounds' own samples in the making of tasks and
-# the waits for them. So a task carries 65 µs of work or more, and two
-# columns of many rows take a task each.
-const _TASK_TERMS = 2^12
+# the wait for it, and pays from about 35 µs of work, which 2¹¹ terms are.
+# Measured on two threads: eight columns at 21 rows by 2, 36 µs a task,
+# take 90 µs on two tasks and 106 on one; the 13 right-hand sides of a
+# dual solve's slot at 21 and at 81 rows under a span of 13 columns, 90
+# and 180 µs a task, take 6 to 23 % and 6 to 8 % more without tasks (the
+# playground's dual solves with this at 2¹⁵: `records/dual-tasks15`
+# there); and two columns of 10 000 rows take 1.7 ms on a task each, what
+# one takes alone.
+const _TASK_TERMS = 2^11
 const _COLUMN_TERMS = 2^9
 
 # One column's rounds (`_pointRounds`), in its place: y, the point's first
