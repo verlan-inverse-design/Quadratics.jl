@@ -1,0 +1,12 @@
+merged by default: true; 2 Julia threads, 1 of BLAS; load 2.07 2.15 2.70 2/1168 354082
+case steps checks columns seconds refinements stale refinementSeconds
+sum21                81  105    4031   0.3509     0      0   0.0000
+sum81                89  113    6667   1.2432     0      0   0.0000
+cut32                96  131    3493   0.3265     0      0   0.0000
+knap12               76  100    3626   0.1607     0      0   0.0000
+lifted3              65   75    9661   0.2230     0      0   0.0000
+lifted5             145  154  112979   3.2910     6      8   0.0132
+sum21 by products   100  118    6501   0.1309     0      0   0.0000
+cut32 by products    96  131    3253   0.3387     5      5   0.0005
+own                 115  124   32427   1.1067     3      3   0.0014
+joint               126  147   36318   1.9582     3      3   0.0018

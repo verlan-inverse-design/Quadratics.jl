@@ -1,0 +1,13 @@
+diff --git a/src/solve/merged/apply.jl b/src/solve/merged/apply.jl
+index 2a831fb..6dec0ee 100644
+--- a/src/solve/merged/apply.jl
++++ b/src/solve/merged/apply.jl
+@@ -255,7 +255,7 @@ end
+ # each, had three times its rounds' own samples in the making of tasks and
+ # the waits for them. So a task carries 65 µs of work or more, and two
+ # columns of many rows take a task each.
+-const _TASK_TERMS = 2^12
++const _TASK_TERMS = 2^15
+ const _COLUMN_TERMS = 2^9
+ 
+ # One column's rounds (`_pointRounds`), in its place: y, the point's first
