@@ -178,6 +178,7 @@ function _mergedPoint(q::Quadratic{T};
     # type, and moved by `adapt` it would come out a complex quadratic.)
     _isOnDevice(q) && (wall !== nothing || q.rules !== nothing) &&
         return _hostPoint(q, _mergedPoint; held, wall, amplification, method)
+    held === nothing || _heldOn!(held, q)
     # (Blocks that nothing joins are quadratics of their own, a span beside
     # them each one's own part of it.)
     parts = _solveComponents(q)
@@ -498,7 +499,25 @@ _columnLengths(X::Matrix)::Vector = [norm(view(X, :, j)) for j in axes(X, 2)]
 # Nothing held yet.
 _HeldFactor()::_HeldFactor =
     _HeldFactor(Dict{Int, _HeldBasis}(), nothing, nothing, nothing, 0, 0,
-                nothing, _HeldFactor[])
+                nothing, _HeldFactor[], false)
+
+# What a caller holds is of the side that it was made on, the host or a
+# device, and q's point is made where q is: on the other side it is
+# dropped, the parts' with it. One caller's quadratic comes on both: on a
+# device it is solved there, and on the host beside a wall's span or rule
+# parts (`_hostPoint`, which hands the caller's held on). A slot of a
+# Lagrangian on a device solved without the span and then with it, from
+# one `SolveSetup`, compared the host's columns with the device's held
+# ones, entry by entry; in the other order the device's point was made of
+# the host's bases, and its rounds' errors were a broadcast over arrays of
+# both sides (the restructuring session's finding of 2026-12-31).
+function _heldOn!(held::_HeldFactor, q::Quadratic)::Nothing
+    there = _isOnDevice(q)
+    held.device == there && return nothing
+    _forget!(held, nothing)
+    held.device = there
+    return nothing
+end
 
 # The number of q's stored columns that are not equalities' (the dimension
 # of the equalities' subspace beside it is the package's `_directionCount`).

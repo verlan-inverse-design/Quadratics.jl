@@ -1769,6 +1769,38 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the merged solve: one setup with the span and without it \
+          ($(B.name), $T)" for B in BACKENDS, T in machineTypes(B)
+    # A slot solved without the wall's span and then with it, and in the
+    # other order, from one `SolveSetup`. A quadratic on a device is solved
+    # there without a span and on the host beside one, and what the setup
+    # holds from one side is not the other's (`_heldOn!`): both orders
+    # threw on a device (the restructuring session's finding of
+    # 2026-12-31). Each solve and its columns are right as those of a setup
+    # of their own are.
+    merged = DirectSolve(T; merged = true, statusCounts = false)
+    own = Xoshiro(89)
+    for spanFirst in (false, true)
+        L, v = wallLagrangian(Xoshiro(67), T, B.to; sign = -1)
+        slot, setup = L.evalSlots[1], SolveSetup()
+        ref = heldReference(slot.quadratic)
+        wall = B.to(reshape(copy(v), :, 1))
+        for w in (spanFirst ? (wall, nothing) : (nothing, wall))
+            stationary, _ = solve!(L, 1; method = merged, setup, wall = w)
+            @test setup.setup isa Quadratics._MergedSetup
+            @test haskey(stationary.details, :merged)
+            @test stationary.status === :converged
+            @test mergedError(moments(L, 1)[1], onS(ref), T) <= 16
+            G = B.to(rnd(own, T, L.objective.n, 3))
+            Z = similar(G)
+            columns = solve!(Z, L, 1, G; method = merged, setup)
+            @test columns.status === :converged
+            @test mergedError(Z, fieldsOnS(ref, Array(G)), T) <= 16
+        end
+    end
+end
+
+DEBUGGING &&
 @testset "the merged solve: what a kept setup answers ($(B.name), $T)" for
         B in BACKENDS, T in machineTypes(B)
     rng = Xoshiro(83)

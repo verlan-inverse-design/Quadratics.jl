@@ -50,7 +50,8 @@ end
 # columns, and the last point, whose raised rows the next starts from.
 # `made`, `served`: how often the factor was made and how often it served as
 # it was. `keys`, `parts`: for groups in sets that share no row, the sets
-# and what is held of each.
+# and what is held of each. `device`: whether what is held was made on a
+# device; on the other side none of it serves (`_heldOn!`).
 mutable struct _HeldFactor
     const bases::Dict{Int, _HeldBasis}
     beside::Any
@@ -60,6 +61,7 @@ mutable struct _HeldFactor
     served::Int
     keys::Any
     parts::Vector{_HeldFactor}
+    device::Bool
 end
 
 # A system solved in the wide type by refinement on a factorization of its
