@@ -20,8 +20,10 @@
 # programs, read from that file without its testsets), in the four machine
 # types, with the quadratic's own right-hand side and with columns, at the
 # method's rounds, without rounds and with three, with and without the
-# status's counts, and a few of many rows, where the products in the wide
-# type run in pieces on the threads.
+# status's counts, a few of many rows, where the products in the wide
+# type run in pieces on the threads, and quadratics beside a wall with the
+# wall's span named (`WALLED=false` in the environment: without those, as
+# the records before 2026-12-31 19:30 are).
 using Serialization
 
 if get(ARGS, 1, "") == "compare"
@@ -94,7 +96,8 @@ function record(name::String, solve::Function)::Nothing
                join(("$key=$(getproperty(merged, key))"
                      for key in (:rounds, :stored, :estimate, :cancellation,
                                  :open, :products, :steps, :widened, :raised,
-                                 :grams, :factor) if haskey(merged, key)), " ")
+                                 :grams, :factor, :span)
+                     if haskey(merged, key)), " ")
         join((name, bitsOf(x), result.status, result.negativeCount,
               result.residual, result.equalityError, result.iterations,
               said), " | ")
@@ -107,15 +110,16 @@ end
 
 # The solves of one quadratic: its own right-hand side and five columns, at
 # the method's rounds, without rounds and with three, and without the
-# status's counts.
-function solves(name::String, q, ::Type{T})::Nothing where {T}
+# status's counts; with `wall`, the wall's span that they name.
+function solves(name::String, q, ::Type{T}; wall = nothing
+                )::Nothing where {T}
     W = rnd(Xoshiro(77), T, q.n, 5)
     for (tag, options) in (("", (;)), (" r0", (; refinementSteps = 0)),
                            (" r3", (; refinementSteps = 3)),
                            (" quiet", (; statusCounts = false)))
         method = DirectSolve(T; merged = true, options...)
-        record(name * tag, () -> solve(q; method))
-        record(name * tag * " W", () -> solve(q, W; method))
+        record(name * tag, () -> solve(q; method, wall))
+        record(name * tag * " W", () -> solve(q, W; method, wall))
     end
     return nothing
 end
@@ -145,6 +149,20 @@ for T in (Float64, ComplexF64, Float32, ComplexF32)
             ("folded", foldedStiffProgram(Xoshiro(3), T, 30)),
             ("unguarded", unguardedProgram(T)))
         solves("$name $T", q, T)
+    end
+end
+# Beside a wall, the least eigenvalue on the equalities' directions at
+# `gap`, with the wall's span named: the least eigenvector, and with it two
+# directions more.
+if get(ENV, "WALLED", "true") == "true"
+    for T in (Float64, ComplexF64, Float32, ComplexF32), n in (24, 36, 60),
+        gap in (1e-6, 1e-10, -1e-6), equalities in (0, 1)
+        rng = Xoshiro(1000 + n + equalities)
+        q = mergedProgramAt(rng, T, n, gap; equalities)
+        least = T.(heldReference(q).vectors[:, 1:1])
+        name = "walled $T n=$n gap=$gap equalities=$equalities"
+        solves(name, q, T; wall = least)
+        solves(name * " span=3", q, T; wall = [least rnd(rng, T, n, 2)])
     end
 end
 # Many rows: the products in the wide type in pieces, on the threads.
