@@ -143,6 +143,21 @@ struct _Count
     reformed::Int
 end
 
+# What `DirectEigen`'s search beside rule parts certifies on its way
+# (src/rules/enclosure.jl; developer notes §6, "A count beside rule parts"):
+# its margin, the first of its shifts below which a certified count found
+# exactly one eigenvalue (nothing until then); the certified count at zero
+# where the search counted there; the largest error ηᵣ of its last system's
+# rule blocks; and how many certified counts it took.
+mutable struct _RuleSearch{RealT<:Real}
+    margin::Union{Nothing, RealT}
+    atZero::Union{Nothing, _Count}
+    error::Float64
+    certified::Int
+end
+_RuleSearch{RealT}() where {RealT} =
+    _RuleSearch{RealT}(nothing, nothing, 0.0, 0)
+
 # The bracket of λ_min that a bisection on counts builds
 # (src/solve/direct/check.jl):
 # lo, below which a certified count found no eigenvalue, hi, below which one

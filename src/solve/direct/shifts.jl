@@ -154,10 +154,13 @@ end
 # §9, "Compile time"): its factorizations and compressions, inferred again
 # at every call site of a caller whose frames the compiler does not cache,
 # took a direct solve's setup from 19 to 100 s to infer for a quadratic of
-# a type not known (§6, "Certified counts").
-function _countBelow(systems::_ShiftedSystems, σ)::_Count
+# a type not known (§6, "Certified counts"). `search`, a search beside rule
+# parts that the count steers (`_RuleSearch`): the count then takes the
+# rules' factorizations as exact (`_steeringCount!`).
+function _countBelow(systems::_ShiftedSystems, σ;
+                     search::Union{Nothing, _RuleSearch} = nothing)::_Count
     count = Base.inferencebarrier(_countBelowAt)
-    return _tallied(systems, count(systems, σ)::_Count)
+    return _tallied(systems, count(systems, σ, search)::_Count)
 end
 
 # A count of `systems`, its bordered matrices formed again added to theirs.
@@ -166,8 +169,9 @@ function _tallied(systems::_ShiftedSystems, c::_Count)::_Count
     return c
 end
 
-function _countBelowAt(systems::_ShiftedSystems, σ)::_Count
-    systems.rules === nothing || return _ruleCountBelow(systems, σ)
+function _countBelowAt(systems::_ShiftedSystems, σ,
+                       search::Union{Nothing, _RuleSearch})::_Count
+    systems.rules === nothing || return _ruleCountBelow(systems, σ; search)
     _, compressed, σᵦ = _shifted(systems, σ,
                                  _subWorkspace(systems.workspace, :count))
     return _inertiaCount(compressed, σᵦ, _threshold(systems),
@@ -211,10 +215,15 @@ function _structureOrNothing(systems::_ShiftedSystems,
     return _Structure(factor, compressed, system)
 end
 
-# The number of A's eigenvalues below a structure's shift, the solve
-# (A − σ)X = rhs through it, and that solve's element type.
+# The number of A's eigenvalues below a structure's shift σ, the solve
+# (A − σ)X = rhs through it, and that solve's element type. (`search` as for
+# `_countBelow`.)
 _inertiaCount(structure::_Structure)::_Count =
     _inertiaCount(structure.compressed, structure.system)
+_inertiaCount(structure::_Structure, σ,
+              search::Union{Nothing, _RuleSearch})::_Count =
+    search === nothing ? _inertiaCount(structure) :
+    _steeringCount!(search, structure.compressed, structure.system, σ)
 _shiftedSolve!(X, structure::_Structure, q, rhs, offsets::Bool,
                workspace::Workspace; again...)::AbstractMatrix =
     _shiftedSolve!(X, structure.factor, structure.compressed,

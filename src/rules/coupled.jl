@@ -164,14 +164,19 @@ end
 # the nearest shift below σ at which it has one: `_shiftNudge` lower, then
 # twice that, and so on (developer notes §11, "A rule block singular at the
 # shift"). Throws the SingularException when ten such shifts have none.
-function _ruleCountBelow(systems::_ShiftedSystems, σ)::_Count
+# `search`: the count steers that search (`_steeringCount!`).
+function _ruleCountBelow(systems::_ShiftedSystems, σ;
+                         search::Union{Nothing, _RuleSearch} = nothing
+                         )::_Count
+    atZero = iszero(σ)
     work = _subWorkspace(systems.workspace, :count)
     step = _shiftNudge(systems, σ)
     for attempt in 1:10
         factor, compressed, σᵦ = _shiftedRules(systems, σ, work)
         try
             system = _coupledSystem(systems, factor, compressed, σᵦ, σ, work)
-            return _inertiaCount(compressed, system)
+            return search === nothing ? _inertiaCount(compressed, system) :
+                   _steeringCount!(search, compressed, system, σ; atZero)
         catch err
             err isa SingularException || rethrow()
         end
@@ -445,8 +450,11 @@ end
 # among them, and for what the errors do to Z (`_coupledFormation`). Where a
 # rule block is too near singular, the count is its value and nothing
 # bounds it.
-function _inertiaCount(compressed::_Compressed,
-                       system::_CoupledSystem)::_Count
+#   steering: the count that a search steers by, which takes the rules'
+#     factorizations as exact: no more solves, and certain up to the
+#     eigenvalue as the search needs it, but no certificate (`_RuleSearch`).
+function _inertiaCount(compressed::_Compressed, system::_CoupledSystem;
+                       steering::Bool = false)::_Count
     system.counted || throw(RuleUnsupportedError(
         "counts", "a rule block solved by MINRES (its rule has no " *
         "factorization) gives no count"))
@@ -456,7 +464,8 @@ function _inertiaCount(compressed::_Compressed,
         "nothing; the solves still hold"))
     offset = system.package.negativeRest + system.negativeRules -
              count(>(0), compressed.Λhost)
-    relative = system.errors .* _ruleInverseNorm.(system.rules)
+    relative = steering ? Float64[] :
+               system.errors .* _ruleInverseNorm.(system.rules)
     if !all(<=(1 / 2), relative)
         value = isempty(system.B) ? 0 : _negativeInertia(system.B).value
         return _Count(value + offset, 0, length(compressed.d))
@@ -473,7 +482,8 @@ end
 # factorization does to that. Each column of Z solves with R(ϑ_eff) − σ + Δ,
 # ‖Δ‖ ≤ ηᵣ, and so WᴴZ is off by Z*ᴴΔZ, Z* the exact solves, entry (i, j)
 # by at most ηᵣ‖zᵢ‖‖zⱼ‖/(1 − ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖): the lengths of Z's
-# columns and that factor, `relative` the products ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖.
+# columns and that factor, `relative` the products ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖;
+# none of it where `relative` is empty (a count that steers).
 function _coupledFormation(system::_CoupledSystem,
                            relative::Vector{Float64})::_Formation
     f = system.package.formation
