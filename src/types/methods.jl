@@ -15,6 +15,23 @@ abstract type SolveMethod end
 # that keep a rule's reduced parameter proper (developer notes §11).
 const _RULE_SCHUR_LIMIT = 2048
 
+# The defaults of `DirectEigen`'s limits for its search on merged points
+# (src/solve/merged/eigen.jl; developer notes §6, "The least eigenvalue by
+# merged points", *The limits*).
+#   raisedRows: the most rows that a shift's point raises; beyond, the
+#     shift has no point. Their system is dense in the wide type: 2.3 s for
+#     900 rows, 0.6 s for 600. A search's shifts have at most p₊ + p entries
+#     of the diagonal below them, and no measured one came near it.
+#   openReach: how far beside an eigenvalue the search counts once a count
+#     has stayed open, in the certificate's interval there: 0.45 of the
+#     resolution (`_acceleratedSearch`) is then 1.125 of it, just outside
+#     what the certificate leaves open.
+#   clusterColumns: the most columns of the block that takes a cluster
+#     (`_enclosure`), a cost alone. Of 472 enclosures two took a block, of
+#     two columns, and three from another vector.
+const _EIGEN_LIMITS = (; raisedRows = 1024, openReach = 2.5,
+                       clusterColumns = 8)
+
 # The options of the direct solve. Constructor, defaults and documentation:
 # src/solve/methods.jl.
 struct DirectSolve <: SolveMethod
@@ -217,21 +234,32 @@ struct DirectEigen <: EigenMethod
     # as DirectSolve's.
     merged::Bool
     amplification::Float64
+    # The limits of that search (`_EIGEN_LIMITS` has their defaults).
+    raisedRows::Int
+    openReach::Float64
+    clusterColumns::Int
     function DirectEigen(tolerance::Real, maxBisections::Integer,
                          inverseIterations::Integer, smallDiagonal::Real,
                          coreTolerance::Real,
                          pointwise::PointwiseFactorization,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                          smallPivot::Real = 0.0, merged::Bool = false,
-                         amplification::Real = Inf)::DirectEigen
+                         amplification::Real = Inf,
+                         raisedRows::Integer = _EIGEN_LIMITS.raisedRows,
+                         openReach::Real = _EIGEN_LIMITS.openReach,
+                         clusterColumns::Integer =
+                             _EIGEN_LIMITS.clusterColumns)::DirectEigen
         _checkNonnegative(; tolerance, maxBisections, inverseIterations,
                           smallDiagonal, coreTolerance, ruleSchurLimit,
-                          smallPivot)
+                          smallPivot, raisedRows, openReach)
         amplification >= 2 || throw(ArgumentError(
             "amplification must be at least 2, got $amplification"))
+        clusterColumns >= 1 || throw(ArgumentError(
+            "clusterColumns must be at least 1, got $clusterColumns"))
         return new(tolerance, maxBisections, inverseIterations,
                    smallDiagonal, coreTolerance, pointwise, ruleSchurLimit,
-                   smallPivot, merged, amplification)
+                   smallPivot, merged, amplification, raisedRows, openReach,
+                   clusterColumns)
     end
 end
 

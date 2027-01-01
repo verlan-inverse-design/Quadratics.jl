@@ -348,7 +348,8 @@ ConjugateGradient(T::Type{<:Number} = Float64;
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
                 smallDiagonal, smallPivot, coreTolerance, pointwise,
-                ruleSchurLimit, merged, amplification)
+                ruleSchurLimit, merged, amplification, raisedRows,
+                openReach, clusterColumns)
 
 The direct eigenvalue method (developer notes §6): Haynsworth inertia counts,
 `count(σ)` the number of eigenvalues of A below the shift σ, from the same
@@ -410,7 +411,14 @@ so, and whether the bracket is `resolved` to `tolerance`; the shifts
 `declined`; and `one`, the largest shift found to have one eigenvalue below
 it. `amplification = Inf` bounds a point's rows as `DirectSolve`'s does its
 own; without a bound a point raises only the rows whose dᵢ − σ is not
-positive, or not told from zero. What these points do not serve goes to the
+positive, or not told from zero. The search's limits are options too:
+`raisedRows = 1024`, the most rows that a shift's point raises (their system
+is dense in the extended precision, 0.6 s at 600 rows and 2.3 s at 900), a
+shift beyond it having no point; `openReach = 2.5`, how far beside an
+eigenvalue the search counts once a count has stayed open, in the
+certificate's interval there (the two counts beside a settled quotient then
+fall just outside it); and `clusterColumns = 8`, the most columns of the
+block that encloses a cluster. What these points do not serve goes to the
 bordered systems, with their result: rule parts, a block plan's chunks, an
 element type beyond Float32, Float64 and their complex types, a quadratic
 without factor columns, one with couplings whose counts are not certified
@@ -424,10 +432,15 @@ function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      pointwise = PointwiseFactorization(),
                      ruleSchurLimit = _RULE_SCHUR_LIMIT,
                      smallPivot = 0.0, merged = false,
-                     amplification = Inf)::DirectEigen
+                     amplification = Inf,
+                     raisedRows = _EIGEN_LIMITS.raisedRows,
+                     openReach = _EIGEN_LIMITS.openReach,
+                     clusterColumns = _EIGEN_LIMITS.clusterColumns
+                     )::DirectEigen
     return DirectEigen(tolerance, maxBisections, inverseIterations,
                        smallDiagonal, coreTolerance, pointwise,
-                       ruleSchurLimit, smallPivot, merged, amplification)
+                       ruleSchurLimit, smallPivot, merged, amplification,
+                       raisedRows, openReach, clusterColumns)
 end
 
 """

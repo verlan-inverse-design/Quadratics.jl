@@ -9,6 +9,7 @@
 # the columns' factor that those points keep between them. `wall`: the
 # wall's span, or nothing. `counting`: the options of the points and of
 # their counts, as a definite check by the merged counts names them.
+# `raisedRows`, `openReach`: the search's limits, its method's.
 # `last`: the last point made; `stacked`, `dense`: what the counts in the
 # wide type stand on, made when a count first asks (`_stackedColumns`,
 # `_denseCount!`). The three are of types known only when they are made.
@@ -22,6 +23,8 @@ mutable struct _EigenPoints{TQ<:Quadratic, TC<:Union{Nothing, NamedTuple},
     const held::_HeldFactor
     const wall::TW
     const counting::InertiaCount
+    const raisedRows::Int
+    const openReach::Float64
     last::Any
     stacked::Any
     dense::Any
@@ -37,7 +40,7 @@ mutable struct _EigenPoints{TQ<:Quadratic, TC<:Union{Nothing, NamedTuple},
     declined::Vector{Pair{Float64, Symbol}}    # shifts without a point
 end
 _EigenPoints(q::Quadratic, columns, held::_HeldFactor, wall,
-             counting::InertiaCount)::_EigenPoints =
-    _EigenPoints(q, columns, held, wall, counting, nothing, nothing, nothing,
-                 0.0, 0.0, false, 0, 0, 0, 0, 0, 0,
-                 Pair{Float64, Symbol}[])
+             counting::InertiaCount, method::DirectEigen)::_EigenPoints =
+    _EigenPoints(q, columns, held, wall, counting, method.raisedRows,
+                 method.openReach, nothing, nothing, nothing, 0.0, 0.0,
+                 false, 0, 0, 0, 0, 0, 0, Pair{Float64, Symbol}[])

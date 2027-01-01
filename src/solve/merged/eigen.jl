@@ -180,7 +180,7 @@ function _enclosure(q::Quadratic{T}, w::AbstractVecOrMat;
         gap *= _GAP_LADDER.step
     end
     (β === nothing && K == 1 && least !== nothing &&
-     last(least) <= _EIGEN_LIMITS.clustered) ||
+     last(least) <= method.clusterColumns) ||
         return _enclosed(ritz, β, tries, misses)
     σ, K = least
     W = _blockNear(points, method, RealT(first(ritz.θ)), K)
@@ -249,21 +249,6 @@ end
 # The points at the shifts
 # =============================================================================
 
-# The limits of the points and of what reads them.
-#   raised: the most rows that a shift's point raises, and :dense beyond.
-#     Their system is dense in the wide type: 2.3 s for 900 rows, 0.6 s for
-#     600 (developer notes §9, "The least eigenvalue by merged points").
-#     A search's shifts have at most p₊ + p entries of the diagonal below
-#     them, and no measured one came near it.
-#   reach: how far beside an eigenvalue the search counts once a count has
-#     stayed open, in the certificate's interval there: 0.45 of the
-#     resolution (`_acceleratedSearch`) is then 1.125 of it, just outside
-#     what the certificate leaves open.
-#   clustered: the most columns of the block that takes a cluster
-#     (`_enclosure`), a cost alone. Of 472 enclosures two took a block, of
-#     two columns, and three from another vector.
-const _EIGEN_LIMITS = (; raised = 1024, reach = 2.5, clustered = 8)
-
 # What the points of a working quadratic share, or nothing where its
 # columns have no factor.
 function _eigenPoints(q::Quadratic{T}, method::DirectEigen, wall,
@@ -274,11 +259,12 @@ function _eigenPoints(q::Quadratic{T}, method::DirectEigen, wall,
     # (The points of shifted quadratics keep the last one in what is held,
     # `_mergedPoint`: a caller's own is for its solves' points.)
     _sharesColumns(q, wall) ||
-        return _EigenPoints(q, nothing, _HeldFactor(), wall, counting)
+        return _EigenPoints(q, nothing, _HeldFactor(), wall, counting,
+                            method)
     held = something(held, _HeldFactor())
     columns = _shiftColumns(q, held)
     columns === nothing && return nothing
-    return _EigenPoints(q, columns, held, wall, counting)
+    return _EigenPoints(q, columns, held, wall, counting, method)
 end
 
 # Whether a search is the way to the least eigenvalue: with factor columns
@@ -318,7 +304,7 @@ end
 
 # The point of A − σ, or why there is none. (More rows raised than the
 # merged solve's half where there are few, and fewer where there are many:
-# `_EIGEN_LIMITS`.)
+# the method's `raisedRows`.)
 function _pointAt!(points::_EigenPoints, σ::Real)::Any
     (; quadratic, columns, held, wall, counting) = points
     (; amplification) = counting
@@ -330,7 +316,7 @@ function _pointAt!(points::_EigenPoints, σ::Real)::Any
         (; setup, W, f, form, d) = columns
         point = _factoredPoint(setup, d .- eltype(d)(σ), W, f; amplification,
                                from = points.last, form,
-                               most = min(quadratic.n, _EIGEN_LIMITS.raised))
+                               most = min(quadratic.n, points.raisedRows))
     end
     if point isa Symbol
         push!(points.declined, Float64(σ) => point)
@@ -363,10 +349,10 @@ function _weighed!(points::_EigenPoints, point, y::AbstractMatrix
 end
 
 # How near a shift the last certificate decides an eigenvalue, with the
-# margin of `_EIGEN_LIMITS`. A change of norm c of the quadratic scaled by D̂
-# is one of c·yᴴD̂y of a unit vector y's eigenvalue.
+# margin of the method's `openReach`. A change of norm c of the quadratic
+# scaled by D̂ is one of c·yᴴD̂y of a unit vector y's eigenvalue.
 _reach(points::_EigenPoints)::Float64 =
-    _EIGEN_LIMITS.reach * points.interval * points.weight
+    points.openReach * points.interval * points.weight
 
 # =============================================================================
 # The counts at the shifts

@@ -256,6 +256,32 @@ end
     plain = Quadratics._withoutMerged(
         DirectEigen(; merged = true, tolerance = 1e-9))
     @test !plain.merged && plain.tolerance == 1e-9
+    # The search's limits are options, which the method's copy keeps.
+    @test_throws ArgumentError DirectEigen(; raisedRows = -1)
+    @test_throws ArgumentError DirectEigen(; openReach = -1)
+    @test_throws ArgumentError DirectEigen(; clusterColumns = 0)
+    limits = Quadratics._withoutMerged(DirectEigen(
+        ; merged = true, raisedRows = 7, openReach = 3, clusterColumns = 2))
+    @test (limits.raisedRows, limits.openReach, limits.clusterColumns) ==
+          (7, 3.0, 2)
+    # A search whose points raise a row: with no row allowed those shifts
+    # have no point (the check is the bordered systems' where that leaves
+    # no certified count), and the bracket holds the eigenvalue either way.
+    # The reach that a search reports is its option's multiple.
+    q = eigenProgramAt(Xoshiro(7), Float64, 60, 1e-2; decades = 2,
+                       negative = 0)
+    λ = first(heldReference(q).values)
+    searched(; limits...) = definiteCheck(
+        q; method = DirectEigen(; merged = true, limits...))
+    taken = searched()
+    @test taken.details.merged.raised >= 1
+    none = searched(; raisedRows = 0)
+    @test !haskey(none.details, :merged) ||
+          (none.details.merged.raised == 0 &&
+           !isempty(none.details.merged.declined))
+    @test big(none.bracket[1]) <= λ <= big(none.bracket[2])
+    @test searched(; openReach = 5).details.merged.reach ==
+          2 * taken.details.merged.reach > 0
 end
 
 # Into a caller's vector, and at a Lagrangian's slot with the wall
@@ -311,10 +337,15 @@ end
                                            support = [k]) for k in 1:2],
                         blockSizes = [20, 20])
     q, λ = B.to(host), first(heldReference(host).values)
-    e = Quadratics._enclosure(q, definiteCheck(
-        q; method = DirectEigen(T; merged = true)).w)
+    w = definiteCheck(q; method = DirectEigen(T; merged = true)).w
+    e = Quadratics._enclosure(q, w)
     @test e.status === :enclosed && e.columns == 2
     @test e.lo <= λ <= e.hi
+    # With one column allowed for a cluster no block is taken: the upper
+    # end alone.
+    single = Quadratics._enclosure(q, w; method = DirectEigen(
+        T; merged = true, clusterColumns = 1))
+    @test single.status === :open && λ <= single.hi
     # No count is certified beside rule parts: the upper end alone.
     ruled = B.to(ruleQuadratic(rng, T; first(RULE_SHAPES)..., shift = 6.0))
     @test Quadratics._enclosure(ruled, B.to(rnd(rng, T, ruled.n))).status ===
