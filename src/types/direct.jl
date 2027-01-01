@@ -86,6 +86,10 @@ end
 # for a border), and each product term (L, R, columns) of a coupled system's
 # rule blocks (W, Z) taken off B at `columns`, L and R as the working
 # precision formed them. `workspace` holds the bound's scratch arrays.
+# `solveErrors`: for each rule block of a coupled system (ζ, η), the norms of
+# Z's columns and what the block's factorization may be off by, which put
+# the matrix of the stored rule within η ζζᵀ of the pieces' (src/rules/
+# coupled.jl); none for the others.
 struct _Formation{TC, TM, TL, RealT}
     compressed::TC
     σ::RealT
@@ -101,7 +105,10 @@ struct _Formation{TC, TM, TL, RealT}
     # The rows in runs where the matrix was formed so (`_rowRuns`), and
     # nothing where by whole arrays: its bound's products go the same way.
     runs::Union{Nothing, _RowRuns}
+    solveErrors::Vector{Any}
 end
+# The pieces of a matrix that no rule block enters.
+_Formation(pieces::Vararg{Any, 10})::_Formation = _Formation(pieces..., Any[])
 
 # The bordered system of A − σI: the coordinates of S stay in the system and
 # those of S̄ are eliminated through the diagonal (src/solve/bordered.jl).
@@ -123,7 +130,9 @@ end
 # system (src/solve/bordered.jl; developer notes §6, "Certified counts"):
 # `value`, the count from its factorization, and bounds `low` ≤ the count ≤
 # `high` that hold for the bordered matrix of the stored pieces (`_Formation`;
-# as stored, without them), both `value` where its inertia is certified;
+# as stored, without them) and, beside rule parts, for every error that the
+# rules' factorizations may have made (`_CoupledSystem`'s `errors`), both
+# `value` where its inertia is certified;
 # `reformed`, how many of the bordered matrices behind it were formed again
 # in the extended precision where the working precision's certificate
 # failed ("The revision: B formed again").
@@ -194,7 +203,9 @@ end
 # factorization and compression when they hold at every shift (no couplings
 # among package blocks, or pairs only: (factor or nothing, compressed));
 # each rule term's norms that no parameter changes (`_RuleNorms`), for its
-# norm at every shift's reduced parameter; and the package coordinates that
+# norm at every shift's reduced parameter; `sizes`, a bound of each rule
+# term's ‖R(ϑ) + D_x‖, its parameter and its block's rows of D before any
+# elimination, for the scale of its errors; and the package coordinates that
 # join the small set where a method's `ruleSchurLimit` allows it
 # (`_forcedRows`): nothing where no rule needs them, and otherwise
 # (; rows, count, rules), the device mask of the rows, their number, and the
@@ -207,6 +218,7 @@ struct _RuleBase{TM, TG, TD, TF}
     diagonals::TD
     fixedPackage::TF
     norms::Vector{_RuleNorms}
+    sizes::Vector{Float64}
     forced::Union{Nothing, NamedTuple}
 end
 
@@ -239,8 +251,10 @@ end
 # (n + 1) × columns, for the gathers through the sentinel n + 1), the coupled
 # matrix B = B₀ − Σᵣ WᵣᴴZᵣ equilibrated, Σᵣ i₋(R(ϑ_eff) − σ), the number
 # of pivots the rules' factorizations perturbed (a count is certified only
-# when it is 0), and B's LU factorization once a solve has made it, as for
-# a _BorderedSystem.
+# when it is 0), what each rule block's R(ϑ_eff) − σ may be off by, ηᵣ, for
+# the counts' certificate (`_ruleBlockError`; empty where a block was solved
+# by MINRES and there is no count), and B's LU factorization once a solve
+# has made it, as for a _BorderedSystem.
 struct _CoupledSystem{BS<:_BorderedSystem, PS<:_Partition, TR, TV, TB, RealT}
     package::BS
     partition::PS
@@ -251,6 +265,7 @@ struct _CoupledSystem{BS<:_BorderedSystem, PS<:_Partition, TR, TV, TB, RealT}
     negativeRules::Int
     perturbed::Int
     counted::Bool        # every rule block factored (not solved by MINRES)
+    errors::Vector{Float64}
     factorization::Base.RefValue{Union{Nothing, LUFactorization}}
 end
 

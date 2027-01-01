@@ -567,7 +567,8 @@ function _innerSystem(system::_CoupledSystem,
     return _CoupledSystem(system.package, system.partition, blocks,
                           system.vectors, system.B, system.equilibration,
                           system.negativeRules, system.perturbed,
-                          system.counted, system.factorization)
+                          system.counted, system.errors,
+                          system.factorization)
 end
 
 # The port products of the elimination per column of a solve or of the

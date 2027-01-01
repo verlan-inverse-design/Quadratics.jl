@@ -57,7 +57,7 @@ function _ruleShiftedSystems(q::Quadratic{T}, method, workspace::Workspace,
     factorizationError = Ref(0.0)
     coreRank = Ref(-1)
     base = _ruleBase(q, method, workspace, pairs, onPairs, normA, scale,
-                     factorizationError, coreRank, norms)
+                     factorizationError, coreRank, norms, ruleNorms)
     _checkCountable(q, method, base)
     return _ShiftedSystems(q, method, workspace, pairs, onPairs, nothing,
                            normA, scale, dMax, factorizationError, coreRank,
@@ -66,11 +66,13 @@ end
 
 # What does not depend on the shift: the rule rows and their mask, the
 # coupling vectors, the rule blocks' rows of D, the package's compression
-# when it holds at every shift, the rules' kept norms `norms`, and the rows
-# that keep reduced parameters proper (`_forcedRows`).
+# when it holds at every shift, the rules' kept norms `norms`, the blocks'
+# sizes from their bounds `ruleNorms`, and the rows that keep reduced
+# parameters proper (`_forcedRows`).
 function _ruleBase(q::Quadratic{T}, method, workspace::Workspace, pairs,
                    onPairs, normA, scale, factorizationError, coreRank,
-                   norms::Vector{_RuleNorms})::_RuleBase where {T}
+                   norms::Vector{_RuleNorms},
+                   ruleNorms::Vector)::_RuleBase where {T}
     RealT = real(T)
     structure = q.ruleStructure
     rows = [blockRange(q.layout, _termBlock(term, "the direct methods"))
@@ -95,6 +97,8 @@ function _ruleBase(q::Quadratic{T}, method, workspace::Workspace, pairs,
     end
     diagonals = q.D === nothing ? nothing :
                 [q.D.diag[range] for range in rows]
+    sizes = Float64.(ruleNorms)
+    diagonals === nothing || (sizes .+= Float64.(_maxAbs.(diagonals)))
     fixedPackage = nothing
     if q.pointwise === nothing || _shiftInvariant(q)
         factor = q.pointwise === nothing ? nothing :
@@ -109,7 +113,7 @@ function _ruleBase(q::Quadratic{T}, method, workspace::Workspace, pairs,
         fixedPackage = (factor, compressed)
     end
     return _RuleBase(rows, mask, G, columnOf, diagonals, fixedPackage, norms,
-                     _forcedRows(q))
+                     sizes, _forcedRows(q))
 end
 
 # The compression of q's factor groups beside the package's diagonal (in the
@@ -290,12 +294,16 @@ function _coupledSystem(systems::_ShiftedSystems, factor, compressed, σᵦ, σ,
         sum(block -> ruleInertia(block.factorization)[2], blocks; init = 0)
     perturbed = sum(block -> perturbedPivots(block.factorization), blocks;
                     init = 0)
-    error = maximum(block -> _ruleSolveError(q, block, σ,
-                                             base.norms[block.index]),
-                    blocks; init = 0.0)
-    systems.factorizationError[] = max(systems.factorizationError[], error)
+    solveErrors = Float64[_ruleSolveError(q, block, σ,
+                                          base.norms[block.index])
+                          for block in blocks]
+    systems.factorizationError[] = maximum(
+        solveErrors; init = systems.factorizationError[])
+    errors = !counted ? Float64[] :
+             Float64[_ruleBlockError(q, base, block, Vpad, inverse, σ, β)
+                     for (block, β) in zip(blocks, solveErrors)]
     return _CoupledSystem(package, part, blocks, Vpad, B, equilibration,
-                          negativeRules, perturbed, counted,
+                          negativeRules, perturbed, counted, errors,
                           _noFactorization())
 end
 
@@ -426,11 +434,17 @@ end
 # Haynsworth: the package's negative pivots on S̄, the rules' negative
 # eigenvalues at their reduced parameters, those of B, less i₊(Λ). A count
 # from a factorization that perturbed pivots is that of a nearby matrix and
-# certifies nothing: it throws. B's inertia is certified as a bordered
-# system's (`_negativeInertia`), for the matrix of its pieces: B₀'s, and
-# each rule block's WᴴZ as W and Z were formed (`_coupledFormation`); the
-# rules' counts, their reduced parameters and their solves Z are their
-# factorizations' (developer notes §6, "The bordered matrix's formation").
+# certifies nothing: it throws.
+#
+# The count is certified for every error that the rules' factorizations may
+# have made, ηᵣ on R(ϑ_eff) − σ (`errors`; developer notes §6, "A count
+# beside rule parts"). A rule's own count holds where its block is farther
+# from singular than that, ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖ at most a half as in
+# `_certified`; B's inertia is then certified as a bordered system's
+# (`_negativeInertia`) for the matrix of its pieces, each rule block's WᴴZ
+# among them, and for what the errors do to Z (`_coupledFormation`). Where a
+# rule block is too near singular, the count is its value and nothing
+# bounds it.
 function _inertiaCount(compressed::_Compressed,
                        system::_CoupledSystem)::_Count
     system.counted || throw(RuleUnsupportedError(
@@ -440,24 +454,38 @@ function _inertiaCount(compressed::_Compressed,
         "counts", "a rule's factorization perturbed $(system.perturbed) " *
         "pivots, so its inertia is that of a nearby matrix and certifies " *
         "nothing; the solves still hold"))
-    negativeB = isempty(system.B) ? _Count(0) :
-                _negativeInertia(system.B, _coupledFormation(system),
-                                 system.equilibration)
-    return _offsetCount(negativeB,
-                        system.package.negativeRest + system.negativeRules -
-                        count(>(0), compressed.Λhost))
+    offset = system.package.negativeRest + system.negativeRules -
+             count(>(0), compressed.Λhost)
+    relative = system.errors .* _ruleInverseNorm.(system.rules)
+    if !all(<=(1 / 2), relative)
+        value = isempty(system.B) ? 0 : _negativeInertia(system.B).value
+        return _Count(value + offset, 0, length(compressed.d))
+    end
+    isempty(system.B) && return _Count(offset)
+    return _offsetCount(_negativeInertia(system.B,
+                                         _coupledFormation(system, relative),
+                                         system.equilibration), offset)
 end
 
 # The pieces of a coupled system's B before its equilibration
 # (`_Formation`): the package's B₀, and each rule block's (WᴴZ + ZᴴW)/2
-# taken off it over all of B's rows.
-function _coupledFormation(system::_CoupledSystem)::_Formation
+# taken off it over all of B's rows; and what the error ηᵣ of its
+# factorization does to that. Each column of Z solves with R(ϑ_eff) − σ + Δ,
+# ‖Δ‖ ≤ ηᵣ, and so WᴴZ is off by Z*ᴴΔZ, Z* the exact solves, entry (i, j)
+# by at most ηᵣ‖zᵢ‖‖zⱼ‖/(1 − ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖): the lengths of Z's
+# columns and that factor, `relative` the products ηᵣ‖(R(ϑ_eff) − σ)⁻¹‖.
+function _coupledFormation(system::_CoupledSystem,
+                           relative::Vector{Float64})::_Formation
     f = system.package.formation
     rows = 1:size(system.B, 1)
     products = Any[f.products;
                    [(block.W, block.Z, rows) for block in system.rules]]
+    solveErrors = Any[(vec(_onHost(sqrt.(sum(abs2, block.Z; dims = 1)))),
+                       η / (1 - ρ))
+                      for (block, η, ρ) in zip(system.rules, system.errors,
+                                               relative)]
     return _Formation(f.compressed, f.σ, f.small, f.loose, f.S, f.dS, f.terms,
-                      products, f.workspace, f.runs)
+                      products, f.workspace, f.runs, solveErrors)
 end
 
 # The two halves of a solve (A − σ)X = rhs (`_borderedSolve!`) through a
@@ -933,4 +961,53 @@ function _ruleSolveError(q::Quadratic, block::_RuleBlockSystem, σ::Real,
     scale = _ruleNormBound(term.rule, block.ϑ, _typedPrototype(q), norms) *
             norm(z) + norm(w)
     return scale > 0 ? Float64(residual / scale) : 0.0
+end
+
+# What a rule block's R(ϑ_eff) − σ may be off by, η, for the certificate of
+# a count (developer notes §6, "A count beside rule parts"): its
+# factorization's backward error β (`_ruleSolveError`) and the rounding of
+# the reduced parameter, a sum per pixel over the coordinates that touch it
+# with three operations a term, the parameter's own, D's and the shift's,
+#
+#     η = (β + (w + 4)u)(‖R(ϑ) + D_x‖ + |σ| + c),
+#
+# w the most coordinates that touch a pixel and c the magnitudes of what the
+# eliminations add, the largest sum over a pixel of (Σⱼ ‖Lⱼ‖|vⱼ[k]|)²/|dₖ − σ|
+# over the coupling vectors vⱼ of the block's ports. `inverse`: the padded
+# inverse diagonal. The coupling vectors and the diagonal are taken as the
+# pointwise part's factorization gave them, as a count beside couplings
+# takes its pieces.
+function _ruleBlockError(q::Quadratic{T}, base::_RuleBase,
+                         block::_RuleBlockSystem, Vpad, inverse, σ::Real,
+                         β::Float64)::Float64 where {T}
+    (; rule, touching) = block
+    closure = 0.0
+    if !isempty(block.columns)
+        norms, like = base.norms[block.index], _typedPrototype(q)
+        reach = fill!(similar(inverse), 0)
+        for (c, J) in zip(block.columns, block.ports)
+            j = _portOf(J, _ruleRealFic(rule))
+            ν = j == 1 ? one(real(T)) :
+                real(T)(_portNorm(rule, block.ϑ, j, like, norms))
+            reach .+= ν .* abs.(view(Vpad, :, c))
+        end
+        closure = Float64(_maxAbs(_pixelSums(touching, reach, reach,
+                                             abs.(inverse), 1)))
+    end
+    return (β + (size(touching, 2) + 4) * _boundRoundoff(T)) *
+           (base.sizes[block.index] + abs(Float64(σ)) + closure)
+end
+
+# An estimate of ‖(R(ϑ_eff) − σ)⁻¹‖ for a rule block, from solves with its
+# factorization (`_normEstimate`); Inf where that is singular.
+function _ruleInverseNorm(block::_RuleBlockSystem)::Float64
+    T = eltype(block.Z)
+    return try
+        Float64(_normEstimate(block.Z, length(block.rows), T <: Real) do X
+            ldiv!(similar(X), block.factorization, X)
+        end)
+    catch err
+        err isa SingularException || rethrow()
+        Inf
+    end
 end

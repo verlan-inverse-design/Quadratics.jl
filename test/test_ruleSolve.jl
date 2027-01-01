@@ -38,6 +38,97 @@ end
     end
 end
 
+# An operator rule around another whose factorization reports the backward
+# error `error`, or its inner one's where that is nothing, and which counts
+# its factorizations in `made`: for what the counts beside rule parts make
+# of the errors. Its products are not known to hold in the wide type
+# (`_wideProducts`), as a user's rule's are not.
+struct ReportingRule{TR} <: OperatorRule
+    inner::TR
+    error::Union{Nothing, Float64}
+    made::Base.RefValue{Int}
+end
+struct ReportingFactorization{F}
+    inner::F
+    error::Union{Nothing, Float64}
+end
+Quadratics.applyOperator!(Y, rule::ReportingRule, X) =
+    Quadratics.applyOperator!(Y, rule.inner, X)
+Quadratics.operatorNormBound(rule::ReportingRule) =
+    Quadratics.operatorNormBound(rule.inner)
+Quadratics.hasRuleFactorization(::ReportingRule) = true
+function Quadratics.ruleFactorization(rule::ReportingRule, ϑ, σ)
+    rule.made[] += 1
+    return ReportingFactorization(ruleFactorization(rule.inner, ϑ, σ),
+                                  rule.error)
+end
+LinearAlgebra.ldiv!(Y, F::ReportingFactorization, X) = ldiv!(Y, F.inner, X)
+Quadratics.ruleInertia(F::ReportingFactorization) =
+    Quadratics.ruleInertia(F.inner)
+Quadratics.perturbedPivots(F::ReportingFactorization) =
+    Quadratics.perturbedPivots(F.inner)
+Quadratics.backwardError(F::ReportingFactorization) =
+    F.error === nothing ? Quadratics.backwardError(F.inner) : F.error
+Adapt.adapt_structure(to, rule::ReportingRule) =
+    ReportingRule(adapt(to, rule.inner), rule.error, rule.made)
+denseRule(rule::ReportingRule, ϑ, W = nothing) = denseRule(rule.inner, ϑ, W)
+
+# q, whose one rule is an operator's, with that rule reporting, and the
+# number of its factorizations.
+function reportingRule(q::Quadratic{T}; error = nothing)::Tuple where {T}
+    term, made = only(q.rules), Ref(0)
+    rules = RuleTerm(term.blocks, ReportingRule(term.rule, error, made),
+                     term.ϑ)
+    return Quadratic{T}(q, q.c, q.b, q.D, q.lowRank, q.couplings, q.offsets,
+                        [rules]), made
+end
+
+@testset "counts beside rule parts hold for the rules' errors: \
+          $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    rng, RealT = Xoshiro(503), real(T)
+    for shape in RULE_SHAPES
+        qc = ruleQuadratic(rng, T; shape...)
+        q = B.to(qc)
+        values = exactly(() -> heldReference(qc).values, T)
+        scale = maximum(abs, values)
+        systems = Quadratics._ShiftedSystems(q, DirectEigen(T), Workspace())
+        # Down to the couplings' and the compression's own rounding, a count
+        # that is certain is the count, however near an eigenvalue; and far
+        # from every eigenvalue it is certain.
+        for λ in values, k in (8, 64, 1e3, 1e5, 1e8), side in (-1, 1)
+            σ = RealT(λ + side * k * ε(T) * scale)
+            count = Quadratics._countBelow(systems, σ)
+            @test count.low <= sum(values .< σ) <= count.high
+        end
+        for (below, above) in zip(values, values[2:end])
+            above - below > 1e-6 * scale || continue
+            σ = RealT((below + above) / 2)
+            @test Quadratics._certainValue(Quadratics._countBelow(
+                      systems, σ)) == sum(values .< σ)
+        end
+    end
+    # A factorization that reports a large error: near an eigenvalue no
+    # count is certain, and what rests on the counts says so.
+    qc, _ = reportingRule(ruleQuadratic(rng, T; first(RULE_SHAPES)...);
+                          error = 1e-2)
+    q, values = B.to(qc), heldReference(qc).values
+    systems = Quadratics._ShiftedSystems(q, DirectEigen(T), Workspace())
+    near = Quadratics._countBelow(systems, RealT(first(values) + 1e-6))
+    @test near.low <= 0 && near.high >= 1
+    λ, far = first(values), 1e3 * maximum(abs, values)
+    @test Quadratics._certainValue(
+              Quadratics._countBelow(systems, RealT(-far))) == 0
+    # (The least eigenvalue moved to 1e-6: positive, and not certified.)
+    moved = Quadratic{T}(qc, qc.c, qc.b,
+                         Diagonal(qc.D.diag .+ RealT(1e-6 - λ)), qc.lowRank,
+                         qc.couplings, qc.offsets, qc.rules)
+    check = definiteCheck(B.to(moved); method = InertiaCount(T))
+    @test check.status === :singular && check.negativeCount === nothing
+    @test check.bracket == (-RealT(Inf), RealT(Inf))
+    r = solve(B.to(moved); method = DirectSolve(T))
+    @test r.status === :singular && r.negativeCount === nothing
+end
+
 @testset "coupled solves against dense solves: $(B.name), $T" for
         B in BACKENDS, T in B.eltypes
     rng = Xoshiro(501)
