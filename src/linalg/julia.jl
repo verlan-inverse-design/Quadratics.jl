@@ -4,6 +4,16 @@
 # deliberately uses neither faer nor LinearAlgebra's factorizations, so that
 # it is an independent reference for testing: each routine is the textbook
 # algorithm, written for clarity over speed.
+#
+# It is in production too. Whatever the package computes in twice the
+# working precision runs here: the small systems of the certified counts,
+# the walled solves and checks, and the errors that the solves' rounds
+# correct. One product has a kernel of its own for that, the matrix in the
+# working precision times one in twice it (`_addTwiceTimes!`, below);
+# the rest is these loops. And an operation on machine floats that no other
+# backend takes (element types that differ, an array that is not strided)
+# falls here without a word: `linearAlgebraBackend` counts those falls
+# (`_referenceFalls`, backends.jl).
 
 function multiply!(::JuliaBackend, C::AbstractVecOrMat, A::AbstractVecOrMat,
                    B::AbstractVecOrMat, α::Real, β::Real)::AbstractVecOrMat

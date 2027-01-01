@@ -178,16 +178,19 @@ const _COMPRESSION_BATCH = 256
 # bit: a group is reduced and factored from its own block of that matrix.
 # Returns the groups that keep columns, each as (support, U, Λ): its
 # columns on the rows of its support, on the groups' device, and their
-# core values on the host.
+# core values on the host. `dMax` is the compression's d_max where a
+# caller has its own (`_noneStiff`), and otherwise the diagonal's largest
+# entry, or `normA` without one.
 function _groupwiseCompressed(q::Quadratic{T}, groups::AbstractVector,
-                              coreTolerance::Real,
-                              normA::Real)::Vector{NamedTuple} where {T}
+                              coreTolerance::Real, normA::Real;
+                              dMax::Union{Nothing, Real} = nothing
+                              )::Vector{NamedTuple} where {T}
     RealT = real(T)
     pieces = NamedTuple[]
     isempty(groups) && return pieces
     d = q.D === nothing ? _zerosLike(_prototype(q), RealT, q.n) : q.D.diag
     largest = _maxAbs(d)
-    dMax = largest > 0 ? largest : RealT(normA)
+    dMax === nothing && (dMax = largest > 0 ? largest : RealT(normA))
     prototype = _zerosLike(first(groups).U, T, q.n, 0)
     start = 1
     while start <= length(groups)
