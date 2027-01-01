@@ -31,6 +31,23 @@ hostCases(types) = [(backend, T) for backend in HOST_BACKENDS for T in types
     @test linearAlgebraBackend(rand(1:3, 3, 3)) isa JuliaBackend
     @test linearAlgebraBackend(JLArray(A), JLArray(x)) isa DeviceBackend
     @test linearAlgebraBackend(JLArray(A)', JLArray(x)) isa DeviceBackend
+    # The falls to the reference that no element type asked for are counted
+    # by their cause (developer notes §8, "The falls to the reference"):
+    # machine floats whose types differ, or in an array that is not strided.
+    # The reference's own types, integers and the other backends are not.
+    falls() = (Quadratics._referenceFalls.mixed[],
+               Quadratics._referenceFalls.unstrided[])
+    before = falls()
+    for arrays in ((A,), (A', x), (big.(A),), (Twice64.(A), x),
+                   (rand(1:3, 3, 3),), (JLArray(A), JLArray(x)))
+        linearAlgebraBackend(arrays...)
+    end
+    @test falls() == before
+    @test linearAlgebraBackend(A, complex.(x)) isa JuliaBackend
+    @test linearAlgebraBackend(Float32.(A), x) isa JuliaBackend
+    @test falls() == before .+ (2, 0)
+    @test linearAlgebraBackend(view(A, [1, 3], :), x) isa JuliaBackend
+    @test falls() == before .+ (2, 1)
     # The switch: process-wide, returning the previous backend.
     other = cpu isa FaerBackend ? LapackBackend() : FaerBackend()
     @test setCPUBackend!(other) === cpu
