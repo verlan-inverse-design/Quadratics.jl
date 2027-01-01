@@ -11,8 +11,10 @@
 # set-up through their space alone, which other directions replace
 # (`_keptCGSetup!`): a dual program's change from one point to the next,
 # and the preconditioner stays. The solutions are those of a call that
-# makes its own, bit for bit; a result counts the products of the parts
-# its call made, the deflation space's among them.
+# makes its own, bit for bit (but where that call holds columns chunk by
+# chunk, chunked.jl, which a kept set-up holds over every row: then to the
+# method's tolerance); a result counts the products of the parts its call
+# made, the deflation space's among them.
 
 # A new `_CGKept` for the solves of one quadratic by `method`, its set-up
 # to be made in a workspace of its own within `storage`; `gram`, the Gram
@@ -41,11 +43,15 @@ _sameDirections(a, b)::Bool =
 
 # The stiff columns' structure of q (`_stiffHeld`) and whether this call
 # made it, whose products are then the call's to count: from `kept` where a
-# caller keeps the set-up, made at the first call.
+# caller keeps the set-up, made at the first call. `split`, `given`: as
+# `_stiffHeld` takes them, for a call that keeps nothing (a kept set-up is
+# the whole quadratic's).
 function _keptStiff!(kept::Union{Nothing, _CGKept},
                      method::ConjugateGradient, q::Quadratic,
-                     plan)::Tuple{Any, Bool}
-    kept === nothing && return _stiffHeld(method, q, plan), true
+                     plan; split::Bool = false, given::Quadratic = q
+                     )::Tuple{Any, Bool}
+    kept === nothing &&
+        return _stiffHeld(method, q, plan; split, given), true
     kept.asked && return kept.stiff, false
     kept.stiff = _stiffHeld(method, q, plan; kept.gram)
     kept.asked = true

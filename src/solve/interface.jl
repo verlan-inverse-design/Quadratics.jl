@@ -68,8 +68,11 @@ it. One elsewhere than the quadratic is copied there, with a warning.
 
 `plan`, a [`BlockPlan`](@ref) of q's structure ([`blockPlan`](@ref)), says
 how the direct methods split q's blocks into chunks; a call without one
-makes one. Conjugate gradients take it only for ‖A‖ ([`normBound`](@ref),
-whose factored term goes by the plan's chunks), sparing a plan of their own.
+makes one. Conjugate gradients take it for ‖A‖ ([`normBound`](@ref),
+whose factored term goes by the plan's chunks), sparing a plan of their own,
+and where they hold columns of the factored part for the chunks they solve
+by ([`ConjugateGradient`](@ref)): the plan's, where it has several and no
+border.
 
 `wall`, a vector or an n × K matrix, names the wall's span, the near-null
 space of A, such as the span of the wall sources' fields at a nearby point,
