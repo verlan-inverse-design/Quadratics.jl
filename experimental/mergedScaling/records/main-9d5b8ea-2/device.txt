@@ -1,0 +1,13 @@
+device: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 5.22 6.18 8.64 5/1167 305648
+device: 10000 rows, host           merged, no plan                   0.005104 s      17.41 MiB  converged  merged  residual 6.3e-18
+device: 10000 rows, host           bordered, whole path              0.000434 s       0.29 MiB  converged  other   residual 1.1e-17
+device: 10000 rows, CuArray        merged, no plan                   0.003211 s       0.58 MiB  converged  merged  residual 4.8e-18
+device: 10000 rows, CuArray        bordered, whole path              0.000969 s       0.12 MiB  converged  other   residual 8.5e-18
+device: 100000 rows, host          merged, no plan                   0.048327 s     172.74 MiB  converged  merged  residual 4.0e-18
+device: 100000 rows, host          bordered, whole path              0.003969 s       2.44 MiB  converged  other   residual 3.2e-18
+device: 100000 rows, CuArray       merged, no plan                   0.004663 s       2.64 MiB  converged  merged  residual 1.5e-18
+device: 100000 rows, CuArray       bordered, whole path              0.001042 s       0.12 MiB  converged  other   residual 3.1e-18
+device: 1000000 rows, host         merged, no plan                   0.938791 s    1725.98 MiB  converged  merged  residual 1.5e-18
+device: 1000000 rows, host         bordered, whole path              0.047916 s      23.93 MiB  converged  other   residual 2.1e-18
+device: 1000000 rows, CuArray      merged, no plan                   0.021042 s      23.25 MiB  converged  merged  residual 7.3e-19
+device: 1000000 rows, CuArray      bordered, whole path              0.005266 s       0.12 MiB  converged  other   residual 4.2e-18

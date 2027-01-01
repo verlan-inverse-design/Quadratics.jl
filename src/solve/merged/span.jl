@@ -71,6 +71,22 @@ function _spanPoint(q::Quadratic{T}, wall::AbstractVecOrMat;
                       vec(Array(stationary)), done)
 end
 
+# A span's point from its vectors, with their words.
+_SpanPoint(inner, held::Quadratic, span, V::Matrix, θ::Vector,
+           stationary::Vector, done::NamedTuple)::_SpanPoint =
+    _SpanPoint(inner, held, span, V, _wordsOf(V), _wordsOf(Matrix(V')), θ,
+               stationary, done)
+
+# VΘ⁻¹VᴴR for the columns R in the extended precision, the span's part of
+# their solves: both products by the kernel's sums on V's words
+# (`_timesWords`, as the dense point's with its basis), which round once.
+# (By the package's product of two matrices of that type each sum was taken
+# term by term in the type's own arithmetic, ten times the kernel's time:
+# under a span of 13 columns at 81 rows, a quarter of a solve with 13
+# right-hand sides.)
+(_spanPart(point::_SpanPoint, R::AbstractMatrix{TW})::Matrix{TW}) where {TW} =
+    _timesWords(point.Vwords, _timesWords(point.Vtwords, R) ./ point.θ)
+
 # x = X_R + VΘ⁻¹VᴴR: the complement's part from the held quadratic's point
 # (its rounds correct that part alone, as the package's do: developer notes
 # §6, "Refinement leaves the span alone"), taken off the span, and the
@@ -80,29 +96,84 @@ end
 # nearly orthogonal to the wall's vectors has its measure to ε of its own
 # length, which Θ⁻¹ multiplies. The sum is rounded once. `complement`: the
 # complement's part X_R alone, for a refinement's correction, which leaves
-# the span as it is (a rule's span point solves the whole). What the
-# complement's rounds leave open of a part whose sum cancels
-# (`_pointRounds`) is not the solution's: the span's part stands beside it,
-# and near the wall it is most of the solution; so `open` is zero here.
+# the span as it is, beside rule parts too: a rule's span point takes its
+# solves' rounds on the whole of a solution (`_ruleSpanSolve`), on errors
+# formed in the wide type, and a correction's errors are the working
+# precision's (beside a rule block at a wall of 1e-9, fields right to a
+# rounding along the wall were 4e8 roundings off after the whole solve of
+# them). What the complement's rounds leave open of a part whose sum
+# cancels (`_pointRounds`) is not the solution's: the span's part stands
+# beside it, and near the wall it is most of the solution; so `open` is
+# zero here.
 function _pointSolve(point::_SpanPoint, q::Quadratic,
                      w::Union{Nothing, AbstractVecOrMat} = nothing;
-                     rounds::Integer = 0, complement::Bool = false)::Tuple
+                     rounds::Integer = 0, complement::Bool = false,
+                     workspace::Workspace = Workspace())::Tuple
     q = _workingQuadratic(q)
     T = eltype(q)
     (; inner, held, span, V, θ) = point
-    inner isa _RulePoint && return _ruleSpanSolve(point, q, w; rounds)
+    inner isa _RulePoint && !(complement && w !== nothing) &&
+        return _ruleSpanSolve(point, q, w; rounds)
     TW = eltype(V)
     if w === nothing
-        x, taken = _pointSolve(inner, held; rounds)
+        x, taken = _pointSolve(inner, held; rounds, workspace)
         X = reshape(x, :, 1)
         _offSpan!(X, span.Z)
-        return T.(TW.(vec(X)) .+ multiply(V, point.stationary ./ θ)),
-               merge(taken, (; open = 0.0))
+        along = _timesWords(point.Vwords,
+                            reshape(point.stationary ./ θ, :, 1))
+        return T.(TW.(vec(X)) .+ vec(along)), merge(taken, (; open = 0.0))
     end
     C = Matrix{T}(reshape(w, size(w, 1), :))
-    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), span.Z); rounds)
-    _offSpan!(X, span.Z)
-    complement || (X = T.(TW.(X) .+ multiply(V, multiply(V', TW.(C)) ./ θ)))
+    X, taken = _complementPart(inner, held, span.Z, C; rounds, workspace)
+    complement || (X = T.(TW.(X) .+ _spanPart(point, TW.(C))))
+    return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
+end
+
+# The complement's part of the columns C's solve beside a span with the
+# orthonormal basis Z: C is taken off the span, the held quadratic solves
+# it, and the solution is taken off the span as well; with what that solve
+# took.
+function _complementPart(inner, held::Quadratic, Z::AbstractMatrix,
+                         C::Matrix; rounds::Integer = 0,
+                         workspace::Workspace = Workspace())::Tuple
+    X, taken = _pointSolve(inner, held, _offSpan!(copy(C), Z); rounds,
+                           workspace)
+    return _offSpan!(X, Z), taken
+end
+
+# A refinement's correction beside a wall's span from a point that took
+# the quadratic whole, the span unread (the dense point: `_mergedPoint`):
+# the complement's part of the solve of w, a solution's errors, as a
+# span's point returns it (`_pointSolve` there, `complement`). The point's
+# own solve of them would divide their part along the wall by the wall's
+# distance; they are formed in the working precision, ε‖A‖‖x‖ of rounding
+# in them, which that makes εκ(A) of the solution along the wall, where
+# the solve itself left it right to a rounding, and the residual, which
+# hardly sees the wall, accepts it (fields right to 4ε along a wall at
+# 1e-9 were 2e10ε off after such a correction, at a fifth of the
+# residual: developer notes §6, "Refinement leaves the span alone"). So
+# the correction is the held quadratic's, by the package's parts as the
+# span's point makes them (`_wallSpan`, `_heldToSpan`), its point made
+# with the options that the span's point would have passed on
+# (`wall.options`: the solve's `amplification` and method), when a
+# correction is asked for: one is rare, and a solve pays nothing for it.
+# Not finite where the held quadratic has no point or its solve breaks
+# down, which a caller reads as no correction. `wall`: the dense point's
+# (`_DensePoint`), the span's columns and those options.
+function _heldCorrection(q::Quadratic, wall::NamedTuple,
+                         w::AbstractVecOrMat, workspace::Workspace)::Tuple
+    q = _workingQuadratic(q)
+    T = eltype(q)
+    C = Matrix{T}(reshape(w, size(w, 1), :))
+    span = _wallSpan(q, Matrix{T}(wall.columns), nothing;
+                     normA = normBound(q))
+    held = _heldToSpan(q, span.Z)
+    inner = Base.inferencebarrier(_mergedPoint)(held; wall.options...)
+    if inner isa Symbol
+        X, taken = fill!(similar(C), T(NaN)), _nothingTaken()
+    else
+        X, taken = _complementPart(inner, held, span.Z, C; workspace)
+    end
     return w isa AbstractMatrix ? X : vec(X), merge(taken, (; open = 0.0))
 end
 

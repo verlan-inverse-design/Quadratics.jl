@@ -236,7 +236,7 @@ function _hostColumns(setup::_ColumnFactor{T})::NamedTuple where {T}
     if setup.wide[] === nothing
         U = setup.U isa Matrix{T} ? setup.U :
             Matrix{T}(_onHost(setup.U))
-        setup.wide[] = (; U, Ut = Matrix(U'))
+        setup.wide[] = (; U, Ut = _laidAdjoint(U))
     end
     return setup.wide[]::@NamedTuple{U::Matrix{T}, Ut::Matrix{T}}
 end

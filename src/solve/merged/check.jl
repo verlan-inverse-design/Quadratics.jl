@@ -30,7 +30,7 @@ function _mergedCheck(method::InertiaCount, q::Quadratic,
                       )::Union{Nothing, EigenResult}
     (eltype(q) <: _FaerTypes && q.n >= 1 && q.rules === nothing) ||
         return nothing
-    (plan === nothing || !_isChunked(plan)) || return nothing
+    _mergedTakes(q, plan) || return nothing
     _rangeExponent(q) === nothing || return nothing
     kept === nothing ||
         return _countedVerdict(method, kept.point, kept.quadratic)

@@ -8,7 +8,9 @@
 # `_gatheredRows`) and written back (`_writeEntries!`, `_writeRows!`).
 # Here: those gathers and scatters, the triangular solve over the rows
 # (`_rightSolve`), the Gram matrix of a point (`_weightedColumnsGram`), and
-# the products of a round in the wide type (`_timesWide`, `_adjointWide`).
+# the products of a round in the wide type (`_timesWide`, `_adjointWide`,
+# `_lessTimes!`), with the arrays over the rows that a solve's rounds keep
+# in its workspace (`_roundArrays`).
 # They stand on the helpers of device.jl (`_movedTo`, `_onHost`,
 # `_indexSet`, `_deviceRow`) and on the interface's products.
 
@@ -125,7 +127,9 @@ function _wideTimes(M::Matrix{T}, X::AbstractVecOrMat{TW}
                     )::Matrix{TW} where {T, TW}
     Y = zeros(TW, size(M, 1), size(X, 2))
     isempty(M) && return Y
-    _addTimes!(Y, M, Matrix(reshape(X, size(X, 1), :)))
+    # (An array's columns as a matrix share its memory: no copy of them.)
+    columns = reshape(X, size(X, 1), :)
+    _addTimes!(Y, M, columns isa Matrix{TW} ? columns : Matrix(columns))
     return Y
 end
 
@@ -162,11 +166,117 @@ end
     return total
 end
 
+# The arrays over the rows that a point's solve and its rounds work in,
+# kept in the solve's workspace and looked up once a solve: of the working
+# precision T and the wide type TW, where `like` is, an array over the rows.
+# What they hold is the last use's. (A fresh array of the rows' size costs
+# more than the arithmetic that fills it, and a solve's rounds asked for a
+# hundred of them: src/workspace.jl.) In the working precision: `scaled`,
+# `coarse`, `rounded` and `remainder` (a right-hand side over its diagonal,
+# errors rounded, an iterate of the wide type rounded for its length, the
+# errors' part off the columns), `iterate` and `moved` (a round's solution
+# and the one moved by its correction, which change places where a round
+# is kept), and `answers`, two corrections (a kind's own and, beside it,
+# the first of the kind that follows: `_refinedRounds`). In the wide type:
+# `errors`, and `wide`, `wideMoved` and `wideAt` (the stored rounds'
+# solution, the one moved, and a solution of the working precision
+# brought to the type). `sizes`: three real columns. On the host, where
+# the wide products are the package's: a column of the wide type for a
+# vector of the working precision (`column`, and `side` for a right-hand
+# side), the stored errors' (`stored`), and in double precision the three
+# words of a product (`words`); nothing on a device. Without `rounds`, the
+# two that a solve alone works in.
+function _roundArrays(workspace::Workspace, like::AbstractVecOrMat{T},
+                      ::Type{TW}; rounds::Bool = true
+                      )::NamedTuple where {T, TW}
+    n = size(like, 1)
+    (over(role::Symbol, ::Type{S}, columns::Integer...)::AbstractArray{S}
+     ) where {S} =
+        _scratch(workspace, (:merged, role), like, S, n, columns...)
+    rounds || return (; scaled = over(:scaled, T),
+                      answers = (over(:answer, T),))
+    host = !_isOnDevice(like)
+    hosted(role::Symbol)::Union{Nothing, Matrix{TW}} =
+        host ? over(role, TW, 1) : nothing
+    return (; scaled = over(:scaled, T), coarse = over(:coarse, T),
+            rounded = over(:rounded, T), remainder = over(:remainder, T),
+            iterate = over(:iterate, T), moved = over(:moved, T),
+            answers = (over(:answer, T), over(:other, T)),
+            errors = over(:errors, TW), wide = over(:wide, TW),
+            wideMoved = over(:wideMoved, TW), wideAt = over(:wideAt, TW),
+            sizes = over(:sizes, real(T), 3), column = hosted(:column),
+            side = hosted(:side), stored = hosted(:stored),
+            words = host && T === Float64 ?
+                    (over(:high, Float64, 1), over(:low, Float64, 1),
+                     over(:rest, Float64, 1)) : nothing)
+end
+
+# r − Mc over the rows, into r: for r over the rows and c on the host, both
+# in the wide type (a round's remainder off its columns). In double
+# precision on the host, with `words` (three columns over the rows,
+# `_roundArrays`), the product's three words stay apart in them
+# (`_addTwiceWords!`), and their sum and the difference are one pass over
+# the rows: each entry is that of `r .- _timesWide(M, c)` to the bit, with
+# no array of the wide type made for the product.
+function _lessTimes!(r::AbstractVector{TW}, M::AbstractMatrix{T},
+                     c::AbstractVector{TW}, words = nothing
+                     )::AbstractVector{TW} where {T, TW}
+    r .= r .- _timesWide(M, c)
+    return r
+end
+function _lessTimes!(r::Vector{Twice64}, M::Matrix{Float64},
+                     c::Vector{Twice64}, words::NTuple{3, Matrix{Float64}}
+                     )::Vector{Twice64}
+    high, low, rest = words
+    fill!(high, 0)
+    fill!(low, 0)
+    fill!(rest, 0)
+    _addTwiceWords!(high, low, rest, M, reshape(c, :, 1))
+    r .= r .- ((Twice64.(view(high, :, 1)) .+ view(low, :, 1)) .+
+               view(rest, :, 1))
+    return r
+end
+
+# x over the rows on the host as one column in the wide type, for the
+# package's products: its own memory where it is of that type, and else
+# converted, into `column` where there is one.
+function _wideColumn(x::AbstractVector, ::Type{TW},
+                     column::Union{Nothing, Matrix{TW}} = nothing
+                     )::Matrix{TW} where {TW}
+    x isa Vector{TW} && return reshape(x, :, 1)
+    column === nothing && return reshape(TW.(x), :, 1)
+    column .= TW.(x)
+    return column
+end
+
+# Mᴴ laid out for the host's products in the wide type (`_adjointWide`).
+# In double precision with rows of zeros below it, to a multiple of four:
+# the kernel's innermost loop is over those rows, four at a time, and what
+# is left of a number that four does not divide goes one row at a time
+# (six rows: 1.5 ns a term as they are, 1.1 with two rows of zeros). The
+# sums of M's own columns are the same to the bit, each being its own.
+_laidAdjoint(M::AbstractMatrix)::Matrix = Matrix(M')
+function _laidAdjoint(M::Matrix{Float64})::Matrix{Float64}
+    n, k = size(M)
+    Mt = zeros(4 * cld(k, 4), n)
+    @inbounds for j in 1:k, i in 1:n
+        Mt[j, i] = M[i, j]
+    end
+    return Mt
+end
+
 # Mᴴx on the host, for x over the rows in the working precision or the wide
-# type.
+# type (`column`: where a vector of the working precision is converted,
+# `_wideColumn`), with `Mt` as `_laidAdjoint` makes it (the sums of its
+# rows of zeros are left out).
 function _adjointWide(M::AbstractMatrix{T}, Mt::Union{Nothing, Matrix{T}},
-                      x::AbstractVector, ::Type{TW})::Vector{TW} where {T, TW}
-    _isOnDevice(M) || return vec(_wideTimes(Mt, TW.(x)))
+                      x::AbstractVector, ::Type{TW},
+                      column::Union{Nothing, Matrix{TW}} = nothing
+                      )::Vector{TW} where {T, TW}
+    if !_isOnDevice(M)
+        sums = vec(_wideTimes(Mt, _wideColumn(x, TW, column)))
+        return length(sums) == size(M, 2) ? sums : sums[1:size(M, 2)]
+    end
     isempty(M) && return zeros(TW, size(M, 2))
     term = _WideTerm{TW}()
     real(TW) <: Base.IEEEFloat &&

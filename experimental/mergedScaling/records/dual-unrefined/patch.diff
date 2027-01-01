@@ -1,0 +1,16 @@
+diff --git a/src/solve/merged/setup.jl b/src/solve/merged/setup.jl
+index c7f08af..cd3a149 100644
+--- a/src/solve/merged/setup.jl
++++ b/src/solve/merged/setup.jl
+@@ -272,8 +272,9 @@ function _settledSolve!(X::AbstractMatrix, setup::_MergedSetup,
+     certified()::Tuple = _solutionCertificates(
+         quadratic, X, columns, setup.projector, setup.normA, workspace,
+         :mergedErrors)
+-    solved, taken = _pointSolve(point, quadratic, columns;
+-                                rounds = method.refinementSteps, workspace)
++    solved, taken = _pointSolve(
++        point, quadratic, columns; workspace,
++        rounds = columns === nothing ? method.refinementSteps : 0)
+     X .= _asMatrix(solved)
+     certificates = certified()
+     if 0 < method.refinementSteps < _EXTENDED_ROUNDS &&

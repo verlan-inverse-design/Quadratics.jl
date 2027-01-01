@@ -1,0 +1,13 @@
+diff --git a/src/solve/merged/solve.jl b/src/solve/merged/solve.jl
+index b72a521..e9d9d5d 100644
+--- a/src/solve/merged/solve.jl
++++ b/src/solve/merged/solve.jl
+@@ -175,7 +175,7 @@ function _mergedPoint(q::Quadratic{T};
+     end
+     free = _directionCount(q)
+     stored = _storedColumns(q)
+-    if free <= _DENSE_FIRST && 0 < free <= stored
++    if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
+         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
+         point === nothing || return point
+     end
