@@ -296,6 +296,19 @@ end
           within(Quadratics._determinant2(a, c, ξ),
                  big(a) * big(c) - big(ξ)^2; rtol = 8 * eps(X))
     @test words(X(Inf) + 1) == (Inf, 0.0) && words(1 / X(Inf)) == (0.0, 0.0)
+    # Those results cost an elimination no memory: it divides every zero
+    # below a pivot, and takes the root and the reciprocal of what it meets.
+    function special!(out, x, y)
+        for i in eachindex(out)
+            out[i] = x[i] / y[i] + inv(y[i] / x[i]) + sqrt(x[i]) +
+                     fma(x[i], y[i], x[i])
+        end
+        return out
+    end
+    none, some = zeros(X, 64), X.(1:64)
+    special!(similar(none), none, some)
+    @test (@allocated special!(similar(none), none, some)) <=
+          2 * sizeof(none)
     # The conversions and functions that the package's generic code, and
     # LinearAlgebra's, ask of a real type, which the supplier lacks.
     @test ceil(Int, X(7) / 2) == 4 && round(Int, X(2.5)) == 2 &&
