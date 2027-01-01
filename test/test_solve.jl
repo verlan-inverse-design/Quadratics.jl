@@ -1862,6 +1862,80 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the stiff columns' test by groups is that of all the groups at \
+          once: $(B.name), $T" for B in BACKENDS, T in B.eltypes
+    # Whether a column is stiff is read from the groups compressed each on
+    # its own (`_noneStiff`; developer notes §7, "The stiff columns on a
+    # basis of their own", *The test, by groups first*), with no Gram
+    # matrix of every group's columns stacked.
+    # That rests on a group's compression being the same in a batch of its
+    # own as among all the groups: the columns and the core values are
+    # compared to the bit, and the test's answer at a stiffness on either
+    # side of the two largest weights. Groups on a block each and on two,
+    # cores of both signs, a zero column and a column twice in a full core,
+    # one group far larger than the others; with couplings, and without a
+    # diagonal, where the scale is ‖A‖'s bound.
+    rng = Xoshiro(1231)
+    RealT = real(T)
+    sizes = [4, 4, 3, 6]
+    n = sum(sizes)
+    for couplings in (false, true), diagonal in (true, false)
+        groups = LowRank[
+            LowRank(rnd(rng, T, m, 2) .* exp2(k == 3 ? 12 : 0),
+                    rnd(rng, T, 2), Matrix(Diagonal(RealT[1.5, -0.5]));
+                    support = [k]) for (k, m) in enumerate(sizes)]
+        U = rnd(rng, T, sizes[2] + sizes[3], 4)
+        U[:, 2] .= 0
+        U[:, 4] .= U[:, 1]
+        C = rnd(rng, T, 4, 4)
+        push!(groups, LowRank(U, rnd(rng, T, 4), (C .+ C') ./ 2;
+                              support = [2, 3]))
+        q = B.to(Quadratic{T}(
+            n; b = rnd(rng, T, n), lowRank = groups, blockSizes = sizes,
+            D = diagonal ? Diagonal(RealT.(0.5 .+ rand(rng, n))) : nothing,
+            couplings = couplings ?
+                        [PointwiseCoupling(1, 2, rnd(rng, T, 4) ./ 8)] :
+                        nothing))
+        normA = RealT(normBound(q))
+        pointwiseNorm = Quadratics._pointwiseNorm(q)
+        dScale = pointwiseNorm > 0 ? pointwiseNorm : normA
+        tolerance = ConjugateGradient(T).coreTolerance
+        whole = Quadratics._compress(q, tolerance; bracket = false, normA,
+                                     dMax = dScale)
+        pieces = Quadratics._groupwiseCompressed(q, q.lowRank, tolerance,
+                                                 normA; dMax = dScale)
+        @test length(pieces) == length(whole.groups)
+        @test reduce(vcat, [piece.Λ for piece in pieces]) == whole.Λhost
+        @test all(isequal(Array(piece.U), Array(group.U)) &&
+                  piece.support == group.support
+                  for (piece, group) in zip(pieces, whole.groups))
+        weights = sort(reduce(vcat, [
+            abs.(whole.Λhost[group.columns]) .*
+            RealT.(Quadratics._columnNorms(group.U)) .^ 2
+            for group in whole.groups]); rev = true)
+        @test weights[1] > 0
+        # The two tests agree on either side of the two largest weights:
+        # above the largest no column is stiff, and below it one is.
+        for weight in weights[1:2], side in (0.999, 1.001)
+            method = ConjugateGradient(
+                T; stiffness = Float64(weight) / Float64(dScale) * side)
+            none = Quadratics._noneStiff(method, q, normA, dScale)
+            found = Quadratics._stiffColumns(method, q, normA)
+            @test none == (found === nothing)
+            @test weight != weights[1] || none == (side > 1)
+        end
+        # An equality group is left to the test of all the groups at once.
+        hard = B.to(Quadratic{T}(
+            n; D = Diagonal(RealT.(0.5 .+ rand(rng, n))),
+            lowRank = [groups[1], Equalities(rnd(rng, T, n, 1),
+                                             rnd(rng, T, 1))],
+            blockSizes = sizes))
+        @test !Quadratics._noneStiff(ConjugateGradient(T), hard, normA,
+                                     dScale)
+    end
+end
+
+DEBUGGING &&
 @testset "the direct methods beyond their range, rescaled by powers of \
           two: $(B.name), $T" for B in BACKENDS, T in B.eltypes
     real(T) <: Union{Float32, Float64} || continue

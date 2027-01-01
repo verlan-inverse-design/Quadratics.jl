@@ -27,6 +27,12 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
      q.rules === nothing) || return nothing
     pointwiseNorm = _pointwiseNorm(q)
     dScale = pointwiseNorm > 0 ? pointwiseNorm : RealT(normA)
+    # Whether any column is stiff is read first from the groups compressed
+    # each on its own (`_noneStiff`), which form no Gram matrix of every
+    # group's columns stacked: most solves have none, and stop here. (A
+    # caller's Gram matrix is that matrix already, and serves below.)
+    gram === nothing && _noneStiff(method, q, normA, dScale) &&
+        return nothing
     # The compression with the scales given, the caller's bound on ‖A‖ and
     # the test's d_max: it decides nothing by them (each decision is
     # relative to its own group's scale, developer notes §6) and nothing
@@ -88,6 +94,30 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     return (; Z = length(held) == length(soft) ? U : U[:, _indexSet(U, held)],
             gramZ, βZ = βZ[held], core = C[held, held], c = c[held],
             compressed, stiff, offsets)
+end
+
+# Whether no column of q's factor groups is stiff by `_stiffColumns`' test,
+# |Λᵢ|‖u₊ᵢ‖² ≥ stiffness·d_scale, read from the groups compressed each on
+# its own with that test's scales (`_groupwiseCompressed`): their columns
+# and core values are those of the compression of all the groups at once,
+# bit for bit, and the test reads nothing between two groups, where that
+# compression holds the Gram matrix of every group's columns stacked, p × p
+# for p columns in all (developer notes §7, "The stiff columns on a basis of
+# their own", *The test, by groups first*). With an equality group it
+# decides nothing (false): the test of all the groups at once does.
+function _noneStiff(method::ConjugateGradient, q::Quadratic{T}, normA::Real,
+                    dScale::Real)::Bool where {T}
+    RealT = real(T)
+    any(group -> group.hard, q.lowRank) && return false
+    threshold = RealT(method.stiffness) * dScale
+    pieces = _groupwiseCompressed(q, q.lowRank, method.coreTolerance, normA;
+                                  dMax = dScale)
+    for piece in pieces
+        norms = RealT.(_columnNorms(piece.U))
+        weights = RealT.(abs.(piece.Λ) .* norms .^ 2)
+        any(>=(threshold), weights) && return false
+    end
+    return true
 end
 
 # The Gram matrix of q's factor groups without its equality groups, stacked,
