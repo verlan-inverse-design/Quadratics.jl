@@ -4473,6 +4473,23 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 - **Tests and harnesses** (Julia 1.13.5, four threads, `-O1`, on the branch with `main` at `da23de5` merged in). `test_blocks.jl`, which holds the change's battery (the bounds by chunks against the dense extremes and against the Gram matrix of all the columns): 2020 of 2020 in the debugging tier, the same on LAPACK without the faer library, and 3728 of 3728 in the extended tier; `test_equalities.jl`, 8260 of 8260 in the debugging tier; `test_manual.jl`, 265 of 265, and `test_lagrangian.jl`, 1180 of 1180, in the standard tier. The harnesses against `main`: the dual solve's campaign is the same file byte for byte, all 165 runs. Of `heldIdentity`'s 1464 results the 40 that differ are its 40 `spectrumBounds`, every one moved toward the spectrum at both ends, by at most $`1.2\times 10^{-14}`$ of the larger end: a held quadratic splits as it would without its equalities. Of `ruleIdentity`'s 1394 the 60 that differ are `spectrumBounds` too (of its 72), by at most $`9.9\times 10^{-16}`$ of the larger end, either way: rule parts keep the quadratic whole, and this is the one product's rounding. `bitIdentity` does not call the function, and nothing in the package does. The dual solve's time on the profile's ten cases, the least of six runs a case in two rounds by turns, is 0.98 to 1.15 times the time before, where the two rounds of one version differ by up to 1.5 times on a machine at work: no difference is shown, and each solve is the same to its steps, sources and bound.
 - **Left.** Where a group joins every block, a bound of the whole's sharpness at the chunks' cost: the border's groups on the chunks' factors, an eigenproblem of the border's order in the shift. The Gram matrix of all the columns stays $O(p^{2})$ memory and $O(p^{3})$ time there, as it was.
 
+**A group's support in a retraction** (2026-12-31; `_keptGroup`, `src/retract.jl`; found by the measurement of what does not grow with the size, the plan's "The bordered systems retire").
+
+- **What changes for existing code.** Nothing in a result. `_keptGroup` asked `something(group.support, collect(_allBlocks(q.layout)))` for a group's support, and `something` evaluates both of its arguments: every group of the quadratic made the vector of all the blocks, whatever its own support. A quadratic of $K$ blocks with a group on each made $K^{2}$ entries at every retraction, also where one block was kept. The vector is now made for a group on every block alone; the support is the same value in both forms.
+- **Time and memory** (blocks of 16 rows with a group of two columns each, one block kept, the second call; on a machine busy with other work, so indications):
+
+  | blocks | allocated before | after | time before | after |
+  |---|---|---|---|---|
+  | 64 | 0.31 MiB | 0.24 MiB | 0.43 ms | 0.38 ms |
+  | 128 | 0.73 MiB | 0.45 MiB | 0.35 ms | 0.31 ms |
+  | 256 | 1.96 MiB | 0.92 MiB | 0.82 ms | 0.40 ms |
+  | 512 | 5.86 MiB | 1.79 MiB | 1.82 ms | 0.74 ms |
+  | 1024 | 19.8 MiB | 3.64 MiB | 5.02 ms | 1.25 ms |
+
+  The parts kept took 8.1 of the 19.8 MiB and take 0.075. What is left grows with the rows and not with their square: the constant that the blocks left out add (`_fixedValue`), for which their parts are copied and evaluated at zero, and the walk over every group.
+- **Where it shows.** The merged solve splits the blocks that nothing joins and asks a retraction a block (`_splitPoint`). At 512 such blocks a solve on the whole path allocates 968 MiB where it allocated 3052, and takes 0.61 s for 1.59; the block path takes 0.04 s and 20 MiB there, and the rest of the difference is the split's own (a retraction a part, where the block plan's chunks have each part's quadratic from its own groups), which went to the merged solve's session with the other costs by size.
+- **Checked.** `test_retract.jl` in the debugging tier, 1170 of 1170 (Julia 1.13.5, four threads, `-O1`).
+
 ### From the ground up (2026-11-28)
 
 `roofline.jl` times each primitive and core operation against its compulsory memory traffic at the machine's streaming bandwidth (11.8 GB/s for a triad on one core; a pass that only reads streams at 15 to 22 GB/s, so it can exceed 100%), at $n = 10^{6}$ (`results/roofline-9d4acd4.txt`, the code before the review's changes):

@@ -186,7 +186,10 @@ end
 function _keptGroup(q::Quadratic, layout::BlockLayout, map::Vector{Int},
                     group::LowRank, v,
                     within::Bool)::Union{Nothing, LowRank}
-    support = something(group.support, collect(_allBlocks(q.layout)))
+    # (Every block is listed for a group over every block alone: listed
+    # for each group, K groups of a block each would take K² entries.)
+    support = group.support === nothing ? collect(_allBlocks(q.layout)) :
+                                          group.support
     blocks = filter(k -> map[k] > 0, support)
     reaches = length(blocks) < length(support)
     (isempty(blocks) || (within && reaches)) && return nothing
