@@ -858,6 +858,39 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "the reference's Bunch–Kaufman takes separate blocks one by one: \
+          $T" for T in (Float64, ComplexF64, Twice64, BigFloat)
+    # A step works on the rows that its pivot reaches (developer notes §8),
+    # so a matrix of separate blocks is eliminated block by block: its d and
+    # s are the blocks' own, bit for bit, and its inertia their sum. (The
+    # blocks of even order are hollow, which takes 2 × 2 pivots.)
+    rng = Xoshiro(30)
+    blocks = map((1, 2, 5, 8, 3, 6)) do n
+        H = rnd(rng, T, n, n)
+        H = H + H'
+        iseven(n) && (H[diagind(H)] .= 0)
+        H
+    end
+    whole = Matrix(cat(blocks...; dims = (1, 2)))
+    d, s = Quadratics._bunchKaufmanBlocks(whole)
+    parts = map(Quadratics._bunchKaufmanBlocks, blocks)
+    @test d == reduce(vcat, first.(parts))
+    @test s == reduce(vcat, last.(parts))
+    @test any(!iszero, s)
+    @test hermitianInertia(JuliaBackend(), whole) ==
+          reduce(.+, hermitianInertia.(Ref(JuliaBackend()), blocks))
+    # With the blocks' rows interleaved the factors reproduce the matrix,
+    # PAPᵀ = LBLᴴ, and count as before.
+    p = randperm(rng, size(whole, 1))
+    mixed = whole[p, p]
+    F = Quadratics._factorLBLt(JuliaBackend(), mixed)
+    below = F.s[1:end-1]
+    B = diagm(0 => T.(F.d), -1 => below, 1 => conj.(below))
+    @test F.L * B * F.L' ≈ mixed[F.p, F.p] rtol = tolerance(T)
+    @test F.inertia == hermitianInertia(JuliaBackend(), whole)
+end
+
+DEBUGGING &&
 @testset "Hermitian inertia on every backend: $(B.name), $T" for B in BACKENDS,
                                                                T in B.eltypes
     # A device's inertia is counted on the host (its matrices are small),

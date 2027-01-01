@@ -643,9 +643,8 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
         # The Schur complement's upper triangle, the mirror of the lower one
         # where the step changed it, which the next pivot's search and a
         # 2 × 2 pivot's update read. (The triangles were updated apart until
-        # 2026-12-13: a 1 × 1 pivot does that symmetrically, Hᵢₖconj(Hⱼₖ)
-        # being the conjugate of Hⱼₖconj(Hᵢₖ) bit for bit, and a 2 × 2 pivot
-        # does not, so they drifted apart, by 10⁴ε at n = 150.)
+        # 2026-12-13, and a 2 × 2 pivot's two updates are not conjugates of
+        # each other bit for bit, so they drifted apart, by 10⁴ε at n = 150.)
         for (at, j) in enumerate(reached)
             H[j, j] = real(H[j, j])
             for i in view(reached, at+1:length(reached))
