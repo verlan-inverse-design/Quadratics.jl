@@ -545,8 +545,7 @@ hermitianInertia(::JuliaBackend, A::AbstractMatrix)::NTuple{3, Int} =
 # formed included, so the factors are those of PAPᵀ = LBLᴴ for the product
 # of the swaps in their order, `order` (A[order, order] = LBLᴴ); L's columns
 # are the multipliers below the diagonal, a 1 × 1 pivot's divided by it
-# after the elimination, whose arithmetic, and so the inertia, they leave as
-# it was.
+# after the elimination: the quotients that its step took as multipliers.
 function _factorLBLt(::JuliaBackend, A::AbstractMatrix)::_LBLtFactors
     H, d, s, order = _bunchKaufman(A)
     n = length(d)
@@ -609,12 +608,17 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
             (iszero(H[i, k]) && (step == 1 || iszero(H[i, k+1]))) ||
                 push!(reached, i)
         end
-        if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(Hⱼₖ)/p
+        if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(lⱼ)
             p = d[k] = real(H[k, k])
             iszero(p) && empty!(reached)     # (a zero pivot has a zero column)
             for (at, j) in enumerate(reached)
+                # The multiplier lⱼ = Hⱼₖ/p, conjugated: one division a
+                # column, and the quotient that L holds (`_factorLBLt`), so
+                # that the Schur complement is formed with the factor that
+                # its certificate reads.
+                l = conj(H[j, k]) / p
                 for i in view(reached, at:length(reached))
-                    H[i, j] -= H[i, k] * conj(H[j, k]) / p
+                    H[i, j] -= H[i, k] * l
                 end
             end
         else                   # a 2 × 2 pivot P = [a conj(b); b c]
