@@ -60,7 +60,11 @@ by the cores and of the cores' signs in its basis, widened by their
 rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns, chunk by chunk
 where the structure splits into chunks whose groups share no block (those
 of [`blockPlan`](@ref)'s grouped path with no group set aside), r a chunk's
-columns; and the rule parts by their bounds, as in [`normBound`](@ref), on
+columns (where groups join the blocks and have 1024 columns or more in all,
+each extreme by certified counts through the plan that sets those groups
+aside, where that costs less: a bound all the same, within about 10⁻⁶ of
+the part's norm bound, 100ε where that is more, and the cores' rounding);
+and the rule parts by their bounds, as in [`normBound`](@ref), on
 both sides (for a rule that gives no norm bound they are an estimate's, as
 there, and bound nothing).
 
@@ -171,11 +175,11 @@ function _joinedFactorBounds(q::Quadratic{T};
 end
 
 # The columns from which the factored part's extremes may be searched by
-# counts; what a search of both ends costs, in direct solves with their
-# count on its plan (`_planCost`): about 32, and as much again for a margin;
-# and the cost of the bounds from the Gram matrix of p columns over p³, in
-# that estimate's nanoseconds (measured: developer notes §9, "The spectrum's
-# bounds beside a border").
+# counts; what a search of both ends is taken to cost, in direct solves with
+# their count on its plan (`_planCost`): 64, where one took 22 to 46 beside
+# a narrow border, for a margin; and the cost of the bounds from the Gram
+# matrix of p columns over p³, in that estimate's nanoseconds (measured:
+# developer notes §9, "The spectrum's bounds beside a border").
 const _SEARCHED_COLUMNS = 1024
 const _SEARCH_COST = 64
 const _GRAM_COST = 0.36
@@ -217,8 +221,7 @@ function _searchedFactorBounds(
 end
 
 # The tolerance of the searched ends, relative to the factored part's norm
-# bound: a count more for each factor of a hundred or so (developer notes
-# §9, "The spectrum's bounds beside a border").
+# bound (developer notes §9, "The spectrum's bounds beside a border").
 const _SEARCH_TOLERANCE = 1e-6
 
 # A shift ℓ < 0 below which −side·F has certainly no eigenvalue, F the

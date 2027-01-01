@@ -619,7 +619,7 @@ DEBUGGING &&
     @test searched(held) == searched(quadratic(groups))
     # A core that is not finite bounds nothing.
     broken = Quadratics._factorsAlone(B.to(quadratic(
-        [groups; across(fill(T(NaN), 1, 1))])))
+        [groups; across(fill(T(Inf), 1, 1))])))
     @test Quadratics._searchedFactorBounds(
         broken, blockPlan(quadratic(groups); path = :grouped)) == (-Inf, Inf)
 end
@@ -656,6 +656,11 @@ DEBUGGING &&
                            couplings = [PointwiseCoupling(
                                1, 2, B.to(ones(T, 3)))])
     @test Quadratics._factorBounds(coupled) == bounds
+    ruled = B.to(Quadratic{T}(
+        3K; blockSizes = fill(3, K), lowRank = adapt(Array, q).lowRank,
+        rules = RuleTerm(1, DenseRule(Matrix{T}(I, 3, 3)),
+                         DiagonalParameter(1.0, zeros(3)))))
+    @test Quadratics._factorBounds(ruled) == bounds
     @test Quadratics._joinedFactorBounds(q; searchedFrom = 2K + 2) == gram
     wide = joined(20; across = 40)
     @test Quadratics._joinedFactorBounds(wide; searchedFrom = 0) ==
