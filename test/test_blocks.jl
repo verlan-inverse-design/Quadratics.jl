@@ -662,6 +662,13 @@ DEBUGGING &&
                          DiagonalParameter(1.0, zeros(3)))))
     @test Quadratics._factorBounds(ruled) == bounds
     @test Quadratics._joinedFactorBounds(q; searchedFrom = 2K + 2) == gram
+    # The search's two limits are `spectrumBounds`' keywords.
+    @test spectrumBounds(q; searchedFrom = 2K + 2) == 1 .+ gram
+    loose = Quadratics._searchedFactorBounds(factors, plan; tolerance = 1e-3)
+    @test spectrumBounds(q; tolerance = 1e-3) == 1 .+ loose
+    @test all(within.(loose, gram; atol = 1000 * close))
+    @test_throws ArgumentError spectrumBounds(q; tolerance = 0)
+    @test_throws ArgumentError spectrumBounds(q; searchedFrom = -1)
     wide = joined(20; across = 40)
     @test Quadratics._joinedFactorBounds(wide; searchedFrom = 0) ==
           Quadratics._wholeFactorBounds(wide)

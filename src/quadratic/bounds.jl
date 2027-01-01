@@ -49,7 +49,7 @@ function _normBound(q::Quadratic{T}, pointwiseNorm::Real,
 end
 
 """
-    spectrumBounds(q)
+    spectrumBounds(q; searchedFrom = 1024, tolerance = 1e-6)
 
 Bounds (lower, upper) on the spectrum of A from its structure,
 lower·I ⪯ A ⪯ upper·I: the pointwise part by the Gershgorin intervals of
@@ -60,10 +60,11 @@ by the cores and of the cores' signs in its basis, widened by their
 rounding, 8·max(r, min(r², 16))·ε‖U|C|Uᴴ‖ for r columns, chunk by chunk
 where the structure splits into chunks whose groups share no block (those
 of [`blockPlan`](@ref)'s grouped path with no group set aside), r a chunk's
-columns (where groups join the blocks and have 1024 columns or more in all,
-each extreme by certified counts through the plan that sets those groups
-aside, where that costs less: a bound all the same, within about 10⁻⁶ of
-the part's norm bound, 100ε where that is more, and the cores' rounding);
+columns (where groups join the blocks and have `searchedFrom` columns or
+more in all, each extreme by certified counts through the plan that sets
+those groups aside, where that costs less: a bound all the same, within
+about `tolerance` of the part's norm bound, 100ε where that is more, and
+the cores' rounding);
 and the rule parts by their bounds, as in [`normBound`](@ref), on
 both sides (for a rule that gives no norm bound they are an estimate's, as
 there, and bound nothing).
@@ -75,12 +76,25 @@ the norm itself, and they can exceed it by their widening. For the change
 of an operator, such as a Lagrangian's `directionQuadratic!`, `-lower`
 bounds its largest decrease and `upper` its largest increase (developer
 notes §7, "The carried split").
+
+The search by counts has two options: `searchedFrom`, the columns from which
+it may be taken, and `tolerance`, how near each searched end comes to the
+factored part's extreme, relative to its norm bound: a looser one takes
+fewer counts, and the ends bound the spectrum at any (developer notes §9,
+"The spectrum's bounds beside a border").
 """
-function spectrumBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+function spectrumBounds(q::Quadratic{T};
+                        searchedFrom::Integer = _SEARCHED_COLUMNS,
+                        tolerance::Real = _SEARCH_TOLERANCE
+                        )::Tuple{real(T), real(T)} where {T}
     _checkRules(q, "spectrumBounds")
-    isMixed(q) && return spectrumBounds(_realification(q))
+    _checkNonnegative(; searchedFrom)
+    (tolerance > 0 && isfinite(tolerance)) || throw(ArgumentError(
+        "tolerance must be positive and finite; got $tolerance"))
+    isMixed(q) &&
+        return spectrumBounds(_realification(q); searchedFrom, tolerance)
     lower, upper = _pointwiseBounds(q)
-    factorLower, factorUpper = _factorBounds(q)
+    factorLower, factorUpper = _factorBounds(q; searchedFrom, tolerance)
     rules = q.rules === nothing ? zero(real(T)) : _rulesNormBound(q)
     return lower + factorLower - rules, upper + factorUpper + rules
 end
@@ -136,14 +150,18 @@ end
 # added bound the spectrum too, as normBound's term does (`_factoredNorm`),
 # without what the border's groups cancel of the chunks' (developer notes
 # §7, "The carried split"). Zeros when the part is absent.
-function _factorBounds(q::Quadratic{T})::Tuple{real(T), real(T)} where {T}
+function _factorBounds(q::Quadratic{T};
+                       searchedFrom::Integer = _SEARCHED_COLUMNS,
+                       tolerance::Real = _SEARCH_TOLERANCE
+                       )::Tuple{real(T), real(T)} where {T}
     RealT = real(T)
     (q.lowRank === nothing || _rank(q.lowRank) == 0) &&
         return zero(RealT), zero(RealT)
-    q.rules === nothing || return _joinedFactorBounds(q)
+    q.rules === nothing ||
+        return _joinedFactorBounds(q; searchedFrom, tolerance)
     plan = blockPlan(q; path = :grouped, border = Int[])
     _isChunked(plan) && return _plannedFactorBounds(q, plan)
-    return _joinedFactorBounds(q)
+    return _joinedFactorBounds(q; searchedFrom, tolerance)
 end
 
 # The same where the groups, or the couplings and the rule parts beside
@@ -151,12 +169,14 @@ end
 # (`_wholeFactorBounds`) for fewer than `searchedFrom` of them, and beyond
 # by the plan of the factored part alone (`_factorsAlone`): its chunks'
 # extremes where it needs no border, and with one a search by counts
-# (`_searchedFactorBounds`) where that is estimated to cost less than the
-# Gram matrix, whose cost grows with the cube of the columns where the
-# search's grows with the blocks (developer notes §9, "The spectrum's
-# bounds beside a border").
+# (`_searchedFactorBounds`, src/solve/borderBounds.jl, to `tolerance` of the
+# part's norm bound and no finer than 100ε) where that is estimated to cost
+# less than the Gram matrix, whose cost grows with the cube of the columns
+# where the search's grows with the blocks (developer notes §9, "The
+# spectrum's bounds beside a border").
 function _joinedFactorBounds(q::Quadratic{T};
-                             searchedFrom::Integer = _SEARCHED_COLUMNS
+                             searchedFrom::Integer = _SEARCHED_COLUMNS,
+                             tolerance::Real = _SEARCH_TOLERANCE
                              )::Tuple{real(T), real(T)} where {T}
     _rank(q.lowRank) < searchedFrom && return _wholeFactorBounds(q)
     factors = _factorsAlone(q)
@@ -170,12 +190,14 @@ function _joinedFactorBounds(q::Quadratic{T};
     search < _GRAM_COST * Float64(p)^3 || return _wholeFactorBounds(q)
     # Compiled when a quadratic first comes to it: the direct methods' whole
     # block path, which no smaller one needs.
-    return Base.inferencebarrier(_searchedFactorBounds)(factors, plan)::
+    return Base.inferencebarrier(_searchedFactorBounds)(
+        factors, plan; tolerance = max(tolerance, 100 * eps(real(T))))::
            Tuple{real(T), real(T)}
 end
 
 # The columns from which the factored part's extremes may be searched by
-# counts; what a search of both ends is taken to cost, in direct solves with
+# counts (the default of `spectrumBounds`' `searchedFrom`); what a search of
+# both ends is taken to cost, in direct solves with
 # their count on its plan (`_planCost`): 64, where one took 22 to 46 beside
 # a narrow border, for a margin; and the cost of the bounds from the Gram
 # matrix of p columns over p³, in that estimate's nanoseconds (measured:
@@ -191,102 +213,10 @@ const _GRAM_COST = 0.36
                  filter(group -> !group.hard, q.lowRank), nothing, nothing,
                  nothing; pointwise = nothing, ruleStructure = nothing)
 
-# The extremes of the factored part F, a quadratic of factor groups alone,
-# with zero between them, by counts through `plan`, which has a border: each
-# end is a shift beyond which a certified count finds no eigenvalue of F,
-# within `tolerance` times F's norm bound s of the extreme where the counts
-# near it are certified (`_searchedEnd`), widened by what the compression of
-# the cores rounds off (`_compressionRounding`), since the counts are those
-# of the compressed groups. F has no diagonal, so the small set of a shift ℓ
-# is every row or none: no shift is nearer zero than tolerance·s, where
-# `smallDiagonal` leaves every row out. An end on whose side no core has a
-# value is zero, without a count. The whole line for a core that is not
-# finite.
-function _searchedFactorBounds(
-        q::Quadratic{T}, plan::BlockPlan;
-        tolerance::Real = max(_SEARCH_TOLERANCE, 100 * eps(real(T)))
-        )::Tuple{real(T), real(T)} where {T}
-    RealT = real(T)
-    method = DirectEigen(T; tolerance, smallDiagonal = tolerance / 4)
-    rounding = _compressionRounding(q, plan, method.coreTolerance)
-    isfinite(rounding) || return RealT(-Inf), RealT(Inf)
-    shifts = _borderedShifts(q, plan, method, Workspace())
-    (; systems, border) = shifts.chunked
-    values = [[last(chunk.fixed).Λhost for chunk in systems];
-              [border.compressed.Λhost]]
-    reaches(side)::Bool = any(Λ -> any(λ -> side * λ > 0, Λ), values)
-    lower = reaches(-1) ? _searchedEnd(shifts, -1) : zero(RealT)
-    upper = reaches(1) ? -_searchedEnd(shifts, 1) : zero(RealT)
-    return lower - rounding, upper + rounding
-end
-
 # The tolerance of the searched ends, relative to the factored part's norm
-# bound (developer notes §9, "The spectrum's bounds beside a border").
+# bound (the default of `spectrumBounds`' `tolerance`; developer notes §9,
+# "The spectrum's bounds beside a border").
 const _SEARCH_TOLERANCE = 1e-6
-
-# A shift ℓ < 0 below which −side·F has certainly no eigenvalue, F the
-# quadratic of `shifts` (side −1: F itself, ℓ its lower end; side 1: −F,
-# −ℓ the upper end of F), by the search of `DirectEigen` with a border
-# (`_acceleratedSearch`) between −s, s the norm bound, moved out until a
-# count certifies it, and the floor −tolerance·s, which is the end where
-# its count finds nothing below it. Counts are the composition's alone
-# (`_composition`): where a shift has none, a chunk being singular there,
-# the count is open, which moves no end, and the search goes around it; the
-# whole quadratic's systems, dense in all the columns, are never made.
-# Where the floor is below the type's range no shift has a reciprocal, and
-# the end is past the norm bound.
-function _searchedEnd(shifts::_Shifts{<:Any, <:Any, RealT},
-                      side::Int)::RealT where {RealT}
-    (; quadratic, method, dMax) = shifts
-    (; n) = quadratic
-    step = RealT(method.tolerance) * dMax
-    # The count of −side·F below ℓ: of F below ℓ, or above −ℓ.
-    counted(shift::_BorderedShift)::_Count =
-        side < 0 ? shift.count :
-        _Count(n - shift.count.value, n - shift.count.high,
-               n - shift.count.low, shift.count.reformed)
-    counted(::Nothing)::_Count = _Count(0, 0, n)
-    countAt(ℓ)::_Count = counted(_composition(shifts, -side * ℓ))
-    function structureAt(ℓ)::Union{Nothing, Tuple}
-        shift = _composition(shifts, -side * ℓ)
-        shift === nothing && return nothing
-        solve = _composedSolver(shifts, shift)
-        return counted(shift), w -> -side .* solve(w)
-    end
-    step >= floatmin(RealT) || return -2dMax - floatmin(RealT)
-    _noneBelow(countAt(-step)) && return -step
-    lo = _widen(-dMax, -step, ℓ -> !_noneBelow(countAt(ℓ)))
-    w = _randomBlock(Xoshiro(0), _prototype(quadratic), eltype(quadratic), n,
-                     1)
-    w ./= norm(w)
-    return first(_acceleratedSearch(RealT, structureAt, countAt,
-                                    (_...) -> step, lo, -step, w,
-                                    method.maxBisections))
-end
-
-# A bound on what the compression of the cores (`_compress`) changes of the
-# factored part, in norm, for the groups of a plan: the most of a chunk's
-# groups' together, and the border's. A diagonal core is taken as it is; any
-# other is factored on its columns scaled to unit norm to within a factor of
-# two, values within `coreTolerance` of their terms dropped, and its columns
-# rotated, each to a few r·ε of Σᵢⱼ νᵢ|Cᵢⱼ|νⱼ for r columns of norms ν.
-# Infinite where a core or a column is not finite.
-function _compressionRounding(q::Quadratic{T}, plan::BlockPlan,
-                              coreTolerance::Real)::real(T) where {T}
-    RealT = real(T)
-    cores = _allOnHost([group.C for group in q.lowRank])
-    function rounding(g::Int)::RealT
-        C = cores[g]
-        all(isfinite, C) || return RealT(Inf)
-        isdiag(C) && return zero(RealT)
-        r, ν = size(C, 1), _columnNorms(q.lowRank[g].U)
-        return 4r * (RealT(coreTolerance) + 8r * eps(RealT)) *
-               RealT(dot(ν, abs.(C), ν))
-    end
-    together(groups)::RealT = sum(rounding, groups; init = zero(RealT))
-    return maximum(chunk -> together(chunk.groups), plan.chunks) +
-           together(plan.border)
-end
 
 # The extreme eigenvalues of q's stacked groups (`_factoredExtremes`), from
 # the Gram matrix of all their columns: the factored part's of a quadratic
