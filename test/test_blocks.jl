@@ -526,6 +526,143 @@ DEBUGGING &&
 end
 
 DEBUGGING &&
+@testset "spectrumBounds: beside groups that join the blocks, by counts: \
+          $(B.name), $T" for B in BACKENDS, T in precisionTypes(B)
+    # The search that many columns take (`_searchedFactorBounds`), forced on
+    # quadratics small enough for their dense factored part F in BigFloat
+    # (developer notes §9, "The spectrum's bounds beside a border"): every
+    # bound holds F's extremes, and is within the search's tolerance of
+    # them, s the plan's norm bound of F, as the Gram matrix's is to rounding.
+    T <: Union{BigFloat, Complex{BigFloat}} && continue
+    rng = Xoshiro(84)
+    RT = real(T)
+    K, m = 6, 4
+    n = K * m
+    tolerance = Quadratics._SEARCH_TOLERANCE
+    hermitian(M) = Matrix(Hermitian(M + M'))
+    onBlocks(core; r = 2) =
+        [LowRank(rnd(rng, T, m, r), core(); support = [k]) for k in 1:K]
+    across(C; U = rnd(rng, T, n, size(C, 1))) = LowRank(U, C)
+    quadratic(groups; options...) =
+        Quadratic{T}(n; blockSizes = fill(m, K), lowRank = groups, options...)
+    # The searched bounds of q's factored part, held to F's extremes and to
+    # the Gram matrix's bounds.
+    function searched(q; loosest = 2 * tolerance)
+        factors = Quadratics._factorsAlone(B.to(q))
+        plan = blockPlan(factors; path = :grouped)
+        @test !isempty(plan.border)
+        low, high = Quadratics._searchedFactorBounds(factors, plan)
+        F = -denseHomogeneous(factors)[1][2:end, 2:end]
+        λ = hermitianEigen(JuliaBackend(), F)[1]
+        least, most = min(first(λ), 0), max(last(λ), 0)
+        s = Quadratics._plannedFactoredNorm(factors, plan)
+        # (F's zero eigenvalues are zero in BigFloat to its own rounding.)
+        exact = 1000 * eps(BigFloat) * s
+        @test least - loosest * s <= BigFloat(low) <= least + exact
+        @test most - exact <= BigFloat(high) <= most + loosest * s
+        gram = Quadratics._wholeFactorBounds(factors)
+        @test within(low, gram[1]; atol = loosest * s)
+        @test within(high, gram[2]; atol = loosest * s)
+        return low, high
+    end
+    indefinite() = hermitian(rnd(rng, T, 2, 2))
+    diagonal(c...) = Matrix{T}(Diagonal(collect(c)))
+    for _ in 1:3
+        searched(quadratic([onBlocks(indefinite); across(indefinite())]))
+    end
+    # A semidefinite F: no core reaches below zero, and its lower end is
+    # zero, without a count; and one of cores of both signs whose negative
+    # part the blocks' groups outweigh, where the count at the floor ends it.
+    definite = [onBlocks(() -> diagonal(1, 2)); across(diagonal(3))]
+    @test first(searched(quadratic(definite))) == 0
+    covered = zeros(T, n, 1)
+    covered[1:m, 1] = definite[1].U[:, 1]
+    low, _ = searched(quadratic([definite; across(diagonal(-0.5);
+                                                  U = covered)]))
+    @test low < 0
+    # Cores of both signs that cancel: the group across takes the first
+    # block's group off again, and with every block's gone F is zero.
+    blocks = onBlocks(indefinite)
+    stacked(k) = (U = zeros(T, n, 2); U[(k-1)*m+1:k*m, :] = blocks[k].U; U)
+    searched(quadratic([blocks; across(-blocks[1].C; U = stacked(1));
+                        across(indefinite())]))
+    low, high = searched(quadratic([blocks;
+                                    [across(-blocks[k].C; U = stacked(k))
+                                     for k in 1:K]]))
+    # A core with a zero eigenvalue, stored as a diagonal and as a product,
+    # and columns that depend on each other.
+    v = rnd(rng, T, 2, 1)
+    searched(quadratic([onBlocks(() -> diagonal(1, 0));
+                        across(hermitian(v * v'))]))
+    twice = rnd(rng, T, n, 1)
+    searched(quadratic([onBlocks(indefinite);
+                        across(indefinite(); U = [twice 2twice])]))
+    # An eigenvalue of a chunk and of F at the search's shifts: F's extremes
+    # are ±1, on blocks that the group across does not reach, or meets on
+    # other rows, and the norm bound is 2, so that the bracket's middle is
+    # an eigenvalue at which a chunk is singular.
+    unit(i) = (e = zeros(T, m, 2); e[i, 1] = e[i+1, 2] = 1; e)
+    flat = zeros(T, n, 1)
+    flat[3:m:end] .= 1 / sqrt(RT(K))
+    plain = [LowRank(unit(1), diagonal(1, -1); support = [k]) for k in 1:K]
+    low, high = searched(quadratic([plain; across(diagonal(1); U = flat)]))
+    @test within(low, -1; atol = 4 * tolerance)
+    @test within(high, 1; atol = 4 * tolerance)
+    searched(quadratic([plain; across(diagonal(-1); U = flat)]))
+    # Equality groups add nothing, and neither do a diagonal and couplings
+    # to the factored part: the same bounds as without them.
+    groups = [onBlocks(indefinite); across(indefinite())]
+    equalities = Quadratics.Equalities(rnd(rng, T, n, 2))
+    coupling = PointwiseCoupling(1, 2, 1:m, 1:m, rnd(rng, T, m))
+    held = quadratic([groups; equalities]; D = Diagonal(rnd(rng, RT, n)),
+                     couplings = [coupling])
+    @test searched(held) == searched(quadratic(groups))
+    # A core that is not finite bounds nothing.
+    broken = Quadratics._factorsAlone(B.to(quadratic(
+        [groups; across(fill(T(NaN), 1, 1))])))
+    @test Quadratics._searchedFactorBounds(
+        broken, blockPlan(quadratic(groups); path = :grouped)) == (-Inf, Inf)
+end
+
+DEBUGGING &&
+@testset "spectrumBounds: the search where the columns are many: \
+          $(B.name), $T" for B in BACKENDS, T in machineTypes(B)
+    # 800 blocks of three rows with two columns each and a column over all
+    # of them, 1601 columns: the search is taken (`_joinedFactorBounds`),
+    # also where a coupling or a rule part beside the groups leaves the
+    # quadratic no block path of its own; below `_SEARCHED_COLUMNS`, and
+    # where the border is as wide as the blocks, the Gram matrix of all the
+    # columns. (That the time grows with the blocks is measured, developer
+    # notes §9, and not tested: a timing here would be flaky.)
+    rng = Xoshiro(85)
+    joined(K; across = 1, m = 3, options...) = B.to(Quadratic{T}(
+        K * m; blockSizes = fill(m, K), options...,
+        lowRank = [[LowRank(rnd(rng, T, m, 2), Matrix{T}(Diagonal([1, -2]));
+                            support = [k]) for k in 1:K];
+                   LowRank(rnd(rng, T, K * m, across) ./ sqrt(K * m),
+                           Matrix{T}(4I, across, across))]))
+    K = 800
+    q = joined(K; D = Diagonal(ones(real(T), 3K)))
+    factors = Quadratics._factorsAlone(q)
+    plan = blockPlan(factors; path = :grouped)
+    bounds = Quadratics._searchedFactorBounds(factors, plan)
+    @test spectrumBounds(q) == 1 .+ bounds
+    gram = Quadratics._wholeFactorBounds(q)
+    @test bounds != gram
+    close = 2 * Quadratics._SEARCH_TOLERANCE *
+            Quadratics._plannedFactoredNorm(factors, plan)
+    @test all(within.(bounds, gram; atol = close))
+    coupled = Quadratic{T}(3K; blockSizes = fill(3, K), lowRank = q.lowRank,
+                           couplings = [PointwiseCoupling(
+                               1, 2, B.to(ones(T, 3)))])
+    @test Quadratics._factorBounds(coupled) == bounds
+    @test Quadratics._joinedFactorBounds(q; searchedFrom = 2K + 2) == gram
+    wide = joined(20; across = 40)
+    @test Quadratics._joinedFactorBounds(wide; searchedFrom = 0) ==
+          Quadratics._wholeFactorBounds(wide)
+end
+
+DEBUGGING &&
 @testset "outer products with sides on blocks: $(B.name), $T" for B in BACKENDS,
                                                                   T in B.eltypes
     rng = Xoshiro(9)

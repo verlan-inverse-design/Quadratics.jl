@@ -34,21 +34,8 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                         kept::Union{Nothing, _ChunkedSetup}
                         )::EigenResult where {T}
     RealT = real(T)
-    quadratics, scales = _chunkParts(q, plan, kept)
-    border = kept === nothing || kept.border === nothing ?
-             _borderParts(q, plan, method, scales, quadratics) : kept.border
-    workspaces = [_subWorkspace(workspace, (:borderChunk, c))
-                  for c in eachindex(plan.chunks)]
-    systems = _inRuns(plan) do c
-        kept === nothing ?
-            _ShiftedSystems(quadratics[c], method, workspaces[c],
-                            blockPlan(quadratics[c]; path = :whole); scales) :
-            _ShiftedSystems(kept.setups[c].systems, method, workspaces[c])
-    end
-    shifts = _Shifts(q, method, Ref{Any}(nothing),
-                     (; plan, quadratics, scales, systems, border),
-                     scales.dMax, _subWorkspace(workspace, :borderWhole),
-                     _subWorkspace(workspace, :border), Ref(0))
+    shifts = _borderedShifts(q, plan, method, workspace, kept)
+    scales = shifts.chunked.scales
     below(σ)::_Count = _countBelow(shifts, σ)
     if method isa InertiaCount
         if iszero(scales.dMax)               # A = 0: every eigenvalue is zero
@@ -109,6 +96,32 @@ function _borderedCheck(method::Union{DirectEigen, InertiaCount},
                        negativeCount, _shiftsError(shifts),
                        _shiftsRank(shifts), (lo, hi), details,
                        shifts.reformations[])
+end
+
+# q's structure at the shifts of a method's counts through a plan with a
+# border (`_Shifts`): the chunks' quadratics, the scales, the border and the
+# chunks' systems, made here in workspaces of their own under `workspace`,
+# or from `kept`, a chunked setup of q's; the whole quadratic's systems are
+# not made before a shift asks for them (`_wholeSystems`).
+function _borderedShifts(q::Quadratic, plan::BlockPlan, method,
+                         workspace::Workspace,
+                         kept::Union{Nothing, _ChunkedSetup} = nothing
+                         )::_Shifts
+    quadratics, scales = _chunkParts(q, plan, kept)
+    border = kept === nothing || kept.border === nothing ?
+             _borderParts(q, plan, method, scales, quadratics) : kept.border
+    workspaces = [_subWorkspace(workspace, (:borderChunk, c))
+                  for c in eachindex(plan.chunks)]
+    systems = _inRuns(plan) do c
+        kept === nothing ?
+            _ShiftedSystems(quadratics[c], method, workspaces[c],
+                            blockPlan(quadratics[c]; path = :whole); scales) :
+            _ShiftedSystems(kept.setups[c].systems, method, workspaces[c])
+    end
+    return _Shifts(q, method, Ref{Any}(nothing),
+                   (; plan, quadratics, scales, systems, border),
+                   scales.dMax, _subWorkspace(workspace, :borderWhole),
+                   _subWorkspace(workspace, :border), Ref(0))
 end
 
 # Inverse iteration with the shift σ just below the bracket, through the
