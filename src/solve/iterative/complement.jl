@@ -139,16 +139,23 @@ function _eliminatedColumns(method::ConjugateGradient, q::Quadratic{T},
     own = _factorEqualities(factor)
     columns = _heldColumns(own === nothing ? QE : hcat(own.F, QE[:, p+1:k]),
                            TW)
-    H, B = zeros(TW, m, m), fill!(similar(QE, n, m), 0)
+    along, B = zeros(TW, m, m), fill!(similar(QE, n, m), 0)
     zeroSide = fill!(similar(QE, n), 0)
-    for j in 1:m
+    # Column j of V: its product with A, along the columns and off them.
+    function formColumn!(j::Int)::Nothing
         v = _ontoSet(own, TW.(QE[:, p+j]), false)
         Av = .-_storedErrorsOf(q, bare, v, zeroSide)
-        H[:, j] = _alongColumns(own, columns, p, Av)
+        along[:, j] = _alongColumns(own, columns, p, Av)
         B[:, j] = T.(_ontoSet(columns, Av, false))
+        return nothing
     end
-    all(isfinite, H) || return :range
-    H = hermitianPart(H)
+    # A column's sums are its own, so that the columns go on Julia's threads
+    # where there are several, with the bits of one pass; a rule's products
+    # and a device's are taken one column at a time.
+    q.rules === nothing && !_isOnDevice(q) ? _forEachChunk(formColumn!, m) :
+                                             foreach(formColumn!, 1:m)
+    all(isfinite, along) || return :range
+    H = hermitianPart(along)
     F = factorLU(H)
     F.info == 0 || return :singular
     negative = m == 0 ? 0 : hermitianInertia(H)[2]
