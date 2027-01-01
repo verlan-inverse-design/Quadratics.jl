@@ -15,6 +15,11 @@
 #                  plain Julia loops,
 #                  written independently of faer and of LinearAlgebra's
 #                  factorizations, so that they are a reference (julia.jl).
+#                  It is also what the package computes with in twice the
+#                  working precision (the small systems of the counts and
+#                  of the solves' rounds), and what an operation on machine
+#                  floats falls to where no other backend takes its arrays:
+#                  those falls are counted (`_referenceFalls`).
 #
 # Structure comes first: the quadratic type keeps diagonal and factored parts
 # apart, so the dense work handed to these routines is r × n or r × r.
@@ -23,6 +28,14 @@
 # The backend for CPU arrays of machine floats, chosen when the module loads
 # (`__init__`, `_cpuBackendFromEnvironment`).
 const _cpuBackend = Ref{Union{FaerBackend, LapackBackend}}(FaerBackend())
+
+# The operations on CPU arrays of machine floats that went to the reference
+# backend because no other takes their arrays, counted by their cause
+# (`_noteFall`), so that a test or a profile can check that a path has
+# none: `mixed`, element types that differ; `unstrided`, an array that is
+# not strided.
+const _referenceFalls = (mixed = Threads.Atomic{Int}(0),
+                         unstrided = Threads.Atomic{Int}(0))
 
 # -----------------------------------------------------------------------------
 # Choosing the backend
@@ -64,7 +77,12 @@ The backend for an operation on `arrays`: [`DeviceBackend`](@ref) if any is a
 GPU array; the selected CPU backend ([`cpuBackend`](@ref)) if all are strided
 CPU arrays (or adjoints and transposes of them) of one of the element types
 Float32, Float64, ComplexF32 and ComplexF64; [`JuliaBackend`](@ref)
-otherwise.
+otherwise. That includes machine floats whose element types differ (a real
+factor of a complex product, single beside double precision) and ones that
+are not strided (a view through a vector of indices): the reference's loops
+take them without a word, several times slower, and
+`Quadratics._referenceFalls` counts them by cause, `mixed[]` and
+`unstrided[]` (developer notes §8, "The falls to the reference").
 """
 function linearAlgebraBackend(arrays...)::LinearAlgebraBackend
     storages = map(_storage, arrays)
@@ -74,6 +92,7 @@ function linearAlgebraBackend(arrays...)::LinearAlgebraBackend
                              storages)
         return _cpuBackend[]
     end
+    _noteFall(storages)
     return JuliaBackend()
 end
 
@@ -372,6 +391,18 @@ end
 # The array that holds the data of a (possibly transposed) operand.
 _storage(A::Union{Adjoint, Transpose})::AbstractArray = parent(A)
 _storage(A)::AbstractArray = A
+
+# Count a fall to the reference backend (`linearAlgebraBackend`) where every
+# array is of a machine float: by its cause, element types that differ or
+# an array that is not strided. With an array of another element type the
+# reference is the backend asked for, and nothing is counted.
+function _noteFall(storages::Tuple)::Nothing
+    all(a -> eltype(a) <: _FaerTypes, storages) || return nothing
+    strided = all(a -> a isa StridedArray, storages)
+    Threads.atomic_add!(strided ? _referenceFalls.mixed :
+                                  _referenceFalls.unstrided, 1)
+    return nothing
+end
 
 # The operands of a product into C, copied where they share memory with C:
 # no backend writes into an operand it is reading. Every multiply! takes them

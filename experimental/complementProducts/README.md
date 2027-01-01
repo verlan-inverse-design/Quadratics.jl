@@ -30,7 +30,7 @@ julia --threads=2 --project=ENV experimental/complementProducts/measureFields.jl
 julia --threads=2 --project=ENV experimental/complementProducts/measureWall.jl [solve | check | deflation]
 ```
 
-The seeds are in the scripts. Errors are those of $\mathbf{x}$ relative to its length, in $\varepsilon$, against a solution in BigFloat. Three numbers with slashes are the least, the median and the most. Products are those with $\mathbf{A}$ or $\mathcal{P}$, the setup's and the certificates' among them. "Merged" is `DirectSolve(T; merged = true)`. No times were taken: the machine was shared. The tables are of the form as it is now, with $\mathbf{H}$ in the wide type and errors not split (*The wall's span*, below), but for `measureDefect.jl large` and `alone` and `measureAlone.jl`, which were not run again after that change and are of the first version.
+The seeds are in the scripts. Errors are those of $\mathbf{x}$ relative to its length, in $\varepsilon$, against a solution in BigFloat. Three numbers with slashes are the least, the median and the most. Products are those with $\mathbf{A}$ or $\mathcal{P}$, the setup's and the certificates' among them. "Merged" is `DirectSolve(T; merged = true)`. No times were taken: the machine was shared. The tables are of the form as it is now, with $\mathbf{H}$ in the wide type and errors not split (*The wall's span*, below), but for `measureDefect.jl large` and `alone` and `measureAlone.jl`, which were not run again after that change and are of the first version. They are of the prototype's base (`main` at e413873, of 2026-12-31), but for the two direct solves' columns of the wall's table (a) and what is said of them under it: those are of `main` at 9d5b8ea, after that day's mends of the merged solve (the developer notes' §9, "The merged solve in the package"), where the table's other two columns are the same to every digit shown. The merged solve's rows of the other tables were not run again there.
 
 ## What it shows
 
@@ -138,29 +138,29 @@ Two things of the first version had to change for a wall, for every column and n
 
 | span | distance | complement | conjugate gradients, `wall` | bordered, `wall` | merged, `wall` |
 |---|---|---|---|---|---|
-| exact | $10^{-2}$ | 34: 0.25 / 0.4, 0.14 / 0.66 | 34: 1.5 / 9e5, 1.3 / 238 | 34: 0.68 / 386, 0.82 / 5.2 | 32: 0.26 / 188, 0.15 / 0.66 |
-| exact | $10^{-6}$ | 34: 0.2 / 0.41, 0.17 / 1.8 | 34: 0.75 / 1e6, 0.98 / 11 | 34: 0.52 / 178, 0.73 / 4.3 | 33: 0.21 / 155, 0.17 / 1.8 |
-| exact | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 0.74 / 1e5, 1.1 / 16 | 30: 0.4 / 1, 0.76 / 9.1 | 28: 0.2 / 0.42, 0.16 / 2 |
-| exact | $10^{-12}$ | 34: 0.18 / 0.46, 0.17 / 1.3 | 34: 0.78 / 9e5, 1.2 / 1350 | 29: 0.45 / 1.1, 0.82 / 9.5 | 28: 0.18 / 0.44, 0.17 / 0.37 |
+| exact | $10^{-2}$ | 34: 0.25 / 0.4, 0.14 / 0.66 | 34: 1.5 / 9e5, 1.3 / 238 | 34: 0.68 / 386, 0.82 / 5.2 | 34: 0.26 / 213, 0.15 / 0.66 |
+| exact | $10^{-6}$ | 34: 0.2 / 0.41, 0.17 / 1.8 | 34: 0.75 / 1e6, 0.98 / 11 | 34: 0.52 / 178, 0.73 / 4.3 | 34: 0.22 / 149, 0.17 / 1.8 |
+| exact | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 0.74 / 1e5, 1.1 / 16 | 30: 0.4 / 1, 0.76 / 9.1 | 30: 0.2 / 0.62, 0.17 / 5.6 |
+| exact | $10^{-12}$ | 34: 0.18 / 0.46, 0.17 / 1.3 | 34: 0.78 / 9e5, 1.2 / 1350 | 29: 0.45 / 1.1, 0.82 / 9.5 | 29: 0.18 / 0.58, 0.17 / 0.69 |
 | exact | $10^{-14}$ | 34: 0.17 / 0.63, 0.24 / 2.5 | 34: 0.64 / 9e5, 0.98 / 1e5 | 12: 0.47 / 0.6, 0.52 / 9.4 | 12: 0.22 / 0.34, 0.24 / 0.43 |
-| $10^{-6}$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 0.66 / 7e5, 0.9 / 8.8 | 30: 0.45 / 1.3, 0.83 / 6.4 | 28: 0.2 / 0.42, 0.16 / 2 |
+| $10^{-6}$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 0.66 / 7e5, 0.9 / 8.8 | 30: 0.45 / 1.3, 0.83 / 6.4 | 30: 0.2 / 0.6, 0.17 / 4.8 |
 | $10^{-6}$ | $10^{-14}$ | 34: 0.17 / 0.6, 0.24 / 2.5 | 34: 0.68 / 8e5, 1.1 / 3e4 | 12: 0.44 / 0.96, 1 / 4.4 | 12: 0.22 / 0.34, 0.24 / 0.43 |
-| $10^{-3}$ | $10^{-2}$ | 34: 0.24 / 0.4, 0.14 / 0.66 | 34: 1.3 / 3e6, 1.3 / 775 | 34: 0.6 / 348, 0.65 / 3.3 | 30: 0.26 / 183, 0.14 / 0.66 |
-| $10^{-3}$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 5.2 / 2e6, 2.2 / 510 | 30: 0.44 / 1, 0.86 / 3.7 | 28: 0.2 / 0.42, 0.16 / 2 |
-| $10^{-3}$ | $10^{-12}$ | 34: 0.19 / 0.46, 0.17 / 1.3 | 34: 2.7 / 7e6, 2.8 / 2e6 | 29: 0.59 / 1.4, 0.85 / 14 | 28: 0.18 / 0.44, 0.17 / 0.37 |
+| $10^{-3}$ | $10^{-2}$ | 34: 0.24 / 0.4, 0.14 / 0.66 | 34: 1.3 / 3e6, 1.3 / 775 | 34: 0.6 / 348, 0.65 / 3.3 | 34: 0.26 / 230, 0.15 / 0.85 |
+| $10^{-3}$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 5.2 / 2e6, 2.2 / 510 | 30: 0.44 / 1, 0.86 / 3.7 | 30: 0.2 / 0.42, 0.17 / 2 |
+| $10^{-3}$ | $10^{-12}$ | 34: 0.19 / 0.46, 0.17 / 1.3 | 34: 2.7 / 7e6, 2.8 / 2e6 | 29: 0.59 / 1.4, 0.85 / 14 | 29: 0.18 / 0.44, 0.17 / 0.69 |
 | $10^{-3}$ | $10^{-14}$ | 34: 0.2 / 2.6, 0.27 / 96 | 34: 7.2 / 1e8, 13 / 1e8 | 12: 0.53 / 1.2, 0.67 / 1.7 | 12: 0.22 / 0.34, 0.24 / 0.43 |
-| $0.1$ | $10^{-2}$ | 34: 0.25 / 0.4, 0.14 / 0.66 | 34: 1.2 / 9e7, 1.4 / 2e4 | 34: 0.65 / 243, 0.72 / 4.8 | 30: 0.26 / 330, 0.13 / 0.66 |
-| $0.1$ | $10^{-4}$ | 34: 0.2 / 0.37, 0.18 / 2.4 | 34: 484 / 4e8, 2 / 6e4 | 34: 0.5 / 197, 0.81 / 10 | 33: 0.18 / 167, 0.17 / 2.4 |
-| $0.1$ | $10^{-6}$ | 34: 0.2 / 0.41, 0.17 / 1.8 | 34: 39 / 5e8, 2.7 / 1e5 | 34: 0.54 / 363, 0.92 / 11 | 33: 0.21 / 158, 0.17 / 1.8 |
-| $0.1$ | $10^{-8}$ | 34: 0.21 / 0.44, 0.17 / 3.3 | 34: 545 / 1e7, 2.2 / 5e4 | 34: 0.53 / 175, 0.8 / 5.9 | 33: 0.22 / 205, 0.18 / 3.3 |
-| $0.1$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 149 / 8e8, 2.2 / 3e8 | 30: 0.42 / 1.4, 0.8 / 6.4 | 28: 0.2 / 0.42, 0.16 / 2 |
-| $0.1$ | $10^{-12}$ | 34: 0.2 / 7.5, 0.25 / 8 | 34: 44 / 7e9, 2.1 / 7e9 | 30: 0.43 / 0.99, 0.84 / 7.9 | 28: 0.18 / 0.44, 0.17 / 0.37 |
+| $0.1$ | $10^{-2}$ | 34: 0.25 / 0.4, 0.14 / 0.66 | 34: 1.2 / 9e7, 1.4 / 2e4 | 34: 0.65 / 243, 0.72 / 4.8 | 34: 0.25 / 243, 0.14 / 1.1 |
+| $0.1$ | $10^{-4}$ | 34: 0.2 / 0.37, 0.18 / 2.4 | 34: 484 / 4e8, 2 / 6e4 | 34: 0.5 / 197, 0.81 / 10 | 34: 0.2 / 189, 0.18 / 2.4 |
+| $0.1$ | $10^{-6}$ | 34: 0.2 / 0.41, 0.17 / 1.8 | 34: 39 / 5e8, 2.7 / 1e5 | 34: 0.54 / 363, 0.92 / 11 | 34: 0.22 / 155, 0.17 / 1.8 |
+| $0.1$ | $10^{-8}$ | 34: 0.21 / 0.44, 0.17 / 3.3 | 34: 545 / 1e7, 2.2 / 5e4 | 34: 0.53 / 175, 0.8 / 5.9 | 34: 0.24 / 198, 0.18 / 3.3 |
+| $0.1$ | $10^{-10}$ | 34: 0.21 / 0.42, 0.17 / 2.9 | 34: 149 / 8e8, 2.2 / 3e8 | 30: 0.42 / 1.4, 0.8 / 6.4 | 30: 0.2 / 0.62, 0.17 / 2.7 |
+| $0.1$ | $10^{-12}$ | 34: 0.2 / 7.5, 0.25 / 8 | 34: 44 / 7e9, 2.1 / 7e9 | 30: 0.43 / 0.99, 0.84 / 7.9 | 30: 0.18 / 0.44, 0.18 / 0.69 |
 | $0.1$ | $10^{-14}$ | 34: 0.22 / 1360, 0.31 / 1350 | 34: 9.9 / 3e9, 4.6 / 3e9 | 12: 0.4 / 0.8, 0.82 / 2 | 12: 0.22 / 0.34, 0.24 / 0.43 |
 
 - *The form has the accuracy of the merged solve*, at any distance and beside any core, wherever the span is good to $10^{-3}$: 0.6 at the most in $\mathbf{x}$ and 3.3 in the energies, but for a span turned by $10^{-3}$ at $10^{-14}$ (2.6 and 96). All 952 solves end `:converged`.
 - *What it loses is a poor span very near the wall.* Turned by $0.1$, at $10^{-14}$, `wallQuadratic`'s errors are up to 1.4e3, in $\mathbf{x}$ and in the energies (seeds 1 and 2, real and complex), and at $10^{-12}$ up to 8. The direct solves do not lose there: they report `:singular` at $10^{-14}$, with an $\mathbf{x}$ good to 0.7. The reason is the order of the elimination: they take the complement out first and the span's Schur complement holds the wall, whatever the angle; here $\mathbf{H}$ goes first, and what the span misses of the wall's vector is left in $\mathbf{K}$. For an angle $\tau$ and a wall at $\theta$, $\mathbf{K}$'s least eigenvalue is about $\theta/(\theta + \tau^{2})$ of the next one, so that a span is good enough where $\tau^{2}$ is not far above $\theta$. (That is an estimate; the iterations below agree with it.)
 - *The conjugate gradients with `wall`* have a median of a few units, and errors above 1e4 in 115 of 952 solves that report `:converged`; the worst are 7e9, a relative error of 1.5e-6 (`wallCase`, seed 2, a span turned by $0.1$, at $10^{-12}$). Their tolerance is the package's default.
-- *The direct solves* report `:singular` for some definite quadratics (123 of 952 bordered, 162 merged), nearly all of them within their resolution of $`\varepsilon\lVert\mathbf{A}\rVert`$. Ten of the merged ones are not: `wallLagrangian` at a distance of $10^{-2}$ (seed 2 real, seeds 1 and 2 complex), solutions good to 0.2, with a span exact or not. Why was not looked into. Beside a core of $10^{20}$ the errors of $\mathbf{x}$ of both have a median near 90 and go to 560; the form's stay below 0.5.
+- *The direct solves* report `:singular` for some definite quadratics, the same 123 of 952 each, all of them within their resolution of $`\varepsilon\lVert\mathbf{A}\rVert`$ ($`\lambda_{\min}/\lVert\mathbf{A}\rVert`$ of $1.5 \cdot 10^{-14}$ at the most). On the prototype's base the merged solve reported 162, ten of them not within it: `wallLagrangian` at a distance of $10^{-2}$ (seed 2 real, seeds 1 and 2 complex), solutions good to 0.2, with a span exact or not. On `main` since its mends of 2026-12-31 it reports none of those: all ten end `:converged`. Beside a core of $10^{20}$ the errors of $\mathbf{x}$ of both have a median near 90 and 100 and go to 520 and 490; the form's stay below 0.5.
 
 **(b) The products**, over the seven distances; the conjugate gradients' point has their setup in it, and their two fields are solved at once:
 
@@ -245,7 +245,7 @@ For RS19 this suggests: the factor of the equalities, the columns and the span k
 - `_restricted` takes a product with every held column, $\mathbf{B}$'s among them, and has no argument for them: the setup takes $p + 2m$ products where $p + m$ would do.
 - `_restricted` lays the equalities out on every row and holds the pointwise part's difference as one dense group. The sets of columns that share no row (`_columnSets`), which the plan wants kept, are lost in the iteration.
 - `_ruleStoredErrors` reads the rule parts as a list and fails without any; `_refinedErrors` is used there (`_wideErrors`), and `_quadraticErrors` takes one or the other.
-- `_ruleErrors`, `_ruleStoredSplit` and the merged solve's `_storedErrors` split the errors onto the factor, which at a wall beside a stiff core loses digits, above; `_storedErrors` here leaves them whole. The merged solve's own errors of $\mathbf{x}$ beside a core of $10^{20}$ (a median near 90) may have the same cause; that is a guess, not looked into.
+- `_ruleErrors`, `_ruleStoredSplit` and the merged solve's `_storedErrors` split the errors onto the factor, which at a wall beside a stiff core loses digits, above; `_storedErrors` here leaves them whole. The merged solve's own errors of $\mathbf{x}$ beside a core of $10^{20}$ (a median near 100) may have the same cause; that is a guess, not looked into.
 - No function adds columns without a core to a quadratic: `_heldToSpan` adds the span as equalities. `_namedColumns` makes the group, on every row, so that the sets of columns that share no row become one set where a span is named.
 - `_callerDirections` is the conjugate gradients' and ends in their preconditioner's space; `_namedColumns` takes its two steps (onto the equalities' set, `_orthonormalColumns`).
 - `_spanOnHost` serves as it is for all the columns, but not for none: the setup has a case for that.

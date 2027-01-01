@@ -511,7 +511,7 @@ Each takes an optional first argument, the backend (a `LinearAlgebraBackend`), c
 - `FaerBackend`: CPU arrays of machine floats, through the Rust library (the default where it is built);
 - `LapackBackend`: the same through Julia's LinearAlgebra (BLAS and LAPACK; the default where the Rust library is not built);
 - `DeviceBackend`: GPU arrays (products on the device, small factorizations on the host);
-- `JuliaBackend`: everything else, in particular `Twice64` and `BigFloat`, by plain loops, as an independent reference.
+- `JuliaBackend`: everything else, in particular `Twice64` and `BigFloat`, by plain loops, as an independent reference. Machine floats whose element types differ (a real matrix with a complex one, single with double precision), or in an array that is not strided (a view through a vector of indices), go there too, without a word and several times slower: convert or copy them first.
 
 `setCPUBackend!(backend)` chooses between faer and LAPACK for the whole process, and `cpuBackend()` says which is in use.
 When the package loads, `QUADRATICS_CPU_BACKEND` (`faer` or `lapack`) chooses; without it, faer where its library is built and LAPACK where it is not (§1.1).
