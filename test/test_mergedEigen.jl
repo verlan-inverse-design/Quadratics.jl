@@ -179,6 +179,17 @@ end
     end
 end
 
+# Whether the merged points decline q: their check gives nothing, for the
+# bordered systems to take it, and leaves the generator of the start as it
+# was.
+function declined(q; plan = nothing)
+    rng = Xoshiro(5)
+    given = Quadratics._mergedCheckFirst(
+        DirectEigen(eltype(q); merged = true), q, nothing, plan, nothing,
+        rng, "definiteCheck")
+    return given === nothing && rng == Xoshiro(5)
+end
+
 # Whether the option left the check to the bordered systems, with their
 # result to the bit.
 function leftToBordered(q; o...)
@@ -192,37 +203,44 @@ function leftToBordered(q; o...)
                fieldnames(EigenResult))
 end
 
+# (Each reason is asked of the merged check itself, `declined`, which runs
+# no bordered system; the result to the bit is compared once, where the
+# points decline last, after counts: what runs after a decline is one path,
+# and test_solve.jl compares it beside rule parts.)
 @testset "what the merged points do not take ($(B.name), $T)" for
         B in BACKENDS, T in machineTypes(B)
     rng, RealT = Xoshiro(61), real(T)
-    @test leftToBordered(B.to(ruleQuadratic(
+    @test declined(B.to(ruleQuadratic(
         rng, T; first(RULE_SHAPES)..., shift = 6.0)))
     q = B.to(eigenProgram(rng, T, 24; decades = 2))
-    @test !leftToBordered(q)
-    B.name == "CPU" && @test leftToBordered(Quadratic{Twice64}(
+    @test !declined(q) && !leftToBordered(q)
+    B.name == "CPU" && @test declined(Quadratic{Twice64}(
         eigenProgram(rng, Float64, 24; decades = 2)))
     # A diagonal alone, columns alone, and A = 0 held to an equality.
     d = Diagonal(RealT.(1 .+ rand(rng, 12)))
-    @test leftToBordered(B.to(Quadratic{T}(12; D = d)))
+    @test declined(B.to(Quadratic{T}(12; D = d)))
     columns = LowRank(rnd(rng, T, 12, 2), Matrix{T}(I, 2, 2))
-    @test leftToBordered(B.to(Quadratic{T}(12; lowRank = columns)))
-    @test leftToBordered(B.to(Quadratic{T}(
+    @test declined(B.to(Quadratic{T}(12; lowRank = columns)))
+    @test declined(B.to(Quadratic{T}(
         12; b = rnd(rng, T, 12),
         lowRank = Equalities(rnd(rng, T, 12, 1), rnd(rng, T, 1)))))
-    # A block plan's chunks; and more coupled rows than the dense solve's.
+    # A block plan's chunks; and more coupled rows than the dense solve's,
+    # which the points decline once a count has stayed open below the
+    # spectrum.
     blocks = B.to(Quadratic{T}(
         24; D = Diagonal(RealT.(1 .+ rand(rng, 24))),
         lowRank = [LowRank(rnd(rng, T, 12, 2), Matrix{T}(I, 2, 2);
                            support = [k]) for k in 1:2],
         blockSizes = [12, 12]))
-    @test leftToBordered(blocks; plan = blockPlan(blocks; path = :blocks))
+    @test declined(blocks; plan = blockPlan(blocks; path = :blocks))
     m = Quadratics._DENSE_ROWS ÷ 2 + 2
-    @test leftToBordered(B.to(Quadratic{T}(
+    coupled = B.to(Quadratic{T}(
         2m; D = Diagonal(RealT.(1 .+ rand(rng, 2m))),
         couplings = PointwiseCoupling(1, 2, rnd(rng, T, m) ./ 8),
         lowRank = LowRank(rnd(rng, T, m, 1), Matrix{T}(2I, 1, 1);
                           support = [1]),
-        blockSizes = [m, m])))
+        blockSizes = [m, m]))
+    @test declined(coupled) && leftToBordered(coupled)
     # Equalities that leave no direction are refused, as without it.
     none = B.to(Quadratic{T}(3; D = Diagonal(RealT[1, 2, 3]),
                              lowRank = Equalities(rnd(rng, T, 3, 3),
