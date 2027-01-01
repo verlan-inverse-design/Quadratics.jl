@@ -230,10 +230,8 @@ struct DirectEigen <: EigenMethod
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
     # By the merged solve's points (src/solve/merged/eigen.jl), the bordered
-    # systems taking what they do not serve; and the bound of those points,
-    # as DirectSolve's.
+    # systems taking what they do not serve.
     merged::Bool
-    amplification::Float64
     # The limits of that search (`_EIGEN_LIMITS` has their defaults).
     raisedRows::Int
     openReach::Float64
@@ -244,7 +242,6 @@ struct DirectEigen <: EigenMethod
                          pointwise::PointwiseFactorization,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                          smallPivot::Real = 0.0, merged::Bool = false,
-                         amplification::Real = Inf,
                          raisedRows::Integer = _EIGEN_LIMITS.raisedRows,
                          openReach::Real = _EIGEN_LIMITS.openReach,
                          clusterColumns::Integer =
@@ -252,13 +249,11 @@ struct DirectEigen <: EigenMethod
         _checkNonnegative(; tolerance, maxBisections, inverseIterations,
                           smallDiagonal, coreTolerance, ruleSchurLimit,
                           smallPivot, raisedRows, openReach)
-        amplification >= 2 || throw(ArgumentError(
-            "amplification must be at least 2, got $amplification"))
         clusterColumns >= 1 || throw(ArgumentError(
             "clusterColumns must be at least 1, got $clusterColumns"))
         return new(tolerance, maxBisections, inverseIterations,
                    smallDiagonal, coreTolerance, pointwise, ruleSchurLimit,
-                   smallPivot, merged, amplification, raisedRows, openReach,
+                   smallPivot, merged, raisedRows, openReach,
                    clusterColumns)
     end
 end

@@ -259,8 +259,11 @@ end
 function _eigenPoints(q::Quadratic{T}, method::DirectEigen, wall,
                       held::Union{Nothing, _HeldFactor}
                       )::Union{Nothing, _EigenPoints} where {T}
+    # (No bound on a row's amplification: a solve has to keep a row's
+    # digits, a search wants a count and a direction, and the bound's raises
+    # are dense over the rows; developer notes §6, *The limits*.)
     counting = InertiaCount(T; merged = true, method.pointwise,
-                            method.amplification)
+                            amplification = Inf)
     # (The points of shifted quadratics keep the last one in what is held,
     # `_mergedPoint`: a caller's own is for its solves' points.)
     _sharesColumns(q, wall) ||

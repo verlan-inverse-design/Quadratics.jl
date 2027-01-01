@@ -147,18 +147,15 @@ end
         host = shifted(start, big(reference(start)), least)
         λ = big(reference(host))
         q, dMax = B.to(host), maximum(abs, host.D.diag)
-        # (`amplification`: with the merged solve's bound on a row, too.)
-        for amplification in (Inf, 16)
-            method = DirectEigen(T; merged = true, amplification)
-            result = definiteCheck(q; method)
-            taken, (lo, hi) = result.details.merged, result.bracket
-            @test lo <= λ <= hi
-            @test hi - lo <= method.tolerance * max(abs(lo), abs(hi), dMax)
-            @test taken.eliminations > 0
-            @test taken.open == taken.denseCounts == 0
-            @test result.residual <= tolerance(T)
-            @test result.negativeCount == (least < 0 ? 1 : 0)
-        end
+        method = DirectEigen(T; merged = true)
+        result = definiteCheck(q; method)
+        taken, (lo, hi) = result.details.merged, result.bracket
+        @test lo <= λ <= hi
+        @test hi - lo <= method.tolerance * max(abs(lo), abs(hi), dMax)
+        @test taken.eliminations > 0
+        @test taken.open == taken.denseCounts == 0
+        @test result.residual <= tolerance(T)
+        @test result.negativeCount == (least < 0 ? 1 : 0)
     end
 end
 
@@ -252,7 +249,6 @@ end
 end
 
 @testset "the merged points' option" begin
-    @test_throws ArgumentError DirectEigen(; merged = true, amplification = 1)
     plain = Quadratics._withoutMerged(
         DirectEigen(; merged = true, tolerance = 1e-9))
     @test !plain.merged && plain.tolerance == 1e-9
