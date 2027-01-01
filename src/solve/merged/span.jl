@@ -96,7 +96,12 @@ _SpanPoint(inner, held::Quadratic, span, V::Matrix, θ::Vector,
 # nearly orthogonal to the wall's vectors has its measure to ε of its own
 # length, which Θ⁻¹ multiplies. The sum is rounded once. `complement`: the
 # complement's part X_R alone, for a refinement's correction, which leaves
-# the span as it is (a rule's span point solves the whole). What the
+# the span as it is, beside rule parts too: a rule's span point takes its
+# solves' rounds on the whole of a solution (`_ruleSpanSolve`), on errors
+# formed in the wide type, and a correction's errors are the working
+# precision's (beside a rule block at a wall of 1e-9, fields right to a
+# rounding along the wall were 4e8 roundings off after the whole solve of
+# them). What the
 # complement's rounds leave open of a part whose sum cancels
 # (`_pointRounds`) is not the solution's: the span's part stands beside it,
 # and near the wall it is most of the solution; so `open` is zero here.
@@ -107,7 +112,8 @@ function _pointSolve(point::_SpanPoint, q::Quadratic,
     q = _workingQuadratic(q)
     T = eltype(q)
     (; inner, held, span, V, θ) = point
-    inner isa _RulePoint && return _ruleSpanSolve(point, q, w; rounds)
+    inner isa _RulePoint && !(complement && w !== nothing) &&
+        return _ruleSpanSolve(point, q, w; rounds)
     TW = eltype(V)
     if w === nothing
         x, taken = _pointSolve(inner, held; rounds, workspace)

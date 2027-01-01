@@ -349,6 +349,39 @@ function heldDrawChecks(q, host, T; options...)
     @test mergedError(result.x, onS(ref), T) <= 16
 end
 
+# A refinement's correction beside a wall through a merged setup (a
+# slot's, of fields that a recombination left stale: `_refineFields!`),
+# for the wall's span of the reference's least eigenvector: the setup's
+# answer to the errors of such fields, which are formed in the working
+# precision, is off the span (the complement's part alone), so that the
+# fields' part along the wall, which a solve leaves right to a rounding,
+# stays as right as it was.
+function correctionChecks(host, ref, B, T, rng)
+    RealT = real(T)
+    merged = DirectSolve(T; merged = true)
+    v = ref.vectors[:, 1]
+    wall = T.(ref.vectors[:, 1:1])
+    setup = Quadratics._mergedSetup(merged, B.to(host); wall = B.to(wall))
+    @test setup isa Quadratics._MergedSetup
+    W = rnd(rng, T, host.n, 2)
+    exact = fieldsOnS(ref, W)
+    C = rnd(rng, T, 2, 2) + 3I
+    stale = (T.(exact) * C) / C
+    E = similar(B.to(W))
+    Quadratics._solveErrors!(E, B.to(host), B.to(stale), B.to(W))
+    Δ = similar(E)
+    Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
+                               correction = true)
+    Δ = Array(Δ)
+    @test all(isfinite, Δ)
+    @test norm(wall' * Δ) <= 64 * eps(RealT) * norm(Δ)
+    along(Y)::Float64 = Float64(maximum(
+        abs(dot(v, big.(Y[:, j]) .- exact[:, j])) /
+        abs(dot(v, exact[:, j])) for j in 1:2))
+    @test along(stale .+ Δ) <= along(stale) + 16 * eps(RealT)
+    return nothing
+end
+
 # A quadratic with rule parts (`ruleQuadratic`) whose least eigenvalue on
 # S's directions is `least` to the rounding of its diagonal: the diagonal
 # shifted by the reference's.
@@ -1176,37 +1209,14 @@ DEBUGGING &&
         @test mergedError(result.x, onS(ref), T) <= 16
         @test result.negativeCount == exactCount(ref)
     end
-    # A refinement's correction beside the wall (a slot's, of fields that a
-    # recombination left stale: `_refineFields!`) is the complement's part
-    # alone from the dense point as from the span's: off the span, so that
-    # the fields' part along the wall, which a solve leaves right to a
-    # rounding, stays so. The dense point's own solve of the errors, which
-    # are formed in the working precision, left it εκ(A) off at a lower
-    # residual (10⁷ roundings and more at these walls in double precision).
+    # A refinement's correction beside the wall is the complement's part
+    # alone from the dense point as from the span's (`correctionChecks`):
+    # the dense point's own solve of the errors left the fields' part
+    # along the wall εκ(A) off at a lower residual (10⁷ roundings and more
+    # at these walls in double precision).
     for n in (24, 60)
         host = mergedProgramAt(rng, T, n, RealT === Float32 ? 1e-3 : 1e-6)
-        ref = heldReference(host)
-        v = ref.vectors[:, 1]
-        wall = T.(ref.vectors[:, 1:1])
-        setup = Quadratics._mergedSetup(merged, B.to(host);
-                                        wall = B.to(wall))
-        @test setup isa Quadratics._MergedSetup
-        W = rnd(rng, T, n, 2)
-        exact = fieldsOnS(ref, W)
-        C = rnd(rng, T, 2, 2) + 3I
-        stale = (T.(exact) * C) / C
-        E = similar(B.to(W))
-        Quadratics._solveErrors!(E, B.to(host), B.to(stale), B.to(W))
-        Δ = similar(E)
-        Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
-                                   correction = true)
-        Δ = Array(Δ)
-        @test all(isfinite, Δ)
-        @test norm(wall' * Δ) <= 64 * eps(RealT) * norm(Δ)
-        along(Y)::Float64 = Float64(maximum(
-            abs(dot(v, big.(Y[:, j]) .- exact[:, j])) /
-            abs(dot(v, exact[:, j])) for j in 1:2))
-        @test along(stale .+ Δ) <= along(stale) + 16 * eps(RealT)
+        correctionChecks(host, heldReference(host), B, T, rng)
     end
 end
 
@@ -1235,6 +1245,14 @@ DEBUGGING &&
         fields = solve(B.to(host), B.to(W); method = merged, wall)
         @test mergedError(fields.x, fieldsOnS(ref, W), T) <= 64
     end
+    # A refinement's correction beside a wall is the complement's part
+    # alone from a rule's span point too, which answered with the whole
+    # solve: at a wall of 1e-6 the fields' part along it was 1e5 to 1e6
+    # roundings off after it.
+    near = ruleQuadraticAt(Xoshiro(55), T,
+                           real(T) === Float32 ? 1e-3 : 1e-6;
+                           first(RULE_SHAPES)...)
+    correctionChecks(near, heldReference(near), B, T, Xoshiro(56))
     for shape in RULE_SHAPES
         host = ruleQuadratic(rng, T; shape..., shift = 6.0)
         ref = heldReference(host)
