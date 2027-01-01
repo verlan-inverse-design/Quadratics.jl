@@ -18,6 +18,7 @@ function _steeringCount!(search::_RuleSearch, compressed::_Compressed,
                          atZero::Bool = iszero(σ))::_Count
     count = _inertiaCount(compressed, system; steering = true)
     search.error = maximum(system.errors; init = 0.0)
+    search.several = count.low > 1
     (atZero || (count.value == 1 && search.margin === nothing)) ||
         return count
     certified = _inertiaCount(compressed, system)
@@ -29,7 +30,7 @@ function _steeringCount!(search::_RuleSearch, compressed::_Compressed,
                   count.reformed + certified.reformed)
 end
 
-# A certified count at σ for a margin: the shift at which exactly one
+# A count at σ for a margin, certified where it is one: the shift at which exactly one
 # eigenvalue certainly lies below (σ, or just below it where a rule block is
 # singular there), or nothing. `search`'s margin becomes that.
 function _marginAt!(search::_RuleSearch, systems::_ShiftedSystems,

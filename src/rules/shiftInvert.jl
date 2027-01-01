@@ -170,7 +170,11 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     AV = applyA(q, V)
     cost.products += size(V, 2)
     shift = nothing                     # the current shift and its systems
-    lower, upper = RealT(-Inf), RealT(Inf)   # certified by counts
+    lower, upper = RealT(-Inf), RealT(Inf)   # the counts' bracket
+    # Beside rule parts the shifts' counts steer: `steered` is the highest
+    # lower end that only such a count gave, and `enclosed` the bracket from
+    # the converged vector.
+    steered, enclosed = RealT(-Inf), nothing
     marginFactor = one(RealT)           # doubled where a shift failed
     # After a closing count found an eigenvalue below the iteration's, the
     # next direction solves from a random right-hand side below it, and the
@@ -231,6 +235,16 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                     rnorm = RealT(norm(Au .- λ .* u))
                 end
                 θ₂ = length(θ) >= 2 ? θ[2] : RealT(Inf)
+                # Beside rule parts the bracket from u, where a margin
+                # serves.
+                systems.rules === nothing ||
+                    (enclosed = _davidsonEnclosure(
+                        systems, method, u, θ₂, resolve(λ),
+                        maximum(shift.system.errors; init = 0.0), cost))
+                if enclosed !== nothing
+                    status = :converged
+                    break
+                end
                 outcome, lower, upper = _closingCount(
                     systems, λ, rnorm, θ₂, lower, upper, resolve(λ),
                     rounding(λ), cost)
@@ -274,7 +288,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
             shift = _shiftSystems(systems, method, σ, cost)
             if shift.below !== nothing       # (moving neither end where
                 _noneBelow(shift.below) &&   # the count is not certified)
-                    (lower = max(lower, σ))
+                    σ > lower && (lower = steered = σ)
                 _someBelow(shift.below) && (upper = min(upper, σ))
                 marginFactor = one(RealT)
             end
@@ -308,14 +322,25 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     status === :stagnated && residual <= method.tolerance &&
         (status = :converged)
     # The counts certify their bracket converged or not; λ bounds λ_min
-    # above as a Rayleigh quotient, and so does a count above zero.
+    # above as a Rayleigh quotient, and so does a count above zero. Beside
+    # rule parts that count, the bracket is the enclosure's, or the upper end
+    # is its and the lower one a certified count's (`_davidsonEnds`).
+    upper, bounds = min(RealT(λ), upper), (;)
+    if systems.rules !== nothing && (enclosed !== nothing || cost.counts > 0)
+        enclosed === nothing && (enclosed = _davidsonEnds(
+            systems, u, lower, lower == steered, cost))
+        (; λ, residual) = enclosed
+        lower, upper = enclosed.bracket
+        bounds = (; enclosed.enclosure)
+    end
     negativeCount = lower >= 0 ? 0 : nothing
     coreRank = systems.coreRank[] >= 0 ? systems.coreRank[] : nothing
     return EigenResult(λ, vec(u), residual, status, iterations,
                        cost.products, negativeCount,
                        systems.factorizationError[], coreRank,
-                       (lower, min(RealT(λ), upper)),
-                       _details(cost, ruleVector), systems.reformations[])
+                       (lower, upper),
+                       (; _details(cost, ruleVector)..., bounds...),
+                       systems.reformations[])
 end
 
 # =============================================================================
@@ -414,6 +439,85 @@ function _closingCount(systems::_ShiftedSystems, λ::RealT, rnorm::RealT,
     end
     return found ? :missed : :undecided, lower, upper
 end
+
+# The bracket of λ_min beside rule parts from the converged unit column u
+# (developer notes §6, "A count beside rule parts"), with λ its Rayleigh
+# quotient θ: from a certified count that finds exactly one eigenvalue below
+# a margin β above θ. The margins go up from the least that serves
+# (`_CLOSING_MARGIN`): where Kato's and Temple's term ρ²/(β − θ) is an
+# eighth of a rounding of max(|θ|, d_max), and no less than a multiple of
+# what the rules' factorizations may be off by, `error` at the iteration's
+# last shift; then eightfold where a count is open. None is more than the
+# method's fraction of the gap to the second Ritz value θ₂. Nothing where a
+# count certainly finds more than one (a cluster within the margin), where
+# no margin serves, or where the lower end is farther below θ than the
+# resolution `resolve` beyond the allowance: the closing counts then decide
+# (`_closingCount`).
+function _davidsonEnclosure(systems::_ShiftedSystems,
+                            method::ShiftInvertDavidson, u::AbstractMatrix,
+                            θ₂::RealT, resolve::RealT, error::Real,
+                            cost::_ShiftInvertCost
+                            )::Union{Nothing, NamedTuple} where {RealT}
+    ritz = _storedRitz(systems, u)
+    λ, allowance = RealT(first(ritz.θ)), RealT(ritz.allowance)
+    scale = max(abs(λ), systems.dMax)
+    (; multiple, growth, tries) = _CLOSING_MARGIN
+    least = max(8 * (RealT(ritz.ρ) + allowance)^2 / (eps(RealT) * scale),
+                multiple * RealT(max(error, _shiftNudge(systems, λ))))
+    widest = θ₂ > λ ? RealT(method.gapFraction) * (θ₂ - λ) : RealT(Inf)
+    step = max(min(least, widest), 4 * allowance)
+    search = _RuleSearch{RealT}()
+    for _ in 1:tries
+        margin = _marginAt!(search, systems, λ + step)
+        cost.counts += 1
+        cost.factorizations += _factorsPerShift(systems)
+        if margin !== nothing
+            bracket = _enclosedEnds(ritz, margin, RealT)
+            λ - first(bracket) <= resolve + 2 * allowance || return nothing
+            return _davidsonBracket(systems, ritz, λ, bracket, margin,
+                                    :enclosed)
+        end
+        (search.several || step >= widest) && return nothing
+        step = min(growth * step, widest)
+    end
+    return nothing
+end
+
+# The margins of a closing enclosure: the multiple of the counts' error that
+# the first is at least, and how many are tried, each `growth` times the one
+# before.
+const _CLOSING_MARGIN = (; multiple = 256, growth = 8, tries = 4)
+
+# The bracket of λ_min beside rule parts where no enclosure closed the
+# iteration, from its last unit column u: above, u's Rayleigh quotient with
+# its allowance; below, `lower`, which is certified by a count here where
+# only a count that steers gave it (`steering`), and moved outward where
+# that count does not find it (`_countedEnd`).
+function _davidsonEnds(systems::_ShiftedSystems, u::AbstractMatrix,
+                       lower::RealT, steering::Bool,
+                       cost::_ShiftInvertCost)::NamedTuple where {RealT}
+    ritz = _storedRitz(systems, u)
+    λ = RealT(first(ritz.θ))
+    upper = last(_enclosedEnds(ritz, nothing, RealT))
+    if steering && isfinite(lower)
+        search = _RuleSearch{RealT}()
+        step = _COUNTED_END.multiple * _shiftNudge(systems, λ)
+        lower = _countedEnd(systems, search, lower, step,
+                            oftype(lower, -Inf))
+        cost.counts += search.certified
+        cost.factorizations += search.certified * _factorsPerShift(systems)
+    end
+    return _davidsonBracket(systems, ritz, λ, (lower, upper), nothing,
+                            :counted)
+end
+
+# What both report: λ, its bracket and residual, and what was done, as
+# `_ruleEnclosure` has it.
+_davidsonBracket(systems::_ShiftedSystems, ritz::NamedTuple, λ,
+                 bracket::Tuple, margin, by::Symbol)::NamedTuple =
+    (; λ, bracket, residual = _ritzResidual(ritz, λ, systems.normA),
+     enclosure = (; margin, allowance = Float64(ritz.allowance),
+                  lower = by))
 
 # The unit vector y/‖y‖ and its Rayleigh quotient σ + Re(yᴴu)/‖y‖² for
 # (A − σ)y = u, solved exactly at the shift (the counted regime), without a
@@ -515,7 +619,9 @@ function _shiftSystems(systems::_ShiftedSystems, method::ShiftInvertDavidson,
               !(system isa _CoupledSystem && system.perturbed > 0)
     below = nothing
     if counted
-        below = _tallied(systems, _inertiaCount(compressed, system))
+        below = _tallied(systems, system isa _CoupledSystem ?
+                         _inertiaCount(compressed, system; steering = true) :
+                         _inertiaCount(compressed, system))
         cost.counts += 1
     end
     inner = system
