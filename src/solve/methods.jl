@@ -348,8 +348,8 @@ ConjugateGradient(T::Type{<:Number} = Float64;
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
                 smallDiagonal, smallPivot, coreTolerance, pointwise,
-                ruleSchurLimit, merged, amplification, raisedRows,
-                openReach, clusterColumns)
+                ruleSchurLimit, merged, raisedRows, openReach,
+                clusterColumns)
 
 The direct eigenvalue method (developer notes §6): Haynsworth inertia counts,
 `count(σ)` the number of eigenvalues of A below the shift σ, from the same
@@ -409,9 +409,10 @@ extended precision, and `details.merged` says what the points took:
 `open`, the interval `reach` within which the last certificate leaves them
 so, and whether the bracket is `resolved` to `tolerance`; the shifts
 `declined`; and `one`, the largest shift found to have one eigenvalue below
-it. `amplification = Inf` bounds a point's rows as `DirectSolve`'s does its
-own; without a bound a point raises only the rows whose dᵢ − σ is not
-positive, or not told from zero. The search's limits are options too:
+it. A point raises only the rows whose dᵢ − σ is not positive, or not told
+from zero: a search wants a count and a direction, and takes no bound on a
+row's amplification as the solve does (`DirectSolve`'s `amplification`).
+The search's limits are options:
 `raisedRows = 1024`, the most rows that a shift's point raises (their system
 is dense in the extended precision, 0.6 s at 600 rows and 2.3 s at 900), a
 shift beyond it having no point; `openReach = 2.5`, how far beside an
@@ -432,15 +433,14 @@ function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      pointwise = PointwiseFactorization(),
                      ruleSchurLimit = _RULE_SCHUR_LIMIT,
                      smallPivot = 0.0, merged = false,
-                     amplification = Inf,
                      raisedRows = _EIGEN_LIMITS.raisedRows,
                      openReach = _EIGEN_LIMITS.openReach,
                      clusterColumns = _EIGEN_LIMITS.clusterColumns
                      )::DirectEigen
     return DirectEigen(tolerance, maxBisections, inverseIterations,
                        smallDiagonal, coreTolerance, pointwise,
-                       ruleSchurLimit, smallPivot, merged, amplification,
-                       raisedRows, openReach, clusterColumns)
+                       ruleSchurLimit, smallPivot, merged, raisedRows,
+                       openReach, clusterColumns)
 end
 
 """
