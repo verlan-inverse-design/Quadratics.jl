@@ -22,6 +22,7 @@ julia --project=ENV --threads=4 experimental/mergedScaling/measure.jl STUDY [SIZ
 
 A timing is taken with nothing else running beside it, on one BLAS thread.
 The playground's dual solves at the two defaults are the other measure (`experiments/dualSolveProfile.jl`'s ten cases, each default on its own tree).
+"The merged default" below is the measurement's: a tree in which `merged = true` is made the default of `DirectSolve` and of `InertiaCount`, so that every slot of a dual solve takes the merged solve. In the package the bordered systems are the default and the merged solve is the option that is asked for accuracy (Sean, 2027-01-01: both solves stay).
 
 ## The items
 
@@ -172,7 +173,7 @@ The bordered default on `main` beside the merged default on the branch at `dc1b7
 | joint | 0.813 | 1.657 | 2.04 | 97 / 124 | 24240 / 35656 | 0.161 / 0.167 | 0.285 / 0.463 |
 | all | 12.30 | 9.31 | 0.76 | | | | |
 
-And beside the merged default on the branch as it stands (`7c0252e`), which is the figure for the default's switch:
+And beside the merged default on the branch at `7c0252e`, the two defaults side by side:
 
 | case | bordered, `main`, s | merged, `7c0252e`, s | ratio | steps | columns | `solve` s | `check` s |
 |---|---|---|---|---|---|---|---|
@@ -204,6 +205,22 @@ The mends of a refinement's correction beside a wall (items 13 and 14; `main` at
 | joint | 1.502 | 1.797 | 1.20 | 124 / 126 | 35656 / 36318 | 0.070 / 0.124 | 0.464 / 0.587 |
 | all | 8.44 | 8.68 | 1.03 | | | | |
 
+The bordered default on `main` at `75493f1` beside the merged default on the branch at `c08b54a`, on quiet cores:
+
+| case | bordered, `main`, s | merged, the branch, s | ratio | steps | columns | `solve` s | `check` s |
+|---|---|---|---|---|---|---|---|
+| sum21 | 0.255 | 0.331 | 1.30 | 78 / 81 | 3263 / 4031 | 0.053 / 0.031 | 0.172 / 0.264 |
+| sum81 | 1.173 | 1.299 | 1.11 | 96 / 89 | 7453 / 6667 | 0.180 / 0.444 | 0.841 / 0.746 |
+| cut32 | 0.297 | 0.330 | 1.11 | 96 | 3493 | 0.111 / 0.101 | 0.148 / 0.187 |
+| knap12 | 0.125 | 0.130 | 1.04 | 76 | 3626 | 0.049 / 0.025 | 0.034 / 0.060 |
+| lifted3 | 0.244 | 0.232 | 0.95 | 65 | 10660 / 9661 | 0.135 / 0.046 | 0.037 / 0.095 |
+| lifted5 | 7.125 | 3.499 | 0.49 | 138 / 145 | 118176 / 112979 | 5.058 / 0.881 | 1.090 / 1.583 |
+| sum21 by products | 0.126 | 0.135 | 1.07 | 100 | 6501 | 0.040 / 0.043 | 0.042 / 0.044 |
+| cut32 by products | 0.312 | 0.336 | 1.08 | 96 | 3253 | 0.072 / 0.076 | 0.182 / 0.167 |
+| own | 0.953 | 1.117 | 1.17 | 95 / 115 | 23278 / 32427 | 0.243 / 0.077 | 0.236 / 0.388 |
+| joint | 0.764 | 1.944 | 2.54 | 97 / 126 | 24240 / 36318 | 0.152 / 0.118 | 0.318 / 0.674 |
+| all | 11.38 | 9.35 | 0.82 | | | | |
+
 ### The dual solves by their starts
 
 `dualStarts.jl`: own, joint and sum21 from the starts 1 to 24, a dual solve each; the pairs are the first record's and the second's. A dual solve's path turns on its solves' last digits, and one start's steps say little: the timings above are the first start's, where the bordered default takes 95, 97 and 78 steps. The seconds and the rates are medians over the starts at which neither record's solve compiled.
@@ -232,7 +249,7 @@ the merged default on the branch at `3c50fc1` without and with the dense point f
 | joint | 24 | 120.2 / 120.2 | 104.0 / 104.0 | 0 / 0 | 35522 / 35522 | 1.25 / 1.27 | 11.72 / 11.82 | 0.75 / 0.73 | 3.62 / 3.72 |
 | sum21 | 24 | 93.5 / 84.0 | 92.0 / 83.5 | 22 / 2 | 4505 / 3852 | 0.57 / 0.34 | 6.11 / 3.94 | 2.50 / 0.36 | 2.51 / 2.51 |
 
-and the bordered default on `main` beside the merged one with the dense point first beside a wall, which is the comparison for the default's switch:
+and the bordered default on `main` beside the merged one with the dense point first beside a wall, the two defaults side by side:
 
 | case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
 |---|---|---|---|---|---|---|---|---|---|
@@ -247,6 +264,39 @@ The merged default before and after the mends of a refinement's correction besid
 | own | 24 | 114.5 / 114.7 | 105.0 / 106.5 | 1 / 2 | 35151 / 35102 | 1.26 / 1.38 | 12.34 / 12.71 | 0.80 / 0.80 | 3.39 / 3.33 |
 | joint | 24 | 120.1 / 120.2 | 104.0 / 104.0 | 0 / 1 | 35483 / 35511 | 1.38 / 1.28 | 12.31 / 12.17 | 0.77 / 0.78 | 3.87 / 3.81 |
 | sum21 | 24 | 84.0 / 84.0 | 83.5 / 83.5 | 0 / 0 | 3852 / 3852 | 0.36 / 0.35 | 4.30 / 4.16 | 0.46 / 0.44 | 2.53 / 2.55 |
+
+The bordered default on `main` at `75493f1` and the merged one on the branch at `c08b54a`, on quiet cores:
+
+| case | starts | steps, mean | steps, median | fewer / more | columns, mean | seconds | ms a step | solves, ms a step | checks, ms a check |
+|---|---|---|---|---|---|---|---|---|---|
+| own | 24 | 113.0 / 114.7 | 106.5 / 106.5 | 13 / 11 | 31766 / 35102 | 1.63 / 1.46 | 15.31 / 13.36 | 3.82 / 0.88 | 3.25 / 3.44 |
+| joint | 24 | 114.8 / 120.2 | 108.0 / 104.0 | 13 / 9 | 34360 / 35511 | 1.41 / 1.34 | 13.28 / 12.48 | 2.09 / 0.78 | 3.32 / 3.99 |
+| sum21 | 24 | 91.2 / 84.0 | 89.0 / 83.5 | 19 / 5 | 4131 / 3852 | 0.41 / 0.37 | 4.43 / 4.25 | 0.95 / 0.43 | 2.29 / 2.52 |
+
+### Beside the bordered systems, at the study's last commit
+
+`measure.jl rows` and `sides` at `adabcfc`, on a machine at work (`records/adabcfc-2`, two threads; `records/adabcfc-1`, one): what the merged solve costs beside the bordered systems' whole path, which is what the manual states of the option. One block of $n$ rows under 6 columns, one right-hand side, seconds and what a call allocates: 3.5, 4.8, 6.4 and 6.6 times the time, and 9, 14, 16 and 17 times the memory.
+
+| size | merged, no plan | merged, the package's plan | bordered, whole path | bordered, the package's plan |
+|---|---|---|---|---|
+| 1000 | 205 µs, 0.46 MiB | 215 µs, 0.46 MiB | 59 µs, 0.05 MiB | 59 µs, 0.05 MiB |
+| 10000 | 2.1 ms, 4.06 MiB | 1.74 ms, 4.06 MiB | 439 µs, 0.29 MiB | 443 µs, 0.29 MiB |
+| 100000 | 23.5 ms, 39.8 MiB | 28.5 ms, 39.8 MiB | 3.7 ms, 2.44 MiB | 3.8 ms, 2.44 MiB |
+| 1000000 | 306 ms, 397 MiB | 299 ms, 397 MiB | 46.8 ms, 23.9 MiB | 44.3 ms, 23.9 MiB |
+
+A further right-hand side, two threads (at 10 000 rows 8.6 times the bordered systems' time) and one (18 times):
+
+| rows | merged, no plan | bordered, whole path |
+|---|---|---|
+| 21 | 5.54 µs | 0.128 µs |
+| 81 | 12.6 µs | 0.436 µs |
+| 10000 | 624 µs | 72.3 µs |
+
+| rows | merged, no plan | bordered, whole path |
+|---|---|---|
+| 21 | 8.87 µs | 0.128 µs |
+| 81 | 23.4 µs | 0.385 µs |
+| 10000 | 1.05 ms | 57 µs |
 
 ### How often a dual solve refines stale fields
 
