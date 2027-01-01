@@ -34,6 +34,12 @@
 #            alone, its solves of the right-hand sides and its count's
 #            certificate at zero (`_pointCounter`). SIZE: the rows
 #            (12 16 24 32 48 64).
+#   walled   one block of n rows under 2 columns, its least eigenvalue
+#            10⁻⁸ above zero, with the wall's span named: the least
+#            eigenvector and SPAN − 1 directions more (SPAN in the
+#            environment; 1 unless given), with 1, 13 and 40 right-hand
+#            sides: the merged solve beside the bordered systems' whole
+#            path. SIZE: the rows (12 21 32 48 64 81).
 #
 # Each line is a call's seconds after the first (the least of TURNS calls,
 # 3 unless the environment says otherwise, and of as many more as a
@@ -50,19 +56,22 @@ const KEPT = get(ENV, "WORKSPACE", "true") == "true"
 const ROUNDS = parse(Int, get(ENV, "ROUNDS", "1"))
 
 # The paths compared: a name, and the solve of q (with the right-hand sides
-# W, or nothing for q's own). The plans are made outside the call: they are
+# W, or nothing for q's own; `wall`: the wall's span that the solves name,
+# or nothing). The plans are made outside the call: they are
 # of the structure, and a caller keeps one. So is each path's workspace,
 # kept from call to call as a loop of solves keeps one (WORKSPACE=false in
 # the environment: a fresh one at each call, which a single solve has).
-function paths(q::Quad.Quadratic{T})::Vector{Pair{String, Function}} where {T}
+function paths(q::Quad.Quadratic{T}; wall = nothing
+               )::Vector{Pair{String, Function}} where {T}
     merged = Quad.DirectSolve(T; merged = true, refinementSteps = ROUNDS)
     bordered = Quad.DirectSolve(T)
     function solved(method, plan)::Function
         kept = Quad.Workspace()
         return function (W)
             workspace = KEPT ? kept : Quad.Workspace()
-            return W === nothing ? Quad.solve(q; method, plan, workspace) :
-                                   Quad.solve(q, W; method, plan, workspace)
+            return W === nothing ?
+                   Quad.solve(q; method, plan, workspace, wall) :
+                   Quad.solve(q, W; method, plan, workspace, wall)
         end
     end
     whole = Quad.blockPlan(q; path = :whole)
@@ -92,8 +101,9 @@ function measured(solve::Function, W)::NamedTuple
 end
 
 function report(label::String, q::Quad.Quadratic, W = nothing;
-                only::Union{Nothing, Vector{String}} = nothing)::Nothing
-    for (name, solve) in paths(q)
+                only::Union{Nothing, Vector{String}} = nothing,
+                wall = nothing)::Nothing
+    for (name, solve) in paths(q; wall)
         only === nothing || name in only || continue
         m = measured(solve, W)
         @printf("%-34s %-30s %11.6f s %10.2f MiB  %-10s %-7s residual %.1e\n",
@@ -144,6 +154,26 @@ function rowsQuadratic(::Type{T}, n::Integer; k::Integer = 6,
                              lowRank = Quad.LowRank(U, T.(randn(rng, k)), C))
 end
 
+# One block of n rows under k columns with a positive core, its diagonal
+# moved so that the least eigenvalue is `gap`, and a wall's span of `span`
+# columns: the least eigenvector and directions drawn beside it, made
+# orthonormal.
+function walledQuadratic(::Type{T}, n::Integer; k::Integer = 2,
+                         gap::Real = 1e-8, span::Integer = 1,
+                         seed::Integer = 1)::Tuple where {T}
+    rng = Xoshiro(seed)
+    d = 1 .+ rand(rng, n)
+    U = randn(rng, n, k)
+    least = eigen(Symmetric(Diagonal(d) + U * U'))
+    d .-= least.values[1] - gap
+    wall = Matrix(qr([least.vectors[:, 1] randn(rng, n, span - 1)]).Q)
+    q = Quad.Quadratic{T}(n; b = T.(randn(rng, n)),
+                          D = Diagonal(real(T).(d)),
+                          lowRank = Quad.LowRank(T.(U), T.(randn(rng, k)),
+                                                 Matrix{T}(I, k, k)))
+    return q, T.(wall[:, 1:span])
+end
+
 sizes(default)::Vector{Int} =
     length(ARGS) > 1 ? parse.(Int, ARGS[2:end]) : collect(default)
 
@@ -179,6 +209,15 @@ function main()::Nothing
             q = rowsQuadratic(T, n; k = n <= 81 ? max(1, n ÷ 10) : 6)
             W = T.(randn(Xoshiro(2), n, m))
             report(@sprintf("sides: %d rows, %d sides", n, m), q, W;
+                   only = ["merged, no plan", "bordered, whole path"])
+        end
+    elseif study == "walled"
+        span = parse(Int, get(ENV, "SPAN", "1"))
+        for n in sizes((12, 21, 32, 48, 64, 81)), m in (1, 13, 40)
+            q, wall = walledQuadratic(T, n; span = min(span, n - 1))
+            W = T.(randn(Xoshiro(2), n, m))
+            report(@sprintf("walled: %d rows, span %d, %d sides", n,
+                            size(wall, 2), m), q, W; wall,
                    only = ["merged, no plan", "bordered, whole path"])
         end
     elseif study == "dense"
