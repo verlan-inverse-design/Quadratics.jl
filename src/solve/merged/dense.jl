@@ -30,7 +30,9 @@
 # certificate reads where the factored form's does not hold: the signs of
 # the eigenvalues ask less of the matrix than the solution does.
 # `wall`: the columns of a wall's span that the solve names, which the
-# point keeps and does not read (`_heldCorrection`).
+# point keeps and does not read, with the `amplification` and the `method`
+# that a span's point would have made the held quadratic's point with: a
+# refinement's correction makes it so (`_heldCorrection`).
 #
 # For the counts (`_pointCounter`) the point keeps what its matrix may
 # differ by from the quadratic as given on its equalities' directions: the
@@ -43,7 +45,8 @@
 # complement of F + ΔF, ζ = ‖ΔF‖/σ_min(F) (x ↦ x − F(FᴴF)⁻¹ΔFᴴx maps the one
 # onto the other).
 function _densePoint(q::Quadratic; conditioned::Bool = true,
-                     wall::Union{Nothing, AbstractVecOrMat} = nothing
+                     wall::Union{Nothing, AbstractVecOrMat} = nothing,
+                     amplification::Real = 16, method = nothing
                      )::Union{Nothing, _DensePoint}
     q = _workingQuadratic(q)
     T = eltype(q)
@@ -144,7 +147,8 @@ function _densePoint(q::Quadratic; conditioned::Bool = true,
         interval,
         (1 + 1e-6) * maximum(scale; init = 0.0),
         wall === nothing ? nothing :
-        Matrix{T}(reshape(wall, size(wall, 1), :)),
+        (; columns = Matrix{T}(reshape(wall, size(wall, 1), :)),
+         options = (; amplification, method)),
         (; grams = 0, sweeps = 0, raised = 0, left = 1.0, κ,
          factor = :dense, setup = :dense))
 end
@@ -237,9 +241,9 @@ end
 # a point: with refinement at every size its solves on quadratics of 12 to
 # 30 rows took a quarter to a half more than with the factorization
 # (experimental/mergedScaling). The rule is the system's size alone, so
-# that a column's solution does not depend on what is solved with it: the
-# two ways round the same solution in the wide type, and agree but for a
-# tie in the last place.
+# that which of the two a column takes does not depend on what is solved
+# with it: they round the same solution in the wide type, and agree but
+# for a tie in the last place.
 const _DENSE_WIDE = 48
 
 # What a dense solve in the wide type may lose beside the condition number
@@ -284,17 +288,23 @@ function _pointSolve(point::_DensePoint{T, TW}, q::Quadratic,
     # wide type, every column of every solve; a larger one each column by
     # `_solveSmall!`. The steps and the solves in the wide type are counted
     # on the point's system. The package's own substitutions take a column
-    # as they take it alone; a library's, of the hardware's wide type, are
-    # given one column at a time, so that a column's solution is the same
-    # whatever is solved with it.)
+    # as they take it alone, but answer a block with a column that is not
+    # finite by none that is: each column alone then. A library's, of the
+    # hardware's wide type, are given one column at a time. So this
+    # system's solution of a column is the same whatever is solved with
+    # it; the products with the basis N around it are the library's of all
+    # the columns at once where the wide type is the hardware's, which may
+    # round another way in the last place.)
     function solved(V::AbstractVecOrMat{TW})::Matrix{TW}
         V = reshape(V, size(V, 1), :)
         direct = size(V, 1) <= _DENSE_WIDE
         if direct
             system.wide === nothing && (system.wide = factorLU(system.A))
             system.widened += size(V, 2)
-            system.wide.backend isa JuliaBackend &&
-                return _luSolution(system.wide, V)
+            if system.wide.backend isa JuliaBackend
+                block = _luSolution(system.wide, V)
+                (size(V, 2) == 1 || all(isfinite, block)) && return block
+            end
         end
         Y = similar(V, TW, size(V))
         for j in axes(V, 2)

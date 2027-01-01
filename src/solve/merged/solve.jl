@@ -196,7 +196,7 @@ function _mergedPoint(q::Quadratic{T};
     if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
         # (A quadratic on a device with a wall's span is on the host here.)
         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) :
-                                 _densePoint(q; wall)
+                _densePoint(q; wall, amplification, method)
         point === nothing || return point
     end
     wall === nothing || return _spanPoint(q, wall; amplification, method)

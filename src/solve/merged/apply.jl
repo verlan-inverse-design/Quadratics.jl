@@ -1,5 +1,14 @@
 # The merged solve: the solve at a point and its rounds.
 
+# What a point's solve reports (`_pointSolve`, below) where it took
+# nothing: no round, no product, an estimate that says nothing. A point
+# that has no solve to give returns it beside a solution that is not
+# finite (`_heldCorrection`): every name that a quadratic in parts reads
+# of its parts' solves is there (`_SplitPoint`).
+_nothingTaken()::NamedTuple =
+    (; rounds = 0, stored = 0, estimate = Inf, cancellation = NaN,
+     open = 0.0, products = 0, steps = 0, widened = 0)
+
 # x for q's own right-hand side, b with the force of the groups' offsets
 # and the equalities' own, at the point; or A⁻¹w on the equalities'
 # directions for a column w, or the columns of a matrix. With `rounds`, the
@@ -141,12 +150,13 @@ end
 # `given` (b in that basis); with the rounds kept of each kind (the fewest
 # of the columns), their estimate, what they leave open, and the errors
 # formed for them, over all the columns. The columns `vanished` take none
-# (`_vanishing`). A column's rounds are its own (`_columnRounds`): on the
+# (`_vanishing`). A column's rounds are its own (`_columnRounds!`): on the
 # host, with the solve's `workspace`, the columns go to tasks on Julia's
-# threads where there are several of both (`_runSlots`, `_eachRun`: half as
-# many tasks as columns at the most), each task with arrays over the rows
-# and a small system's counts of its own, and every column's result is to
-# the bit what one task alone gives it.
+# threads where there are several of both (`_runSlots`, `_eachRun`: as
+# many tasks as the columns' work carries, `_TASK_TERMS` each, and no more
+# than there are columns), each task with arrays over the rows and a small
+# system's counts of its own, and every column's result is to the bit what
+# one task alone gives it.
 #
 # What the stored errors can tell. They are formed in the wide type, and are
 # right to that type's rounding of what they are the sum of: the
@@ -209,11 +219,14 @@ function _pointRounds(point::_FactoredPoint{T, RealT, TW}, q::Quadratic,
             _runSlots(min(length(columns), work ÷ _TASK_TERMS))
     # (What a task has of its own: the solve's arrays over the rows, and
     # the small system's counts and its factorization in the wide type,
-    # which a solve writes; what is made when first asked for and shared,
-    # the columns' adjoint, is made before the tasks are.)
+    # which a solve writes; what is made when first asked for and shared
+    # is made before the tasks are: the columns' adjoint, and for a
+    # device's point brought to the host the twin there of the setup that
+    # it was made from, `_offColumns!`.)
     slots > 1 &&
         foreach(_wideColumns,
-                (point.setup, something(point.setup.base, point.setup)))
+                (point.setup,
+                 _hostTwin(something(point.setup.base, point.setup))))
     points = [slot == 1 ? point : _slotPoint(point) for slot in 1:slots]
     slotArrays = [slot == 1 ? arrays :
                   _roundArrays(_subWorkspace(workspace, (:mergedSlot, slot)),
@@ -386,9 +399,9 @@ end
 # 0.6ε).
 # rhs, x and Q_E are over the rows, where the setup's arrays are; γ, z and
 # the raised rows' small vectors are on the host. x is a new array
-# (`_applyPoint!`: the array given, which is neither rhs nor one of the
-# solve's), and what is formed over the rows on the way to it is in the
-# solve's arrays (`_roundArrays`) or in x itself.
+# (`_applyPoint!`: the array given, which is neither rhs nor the solve's
+# array that rhs is scaled in, `arrays.scaled`), and what is formed over
+# the rows on the way to it is in that array or in x itself.
 (_applyPoint(point::_FactoredPoint{T, RealT, TW}, rhs::AbstractVector{T},
              force::Union{Nothing, AbstractVector{TW}},
              offsets::Union{Nothing, AbstractVector{TW}},

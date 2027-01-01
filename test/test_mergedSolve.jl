@@ -569,6 +569,15 @@ DEBUGGING &&
         @test point.system.steps >= 1 && point.system.widened == 6
         @test offBy(refined) <= 1
         @test offBy(Quadratics._luSolution(point.system.wide, v)) <= 1
+        # Beside a column that is not finite the others are what they are
+        # alone: the package's substitution answers a block that holds
+        # such a column by none that is finite, and each is then solved
+        # alone.
+        beside = copy(W)
+        beside[1, 2] = T(NaN)
+        Y = first(Quadratics._pointSolve(point, host, beside))
+        @test Y[:, [1, 3]] == X[:, [1, 3]]
+        @test !any(isfinite, Y[:, 2])
     end
     # A dense system beyond `_DENSE_WIDE` rows: each column by refinement,
     # and no factorization in the wide type.
@@ -1218,6 +1227,33 @@ DEBUGGING &&
         host = mergedProgramAt(rng, T, n, RealT === Float32 ? 1e-3 : 1e-6)
         correctionChecks(host, heldReference(host), B, T, rng)
     end
+    # A correction that has none to give, in a quadratic in parts: two
+    # rows with the matrix [0 −1; −1 0], which the dense point takes whole
+    # beside their piece of the span, the first row's direction, and which
+    # held off that direction are singular; beside six rows that the span
+    # does not reach. The solve stands; the correction is not finite on
+    # the two rows, which a caller reads as none, and is the other part's
+    # own on its rows. (What it reported of the part that has none lacked
+    # what a quadratic in parts reads of each part's solve, and threw.)
+    apart = Quadratic{T}(
+        8; b = rnd(rng, T, 8),
+        D = Diagonal(RealT.(vcat(ones(2), 2 .+ rand(rng, 6)))),
+        lowRank = [LowRank(ones(T, 2, 1), zeros(T, 1), fill(T(-1), 1, 1);
+                           support = [1]),
+                   LowRank(rnd(rng, T, 6, 1), rnd(rng, T, 1),
+                           fill(T(3), 1, 1); support = [2])],
+        blockSizes = [2, 6])
+    wall = zeros(T, 8, 1)
+    wall[1] = 1
+    setup = Quadratics._mergedSetup(merged, B.to(apart); wall = B.to(wall))
+    @test setup isa Quadratics._MergedSetup
+    E = B.to(rnd(rng, T, 8, 2))
+    Δ = similar(E)
+    result = Quadratics._mergedColumns!(Δ, setup, merged, E, Workspace();
+                                        correction = true)
+    @test result.status === :singular
+    @test !any(isfinite, Array(Δ)[1:2, :])
+    @test all(isfinite, Array(Δ)[3:8, :])
 end
 
 DEBUGGING &&
