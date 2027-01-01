@@ -783,7 +783,9 @@ end
     # than twice the entries of the parts' own), whatever the caller's
     # plan says, and so does the definite check. Not so a few blocks; nor
     # two parts alike or a large part with small ones tied to it, however
-    # large; nor an equality on one block beside blocks that are apart.
+    # large. An equality on one block beside blocks that are apart joins
+    # nothing: those blocks are the solve's own parts, each asked by
+    # itself (`_heldApart` is asked of blocks that are one set).
     many, few = tiedBlocks(rng, T, 128), tiedBlocks(rng, T, 32)
     @test Quadratics._heldApart(many) && !Quadratics._heldApart(few)
     @test Quadratics._mergedSetup(merged, many) === :parts
@@ -811,9 +813,8 @@ end
                             support = [k]) for k in 2:3];
                    Quadratics.Equalities(rnd(rng, T, 20_032, 1))])
     @test !Quadratics._heldApart(lopsided)
-    own = tiedBlocks(rng, T, 128; on = [1])
-    @test !Quadratics._heldApart(own)
-    @test haskey(solve(own; method = merged).details, :merged)
+    own = solve(tiedBlocks(rng, T, 128; on = [1]); method = merged)
+    @test haskey(own.details, :merged) && own.status === :converged
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)

@@ -13,12 +13,13 @@
 #   joined   the same with one more column over all the rows.
 #   held     the same with one equality over all the rows.
 #   tied     K blocks of m rows with r columns each under one equality over
-#            all the rows, which nothing else joins: the merged solve with
-#            its one factor (the limits of `_heldApart` lifted) and as it
-#            is (declined beyond them, the bordered systems' after it),
-#            beside the bordered systems' whole path and the merged solve
-#            of the same blocks without the equality, which are its parts.
-#            SIZE: triples K m r (`TIED` unless given).
+#            all the rows, which nothing else joins: the merged solve as
+#            it is (declined beyond the limits of `_heldApart`, the
+#            bordered systems' after it), the bordered systems' whole
+#            path, the merged solve of the same blocks without the
+#            equality, which are its parts, and the merged solve with its
+#            one factor (the limits lifted). SIZE: triples K m r (`TIED`
+#            unless given).
 #   rows     one block of n rows under 6 columns; SIZE: the rows
 #            (1000 10000 100000 1000000).
 #   counted  the same with one core of the other sign, small enough to
@@ -258,11 +259,13 @@ const TIED = [(2, 10_000, 6), (4, 10_000, 6), (8, 10_000, 6), (3, 2000, 4),
               (64, 16, 2), (128, 16, 2), (256, 16, 2), (512, 16, 2)]
 
 # K blocks of `rows` rows with r columns each under one equality over all
-# the rows: the merged solve with its one factor and as it is, the
-# bordered systems' whole path, and the merged solve of the blocks without
-# the equality, its parts. (The one factor is measured with the limits of
-# `_heldApart` lifted, by defining the constant again, which compiles
-# again what reads it, as `denseStudy` sets its own.)
+# the rows: the merged solve as it is, the bordered systems' whole path,
+# the merged solve of the blocks without the equality, its parts, and
+# last the merged solve with its one factor. (The one factor is measured
+# with the limits of `_heldApart` lifted, by defining the constant again,
+# which compiles again what reads it, as `denseStudy` sets its own; and
+# last, since its calls allocate the most by far, and what is measured
+# right after them waits on the collector.)
 function tiedStudy(::Type{T}, K::Integer, rows::Integer,
                    r::Integer)::Nothing where {T}
     q = blocksQuadratic(T, K; rows, r, held = 1)
@@ -276,18 +279,18 @@ function tiedStudy(::Type{T}, K::Integer, rows::Integer,
         flush(stdout)
         return nothing
     end
-    none = (; terms = typemax(Int), entries = typemax(Int))
-    for (name, set) in (("merged, one factor", none),
-                        ("merged, as it is", limits))
-        Core.eval(Quad, :(const _HELD_LIMITS = $set))
-        kept = Quad.Workspace()
-        line(name, Base.invokelatest(
-            measured, _ -> Quad.solve(q; method, workspace = kept), nothing))
+    solved(quadratic)::Function = let kept = Quad.Workspace()
+        _ -> Quad.solve(quadratic; method, workspace = kept)
     end
+    line("merged, as it is", measured(solved(q), nothing))
     report(label, q; only = ["bordered, whole path"])
-    free, kept = blocksQuadratic(T, K; rows, r), Quad.Workspace()
     line("merged, the parts",
-         measured(_ -> Quad.solve(free; method, workspace = kept), nothing))
+         measured(solved(blocksQuadratic(T, K; rows, r)), nothing))
+    none = (; terms = typemax(Int), entries = typemax(Int))
+    Core.eval(Quad, :(const _HELD_LIMITS = $none))
+    line("merged, one factor",
+         Base.invokelatest(measured, solved(q), nothing))
+    Core.eval(Quad, :(const _HELD_LIMITS = $limits))
     return nothing
 end
 
