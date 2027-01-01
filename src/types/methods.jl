@@ -65,6 +65,23 @@ struct DirectSolve <: SolveMethod
     end
 end
 
+# The defaults of conjugate gradients' `complementRounds`,
+# `complementContraction` and `complementColumns` (src/solve/methods.jl).
+# `rounds`: the most rounds on the stored errors, by the prototype's
+# measurements, where 952 solves with the wall's span named settled within
+# three (experimental/complementProducts, table (a) of `measureWall.jl`).
+# `contraction`: what a run may leave of its right-hand side's solution,
+# where K's least curvature, as the runs before it met it, says that a
+# residual of √ε leaves more (`_innerTolerance`); set on the same instances
+# with a span turned by 0.1 (developer notes §9).
+# `columns`: the most columns that are held, since the set-up's time and
+# memory grow as their square for each row. With 128 a solve took at most
+# ten times as long as without the option where a third of the cores or more
+# are stiff, on 1024 to 16384 rows, on blocks or as one group; where none is
+# it takes 16 times as long or more from two columns on, and 70 to 330 times
+# at 128 (developer notes §9, "By the columns").
+const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64, columns = 128)
+
 # The options of conjugate gradients. Constructor, defaults and
 # documentation: src/solve/methods.jl.
 struct ConjugateGradient <: SolveMethod
@@ -84,6 +101,11 @@ struct ConjugateGradient <: SolveMethod
     # (src/solve/iterative/complement.jl): whether it goes that way, the
     # mechanisms above taking what that form declines.
     complement::Bool
+    # That form's limits: its rounds on the stored errors, what a run may
+    # leave of its solution, and the columns that it holds.
+    complementRounds::Int
+    complementContraction::Float64
+    complementColumns::Int
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
                                curvatureTolerance::Real,
                                preconditioner::Symbol,
@@ -91,14 +113,30 @@ struct ConjugateGradient <: SolveMethod
                                stiffness::Real, coreTolerance::Real,
                                preconditionerColumns::Union{Symbol,
                                                             Integer} = :none,
-                               complement::Bool = false)::ConjugateGradient
+                               complement::Bool = false,
+                               complementRounds::Integer =
+                                   _COMPLEMENT_LIMITS.rounds,
+                               complementContraction::Real =
+                                   _COMPLEMENT_LIMITS.contraction,
+                               complementColumns::Integer =
+                                   _COMPLEMENT_LIMITS.columns
+                               )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
-                          stiffness, coreTolerance)
+                          stiffness, coreTolerance, complementContraction,
+                          complementColumns)
         _checkPreconditioner(preconditioner; auto = true)
         _checkPreconditionerColumns(preconditionerColumns)
+        complementRounds >= 1 || throw(ArgumentError(
+            "complementRounds must be at least 1, since the first round's " *
+            "correction is the estimate that the status goes by; got " *
+            "$complementRounds"))
+        complementContraction <= 1 || throw(ArgumentError(
+            "complementContraction must be at most 1, the whole of a run's " *
+            "solution; got $complementContraction"))
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   preconditionerColumns, complement)
+                   preconditionerColumns, complement, complementRounds,
+                   complementContraction, complementColumns)
     end
 end
 

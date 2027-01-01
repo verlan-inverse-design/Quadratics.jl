@@ -119,11 +119,12 @@ end
 # The set-up of conjugate gradients on the columns' complement for the
 # slot's quadratic as it is assembled, as `_mergedSlotSetup` has the merged
 # solve's: the one that the caller holds of the slot's solve, where it was
-# made by a method of the same options (`_sharesCGSetup`) with the same
-# span, and with the same directions to deflate or for a call that names
-# none (they change what the iteration takes, not what it converges to);
-# otherwise a new one in the workspace, on the columns' factor that the
-# caller keeps.
+# made by a method of the same options (`_sharesCGSetup`, and the limit of
+# the columns; the rounds and what a run may leave are the solves' alone)
+# with the same span, and with the same directions to deflate or for a call
+# that names none (they change what the iteration takes, not what it
+# converges to); otherwise a new one in the workspace, on the columns'
+# factor that the caller keeps.
 # Nothing where the form declines, and where the caller holds a set-up of
 # conjugate gradients' other mechanisms for the slot as it is.
 function _complementSlotSetup(s::_EvalSlot, method::ConjugateGradient,
@@ -133,7 +134,9 @@ function _complementSlotSetup(s::_EvalSlot, method::ConjugateGradient,
                               )::Union{Nothing, _ComplementSetup}
     kept = _keptSetup(s, setup)
     if kept isa _ComplementSetup
-        _sharesCGSetup(kept.method, method) && _sameSpan(kept, wall) &&
+        _sharesCGSetup(kept.method, method) &&
+            kept.method.complementColumns == method.complementColumns &&
+            _sameSpan(kept, wall) &&
             (deflation === nothing ||
              _sameDirections(kept.deflation, _asMatrix(deflation))) &&
             return kept

@@ -230,7 +230,8 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
                       stiffness, coreTolerance, preconditionerColumns,
-                      complement)
+                      complement, complementRounds, complementContraction,
+                      complementColumns)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -346,10 +347,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   blocks of r columns cost as k = Kr dense ones. The result's
   `details.complement` says what it took ([`SolveResult`](@ref)). The solves
   above take, as without the option, what this form declines: a quadratic
-  without a column to hold, or with more than 128, each counted as often as
-  it is given (where some cores are stiff a solve takes up to about ten
-  times as long as without the option, at 128 columns too; where none is, 16
-  times and more at any number), an element type beyond the machine's floats,
+  without a column to hold, or with more than `complementColumns`, an
+  element type beyond the machine's floats,
   right-hand sides or named columns of a wider type than the quadratic's, on a
   device couplings or rule parts, equalities that depend on each other, and a
   block H that is not finite or singular.
@@ -360,6 +359,22 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   `:unsettled` or `:unresolvedCurvature`, or `:converged` at the accuracy
   that `details.complement.estimate` says, which may be far above ε under
   the default tolerance.
+- `complementRounds = 3`: with `complement`, the most rounds on the errors
+  of the quadratic as stored, at least 1, since the first round's correction
+  is the estimate that the status goes by. 952 solves with a wall's span
+  settled within three (developer notes §9).
+- `complementContraction = 1/64`: with `complement`, the part of its own
+  solution that a run of the iteration may leave after the first, between 0
+  (every such run to ε) and 1, by the least curvature of K that the runs
+  before it met; where √ε leaves less, a run stops there. Set on walls at
+  1e-14·‖A‖ with a span turned by 0.1, where runs stopped at √ε lost up to
+  four digits (developer notes §7, "The columns' complement").
+- `complementColumns = 128`: with `complement`, the most columns that it
+  holds, the equalities' and the named ones with them, each counted as often
+  as it is given; a quadratic with more is solved as without the option. Up
+  to 128 a solve takes at most about ten times as long as without it where a
+  third of the cores or more are stiff, and 16 to 330 times where none is
+  (developer notes §9, "The columns' complement in the package").
 
 On a quadratic held to equalities ([`Equalities`](@ref), or the complement
 of a wall's span) the iteration runs on the restricted quadratic, whose
@@ -386,10 +401,15 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
                   preconditionerColumns = :none,
-                  complement = false)::ConjugateGradient =
+                  complement = false,
+                  complementRounds = _COMPLEMENT_LIMITS.rounds,
+                  complementContraction = _COMPLEMENT_LIMITS.contraction,
+                  complementColumns = _COMPLEMENT_LIMITS.columns
+                  )::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,
-                      preconditionerColumns, complement)
+                      preconditionerColumns, complement, complementRounds,
+                      complementContraction, complementColumns)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,

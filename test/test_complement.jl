@@ -193,7 +193,7 @@ end
     @test why(hollow) === :singular
     # As many columns as are held, 4 on each block of 5 rows; one named with
     # them, or a group more, is too many.
-    most = Quadratics._COMPLEMENT_LIMITS.columns
+    most = ConjugateGradient(T).complementColumns
     blocks = most ÷ 4
     groups = [LowRank(rnd(rng, T, 5, 4), rnd(rng, T, 4),
                       Matrix{T}(I, 4, 4); support = [k]) for k in 1:blocks]
@@ -207,6 +207,18 @@ end
     @test why(full) isa Quadratics._ComplementSetup
     @test why(full; deflation = B.to(rnd(rng, T, 5blocks))) === :manyColumns
     @test why(crowded) === :manyColumns
+    # The limit is an option: raised, it takes them, and lowered, it
+    # declines one column, as without the option.
+    raised = solve(crowded; method = onComplement(
+        T; complementColumns = most + 1))
+    @test raised.status === :converged
+    @test raised.details.complement.columns == most + 1
+    one = B.to(Quadratic{T}(n; b = rnd(rng, T, n), D = d, lowRank = [group]))
+    @test taken(solve(one; method = onComplement(T; complementColumns = 1)))
+    lowered = solve(one; method = onComplement(T; complementColumns = 0))
+    @test !taken(lowered)
+    @test isequal(Array(lowered.x),
+                  Array(solve(one; method = ConjugateGradient(T)).x))
     cases = Any[(bare, nothing), (hollow, nothing), (crowded, nothing)]
     if B.name == "CPU"
         TW = Quadratics.extendedType(T)
@@ -232,6 +244,30 @@ end
         @test (asked.iterations, asked.products, asked.residual) ==
               (plain.iterations, plain.products, plain.residual)
     end
+end
+
+@testset "columns' complement, its limits" begin
+    for options in ((; complementRounds = 0), (; complementRounds = -1),
+                    (; complementContraction = -0.1),
+                    (; complementContraction = 1.1),
+                    (; complementContraction = NaN),
+                    (; complementColumns = -1))
+        @test_throws ArgumentError ConjugateGradient(; options...)
+    end
+    # A copy keeps them.
+    method = onComplement(Float64; complementRounds = 1,
+                          complementContraction = 0.25,
+                          complementColumns = 7)
+    bare = Quadratics._withoutComplement(method)
+    @test !bare.complement
+    @test (bare.complementRounds, bare.complementContraction,
+           bare.complementColumns) == (1, 0.25, 7)
+    # One round, and as many as settle.
+    q = complementProgram(Xoshiro(3210), Float64, 30)
+    once, more = solve(q; method), solve(q; method = onComplement(Float64))
+    @test once.details.complement.rounds == 1
+    @test more.details.complement.rounds == 2
+    @test more.products >= once.products
 end
 
 @testset "columns' complement, a slot: $(B.name), $T" for B in BACKENDS,
@@ -292,6 +328,16 @@ end
                            method = ConjugateGradient(T),
                            setup = found.setup)
             @test !taken(plain)
+            # A kept setup serves other rounds, and no lower limit.
+            own = SolveSetup()
+            through(options...) = solve!(similar(found.G), L, 1, found.G;
+                                         method = onComplement(T; options...),
+                                         setup = own)
+            @test taken(through())
+            made = own.setup
+            @test taken(through(:complementRounds => 1)) &&
+                  own.setup === made
+            @test !taken(through(:complementColumns => 0))
         end
     end
 end

@@ -43,21 +43,6 @@
 # of the columns' order (H, the Gram matrices, their factorizations) is on
 # the host, as the merged solve has it (src/linalg/rows.jl).
 
-# `rounds`: the most rounds on the stored errors, by the prototype's
-# measurements, where 952 solves with the wall's span named settled within
-# three (experimental/complementProducts, table (a) of `measureWall.jl`).
-# `contraction`: what a run may leave of its right-hand side's solution,
-# where K's least curvature, as the runs before it met it, says that a
-# residual of √ε leaves more (`_innerTolerance`); set on the same instances
-# with a span turned by 0.1 (developer notes §9).
-# `columns`: the most columns that are held, since the set-up's time and
-# memory grow as their square for each row. With 128 a solve took at most
-# ten times as long as without the option where a third of the cores or more
-# are stiff, on 1024 to 16384 rows, on blocks or as one group; where none is
-# it takes 16 times as long or more from two columns on, and 70 to 330 times
-# at 128 (developer notes §9, "By the columns").
-const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64, columns = 128)
-
 # The solves of one call in this form, from one set-up: x⊛ into x and the
 # fields of W into Y, either of them nothing for no such solve, with the
 # set-up; or, where the form does not take the quadratic, why
@@ -96,8 +81,8 @@ end
 #   errors in the wide type are formed on the host alone (`_errorsOver`);
 # - :columns, named columns that are not of the quadratic's type;
 # - :noColumns, nothing to hold: K would be the quadratic itself;
-# - :manyColumns, more columns than `_COMPLEMENT_LIMITS.columns`, counted
-#   as they are given, before any work on them;
+# - :manyColumns, more columns than `complementColumns`, counted as they
+#   are given, before any work on them;
 # - :range, a norm or a block that is not finite;
 # - :singular, H singular to its factorization, which says nothing of A
 #   (H is A on the columns' span alone);
@@ -118,7 +103,7 @@ function _complementSetup(method::ConjugateGradient, q::Quadratic,
     q.lowRank === nothing && wall === nothing && deflation === nothing &&
         return :noColumns
     working = _workingQuadratic(q)
-    _givenColumns(working, wall, deflation) <= _COMPLEMENT_LIMITS.columns ||
+    _givenColumns(working, wall, deflation) <= method.complementColumns ||
         return :manyColumns
     normA = normBound(working)
     isfinite(normA) || return :range
@@ -209,7 +194,7 @@ function _complementSolve!(Xout::AbstractVecOrMat, setup::_ComplementSetup,
     _finiteRightHandSide(offsets ? [norm(rhs)] : _columnNorms(rhs), rhs) ||
         return _nonFiniteSolve(Xout, nothing)
     taken = _ComplementTaken(countSetup ? setup.products : 0)
-    status, rounds, estimate = :converged, _COMPLEMENT_LIMITS.rounds, 0.0
+    status, rounds, estimate = :converged, method.complementRounds, 0.0
     if setup.negative > 0
         # (H is A on V: its eigenvector is a direction of A's.)
         status = :negativeCurvature
@@ -272,7 +257,7 @@ function _complementColumn(setup::_ComplementSetup,
     start === nothing && return x, (; rounds = 0, estimate = Inf,
         status = taken.status === :converged ? :singular : taken.status)
     x, rounds, estimate, _ = _refinedRounds(
-        correction, start, _unitRoundoff(T), _COMPLEMENT_LIMITS.rounds)
+        correction, start, _unitRoundoff(T), method.complementRounds)
     estimate = max(estimate, taken.left / max(Float64(norm(x)),
                                               floatmin(Float64)))
     settled = estimate <= method.tolerance
@@ -400,14 +385,14 @@ _innerIteration(method::ConjugateGradient, tolerance::Real
 # looser, since the rounds take the rest. A residual of τ‖g‖ leaves up to
 # τ‖K‖/λ of a round's solution, λ the least eigenvalue of K, which is far
 # below ‖K‖ where a span misses the wall's direction: the runs after the
-# first stop where that is `contraction`, by the least curvature λ met so
-# far, but not below ε.
+# first stop where that is `complementContraction`, by the least curvature
+# λ met so far, but not below ε.
 function _innerTolerance(setup::_ComplementSetup, method::ConjugateGradient,
                          curvature::Float64)::Float64
     εT = Float64(eps(real(eltype(setup.quadratic))))
     asked = max(Float64(method.tolerance), sqrt(εT))
     isfinite(curvature) || return asked
-    return min(asked, max(εT, _COMPLEMENT_LIMITS.contraction * curvature /
+    return min(asked, max(εT, method.complementContraction * curvature /
                               Float64(setup.iteration.normA)))
 end
 
