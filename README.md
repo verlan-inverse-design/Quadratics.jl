@@ -229,9 +229,9 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
   inertia additivity), `checkManual.jl` (prints each value the manual's comments
   quote, for checking them by eye), `checkMath.jl` (lists the math GitHub
   would not typeset as written, and the pages that hold more of it than GitHub
-  typesets) and `plans/plan.md` (the work planned and not built, here and in
-  subSetSum-playground, with the design of one of its items,
-  `plans/complementPreconditioner.md`).
+  typesets) and `plans/plan.md` with its pages in `plans/plan/` (the work
+  planned and not built, here and in subSetSum-playground, with the design of
+  one of its items, `plans/complementPreconditioner.md`).
 - `rust/` and `deps/build.jl`: the faer bridge, a C-ABI library around faer,
   and its build.
 
