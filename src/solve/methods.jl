@@ -387,8 +387,8 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   quadratic's parts, of the order of nk² operations and k³ in the wide type; a
   product of K and the way back take of the order of nk beside the pointwise
   part's; and the memory is some ten arrays of n × k and a few of k × k.
-  Columns of blocks that nothing joins are laid out on all the rows, so that K
-  blocks of r columns cost as k = Kr dense ones. The result's
+  On blocks that fall into chunks these are each chunk's own (below). The
+  result's
   `details.complement` says what it took ([`SolveResult`](@ref)). The solves
   above take, as without the option, what this form declines: a quadratic
   without a column to hold, or with more than `complementColumns`, an
@@ -418,7 +418,21 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   as it is given; a quadratic with more is solved as without the option. Up
   to 128 a solve takes at most about ten times as long as without it where a
   third of the cores or more are stiff, and 16 to 330 times where none is
-  (developer notes §9, "The columns' complement in the package").
+  (developer notes §9, "The columns' complement in the package"). Where the
+  solve goes by chunks the limit is each chunk's.
+
+Where columns are held, the stiff ones or with `complement` every one, and
+the blocks fall into chunks that nothing joins, the solve goes chunk by
+chunk, each a quadratic of its own, so that its cost grows with the number
+of blocks and not with its square (developer notes §7, "Held columns by the
+chunks"). The chunks are those of the `plan` given to the solve, where it has
+several and no border, and without one the structure's own, the small ones
+merged (`:grouped` of [`blockPlan`](@ref), no group set aside). Each chunk
+stops by its own right-hand sides, and the certificates are the whole
+quadratic's; `iterations` and `products` are the most that any chunk took,
+with the certificate's products, and `details.chunks` counts the chunks. A
+solve with a wall's span or directions to deflate, through a kept setup, on a
+quadratic held to equalities, with rule parts or mixed, stays whole.
 
 On a quadratic held to equalities ([`Equalities`](@ref), or the complement
 of a wall's span) the iteration runs on the restricted quadratic, whose

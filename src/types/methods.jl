@@ -248,7 +248,10 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   the same, and `:unsettled` where neither was had: x is then as near as the
   rounds brought it, and may be off by far more than `residual` says, and
   the status is `:unsettled` where it would be `:converged`.
-  Conjugate gradients report it for a solve in single
+  Conjugate gradients report `chunks`, the number of chunks where they held
+  columns chunk by chunk ([`ConjugateGradient`](@ref)), the fields below
+  then composed of the chunks' (developer notes §7, "Held columns by the
+  chunks"). They report `refinement` for a solve in single
   precision that they made in double (`:extended`), its terms cancelling or
   its stiff columns beyond what single precision holds, and the
   stiff columns they held (`stiffColumns`), the columns of the factored part
