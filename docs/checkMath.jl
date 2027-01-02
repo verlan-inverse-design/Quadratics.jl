@@ -325,16 +325,34 @@ function contentTrouble(text::AbstractString,
 end
 
 # Whether emphasis by single marks, stars or underscores, is open where a span
-# starts: an odd number of them before it on its line, outside code (and, for
+# starts: an odd number of them before it in its block, outside code (and, for
 # underscores, outside math and words, whose underscores are subscripts and
 # names).
 function insideEmphasis(text::AbstractString, s::NamedTuple, mark::Char)::Bool
-    start = something(findprev('\n', text, s.first), 0) + 1
+    start = blockStart(text, s.first)
     before = replace(text[start:prevind(text, s.first)],
                      r"`[^`]*`" => "", r"^\s*\*\s" => "")
     mark == '*' && return isodd(count(r"(?<!\*)\*(?!\*)", before))
     return isodd(count(r"(?<![_\w])_(?!_)|(?<!_)_(?![_\w])",
                        replace(before, r"\$[^$]*\$" => "")))
+end
+
+# Where the block that holds index i starts: the start of its line, or of the
+# earliest line above it that no blank line, list item, heading, quote, table
+# row or fence separates from it (emphasis runs over the lines of a paragraph
+# and no further).
+function blockStart(text::AbstractString, i::Int)::Int
+    opens = r"^\s*([-*+] |\d+[.)] |#|>|\||```|~~~)"
+    start = something(findprev('\n', text, i), 0) + 1
+    while start > firstindex(text)
+        line = SubString(text, start, something(findnext('\n', text, start),
+                                                lastindex(text) + 1) - 1)
+        occursin(opens, line) && break
+        above = something(findprev('\n', text, start - 2), 0) + 1
+        isempty(strip(SubString(text, above, start - 2))) && break
+        start = above
+    end
+    return start
 end
 
 end
