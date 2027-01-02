@@ -2,7 +2,8 @@
 # A document of docs/ is a front page, `name.md`, and its pages in the
 # directory `name/` beside it. The front page's contents list the pages in
 # order, each as a link with its title, and a chapter on several pages has a
-# line of its own above them. That list is written by hand; this script
+# line of its own above them (`- 6\. Its title`: the period escaped, or
+# Markdown reads a numbered list). That list is written by hand; this script
 # writes what follows from it:
 #
 # - the navigation line that opens and closes every page: the front page,
@@ -90,7 +91,7 @@ function pagesListed(text::AbstractString,
     for (n, line) in enumerate(split(text, '\n'))
         m = match(entry, line)
         if m === nothing
-            heads = match(r"^- (\d+)\. ", line)
+            heads = match(r"^- (\d+)\\?\. ", line)
             heads === nothing || (close!(); chapter = parse(Int, heads[1]))
             startswith(line, " ") || heads !== nothing || (close!();
                                                            chapter = 0)
