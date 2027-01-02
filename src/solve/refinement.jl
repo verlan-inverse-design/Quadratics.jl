@@ -55,7 +55,8 @@ const _POLISHED_LOSS = 1 / 64
 
 # How much arithmetic a solve of the whole quadratic in an extended type
 # that the hardware does not have may take, in multiplications
-# (`_extendedWork`), where the refinement does not reach.
+# (`_extendedWork`), where the refinement does not reach: the default of
+# the direct solve's `extendedWork`.
 const _EXTENDED_WORK = 2^23
 
 # How far the terms of the solutions X cancel, by what the diagonal leaves
@@ -684,19 +685,21 @@ end
 # step of the solve in the extended type of RealT, on the host, and the
 # wall's span eliminated where `setup`, that of the solve by `method` in the
 # working precision, has one; nothing where the hardware does not have that
-# type and the solve would take more than `_EXTENDED_WORK`, or where it breaks
-# down. In single precision that is a solve in double, on q's device, which
-# is refined in turn as any solve in double, to an eighth of single precision's
-# rounding: what its terms lose is more than their size says where columns of
-# two groups are nearly equal. Where the setup's counts leave A open
-# (`_isOpen`), `counted` is the extended solve's count with its status, by the
-# method's own window about zero, and nothing where that count is open too.
+# type and the solve would take more than the method's `extendedWork`, or
+# where it breaks down. In single precision that is a solve in double, on
+# q's device, which is refined in turn as any solve in double, to an eighth
+# of single precision's rounding: what its terms lose is more than their
+# size says where columns of two groups are nearly equal. Where the setup's
+# counts leave A open (`_isOpen`), `counted` is the extended solve's count
+# with its status, by the method's own window about zero, and nothing where
+# that count is open too.
 function _solvedInExtended(method::DirectSolve, setup, q::Quadratic,
                            host::Quadratic, W, ::Type{RealT}
                            )::Union{Nothing, NamedTuple} where {RealT}
     Z = _spanColumns(setup)
     native = _extendedType(RealT) === Float64
-    native || _extendedWork(_realification(host), Z) <= _EXTENDED_WORK ||
+    native ||
+        _extendedWork(_realification(host), Z) <= method.extendedWork ||
         return nothing
     open = _isOpen(setup)
     ε = eps(RealT)                # (BigFloat's at the precision outside)

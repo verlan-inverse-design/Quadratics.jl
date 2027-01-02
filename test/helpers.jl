@@ -523,6 +523,23 @@ function coupledQuadratic(rng, T, shift; rank = 2, n₁ = 4)
                         lowRank = groups, couplings, blockSizes = sizes)
 end
 
+# K blocks of `rows` rows, each with a positive diagonal and a group of `r`
+# columns with a positive core, held to one equality with an offset: over
+# all the blocks, which nothing else joins, or on the blocks `on` alone.
+function tiedBlocks(rng, T, K; rows = 16, r = 2, on = nothing)
+    n = rows * K
+    held = on === nothing ? n : rows * length(on)
+    groups = [LowRank(rnd(rng, T, rows, r), rnd(rng, T, r),
+                      Matrix{T}(I, r, r); support = [k]) for k in 1:K]
+    return Quadratic{T}(n; b = rnd(rng, T, n),
+                        D = Diagonal(real(T).(1 .+ rand(rng, n))),
+                        blockSizes = fill(rows, K),
+                        lowRank = [groups;
+                                   Quadratics.Equalities(
+                                       rnd(rng, T, held, 1), rnd(rng, T, 1);
+                                       support = on)])
+end
+
 # A definite quadratic whose blocks fall into chunks that nothing joins: 12
 # blocks, factor groups on single blocks and on pairs, 25 columns in all
 # (more than one chunk takes of them, developer notes §6, "Many small

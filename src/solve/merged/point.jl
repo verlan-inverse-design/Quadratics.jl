@@ -3,9 +3,10 @@
 # The point of a setup at the diagonal d and the core and force W, f on the
 # setup's columns (`_factorCore`); or :unsupported (no positive entry in the
 # diagonal), :dense (more than `most` rows would be raised: half of them,
-# and `_GUARD_LIMITS.raised` at the most, unless the caller says
-# otherwise; counted before a Gram matrix is made of them and inside each
-# sweep, so that what a point costs is what its limit allows), or :singular
+# and `_GUARD_LIMITS.raised` at the most, unless the caller says otherwise,
+# as `_mergedPoint` does by its method's `raisedRows`; counted before a Gram
+# matrix is made of them and inside each sweep, so that what a point costs
+# is what its limit allows), or :singular
 # (the columns' factor at the diagonal, where the Gram matrix's Cholesky
 # factorization gave none, has a zero on its diagonal: the columns are
 # dependent there to the working precision).
@@ -817,12 +818,12 @@ end
 # rows still beyond the bound, each by the most a reading raises
 # (`_raisedBy`: twofold at the least); what they leave the next sweep
 # reads again. `raised`: the most rows that a point raises unless its caller
-# says otherwise (`_factoredPoint`'s `most`). The raised rows' own systems
-# are of their order, factored at each round of a sweep and once more in
-# the wide type for the solves (`_raisedCorrection`), so that their work
-# grows with the cube of their number whatever the rows and the columns: a
-# quarter of a second at this many, as the dense solve's limit is
-# (`_DENSE_ROWS`).
+# says otherwise (`_factoredPoint`'s `most`), the default of the direct
+# methods' `raisedRows`. The raised rows' own systems are of their order,
+# factored at each round of a sweep and once more in the wide type for the
+# solves (`_raisedCorrection`), so that their work grows with the cube of
+# their number whatever the rows and the columns: a quarter of a second at
+# this many, as the dense solve's limit is (`_DENSE_ROWS`).
 const _GUARD_LIMITS = (; sweeps = 3, raises = 12, raised = 256)
 
 # A row's entry where the sweep against the cores starts from: its own; and

@@ -56,7 +56,9 @@ end
 #     and its subtraction: γ_{k+1}(|L|ᴴ|R| + |R|ᴴ|L|)/2 at its columns, γ in
 #     the product's own arithmetic (complex for a chunk in complex
 #     coordinates, whose real part a real border takes);
-# U_S is copied exactly.
+# U_S is copied exactly. The rule blocks' solve errors are added, which are
+# no rounding of this arithmetic's and stay in any other
+# (`_solveErrorTimes`).
 function _formationTimes(formation::_Formation, ::Type{T}, z::AbstractMatrix,
                          terms::Int = formation.terms)::Matrix where {T}
     (; compressed, σ, S, dS, products) = formation
@@ -86,7 +88,35 @@ function _formationTimes(formation::_Formation, ::Type{T}, z::AbstractMatrix,
         x[columns, :] .+= γ(size(L, 1) + 1, aP, bP) / 2 .*
                           R.(_absProductTimes(L, Rt, z[columns, :]))
     end
+    x .+= _solveErrorTimes(formation, z)
     return x
+end
+
+# Σᵣ ηᵣ ζᵣζᵣᵀ z over a coupled system's rule blocks (`solveErrors`): what the
+# errors of the rules' factorizations put between B's pieces and the matrix
+# of the stored rules, before the equilibration (developer notes §6, "A
+# count beside rule parts"); zero for the other systems.
+function _solveErrorTimes(formation::_Formation,
+                          z::AbstractVecOrMat)::AbstractVecOrMat
+    R = eltype(z)
+    x = zero(z)
+    for (lengths, η) in formation.solveErrors
+        ζ = R.(lengths)
+        x .+= R(η) .* ζ .* (transpose(ζ) * z)
+    end
+    return x
+end
+
+# Whether the rule blocks' solve errors alone leave the inertia of a coupled
+# system's B (on the host, equilibrated) open, where its factorization does
+# not: B formed again in the extended precision would be open still.
+function _openBySolves(host::Matrix, formation::_Formation,
+                       equilibration::Vector)::Bool
+    isempty(formation.solveErrors) && return false
+    within(z)::AbstractVector =
+        equilibration .* _solveErrorTimes(formation, equilibration .* z)
+    return !_isCertain(_countWithin(host, within)) &&
+           _isCertain(_countWithin(host, nothing))
 end
 
 # The bordered matrix of `formation`'s pieces formed again in the element

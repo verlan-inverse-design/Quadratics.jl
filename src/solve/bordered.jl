@@ -631,14 +631,17 @@ end
 # i₋ of a bordered matrix on the host (`_negativeInertia`), and again from
 # its pieces in the extended precision (`_extendedType`: double-double for
 # Float64; `_formedAgain`) where the working precision leaves it open, by
-# that arithmetic's own formation bound; marked as formed again.
+# that arithmetic's own formation bound; marked as formed again. A count
+# that the errors of a coupled system's rule blocks leave open is not formed
+# again: they are the factorizations' and stay (`_openBySolves`).
 function _certifiedNegativeInertia(host::Matrix{T}, formation,
                                    equilibration)::_Count where {T}
     rows = collect(axes(host, 1))
     count = _countWithin(host, _formationBound(formation, equilibration, rows,
                                                T))
     (_isCertain(count) || formation === nothing ||
-     length(rows) > _REFORMED_ORDER) && return count
+     length(rows) > _REFORMED_ORDER ||
+     _openBySolves(host, formation, equilibration)) && return count
     return _extended(real(T)) do
         TE = _extendedType(T)
         again = _countWithin(_formedAgain(formation, equilibration, rows, TE),

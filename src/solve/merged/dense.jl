@@ -141,7 +141,7 @@ function _densePoint(q::Quadratic; conditioned::Bool = true,
     end
     origin === nothing || (h .-= pointwise(origin))
     r = sum(part -> size(part[2], 2), soft; init = 0)
-    bound = _γ(n + r + 4, _wideRoundoff(TW)) .* sizes
+    bound = _γ(n + r + 4, _boundRoundoff(TW)) .* sizes
     return _DensePoint{T, TW}(
         n, N, Nwords, Ntwords, origin, A, system, vec(onN(h)), bound,
         interval,
@@ -259,7 +259,7 @@ const _DENSE_GROWTH = 64
 function _basisTilt(F::Matrix, R::Matrix{TW}, n::Integer
                     )::Union{Nothing, Float64} where {TW}
     p = size(R, 1)
-    uw = _wideRoundoff(TW)
+    uw = _boundRoundoff(TW)
     γ = _γ(32 * n * p, uw)
     Z = solveTriangular(R, Matrix{TW}(I, p, p); upper = true)
     lacking = _normAbove(Matrix{TW}(I, p, p) - multiply(R, Z), uw) +
@@ -338,7 +338,7 @@ _pointCount(point::_DensePoint)::Int = hermitianInertia(point.A)[2]
 function _pointCounter(point::_DensePoint{T, TW},
                        q::Union{Nothing, Quadratic} = nothing; o...
                        )::Function where {T, TW}
-    uw = _wideRoundoff(TW)
+    uw = _boundRoundoff(TW)
     function below(shift::Float64)::_Count
         A = copy(point.A)
         rounding = zeros(size(A, 1))

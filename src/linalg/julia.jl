@@ -32,19 +32,38 @@ end
 
 # Of a real factor in double precision and columns in twice it, as the
 # errors of a refinement and the projections beside a wall's span take them,
-# by the sums' own kernel. (The kernel reads arrays as they are laid out: a
-# matrix that is one already is not copied for it, the factor never, which
-# is of another element type than what is written, and the columns unless
-# they may be what is written.)
+# by the sums' own kernel. (The kernel reads arrays as they are stored, a
+# matrix or a view of one's rows and columns by ranges, `_isStridedHost`:
+# the factor is never copied for it, which is of another element type than
+# what is written, and the columns only where they may be what is written.
+# The adjoint of a stored factor, a group's measurement U_gᴴX, is taken
+# from the factor as it is stored, `_addTwiceAdjoint!`.)
 function multiply!(::JuliaBackend, C::AbstractMatrix{Twice64},
                    A::AbstractMatrix{Float64}, B::AbstractMatrix{Twice64},
                    α::Real, β::Real)::AbstractMatrix{Twice64}
     _checkProduct(C, A, B)
     B = !isone(α) ? α .* B :
-        B isa Matrix{Twice64} && !Base.mightalias(C, B) ? B : Matrix(B)
+        _isStridedHost(B) && !Base.mightalias(C, B) ? B : Matrix(B)
     iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
-    return _addTwiceTimes!(C, A isa Matrix{Float64} ? A : Matrix(A), B)
+    stored = _storedFactor(A)
+    stored === nothing || return _addTwiceAdjoint!(C, stored, B)
+    return _addTwiceTimes!(C, _isStridedHost(A) ? A : Matrix(A), B)
 end
+
+# The factor whose adjoint A is, where the sums can read it as it is stored
+# (`_isStridedHost`) and the adjoint has at most `_TWICE_ROWS` rows, which
+# `_addTwiceTimes!` takes in one piece; nothing otherwise.
+function _storedFactor(A::AbstractMatrix{Float64}
+                       )::Union{Nothing, StridedMatrix{Float64}}
+    A isa Union{Adjoint{Float64}, Transpose{Float64}} || return nothing
+    M = parent(A)
+    return _isStridedHost(M) && size(M, 2) <= _TWICE_ROWS ? M : nothing
+end
+
+# Whether the sums' loops can index X as it is: a matrix, or a view of one
+# by ranges, on the host.
+_isStridedHost(X::AbstractMatrix)::Bool =
+    X isa StridedMatrix && !_isOnDevice(X)
 
 # Y += MX for real M in the working precision and Y and X in twice it. The
 # sums are of three words, what every operation on the first two rounds off
@@ -58,23 +77,68 @@ end
 # Julia's threads where there are several: a row's sum takes its terms in
 # the same order whichever piece and thread it is on, so that the bits are
 # those of one pass (§9, "The product in twice the precision in pieces").
-function _addTwiceTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
-                         X::Matrix{Twice64})::AbstractMatrix{Twice64}
+function _addTwiceTimes!(Y::AbstractMatrix{Twice64},
+                         M::StridedMatrix{Float64},
+                         X::StridedMatrix{Twice64}
+                         )::AbstractMatrix{Twice64}
+    return _inThreeWords!(Y) do high, low, rest
+        _addTwiceWords!(high, low, rest, M, X)
+    end
+end
+
+# Y, in twice the working precision, as three words while `add!(high, low,
+# rest)` adds to it, and rounded once at the end.
+function _inThreeWords!(add!, Y::AbstractMatrix{Twice64}
+                        )::AbstractMatrix{Twice64}
     high, low = [_words(y)[1] for y in Y], [_words(y)[2] for y in Y]
     rest = zeros(size(Y))
-    _addTwiceWords!(high, low, rest, M, X)
+    add!(high, low, rest)
     # The first sum is exact, and the second rounds once.
     Y .= Twice64.(high) .+ low .+ rest
     return Y
 end
+
+# Y += MᴴX for real M in the working precision, stored by its columns, and Y
+# and X in twice it: the sums of `_addTwiceTimes!` on Mᴴ laid out, bit for
+# bit, without laying it out whole. A block of M's rows at a time is
+# transposed into an array of `_ADJOINT_ENTRIES` entries, which stays in a
+# core's cache, and the sums take its columns as they take a matrix's
+# (`_addTwiceRows!`): each sum has its terms in the order of M's rows, as in
+# one pass over the adjoint. (Laid out whole, in a new array at every call,
+# the adjoint of 4096 rows took a quarter to a third of a product's time at
+# one right-hand side: developer notes §9, "The product in twice the
+# precision without its copies".)
+function _addTwiceAdjoint!(Y::AbstractMatrix{Twice64},
+                           M::StridedMatrix{Float64},
+                           X::StridedMatrix{Twice64}
+                           )::AbstractMatrix{Twice64}
+    n, p = size(M)
+    size(Y) == (p, size(X, 2)) && size(X, 1) == n ||
+        throw(DimensionMismatch("the sizes of a product differ"))
+    block = max(_ADJOINT_ENTRIES ÷ max(p, 1), 1)
+    laidOut = Matrix{Float64}(undef, p, min(block, n))
+    return _inThreeWords!(Y) do high, low, rest
+        for from in 0:block:n-1
+            columns = 1:min(block, n - from)
+            @inbounds for k in 1:p, j in columns
+                laidOut[k, j] = M[from + j, k]
+            end
+            _addTwiceRows!(high, low, rest, laidOut, X, 1:p, columns, from)
+        end
+    end
+end
+
+# How many entries of a factor's adjoint are laid out at a time
+# (`_addTwiceAdjoint!`): 32 kB of them, a first-level cache.
+const _ADJOINT_ENTRIES = 4096
 
 # The sums of `_addTwiceTimes!` on their three words, which a caller that
 # has the words keeps apart (the merged solve's rounds, whose arrays over
 # the rows are a workspace's: src/linalg/rows.jl): MX added to
 # (high + low) + rest, in the pieces and on the threads above.
 function _addTwiceWords!(high::Matrix{Float64}, low::Matrix{Float64},
-                         rest::Matrix{Float64}, M::Matrix{Float64},
-                         X::Matrix{Twice64})::Nothing
+                         rest::Matrix{Float64}, M::StridedMatrix{Float64},
+                         X::StridedMatrix{Twice64})::Nothing
     size(high) == size(low) == size(rest) == (size(M, 1), size(X, 2)) &&
         size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
@@ -94,12 +158,15 @@ end
 const _TWICE_ROWS = 1024
 const _TWICE_TERMS = 2^20
 
-# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words.
+# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words:
+# of M's `columns` (all of them) with X's rows `from` + `columns`.
 function _addTwiceRows!(high::Matrix{Float64}, low::Matrix{Float64},
-                        rest::Matrix{Float64}, M::Matrix{Float64},
-                        X::Matrix{Twice64}, rows::UnitRange{Int})::Nothing
-    @inbounds for c in axes(X, 2), l in axes(X, 1)
-        t, tₗ = _words(X[l, c])
+                        rest::Matrix{Float64}, M::StridedMatrix{Float64},
+                        X::StridedMatrix{Twice64}, rows::UnitRange{Int},
+                        columns::AbstractUnitRange{Int} = axes(M, 2),
+                        from::Int = 0)::Nothing
+    @inbounds for c in axes(X, 2), l in columns
+        t, tₗ = _words(X[from + l, c])
         @simd ivdep for k in rows
             u = M[k, l]
             q, qₗ = u * t, u * tₗ
@@ -545,8 +612,7 @@ hermitianInertia(::JuliaBackend, A::AbstractMatrix)::NTuple{3, Int} =
 # formed included, so the factors are those of PAPᵀ = LBLᴴ for the product
 # of the swaps in their order, `order` (A[order, order] = LBLᴴ); L's columns
 # are the multipliers below the diagonal, a 1 × 1 pivot's divided by it
-# after the elimination, whose arithmetic, and so the inertia, they leave as
-# it was.
+# after the elimination: the quotients that its step took as multipliers.
 function _factorLBLt(::JuliaBackend, A::AbstractMatrix)::_LBLtFactors
     H, d, s, order = _bunchKaufman(A)
     n = length(d)
@@ -573,7 +639,11 @@ _bunchKaufmanBlocks(A::AbstractMatrix)::Tuple{Vector, Vector} =
 
 # The elimination: the matrix it leaves (a 1 × 1 pivot's column below it the
 # Schur complement's, a 2 × 2 pivot's its multipliers), d, s, and the
-# product of the swaps, `order`.
+# product of the swaps, `order`. A step works on the rows that its pivot
+# reaches, those with an entry below it that is not zero: the others have
+# zero multipliers, and their rows and columns of the Schur complement stay
+# as they are. So a matrix of separate blocks costs the sum of its blocks'
+# eliminations, where taking every row costs the cube of its order.
 function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
                                                   Vector{Int}}
     n = _checkSquare(A)
@@ -582,6 +652,7 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
     α = _bunchKaufmanα(RealT)
     d, s = zeros(RealT, n), zeros(T, n)      # the diagonal and subdiagonal of B
     order = collect(1:n)
+    reached = Int[]                          # a step's rows, ascending
     swap!(i, j)::Nothing = (_swapRowsColumns!(H, i, j);
                             (order[i], order[j]) = (order[j], order[i]);
                             nothing)
@@ -599,11 +670,22 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
                                                 (swap!(k + 1, r); step = 2)
             end
         end
-        if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(Hⱼₖ)/p
+        empty!(reached)
+        for i in k+step:n
+            (iszero(H[i, k]) && (step == 1 || iszero(H[i, k+1]))) ||
+                push!(reached, i)
+        end
+        if step == 1           # a 1 × 1 pivot p: Hᵢⱼ −= Hᵢₖ conj(lⱼ)
             p = d[k] = real(H[k, k])
-            if !iszero(p)      # (a zero pivot has a zero column)
-                for j in k+1:n, i in j:n
-                    H[i, j] -= H[i, k] * conj(H[j, k]) / p
+            iszero(p) && empty!(reached)     # (a zero pivot has a zero column)
+            for (at, j) in enumerate(reached)
+                # The multiplier lⱼ = Hⱼₖ/p, conjugated: one division a
+                # column, and the quotient that L holds (`_factorLBLt`), so
+                # that the Schur complement is formed with the factor that
+                # its certificate reads.
+                l = conj(H[j, k]) / p
+                for i in view(reached, at:length(reached))
+                    H[i, j] -= H[i, k] * l
                 end
             end
         else                   # a 2 × 2 pivot P = [a conj(b); b c]
@@ -611,7 +693,7 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
             d[k], d[k+1], s[k] = a, c, b
             det = a * c - abs2(b)
             # The multipliers [lᵢ₁ lᵢ₂] = [Hᵢₖ Hᵢ,ₖ₊₁] P⁻¹.
-            for i in k+2:n
+            for i in reached
                 w₁, w₂ = H[i, k], H[i, k+1]
                 H[i, k], H[i, k+1] = (w₁ * c - w₂ * b) / det,
                                      (w₂ * a - w₁ * conj(b)) / det
@@ -619,19 +701,20 @@ function _bunchKaufman(A::AbstractMatrix)::Tuple{Matrix, Vector, Vector,
             # Hᵢⱼ −= lᵢ₁ conj(Hⱼₖ) + lᵢ₂ conj(Hⱼ,ₖ₊₁), the conjugates of
             # the columns before the multipliers replaced them, which rows k
             # and k + 1 hold.
-            for j in k+2:n, i in j:n
-                H[i, j] -= H[i, k] * H[k, j] + H[i, k+1] * H[k+1, j]
+            for (at, j) in enumerate(reached)
+                for i in view(reached, at:length(reached))
+                    H[i, j] -= H[i, k] * H[k, j] + H[i, k+1] * H[k+1, j]
+                end
             end
         end
         # The Schur complement's upper triangle, the mirror of the lower one
-        # just formed, which the next pivot's search and a 2 × 2 pivot's
-        # update read. (The triangles were updated apart until 2026-12-13: a
-        # 1 × 1 pivot does that symmetrically, Hᵢₖconj(Hⱼₖ) being the
-        # conjugate of Hⱼₖconj(Hᵢₖ) bit for bit, and a 2 × 2 pivot does not,
-        # so they drifted apart, by 10⁴ε at n = 150.)
-        for j in k+step:n
+        # where the step changed it, which the next pivot's search and a
+        # 2 × 2 pivot's update read. (The triangles were updated apart until
+        # 2026-12-13, and a 2 × 2 pivot's two updates are not conjugates of
+        # each other bit for bit, so they drifted apart, by 10⁴ε at n = 150.)
+        for (at, j) in enumerate(reached)
             H[j, j] = real(H[j, j])
-            for i in j+1:n
+            for i in view(reached, at+1:length(reached))
                 H[j, i] = conj(H[i, j])
             end
         end
