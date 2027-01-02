@@ -414,6 +414,50 @@ end
         JuliaBackend(), zeros(Twice64, 9, 2), A, zeros(Twice64, 4, 2), 1, 0)
 end
 
+DEBUGGING &&
+@testset "a stored factor's adjoint times columns in twice its precision" begin
+    # The adjoint of a factor that is stored by its columns is taken from
+    # the factor as it is, a block of its rows at a time
+    # (`_addTwiceAdjoint!`, developer notes §9): the bits are those of the
+    # adjoint laid out whole, for a view of the factor's rows and of the
+    # columns' too, with the rows in one block or in several, and for a
+    # factor without columns.
+    rng = Xoshiro(23)
+    wide(M) = Twice64.(M) .+ Twice64(1e-17) .* randn(rng, size(M))
+    words(M) = Quadratics._words.(M)
+    for (n, p) in ((5, 3), (700, 6), (3000, 48), (40, 0))
+        U, X = randn(rng, n + 7, p), wide(randn(rng, n + 9, 4))
+        C, rows = wide(randn(rng, p, 4)), 4:n+3
+        @test n > 40 ? n * p > Quadratics._ADJOINT_ENTRIES :
+                       n * p <= Quadratics._ADJOINT_ENTRIES
+        for (α, β) in ((1, 1), (-0.5, 0))
+            laidOut = multiply!(JuliaBackend(), copy(C),
+                                Matrix(view(U, rows, :)'), X[rows .+ 2, :],
+                                α, β)
+            for (factor, columns) in (
+                    (view(U, rows, :)', view(X, rows .+ 2, :)),
+                    (transpose(U[rows, :]), X[rows .+ 2, :]))
+                @test words(multiply!(JuliaBackend(), copy(C), factor,
+                                      columns, α, β)) == words(laidOut)
+            end
+        end
+    end
+    # A view of a factor's rows, and of the columns', is read as it is
+    # stored as well: the bits of the product with their copies, into a
+    # view of the rows written, as a group's product takes them.
+    U, X = randn(rng, 30, 5), wide(randn(rng, 9, 3))
+    out = wide(randn(rng, 20, 3))
+    for (α, β) in ((1, 1), (-1, 1), (-0.5, 0.25))
+        copied = multiply!(JuliaBackend(), out[5:16, :], U[4:15, :],
+                           X[3:7, :], α, β)
+        into = copy(out)
+        multiply!(JuliaBackend(), view(into, 5:16, :), view(U, 4:15, :),
+                  view(X, 3:7, :), α, β)
+        @test words(into[5:16, :]) == words(copied)
+        @test words(into[[1:4; 17:20], :]) == words(out[[1:4; 17:20], :])
+    end
+end
+
 @testset "a largest eigenvalue as a proven bound" begin
     # Past the order `_PROVEN_ORDER` a Gram matrix's norm is a bound on its
     # largest eigenvalue that a factorization proves, at most 64 p ε above
