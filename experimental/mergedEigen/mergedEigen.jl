@@ -478,7 +478,7 @@ function _eliminatedCount!(points::_Points, σ::Real
     end
     δ = real(TW).(Quadratics._hostDiagonal(q)) .- real(TW)(σ)
     S, rest = findall(iszero, δ), findall(!iszero, δ)
-    k, s, uw = size(B, 2), length(S), Quadratics._wideRoundoff(TW)
+    k, s, uw = size(B, 2), length(S), Quadratics._boundRoundoff(TW)
     G = Quadratics._wideTimes(Matrix(B[rest, :]'), B[rest, :] ./ δ[rest])
     absB = Quadratics._magnitudes(B[rest, :])
     sizes = Quadratics.multiply(absB', absB ./ abs.(Float64.(δ[rest])))

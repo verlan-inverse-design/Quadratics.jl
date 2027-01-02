@@ -60,6 +60,23 @@ struct DirectSolve <: SolveMethod
     # diagonal entry may amplify before the entry is raised.
     merged::Bool
     amplification::Float64
+    # The merged solve's limits, each a cost (the defaults, with their
+    # measurements: `_GUARD_LIMITS`, `_DENSE_FIRST`, `_DENSE_ROWS` and
+    # `_HELD_LIMITS` of src/solve/merged/): the most rows that a point
+    # raises; the most directions of a quadratic that is solved densely
+    # before anything else, and of one that is solved densely at all; and
+    # what the one factor of a quadratic held to equalities over parts may
+    # take, in terms and against the entries of the parts' own factors,
+    # before the quadratic is declined.
+    raisedRows::Int
+    denseFirst::Int
+    denseRows::Int
+    heldTerms::Float64
+    heldEntries::Float64
+    # The most multiplications of a solve of the whole quadratic in an
+    # extended type that the hardware does not have, where the refinement
+    # does not settle a solution (`_EXTENDED_WORK`, src/solve/refinement.jl).
+    extendedWork::Float64
     function DirectSolve(smallDiagonal::Real, coreTolerance::Real,
                          singularTolerance::Real, refinementSteps::Integer,
                          pointwise::PointwiseFactorization,
@@ -69,16 +86,25 @@ struct DirectSolve <: SolveMethod
                          ruleRefinementSteps::Integer = 10,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                          smallPivot::Real = 0.0, merged::Bool = false,
-                         amplification::Real = 16)::DirectSolve
+                         amplification::Real = 16,
+                         raisedRows::Integer = _GUARD_LIMITS.raised,
+                         denseFirst::Integer = _DENSE_FIRST,
+                         denseRows::Integer = _DENSE_ROWS,
+                         heldTerms::Real = _HELD_LIMITS.terms,
+                         heldEntries::Real = _HELD_LIMITS.entries,
+                         extendedWork::Real = _EXTENDED_WORK)::DirectSolve
         _checkNonnegative(; smallDiagonal, coreTolerance, singularTolerance,
                           refinementSteps, ruleTolerance, ruleIterations,
-                          ruleRefinementSteps, ruleSchurLimit, smallPivot)
+                          ruleRefinementSteps, ruleSchurLimit, smallPivot,
+                          raisedRows, denseFirst, denseRows, heldTerms,
+                          heldEntries, extendedWork)
         amplification >= 2 || throw(ArgumentError(
             "amplification must be at least 2, got $amplification"))
         return new(smallDiagonal, coreTolerance, singularTolerance,
                    refinementSteps, pointwise, statusCounts, ruleTolerance,
                    ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                   smallPivot, merged, amplification)
+                   smallPivot, merged, amplification, raisedRows, denseFirst,
+                   denseRows, heldTerms, heldEntries, extendedWork)
     end
 end
 
@@ -283,6 +309,12 @@ struct DirectEigen <: EigenMethod
     raisedRows::Int
     openReach::Float64
     clusterColumns::Int
+    # The merged solve's other limits, as DirectSolve's, for the points and
+    # the counts that the search takes from it.
+    denseFirst::Int
+    denseRows::Int
+    heldTerms::Float64
+    heldEntries::Float64
     function DirectEigen(tolerance::Real, maxBisections::Integer,
                          inverseIterations::Integer, smallDiagonal::Real,
                          coreTolerance::Real,
@@ -292,16 +324,23 @@ struct DirectEigen <: EigenMethod
                          raisedRows::Integer = _EIGEN_LIMITS.raisedRows,
                          openReach::Real = _EIGEN_LIMITS.openReach,
                          clusterColumns::Integer =
-                             _EIGEN_LIMITS.clusterColumns)::DirectEigen
+                             _EIGEN_LIMITS.clusterColumns,
+                         denseFirst::Integer = _DENSE_FIRST,
+                         denseRows::Integer = _DENSE_ROWS,
+                         heldTerms::Real = _HELD_LIMITS.terms,
+                         heldEntries::Real = _HELD_LIMITS.entries
+                         )::DirectEigen
         _checkNonnegative(; tolerance, maxBisections, inverseIterations,
                           smallDiagonal, coreTolerance, ruleSchurLimit,
-                          smallPivot, raisedRows, openReach)
+                          smallPivot, raisedRows, openReach, denseFirst,
+                          denseRows, heldTerms, heldEntries)
         clusterColumns >= 1 || throw(ArgumentError(
             "clusterColumns must be at least 1, got $clusterColumns"))
         return new(tolerance, maxBisections, inverseIterations,
                    smallDiagonal, coreTolerance, pointwise, ruleSchurLimit,
                    smallPivot, merged, raisedRows, openReach,
-                   clusterColumns)
+                   clusterColumns, denseFirst, denseRows, heldTerms,
+                   heldEntries)
     end
 end
 
@@ -619,19 +658,33 @@ struct InertiaCount <: EigenMethod
     # for the check, as DirectSolve's.
     merged::Bool
     amplification::Float64
+    # The merged solve's limits, as DirectSolve's.
+    raisedRows::Int
+    denseFirst::Int
+    denseRows::Int
+    heldTerms::Float64
+    heldEntries::Float64
     function InertiaCount(singularTolerance::Real, smallDiagonal::Real,
                           coreTolerance::Real,
                           pointwise::PointwiseFactorization,
                           ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
                           smallPivot::Real = 0.0,
                           above::Real = 0.0, merged::Bool = false,
-                          amplification::Real = 16)::InertiaCount
+                          amplification::Real = 16,
+                          raisedRows::Integer = _GUARD_LIMITS.raised,
+                          denseFirst::Integer = _DENSE_FIRST,
+                          denseRows::Integer = _DENSE_ROWS,
+                          heldTerms::Real = _HELD_LIMITS.terms,
+                          heldEntries::Real = _HELD_LIMITS.entries
+                          )::InertiaCount
         _checkNonnegative(; singularTolerance, smallDiagonal, coreTolerance,
-                          ruleSchurLimit, smallPivot, above)
+                          ruleSchurLimit, smallPivot, above, raisedRows,
+                          denseFirst, denseRows, heldTerms, heldEntries)
         amplification >= 2 || throw(ArgumentError(
             "amplification must be at least 2, got $amplification"))
         return new(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                   ruleSchurLimit, smallPivot, above, merged, amplification)
+                   ruleSchurLimit, smallPivot, above, merged, amplification,
+                   raisedRows, denseFirst, denseRows, heldTerms, heldEntries)
     end
 end
 

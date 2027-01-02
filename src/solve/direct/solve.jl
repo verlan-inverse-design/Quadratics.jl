@@ -160,6 +160,8 @@ _declineName(q::Quadratic, declined::Symbol)::String =
     declined === :equalities ?
         "equalities beside columns whose basis has no factor" :
     declined === :raised ? "more rows to raise than a point takes" :
+    declined === :parts ?
+        "equalities over parts that would be apart without them" :
     "no entry of the diagonal is positive"
 
 # What every right-hand side of a direct solve shares, at σ = 0 (with
