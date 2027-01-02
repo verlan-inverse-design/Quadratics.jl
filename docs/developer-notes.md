@@ -1012,6 +1012,7 @@ And a BigFloat's `eps` is that of the precision in force: read within the extend
 For every other working type that number is the one that was formed inside, to the bit: its two factors besides the rounding's figure are powers of two.
 The test had read and made what is the working precision's within the extended one as well. It reads it before, sums the stored core at the working precision, and holds that the stored core is not written.
 Run on the fix, the part's test holds in the extended tier's eight combinations of a device and an element type (1944 assertions), and the whole of `test/test_columnBasis.jl` holds with BigFloat and complex BigFloat as the working types (6486).
+The four harnesses are `main`'s with it (run grouped with two other changes of the day): the dual campaign's 165 runs, the held solves' 1464 results and the rule parts' 1394 byte for byte, and the quadratics' 3519 to the bit, the BigFloat ones of its one-block instances among them.
 
 What a point costs, as one product with the summed core and as the sum (milliseconds, the least of the repetitions on a machine at work, so indications; half of the columns kept and half folded on all of them, dense cores on consecutive blocks of the columns; in brackets, how many times faster than the product):
 
