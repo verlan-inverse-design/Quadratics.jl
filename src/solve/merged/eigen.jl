@@ -480,7 +480,7 @@ function _eliminatedCount(stacked::NamedTuple, σ::Real
     K[xs, ys] .= B[S, :]
     # (The sum's length, the shift, the quotient, the product and a complex
     # one's parts.)
-    E[ys, ys] .= (1 + 1e-6) * _γ(length(d) + 10, _wideRoundoff(TW)) .* sizes
+    E[ys, ys] .= (1 + 1e-6) * _γ(length(d) + 10, _boundRoundoff(TW)) .* sizes
     # Scaled by powers of two, which round nothing.
     unit(x)::Float64 = exp2(-round(log2(max(x, floatmin(Float64))) / 2))
     e = ones(m + k + s)

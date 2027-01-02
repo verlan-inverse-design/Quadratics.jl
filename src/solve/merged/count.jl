@@ -147,7 +147,7 @@ function _countModel(point::_FactoredPoint{T, RealT, TW};
                      )::Union{Nothing, NamedTuple} where {T, RealT, TW}
     (; setup, d, d̂, raised, small, form) = point
     _hasCountModel(point) || return nothing
-    u, uw = _boundRoundoff(T), _wideRoundoff(TW)
+    u, uw = _boundRoundoff(T), _boundRoundoff(TW)
     n, p, k, s = setup.n, setup.p, size(setup.QE, 2), length(raised)
     m = k - p
     margin = 1 + 1e-6
@@ -318,7 +318,7 @@ end
 function _coreBound(form::NamedTuple, order::Vector{Int}, W::Matrix{TW},
                     ::Type{T})::Matrix{Float64} where {T, TW}
     terms, cleared = _coreSizes(form, T)
-    uw = _wideRoundoff(TW)
+    uw = _boundRoundoff(TW)
     r = size(form.C, 1)
     return (1 + 1e-6) .* (_γ(2r + 2, uw) .* terms[order, order] .+
                           iszero.(W) .* cleared[order, order])
@@ -402,7 +402,7 @@ function _basisErrors(form::NamedTuple, d̂::AbstractVector, ::Type{TW}
     V = form.fullColumns()
     mine = findall(!, hard)
     scales = TW.(_unitScales(full))
-    uw = _wideRoundoff(TW)
+    uw = _boundRoundoff(TW)
     least, most = Float64(minimum(d̂)), Float64(maximum(d̂))
     coefficients = zeros(TW, length(full.own))
     for j in others
@@ -431,25 +431,21 @@ end
 # Roundings
 # =============================================================================
 
-# The working precision's unit roundoff (IEEE: half its eps); and for a
-# bound of an operation's rounding, three times it for a complex type, a
-# product of whose rounds each part twice (as the package's
-# `_formationUnits` count a complex term).
+# The working precision's unit roundoff: half its eps.
 (_unitRoundoff(::Type{T})::Float64) where {T} = Float64(eps(real(T))) / 2
-(_boundRoundoff(::Type{T})::Float64) where {T} =
-    (T <: Complex ? 3 : 1) * _unitRoundoff(T)
 
-# One operation's relative error in the wide type: IEEE's half eps where the
-# wide type is an IEEE type (Float64 for Float32); for double words of
-# Float64, a sum rounds by at most 2u²(1 + 2u), a product by 8u² and a
-# quotient by 20u² with u = 2^-53 (developer notes §6, "The elimination's
-# constant", and §8, "The extended type's arithmetic"): 20u² covers each.
-# Three times it for a complex type, as `_boundRoundoff`: every use is a
-# bound's.
-function _wideRoundoff(::Type{TW})::Float64 where {TW}
-    parts = TW <: Complex ? 3 : 1
-    real(TW) <: Base.IEEEFloat && return parts * Float64(eps(real(TW))) / 2
-    return parts * 20 * (eps(Float64) / 2)^2
+# What one operation of T may round by, for a bound: its unit roundoff
+# where the type's operations are rounded correctly (IEEE's types and
+# BigFloat); and for the double words of Float64 (`Twice64`), whose are
+# not, 24u² with u = 2^-53: what a quotient is taken to round by, which
+# covers a sum's 2u²(1 + 2u), a product's 8u² and a reciprocal's 10u²
+# (developer notes §8, "The extended type's arithmetic"). Three times it
+# for a complex type, a product of whose rounds each part twice (as the
+# package's `_formationUnits` count a complex term).
+function _boundRoundoff(::Type{T})::Float64 where {T}
+    parts = T <: Complex ? 3 : 1
+    real(T) === Twice64 && return parts * 24 * (eps(Float64) / 2)^2
+    return parts * _unitRoundoff(T)
 end
 
 # γₖ = ku/(1 − ku) (Higham, Accuracy and Stability, Lemma 3.1): the bound
