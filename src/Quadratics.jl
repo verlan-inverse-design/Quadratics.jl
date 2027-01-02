@@ -20,11 +20,12 @@ The module exports nothing and declares its interface `public`:
 
     using Quadratics: Quadratic, solve
 
-The manual (`docs/manual.md`) describes the interface; the developer notes
-(`docs/developer-notes.md`) the design and the measurements behind it. The
-conventions, in brief: maximization (q is maximized, the dual minimized);
-camelCase, with Greek letters and capitals for matrices as in the notes; every
-type and operation works with GPU arrays; every struct is in `src/types/`.
+The manual (`docs/manual.md`, its chapters in `docs/manual/`) describes the
+interface; the developer notes (`docs/developer-notes.md`) the design and the
+measurements behind it. The conventions, in brief: maximization (q is
+maximized, the dual minimized); camelCase, with Greek letters and capitals for
+matrices as in the notes; every type and operation works with GPU arrays;
+every struct is in `src/types/`.
 """
 module Quadratics
 
