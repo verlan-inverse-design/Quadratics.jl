@@ -464,27 +464,17 @@ end
 
 # The start: the warm start, each rule's witnesses on its block's rows, and
 # random vectors, to the block size, orthonormal (a larger warm start is
-# kept whole, up to n). With `projector`, that of q's equalities, the warm
-# start's part on the directions of S and random vectors taken onto them,
-# to the block size or as many as there are directions.
+# kept whole, up to n). With `projector`, that of q's equalities, on the
+# directions of S (`_heldStart`), to the block size or as many as there
+# are directions.
 function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart, rng,
                            projector = nothing)::AbstractMatrix where {T}
     proto = _prototype(q)
     target = min(blockSize, _directionCount(q))
+    projector === nothing ||
+        return _heldStart(q, target, warmStart, rng, projector)
     X = warmStart === nothing ? _zerosLike(proto, T, q.n, 0) :
-        _orthonormalize(_ontoEqualities!(_copyAs(T, _asMatrix(warmStart)),
-                                         projector, false))
-    if projector !== nothing
-        # (As `_randomFill`, each fill taken onto the directions first.)
-        for attempt in 1:5
-            size(X, 2) >= target && break
-            drawn = _ontoEqualities!(
-                _randomBlock(rng, proto, T, q.n, target - size(X, 2)),
-                projector, false)
-            X = hcat(X, _orthonormalize(_projectOut(drawn, X)))
-        end
-        return X
-    end
+        _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
     for term in something(q.rules, ())
         size(X, 2) >= target && break
         length(term.blocks) == 1 || continue    # a rule's witnesses: one field
@@ -496,6 +486,40 @@ function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart, rng,
     end
     return _randomFill(X, rng, proto, T, q.n, target)
 end
+
+# The start on the directions of q's equalities (`projector`): the warm
+# start's columns taken onto them, and random vectors, orthonormal on the
+# directions (`_orthonormalAgainst` within the projection), `target` columns
+# or as many as five draws give (as `_randomFill`). A warm column that the
+# equalities' columns span names no direction of S and is left out, as
+# `_wallBasis` judges a span's: what the projection leaves of it is at
+# most `_dependenceThreshold` of its length, which is its rounding.
+function _heldStart(q::Quadratic{T}, target::Integer, warmStart, rng,
+                    projector::EqualityProjector)::AbstractMatrix where {T}
+    proto = _prototype(q)
+    onto = _ontoDirections(projector)
+    X = _zerosLike(proto, T, q.n, 0)
+    if warmStart !== nothing
+        W = _copyAs(T, _asMatrix(warmStart))
+        given = _columnNorms(W)
+        named = findall(_columnNorms(onto(W)) .>
+                        _dependenceThreshold(real(T)) .* given)
+        X = _orthonormalAgainst(X, W[:, named], onto)
+    end
+    for attempt in 1:5
+        size(X, 2) >= target && break
+        drawn = _randomBlock(rng, proto, T, q.n, target - size(X, 2))
+        X = hcat(X, _orthonormalAgainst(X, drawn, onto))
+    end
+    return X
+end
+
+# The projection onto the directions of a quadratic's equalities as a
+# function of a block of columns, in place (`_orthonormalAgainst`'s `onto`);
+# the identity without equalities.
+_ontoDirections(::Nothing)::Function = identity
+_ontoDirections(projector::EqualityProjector)::Function =
+    X -> _ontoEqualities!(X, projector, false)
 
 # The warm start with the least Ritz vector of the wall's span beside it,
 # and the products with A that it took (the span's K columns'); the warm
@@ -866,15 +890,17 @@ end
 
 # V and AV with the directions t appended, orthonormal against V (none when
 # they depend on it numerically: the step has stagnated), and their products
-# counted, taken onto the directions of q's equalities where it is held to
-# some (`projector`).
+# counted. Where q is held to equalities (`projector`), orthonormal on their
+# directions, so that a basis that spans them all takes no column more
+# (developer notes §11, "Equalities and the wall's span"), and the products
+# taken onto them.
 function _appendDirections(q::Quadratic, V::AbstractMatrix, AV::AbstractMatrix,
                            t::AbstractMatrix, cost::_ShiftInvertCost,
                            projector = nothing)::Tuple
     # Its further passes: none at the default tolerances; in Float32
     # below its resolution one on 54 to 70% of the expansions, never two
     # (developer notes §11).
-    new = _orthonormalAgainst(V, t)
+    new = _orthonormalAgainst(V, t, _ontoDirections(projector))
     size(new, 2) == 0 && return V, AV
     cost.products += size(new, 2)
     return hcat(V, new),
