@@ -4304,6 +4304,25 @@ Measured on the tree with #38 merged in, the change (`774b9b5`) against the merg
 
   What stays on one thread is the splitting of $\mathbf{Y}$ into its words and their sum at the end, passes of their own over the rows.
 
+**The product in twice the precision without its copies** (2027-01-02; `_addTwiceAdjoint!`, `_storedFactor`, `_isStridedHost`, `_inThreeWords!`; the plan's RS36, "an adjoint factor without a copy").
+
+- **What changes for existing code.** No result: the bits of every product are those of before. The kernel read matrices only, so a product whose factor was an adjoint, a group's measurement $`\mathbf{U}_{g}^{\dagger}\mathbf{X}`$, laid the adjoint out whole in a new array at every call, and one whose factor or columns were a view of an array's rows, as a group's are on its support, copied them. The kernel's loops now index any array that is stored by strides on the host, a matrix or a view of one by ranges (`_isStridedHost`), and a stored factor's adjoint is taken from the factor itself (`_storedFactor`, `_addTwiceAdjoint!`): a block of its rows at a time is transposed into an array of 4096 entries (`_ADJOINT_ENTRIES`, a first-level cache), and the sums take that block's columns as they take a matrix's, so that every sum has its terms in the order of the factor's rows, as in one pass over the adjoint laid out. An adjoint of more than 1024 rows (`_TWICE_ROWS`: the pieces that the threads share) is laid out as before. The formation's entry (`_addTimes!`) takes the same two paths.
+- **The bits.** 1902 products with the operands as they are stored have the words of the same products with every operand copied and the adjoint laid out: 0 to 20 000 rows by 0 to 1025 columns with 1, 3 and 8 right-hand sides, the factor and the columns whole and as views of rows, into an array and into a view of its rows, with the rows in one block of the adjoint's and in several. The kernel's test holds the same on four sizes, with $\alpha$ and $\beta$.
+- **The time** (µs, the least of many runs with the two taken in turn, Julia's default level, four threads on a machine that other jobs shared; the adjoint's columns a view of rows, which was copied too):
+
+  | rows × columns × right-hand sides | $`\mathbf{U}^{\dagger}\mathbf{X}`$ before | now | bytes before | now | $\mathbf{U}\mathbf{W}$ of a view's rows before | now |
+  |---|---|---|---|---|---|---|
+  | 256 × 6 × 2 | 11.5 | 10.0 | 21 184 | 12 968 | 10.0 | 8.6 |
+  | 4096 × 6 × 1 | 117 | 78.8 | 262 704 | 33 304 | 101 | 68.2 |
+  | 4096 × 6 × 8 | 602 | 503 | 722 560 | 34 408 | 587 | 548 |
+  | 4096 × 48 × 1 | 515 | 370 | 1 640 064 | 34 280 | 441 | 267 |
+  | 4096 × 48 × 8 | 2483 | 2084 | 2 106 808 | 42 272 | 1643 | 1430 |
+  | $10^{5}$ × 6 × 1 | 2750 | 1938 | 6 400 560 | 33 304 | 2497 | 1674 |
+  | $10^{5}$ × 48 × 8 | 82 548 | 52 276 | 51 213 680 | 42 272 | 43 276 | 32 447 |
+  | $10^{6}$ × 6 × 8 | 210 998 | 132 597 | 176 006 640 | 34 408 | 206 221 | 172 968 |
+
+  A product takes 60 to 90 % of its time of before, the least where there is one right-hand side, and the adjoint's no longer allocates by the rows. Of the playground's ten dual solves (`experiments/dualSolveProfile.jl`, `main` and this side by side, each case started together, the least of five) the lifted program's, whose refinements project many small blocks, takes 8.64 s for 9.00 and allocates 7337 MiB for 7811; the ten take 18.7 s for 19.1, and the cases that hold no lifted block move within the noise.
+
 **The scale of a long chain** (2026-12-28; §2, "Past an order, a bound that is proven"; found and measured by the fan-out study, `experimental/fanOut/README.md` on `claude/fan-out-study`, "Found on the way", 12, with `chainScale.jl` and `results/chainScale-774b9b5.txt`).
 
 - **What changes for existing code.** A Gram matrix of order 512 or less has its norm from its eigenvalues, the same bits as before. Past that order `normBound(q)` and the direct methods' $\lVert\mathbf{A}\rVert$ are a proven bound on the factored term's eigenvalue, 1 to 64 times $p\varepsilon$ of it above Lanczos' value ($p$ the order), and what is relative to them moves by as much.

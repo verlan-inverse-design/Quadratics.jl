@@ -160,8 +160,9 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
     # wall's span beside rule parts, which the bordered systems do not
     # take: `_directSolves!`. A slot beyond the direct methods' range they
     # refuse themselves, by name.)
-    _takesMerged(method, s) && _checkRules(s.quadratic, "solve!")
-    merged = _takesMerged(method, s) ?
+    takesMerged = _takesMerged(method, s)
+    takesMerged && _checkRules(s.quadratic, "solve!")
+    merged = takesMerged ?
              _mergedSolves!(s.x, Ŷ, s.quadratic, Ŵ, method, ws; wall = span,
                             held = setup === nothing ? nothing :
                                    setup.factor) :

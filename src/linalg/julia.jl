@@ -32,19 +32,112 @@ end
 
 # Of a real factor in double precision and columns in twice it, as the
 # errors of a refinement and the projections beside a wall's span take them,
-# by the sums' own kernel. (The kernel reads arrays as they are laid out: a
-# matrix that is one already is not copied for it, the factor never, which
-# is of another element type than what is written, and the columns unless
-# they may be what is written.)
+# by the sums' own kernel. (The kernel reads arrays as they are stored, a
+# matrix or a view of one's rows and columns by ranges, `_isStridedHost`:
+# the factor is never copied for it, which is of another element type than
+# what is written, and the columns only where they may be what is written.
+# The adjoint of a stored factor, a group's measurement U_gᴴX, is taken
+# from the factor as it is stored, `_addTwiceAdjoint!`.)
 function multiply!(::JuliaBackend, C::AbstractMatrix{Twice64},
                    A::AbstractMatrix{Float64}, B::AbstractMatrix{Twice64},
                    α::Real, β::Real)::AbstractMatrix{Twice64}
     _checkProduct(C, A, B)
     B = !isone(α) ? α .* B :
-        B isa Matrix{Twice64} && !Base.mightalias(C, B) ? B : Matrix(B)
+        _isStridedHost(B) && !Base.mightalias(C, B) ? B : Matrix(B)
     iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
-    return _addTwiceTimes!(C, A isa Matrix{Float64} ? A : Matrix(A), B)
+    stored = _storedFactor(A)
+    stored === nothing || return _addTwiceAdjoint!(C, stored, B)
+    return _addTwiceTimes!(C, _isStridedHost(A) ? A : Matrix(A), B)
 end
+
+# An adjoint or a transpose of a matrix of element type T.
+const _AdjointOf{T} = Union{Adjoint{T, <:AbstractMatrix{T}},
+                            Transpose{T, <:AbstractMatrix{T}}}
+
+# Of an adjoint and columns both in twice the working precision: the Gram
+# matrix VᴴX of a span's columns with others (the wall's S̃, `_wideGram`).
+# V is the sum of its two words, each an array in the working precision, so
+# that VᴴX = V₁ᴴX + V₂ᴴX: the sums of `_addTwiceAdjoint!` for both words in
+# the same three, rounded once (developer notes §9, "A Gram matrix in twice
+# the precision"). An adjoint of more than `_TWICE_ROWS` rows, or of an
+# array that the sums cannot read as it is stored, goes by the loops above.
+function multiply!(backend::JuliaBackend, C::AbstractMatrix{Twice64},
+                   A::_AdjointOf{Twice64}, B::AbstractMatrix{Twice64},
+                   α::Real, β::Real)::AbstractMatrix{Twice64}
+    V = parent(A)
+    (_isStridedHost(V) && size(V, 2) <= _TWICE_ROWS) ||
+        return invoke(multiply!, Tuple{JuliaBackend, AbstractVecOrMat,
+                                       AbstractVecOrMat, AbstractVecOrMat,
+                                       Real, Real}, backend, C, A, B, α, β)
+    _checkProduct(C, A, B)
+    # (C is scaled before the sums read V and B: neither may be C's memory.)
+    V = Base.mightalias(C, V) ? copy(V) : V
+    B = !isone(α) ? α .* B :
+        _isStridedHost(B) && !Base.mightalias(C, B) ? B : Matrix(B)
+    iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
+    return _addTwiceAdjoint!(C, V, B)
+end
+
+# The same for complex arrays, by their real and imaginary parts: each part
+# of VᴴX is two products of real parts, whose sums are added to the same
+# three words and rounded once,
+#
+#     Re VᴴX = V_rᵀX_r + V_iᵀX_i,   Im VᴴX = V_rᵀX_i − V_iᵀX_r,
+#
+# and for a transpose, VᵀX, with the other sign on V_i's products.
+function multiply!(backend::JuliaBackend,
+                   C::AbstractMatrix{Complex{Twice64}},
+                   A::_AdjointOf{Complex{Twice64}},
+                   B::AbstractMatrix{Complex{Twice64}}, α::Real, β::Real
+                   )::AbstractMatrix{Complex{Twice64}}
+    V = parent(A)
+    (_isStridedHost(V) && size(V, 2) <= _TWICE_ROWS) ||
+        return invoke(multiply!, Tuple{JuliaBackend, AbstractVecOrMat,
+                                       AbstractVecOrMat, AbstractVecOrMat,
+                                       Real, Real}, backend, C, A, B, α, β)
+    _checkProduct(C, A, B)
+    # (The parts are read from matrices, which are not C's memory.)
+    V = V isa Matrix && !Base.mightalias(C, V) ? V : Matrix(V)
+    B = !isone(α) ? α .* B :
+        B isa Matrix && !Base.mightalias(C, B) ? B : Matrix(B)
+    iszero(β) ? fill!(C, 0) : isone(β) || (C .*= β)
+    (Vr, Vi), (Xr, Xi) = _complexParts(V), _complexParts(B)
+    # (The sign of V_i in the factor: −1 conjugated, +1 transposed.)
+    ofVi = A isa Adjoint ? -1.0 : 1.0
+    realPart = _inThreeWords!(real.(C)) do high, low, rest
+        _addAdjointWords!(high, low, rest, Vr, Xr)
+        _addAdjointWords!(high, low, rest, Vi, Xi, -ofVi)
+    end
+    imaginaryPart = _inThreeWords!(imag.(C)) do high, low, rest
+        _addAdjointWords!(high, low, rest, Vr, Xi)
+        _addAdjointWords!(high, low, rest, Vi, Xr, ofVi)
+    end
+    C .= complex.(realPart, imaginaryPart)
+    return C
+end
+
+# The real and the imaginary parts of a complex matrix in twice the working
+# precision, as they are stored: views by strides, which the sums read.
+function _complexParts(M::Matrix{Complex{Twice64}}
+                       )::NTuple{2, StridedMatrix{Twice64}}
+    parts = reinterpret(reshape, Twice64, M)
+    return view(parts, 1, :, :), view(parts, 2, :, :)
+end
+
+# The factor whose adjoint A is, where the sums can read it as it is stored
+# (`_isStridedHost`) and the adjoint has at most `_TWICE_ROWS` rows, which
+# `_addTwiceTimes!` takes in one piece; nothing otherwise.
+function _storedFactor(A::AbstractMatrix{Float64}
+                       )::Union{Nothing, StridedMatrix{Float64}}
+    A isa Union{Adjoint{Float64}, Transpose{Float64}} || return nothing
+    M = parent(A)
+    return _isStridedHost(M) && size(M, 2) <= _TWICE_ROWS ? M : nothing
+end
+
+# Whether the sums' loops can index X as it is: a matrix, or a view of one
+# by ranges, on the host.
+_isStridedHost(X::AbstractMatrix)::Bool =
+    X isa StridedMatrix && !_isOnDevice(X)
 
 # Y += MX for real M in the working precision and Y and X in twice it. The
 # sums are of three words, what every operation on the first two rounds off
@@ -58,23 +151,93 @@ end
 # Julia's threads where there are several: a row's sum takes its terms in
 # the same order whichever piece and thread it is on, so that the bits are
 # those of one pass (§9, "The product in twice the precision in pieces").
-function _addTwiceTimes!(Y::AbstractMatrix{Twice64}, M::Matrix{Float64},
-                         X::Matrix{Twice64})::AbstractMatrix{Twice64}
+function _addTwiceTimes!(Y::AbstractMatrix{Twice64},
+                         M::StridedMatrix{Float64},
+                         X::StridedMatrix{Twice64}
+                         )::AbstractMatrix{Twice64}
+    return _inThreeWords!(Y) do high, low, rest
+        _addTwiceWords!(high, low, rest, M, X)
+    end
+end
+
+# Y, in twice the working precision, as three words while `add!(high, low,
+# rest)` adds to it, and rounded once at the end.
+function _inThreeWords!(add!, Y::AbstractMatrix{Twice64}
+                        )::AbstractMatrix{Twice64}
     high, low = [_words(y)[1] for y in Y], [_words(y)[2] for y in Y]
     rest = zeros(size(Y))
-    _addTwiceWords!(high, low, rest, M, X)
+    add!(high, low, rest)
     # The first sum is exact, and the second rounds once.
     Y .= Twice64.(high) .+ low .+ rest
     return Y
 end
+
+# Y += MᴴX for real M in the working precision, stored by its columns, and Y
+# and X in twice it: the sums of `_addTwiceTimes!` on Mᴴ laid out, bit for
+# bit, without laying it out whole. A block of M's rows at a time is
+# transposed into an array of `_ADJOINT_ENTRIES` entries, which stays in a
+# core's cache, and the sums take its columns as they take a matrix's
+# (`_addTwiceRows!`): each sum has its terms in the order of M's rows, as in
+# one pass over the adjoint. (Laid out whole, in a new array at every call,
+# the adjoint of 4096 rows took a quarter to a third of a product's time at
+# one right-hand side: developer notes §9, "The product in twice the
+# precision without its copies".)
+#
+# For M in twice the working precision too, the same with each block laid
+# out twice, its first words and then its second: M is their sum, and the
+# sums of both are added to the same three words.
+function _addTwiceAdjoint!(Y::AbstractMatrix{Twice64},
+                           M::StridedMatrix{<:Union{Float64, Twice64}},
+                           X::StridedMatrix{Twice64}
+                           )::AbstractMatrix{Twice64}
+    size(Y) == (size(M, 2), size(X, 2)) && size(X, 1) == size(M, 1) ||
+        throw(DimensionMismatch("the sizes of a product differ"))
+    return _inThreeWords!(Y) do high, low, rest
+        _addAdjointWords!(high, low, rest, M, X)
+    end
+end
+
+# The sums of `_addTwiceAdjoint!` on their three words: ±MᴴX added to
+# (high + low) + rest, by the blocks of M's rows and, for M in twice the
+# working precision, its two words in turn. (`ofM`: the sign, ±1, that M's
+# entries are laid out with, which changes no bit of them.)
+function _addAdjointWords!(high::Matrix{Float64}, low::Matrix{Float64},
+                           rest::Matrix{Float64},
+                           M::StridedMatrix{<:Union{Float64, Twice64}},
+                           X::StridedMatrix{Twice64},
+                           ofM::Float64 = 1.0)::Nothing
+    n, p = size(M)
+    block = max(_ADJOINT_ENTRIES ÷ max(p, 1), 1)
+    laidOut = Matrix{Float64}(undef, p, min(block, n))
+    for from in 0:block:n-1, word in 1:_wordCount(eltype(M))
+        columns = 1:min(block, n - from)
+        @inbounds for k in 1:p, j in columns
+            laidOut[k, j] = ofM * _word(M[from + j, k], word)
+        end
+        _addTwiceRows!(high, low, rest, laidOut, X, 1:p, columns, from)
+    end
+    return nothing
+end
+
+# The words that an entry of a factor is the sum of, for the sums that take
+# them one at a time (`_addTwiceAdjoint!`): a number in the working
+# precision is its own one, one in twice it has two.
+_wordCount(::Type{Float64})::Int = 1
+_wordCount(::Type{Twice64})::Int = 2
+@inline _word(x::Float64, ::Int)::Float64 = x
+@inline _word(x::Twice64, word::Int)::Float64 = _words(x)[word]
+
+# How many entries of a factor's adjoint are laid out at a time
+# (`_addTwiceAdjoint!`): 32 kB of them, a first-level cache.
+const _ADJOINT_ENTRIES = 4096
 
 # The sums of `_addTwiceTimes!` on their three words, which a caller that
 # has the words keeps apart (the merged solve's rounds, whose arrays over
 # the rows are a workspace's: src/linalg/rows.jl): MX added to
 # (high + low) + rest, in the pieces and on the threads above.
 function _addTwiceWords!(high::Matrix{Float64}, low::Matrix{Float64},
-                         rest::Matrix{Float64}, M::Matrix{Float64},
-                         X::Matrix{Twice64})::Nothing
+                         rest::Matrix{Float64}, M::StridedMatrix{Float64},
+                         X::StridedMatrix{Twice64})::Nothing
     size(high) == size(low) == size(rest) == (size(M, 1), size(X, 2)) &&
         size(M, 2) == size(X, 1) ||
         throw(DimensionMismatch("the sizes of a product differ"))
@@ -94,12 +257,15 @@ end
 const _TWICE_ROWS = 1024
 const _TWICE_TERMS = 2^20
 
-# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words.
+# The sums of `_addTwiceTimes!` on the rows `rows`, in their three words:
+# of M's `columns` (all of them) with X's rows `from` + `columns`.
 function _addTwiceRows!(high::Matrix{Float64}, low::Matrix{Float64},
-                        rest::Matrix{Float64}, M::Matrix{Float64},
-                        X::Matrix{Twice64}, rows::UnitRange{Int})::Nothing
-    @inbounds for c in axes(X, 2), l in axes(X, 1)
-        t, tₗ = _words(X[l, c])
+                        rest::Matrix{Float64}, M::StridedMatrix{Float64},
+                        X::StridedMatrix{Twice64}, rows::UnitRange{Int},
+                        columns::AbstractUnitRange{Int} = axes(M, 2),
+                        from::Int = 0)::Nothing
+    @inbounds for c in axes(X, 2), l in columns
+        t, tₗ = _words(X[from + l, c])
         @simd ivdep for k in rows
             u = M[k, l]
             q, qₗ = u * t, u * tₗ
