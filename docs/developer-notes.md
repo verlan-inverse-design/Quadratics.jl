@@ -16,7 +16,7 @@ The formulas are written for real data; for complex data read $\mathbf{b}^{\inte
 
 Under each page, its sections and the bold lead-ins of its paragraphs.
 
-- 1. The dual and its wall sources
+- 1\. The dual and its wall sources
   - [1a. The wall sources and the barrier model](developer-notes/01a-wallSources.md)
     - [Wall sources: the identity that separates their two roles](developer-notes/01a-wallSources.md#wall-sources-the-identity-that-separates-their-two-roles): In the code
     - [The barrier model: what the sources are (2026-11-30)](developer-notes/01a-wallSources.md#the-barrier-model-what-the-sources-are-2026-11-30): What the dual sees of the sources · A wall source is a cut of the max-eigenvalue barrier · The fidelity form · Equal shares: the central weights · Deflation by fields · Two merges · Rank: the cluster dimension · Burer–Monteiro
@@ -35,7 +35,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
   - How a sum is formed · Retraction
 - [5. The pointwise part](developer-notes/05-pointwisePart.md)
   - How it works
-- 6. Direct methods: solves, counts and the minimum eigenvalue
+- 6\. Direct methods: solves, counts and the minimum eigenvalue
   - [6a. The bordered system and the columns' basis](developer-notes/06a-columnsBasis.md)
     - One Hermitian system solves and counts · The columns' basis
   - [6b. What rounding loses, the pivots and the scales](developer-notes/06b-pivots.md)
@@ -54,7 +54,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - [Equalities, block plans and the border](developer-notes/06h-blocksBorder.md#equalities-block-plans-and-the-border): Equalities · Equalities on the block path · Cost · Block plans · The border · Many small chunks: the grouped path · Who decides the path · Mixed chunks
   - [6i. The merged solve and the code's organization](developer-notes/06i-mergedSolve.md)
     - [The merged solve and the code's organization](developer-notes/06i-mergedSolve.md#the-merged-solve-and-the-codes-organization): The merged solve · The least eigenvalue by merged points · Beside the bordered systems: the merged solve's three steps, user by user · How the code is organized
-- 7. Iterative methods: conjugate gradients and preconditioned Lanczos
+- 7\. Iterative methods: conjugate gradients and preconditioned Lanczos
   - [7a. Conjugate gradients](developer-notes/07a-conjugateGradients.md)
     - Conjugate gradients · The preconditioner · Deflating the stiff columns · $\mathbf{Z}$ is the stiff columns times one power of two · What is not finite is never a solution · Nothing left to iterate on · Deflating a caller's space · The recurrence's inner products from the projected residual
   - [7b. Preconditioned Lanczos](developer-notes/07b-lanczos.md)
@@ -69,7 +69,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - [Stiff columns held, and the code's organization](developer-notes/07f-stiffColumns.md#stiff-columns-held-and-the-codes-organization): Stiff columns held · The stiff columns on a basis of their own · The set-up kept · The columns' complement · Held columns by the chunks · Cost · How the code is organized
 - [8. Linear algebra pipelines](developer-notes/08-linearAlgebra.md)
   - The falls to the reference · The extended type's arithmetic · A factorization kept · Triangular solves · Singular values · The Cholesky factor and a QR factorization · An LBLᴴ factorization with its solve, built and reverted · The reference's Schur complements are kept Hermitian · The factors for the counts' certificate · The reference's elimination by the rows it reaches, with one division a column · Small factorizations in pure Julia, on every backend · Precision tiers · Two CPU routes, compared · What the nightly LAPACK job found · An install without Rust · How the code is organized
-- 9. Performance, devices and reproducibility
+- 9\. Performance, devices and reproducibility
   - [9a. Devices, workspaces, threads and the harnesses](developer-notes/09a-devices.md)
     - Ground rules
     - [Devices](developer-notes/09a-devices.md#devices): Arguments on another device · How it works
@@ -103,7 +103,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - [What the accuracy mends of the bordered solve cost and hold (2027-01-02)](developer-notes/09e-mergedSolve.md#what-the-accuracy-mends-of-the-bordered-solve-cost-and-hold-2027-01-02)
   - [9f. Levers measured and not taken](developer-notes/09f-levers.md)
     - [Levers measured and not taken, and what is open](developer-notes/09f-levers.md#levers-measured-and-not-taken-and-what-is-open): Where to look hardest
-- 10. The Lagrangian
+- 10\. The Lagrangian
   - [10a. Families, instances and stores](developer-notes/10a-families.md)
     - Instances and stores · How many instances and stores pay · The built-in structures · A family's structure as data · How the code is organized · Built · Decided while building and reviewing it · Postponed
   - [10b. The Hessian](developer-notes/10b-hessian.md)
@@ -118,7 +118,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - Equalities: the program on $\mathcal{S}$ (2026-12-16): A slot · The moment, the identity and the derivatives stand · The certificates on $\mathcal{S}$ · The wall sources are kept on the directions · Retraction · Tests · Run-off: an identity left as a constraint · By products · On mixed layouts · What is not built
   - [10f. Lifted copies](developer-notes/10f-liftedCopies.md)
     - [Lifted copies (2026-12-16; complex data 2026-12-17)](developer-notes/10f-liftedCopies.md#lifted-copies-2026-12-16-complex-data-2026-12-17): The lift · The copies · The structure · The functions · The definitions · The identities · On complex vectors · The complex lift · Its identities · Tests · At the wall · A rule family's copies · What is left
-- 11. Rule parts
+- 11\. Rule parts
   - [11a. What a rule provides, and the direct methods](developer-notes/11a-rules.md)
     - [What a rule provides](developer-notes/11a-rules.md#what-a-rule-provides)
     - [Rule terms in a quadratic](developer-notes/11a-rules.md#rule-terms-in-a-quadratic)
