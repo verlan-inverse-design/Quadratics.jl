@@ -1017,12 +1017,16 @@ end
 
 # What one operation of the working type may round by, for a bound: the
 # type's unit roundoff where its operations round correctly (IEEE's and
-# BigFloat's; three times it for a complex type, `_boundRoundoff`), and the
-# double words' own where the working type is `Twice64`, whose sums,
-# products and quotients are not rounded correctly (`_wideRoundoff`;
-# developer notes §8, "The extended type's arithmetic").
-(_workingRoundoff(::Type{T})::Float64) where {T} =
-    real(T) === Twice64 ? _wideRoundoff(T) : _boundRoundoff(T)
+# BigFloat's; three times it for a complex type, `_boundRoundoff`), and
+# where the working type is `Twice64`, whose sums, products and quotients
+# are not rounded correctly, the double words' own: 20u² with u = 2^-53,
+# which covers each of them (developer notes §8, "The extended type's
+# arithmetic"), and three times it for a complex type as well.
+function _workingRoundoff(::Type{T})::Float64 where {T}
+    real(T) === Twice64 || return _boundRoundoff(T)
+    parts = T <: Complex ? 3 : 1
+    return parts * 20 * (eps(Float64) / 2)^2
+end
 
 # An estimate of ‖(R(ϑ_eff) − σ)⁻¹‖ for a rule block, from solves with its
 # factorization (`_normEstimate`); Inf where that is singular.
