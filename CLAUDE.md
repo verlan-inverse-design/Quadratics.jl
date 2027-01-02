@@ -10,8 +10,11 @@ specific to subset sum. Ideas that work here are ported to
 [dolphindes](https://github.com/physical-design-bounds/dolphindes) (Python) by
 a grad student, so favour clear, documented code over clever code.
 
-The interface is documented in `docs/manual.md`; the design, its reasons and
-its measurements in `docs/developer-notes.md`; the proofs that the definiteness
+The interface is documented in the manual, whose front page is
+`docs/manual.md` and whose chapters are a page each in `docs/manual/`; the
+design, its reasons and its measurements in the developer notes, whose front
+page is `docs/developer-notes.md` and whose chapters are one or several pages
+each in `docs/developer-notes/`; the proofs that the definiteness
 checks rest on in `docs/supportingMaterial.tex`. Read the developer notes
 before changing any solver, and keep both documents in step with the code.
 
@@ -48,10 +51,13 @@ before changing any solver, and keep both documents in step with the code.
   version of this package: to measure a version under development, develop
   its checkout into that environment and compare with the pinned one (that
   directory's README says how).
-- Work not yet built is planned in `docs/plans/plan.md`, one plan for this
-  repository and subSetSum-playground (its items marked Q and P); once an
-  item is built, its decisions move into the developer notes of its
-  repository and the item leaves the plan.
+- A new section of the manual or the notes goes in the page of its chapter,
+  which is split at a heading when `docs/checkMath.jl` says that its math is
+  over GitHub's budget (Style); the front page's contents list it.
+- Work not yet built is planned in one plan, `docs/plans/plan.md` and its
+  pages (`docs/plans/plan/`), for this repository and subSetSum-playground
+  (its items marked Q and P); once an item is built, its decisions move into
+  the developer notes of its repository and the item leaves the plan.
 - Generated code uses the repository's existing functions wherever possible
   (Sean, 2026-12-29). Before writing a function, look for the one that
   already does the job, in the module file's lists of the interface and of
@@ -165,8 +171,13 @@ before changing any solver, and keep both documents in step with the code.
   emphasis), a `*` or a backslash before punctuation (`\,`, `\{`), and also
   inside single-star emphasis or where it ends in `)` right before a `)`; `<`
   and `>` are `\lt` and `\gt`, and an opening `$` follows a space or `(`, a
-  closing one comes before no letter or digit. `docs/checkMath.jl` lists every
-  span GitHub would not typeset as written.
+  closing one comes before no letter or digit, nor a backtick, nor the star or
+  underscore that ends emphasis around the span, nor the end of a link's
+  text. GitHub refuses a few macros (`\mathrm`, not `\operatorname`) and
+  typesets 2000 units of math on a page, a formula costing 1 and 1 more for
+  each `{` in it: a page over that budget is split at a heading.
+  `docs/checkMath.jl` lists every formula GitHub would not typeset as written
+  and every page over the budget.
 
 ## Tests
 
@@ -256,10 +267,12 @@ before changing any solver, and keep both documents in step with the code.
   quadratic belongs in its generator (`stressQuadratic`, or
   `randomMixedData` with `hardMixedData` for mixed quadratics) and its
   reference (`denseHomogeneous`, or `denseMixed`).
-- `test/test_manual.jl` runs every example of `docs/manual.md`, so an example
-  that stops running fails the tests, and checks the inline math of the manual
-  and the developer notes with `docs/checkMath.jl`; the values its comments
-  quote are checked by hand when the manual changes, with
+- `test/test_manual.jl` runs every example of the manual, in order through its
+  pages, so an example that stops running fails the tests, and checks with
+  `docs/checkMath.jl` that GitHub typesets the math of the manual and the
+  developer notes as written and that each of their pages is within its
+  budget; the values the manual's comments quote are checked by hand when it
+  changes, with
   `docs/checkManual.jl`, which prints each value beside its comment.
 - The standard tier takes about 40 minutes on a desktop processor at four
   threads; in CI its four shards run side by side, 27 to 34 minutes of test
