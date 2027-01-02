@@ -216,7 +216,9 @@ counts from the span's Rayleigh–Ritz value, and its vector is the
 eigenvector that the Schur complement gives, or the one its search found
 outside the span. [`WallComplement`](@ref) takes it too, by products: a
 check of A held to the span's complement and the span's Schur complement
-from solves there; the other methods ignore it.
+from solves there. [`ShiftInvertDavidson`](@ref) starts from it, the
+span's least Ritz vector beside the warm start, and eliminates nothing;
+the other methods ignore it.
 """
 function definiteCheck(q::Quadratic;
                        method::EigenMethod = _defaultEigenMethod(q),

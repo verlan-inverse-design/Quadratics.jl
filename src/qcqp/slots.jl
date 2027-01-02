@@ -384,8 +384,9 @@ developer notes §11) bounds λ_min only above: a negative λ labels the slot
 `:violated`, and a positive one leaves it `:unverified`;
 `ShiftInvertDavidson` does the same, unless its counts serve every rule
 (each factored, and on a mixed layout one that factors its complex form only
-within `ruleSchurLimit`; or there are no rule parts), when a closing count
-bounds λ_min below and the slot is labelled as by `DirectEigen`'s bracket.
+within `ruleSchurLimit`; or there are no rule parts), when its bracket
+bounds λ_min below, from its vector and one certified count, and the slot
+is labelled as by `DirectEigen`'s bracket.
 `CertifiedDavidson`, the default where a rule is known only by its
 products, bounds it below by its certificate (the split's by default), and
 a lower end that does not reach above zero under a positive λ leaves the
@@ -398,9 +399,11 @@ refuse it there refuse it here): the counts are then those of the
 complement and of the span's Schur complement, which resolve λ_min at the
 wall where the structured counts alone cannot. [`WallComplement`](@ref)
 takes it too, and checks A held to the span's complement by products and
-bounds λ_min from that check and the span's Schur complement; the other
-iterative methods ignore it. By default it is the span that `setup`'s
-solve took, and none without a setup.
+bounds λ_min from that check and the span's Schur complement;
+`ShiftInvertDavidson` starts from the span's least Ritz vector, beside its
+warm start, and eliminates nothing; the other iterative methods ignore
+it. By default it is the span that `setup`'s solve took, and none without
+a setup.
 `setup` is the [`SolveSetup`](@ref) that the slot's solve filled. Where it
 serves (the slot assembled as at that solve, and the same span), the direct
 methods start from the direct solve's setup (the compression, the pairs'

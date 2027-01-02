@@ -743,9 +743,12 @@ certificates:
   bottom Ritz value. `TwoPathDavidson`: (−Inf, λ). `InertiaCount`:
   ±singularTolerance·d_max, as its counts place λ_min, the upper one its
   option `above` where that is more.
-  `ShiftInvertDavidson`: above, λ; below, the count that closed it without
-  rule parts, and −Inf with a rule that has no factorization; where every
-  rule has one, both ends as `DirectEigen`'s beside rule parts.
+  `ShiftInvertDavidson`: (−Inf, λ) with a rule that has no factorization;
+  where every rule has one, and without rule parts, both ends from its
+  vector as `DirectEigen`'s beside rule parts (above, the vector's
+  Rayleigh quotient on the stored parts with its allowance; below, Kato's
+  and Temple's bound with one certified count above λ), or below, where no
+  count finds the least eigenvalue alone, a certified count of none.
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better
   of their lower ends (the certificate's, where it ran: the split's, or the
   filtered certificate's λ/4, which holds except with its failure
@@ -759,7 +762,8 @@ certificates:
   correction ([`SplitLanczos`](@ref)). `ShiftInvertDavidson`: `shifts`,
   `factorizations`, `counts`, `innerIterations`, `borderIterations`,
   `ruleProducts`, `portProducts`, `startIterations` and `startProducts`,
-  and its start's `ruleVector` where the start verified the rule side.
+  its start's `ruleVector` where the start verified the rule side, and
+  held to equalities `equalityError`.
   `TwoPathDavidson`, where it verified the rule side under a vector of the
   other blocks alone: `verificationSteps`, `ruleMargin` and `ruleVector`,
   the verification's vector (a start for the next point's check beside the
@@ -772,8 +776,9 @@ certificates:
   products, the complement check's products and vector, and `fallback`.
   `DirectEigen` with `merged`: `merged`, what its points took (developer
   notes §6, "The least eigenvalue by merged points"), and with equalities
-  `equalityError`. Where a bracket beside rule parts comes from `w`
-  (`DirectEigen`, `ShiftInvertDavidson`): `enclosure`, its margin (the shift
+  `equalityError`. Where a bracket comes from `w` (`DirectEigen` beside
+  rule parts; `ShiftInvertDavidson` wherever its solves count, with rule
+  parts and without): `enclosure`, its margin (the shift
   below which one eigenvalue certainly lies, or nothing), the allowance,
   what the lower end is (`:enclosed`; `:counted`, a shift below which a
   certified count finds none; for `DirectEigen` `:bound`, minus the bound on

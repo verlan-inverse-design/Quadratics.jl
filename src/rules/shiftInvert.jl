@@ -61,28 +61,55 @@ promises, |θ₁ − σ|/(θ₂ − σ), is at most `reshift`.
 and the residual is measured against it. Without a factorization of every
 rule, products certify nothing below: `bracket` is (−Inf, λ), as for
 `TwoPathDavidson`. With one (or without rule parts) every shift counts the
-eigenvalues below it, and once the residual meets the tolerance a closing
-count at λ − δ, δ from Kato and Temple's bound 4‖r‖²/(θ₂ − λ) (or ‖r‖ if
-that count finds an eigenvalue; only margins within the resolution
-tolerance·max(|λ|, d_max) are tried), certifies the bracket (λ − δ, λ);
-beside rule parts, a count just above λ that finds exactly one eigenvalue
-comes first, and where there is one the bracket is enclosed from the
-vector and its residual (developer notes §6, "A count beside rule parts").
-A count that finds an eigenvalue below λ − δ for every margin means the
-iteration missed the minimum, and it carries on below it, bisecting the
-counted bracket. A count that is not certified decides neither: while none
-has found an eigenvalue, the margin steps up tenfold to the resolution, and
-where no count up to it is certified the iteration ends, the bracket's
-lower end the last certified count's. In this regime λ is the Rayleigh
-quotient σ + Re(yᴴu)/‖y‖² of one more exact solve (A − σ)y = u, which a
-product would round at ε‖A‖, and the iteration closes only once θ₁ has
-settled to the resolution. Converged or not, the bracket is the counts':
-below, the highest shift with no eigenvalue below it; above, the smaller of
-λ and the lowest shift with one. Beside rule parts the upper end is the
-vector's Rayleigh quotient, which is λ, with an allowance for its rounding,
-the shifts' counts steer only, and the lower end is counted again where
-one of them gave it.
+eigenvalues below it, and the iteration closes once the residual meets the
+tolerance and θ₁ has settled to the resolution tolerance·max(|λ|, d_max).
+The vector is then that of one more exact solve (A − σ)y = u, and the
+bracket comes from it (developer notes §6, "A count beside rule parts"):
+its Rayleigh quotient θ and its residual ρ are read from the quadratic as
+stored, in twice the working precision, a certified count finds exactly
+one eigenvalue below a margin β above θ, no more than `gapFraction` of the
+gap to the second Ritz value, and Kato's and Temple's bound encloses
+λ_min in [θ − ρ²/(β − θ), θ], each end moved outward by the allowance for
+θ's and ρ's rounding; λ is θ. The enclosure needs no count next to λ_min,
+where a count is least certain, and its ends are as near as the stored
+parts say, not as a count resolves. Where no margin serves (the least
+eigenvalue in a cluster closer than a margin resolves, or counts that are
+not certified), closing counts below λ decide: at λ − δ, δ from Kato and
+Temple's bound 4‖r‖²/(θ₂ − λ) (or ‖r‖ if that count finds an eigenvalue;
+only margins within the resolution are tried), the first that finds no
+eigenvalue is the lower end. A count that finds an eigenvalue below λ − δ
+for every margin means the iteration missed the minimum, and it carries on
+below it, bisecting the counted bracket. A count that is not certified
+decides neither: while none has found an eigenvalue, the margin steps up
+tenfold to the resolution, and where no count up to it is certified the
+iteration ends, the bracket's lower end the last certified count's.
+Converged or not, the bracket is certified: below, the enclosure's end or
+the highest shift with a certified count of none, −Inf where there is
+neither; above, the vector's Rayleigh quotient on the stored parts with
+its allowance, and without rule parts the lowest shift below which a count
+found an eigenvalue where that is lower. Beside rule parts the shifts'
+counts steer only, and the lower end is counted again where one of them
+gave it. `details.enclosure` says which it is.
 `negativeCount` is 0 when the lower end is above zero, otherwise `nothing`.
+
+A quadratic held to equalities ([`Equalities`](@ref)) is checked on the
+directions of S. Without rule parts the shifted systems hold the
+equalities' columns, as `DirectEigen`'s do, so that the counts and the
+solves are those of A on the directions, and the iteration is kept on
+them: its start, its products and each solve's result are taken onto
+them, the bracket is read from the stored parts there, and
+`details.equalityError` is ‖Fᴴw‖∞ of the vector, as the direct check
+reports it. Beside rule parts the check runs on the restricted quadratic
+(developer notes §7, "Equalities by products"), as the Lanczos checks do,
+and is this method's there.
+
+`wall`, the wall's span of [`definiteCheck`](@ref), starts the iteration:
+the least Ritz vector of the span, on the directions of S, joins the warm
+start, at the span's K products with A. Where the quadratic stands at a
+wall the span holds most of the least eigenvector. The span is not
+eliminated, as the direct methods eliminate it: the bracket comes from the
+vector and one count in the gap above λ_min, so the counts and the
+certificate are those of the check without the span.
 
 Defaults, with ε = `eps(real(T))`: `tolerance = ε^(2/3)` (on ‖Aw − λw‖/‖A‖),
 `maxIterations = 200` (outer iterations), `blockSize = 2`, `basisSize = 30`
