@@ -19,8 +19,9 @@ Quad.assemble!(L, 1); Quad.solve!(L, 1); Quad.definiteCheck!(L, 1)
 Quad.certificates(L, 1)                    # the certified D(λ), R, λᵀe, ‖e‖∞, …
 ```
 
-The manual (`docs/manual.md`) describes the interface, and the developer notes
-(`docs/developer-notes.md`) the design and the measurements behind it. The
+The manual (`docs/manual.md`, its chapters in `docs/manual/`) describes the
+interface, and the developer notes (`docs/developer-notes.md`, their pages in
+`docs/developer-notes/`) the design and the measurements behind it. The
 package grew out of the
 [subSetSum-playground](https://github.com/verlan-inverse-design/subSetSum-playground)
 repository, where subset sum is the model problem and where the package's
@@ -226,10 +227,12 @@ QUADRATICS_CUDA=true QUADRATICS_DEBUGGING=true \
 - `docs/`: the manual, the developer notes, `supportingMaterial.tex` (the proofs
   that the definiteness checks rest on: Sylvester's law of inertia, Haynsworth's
   inertia additivity), `checkManual.jl` (prints each value the manual's comments
-  quote, for checking them by eye), `checkMath.jl` (lists the inline math GitHub
-  would not typeset as written) and `plans/plan.md` (the work planned and not
-  built, here and in subSetSum-playground, with the design of one of its
-  items, `plans/complementPreconditioner.md`).
+  quote, for checking them by eye), `checkMath.jl` (lists the math GitHub
+  would not typeset as written, and the pages that hold more of it than GitHub
+  typesets), `pages.jl` (writes the pages' navigation lines and the lists
+  under them in a front page's contents) and `plans/plan.md` with its pages in `plans/plan/` (the work
+  planned and not built, here and in subSetSum-playground, with the design of
+  one of its items, `plans/complementPreconditioner.md`).
 - `rust/` and `deps/build.jl`: the faer bridge, a C-ABI library around faer,
   and its build.
 

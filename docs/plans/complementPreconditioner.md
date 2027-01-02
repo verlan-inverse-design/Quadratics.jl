@@ -2,9 +2,9 @@
 
 *In the repository since 2026-12-21, as the design of W20 (`plan.md`, §4.0 and §5.6, which holds §5's item, its hypotheses and its tests).
 **Stage A is built**: `heldPreconditioner` of `ConjugateGradient`, with §2.1 to §2.3 in the developer notes as built (§7, "The preconditioner held to the directions").
-The build departs from §3.1 in one respect, on Sean's direction of that day that a preconditioner is made for the quadratic without its equalities, by the package or by a caller, and that the package adapts it: what is applied is $`\mathbf{P}_{M}\mathbf{M}^{-1}\mathbf{P}_{M}^{\dagger} + \boldsymbol{\Pi}/\sigma`$ with $`\mathbf{P}_{M} = \mathbf{I} - \tilde{\mathbf{F}}\tilde{\mathbf{G}}^{-1}\mathbf{F}^{\dagger}`$, from applications of $\mathbf{M}^{-1}$ alone (§2.2's Gram form, corrected once and applied between two projections), and not the split form, which needs the root $\boldsymbol{\Gamma}$.
-Three smaller differences: `SolveResult` gained the `details` that §3.1 and §3.2 report through; `_Restricted` keeps $\mathbf{F}$ and $\mathbf{G}^{-1}$ (a quadratic's constructor merges the groups of one support, so the correction group's first columns are not reliably $\mathbf{F}$); and an application takes six thin products where the split form takes four.
-For the stages not built this leaves two things to settle as they are built. Stage B's thinned quadratic can be a preconditioner like any other, set up without the equalities and adapted by the same layer, its definiteness on the directions being §2.4's $m\times m$ inertia of $\tilde{\mathbf{G}}$ (which then need not be positive definite, as stage A's guard asks today). And stage C's congruence needs a root, so it serves the package's own preconditioners as designed, and one known only by its applications would need Lanczos in that preconditioner's inner product.
+The build departs from §3.1 in one respect, on Sean's direction of that day that a preconditioner is made for the quadratic without its equalities, by the package or by a caller, and that the package adapts it: what is applied is $`\mathbf{P}_{M}\mathbf{M}^{-1}\mathbf{P}_{M}^{\dagger} + \boldsymbol{\Pi}/\sigma`$ with $`\mathbf{P}_{M} = \mathbf{I} - \tilde{\mathbf{F}}\tilde{\mathbf{G}}^{-1}\mathbf{F}^{\dagger}`$, from applications of $`\mathbf{M}^{-1}`$ alone (§2.2's Gram form, corrected once and applied between two projections), and not the split form, which needs the root $`\boldsymbol{\Gamma}`$.
+Three smaller differences: `SolveResult` gained the `details` that §3.1 and §3.2 report through; `_Restricted` keeps $`\mathbf{F}`$ and $`\mathbf{G}^{-1}`$ (a quadratic's constructor merges the groups of one support, so the correction group's first columns are not reliably $`\mathbf{F}`$); and an application takes six thin products where the split form takes four.
+For the stages not built this leaves two things to settle as they are built. Stage B's thinned quadratic can be a preconditioner like any other, set up without the equalities and adapted by the same layer, its definiteness on the directions being §2.4's $`m\times m`$ inertia of $`\tilde{\mathbf{G}}`$ (which then need not be positive definite, as stage A's guard asks today). And stage C's congruence needs a root, so it serves the package's own preconditioners as designed, and one known only by its applications would need Lanczos in that preconditioner's inner product.
 Since then: stages B and C are built (`preconditionerColumns` of `ConjugateGradient` and `heldPreconditioner` of `PreconditionedLanczos`; the notes' §7), T9 and T10 are run (`plan.md`, W20), the options `heldPreconditioner` are gone with every form but the held one (pruned on 2026-12-22, once `:restricted` was both methods' default), and the Hessian's quadrature was retired with `hessian!` on 2026-12-21 (the notes' §10, "The Hessian by conjugate gradients with quadrature bounds"). What §2, §3 and §5 say of the quadrature, its node, `_quadratureHessian` and the fifth test of the held Lagrangians, is a record of the design: the solves of the Hessian's columns take the method's preconditioner as any solve does.
 The rest is as it was written on 2026-12-21, the commits and the checkout it names being that day's.*
 
@@ -119,9 +119,7 @@ Three readings, each already in the package:
 - *An equality as a factor group whose core is infinite.* $`(\mathbf{M} + \tau\mathbf{F}\mathbf{F}^{\dagger})^{-1} = \mathbf{M}^{-1} - \tilde{\mathbf{F}}(\tau^{-1}\mathbf{I} + \tilde{\mathbf{G}})^{-1}\tilde{\mathbf{F}}^{\dagger}`$ tends to it as $\tau\to\infty$: the compression's way of holding `Equalities`, a core whose reciprocal is zero.
 - *The saddle-point system.* $`\mathbf{g} = (\mathbf{P}\mathbf{M}\mathbf{P})^{+}\mathbf{r}`$ solves
 
-  ```math
-  \begin{bmatrix}\mathbf{M} & \mathbf{F}\\ \mathbf{F}^{\dagger} & \mathbf{0}\end{bmatrix}\begin{bmatrix}\mathbf{g}\\ \mathbf{v}\end{bmatrix} = \begin{bmatrix}\mathbf{r}\\ \mathbf{0}\end{bmatrix},
-  ```
+  $`\displaystyle \begin{bmatrix}\mathbf{M} & \mathbf{F}\\ \mathbf{F}^{\dagger} & \mathbf{0}\end{bmatrix}\begin{bmatrix}\mathbf{g}\\ \mathbf{v}\end{bmatrix} = \begin{bmatrix}\mathbf{r}\\ \mathbf{0}\end{bmatrix},`$
 
   the constraint preconditioner of [KGW00]; and conjugate gradients on $`\mathbf{A}_{\mathcal{S}}`$ with $`\mathbf{M}_{\mathcal{S}}`$ are, in exact arithmetic, the projected preconditioned conjugate gradients of Gould, Hribar and Nocedal ([GHN01], Algorithm 2.2 with the projection (3.10)).
 
@@ -227,9 +225,7 @@ For $k$ vectors $\mathbf{Q}$ that span the lower edge there are two tools, and t
 - *Deflation* (§7, "Deflating a caller's space"; [SYEG00]) needs $\mathbf{Y}$ and $\mathbf{E}$ of the current operator, $k$ products at every operator: its coarse solve is part of the answer.
 - *A limited-memory preconditioner* [GST11],
 
-  ```math
-  \mathbf{H} = \big(\mathbf{I} - \mathbf{Q}\mathbf{E}^{-1}\mathbf{Y}^{\dagger}\big)\mathbf{M}_{\mathcal{S}}^{-1}\big(\mathbf{I} - \mathbf{Y}\mathbf{E}^{-1}\mathbf{Q}^{\dagger}\big) + \mathbf{Q}\mathbf{E}^{-1}\mathbf{Q}^{\dagger},
-  ```
+  $`\displaystyle \mathbf{H} = \big(\mathbf{I} - \mathbf{Q}\mathbf{E}^{-1}\mathbf{Y}^{\dagger}\big)\mathbf{M}_{\mathcal{S}}^{-1}\big(\mathbf{I} - \mathbf{Y}\mathbf{E}^{-1}\mathbf{Q}^{\dagger}\big) + \mathbf{Q}\mathbf{E}^{-1}\mathbf{Q}^{\dagger},`$
 
   is Hermitian positive definite for any pairs $(\mathbf{Q}, \mathbf{Y})$ with $\mathbf{E}\succ 0$. Pairs kept from an earlier operator are still a preconditioner, the earlier operator's, where a deflation by them would solve the wrong coarse system. A memory carried along a dual solve costs no product.
 

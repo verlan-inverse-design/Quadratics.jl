@@ -1,17 +1,19 @@
 # Check the values that the manual's comments quote (CLAUDE.md, Tests): run
-# every ```julia block of docs/manual.md in order, in one module, as
+# every ```julia block of the manual's pages in order (docs/manual.md, the
+# front page, and its chapters in docs/manual/), in one module, as
 # test/test_manual.jl does, and print the value of every expression whose
 # line ends in a comment beside that comment, for comparison by eye. Run it
 # in an environment with Quadratics and JLArrays, for example the benchmark
 # environment:
 #
 #     julia --project=<environment> docs/checkManual.jl docs/manual.md
-manual = read(ARGS[1], String)
-blocks = [m.captures[1] for m in eachmatch(r"```julia\n(.*?)```"s, manual)]
+include(joinpath(@__DIR__, "checkMath.jl"))
+blocks = [(page, m.captures[1]) for page in CheckMath.pages(ARGS[1])
+          for m in eachmatch(r"```julia\n(.*?)```"s, read(page, String))]
 sandbox = Module(:ManualCheck)
 failures = 0
-for (k, block) in enumerate(blocks)
-    println("─"^78, "\nblock $k")
+for (k, (page, block)) in enumerate(blocks)
+    println("─"^78, "\n$page, block $k")
     position = 1
     while position <= lastindex(block)
         start = position
