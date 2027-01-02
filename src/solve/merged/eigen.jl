@@ -202,12 +202,13 @@ end
 # parts in the wide type, on the equalities' directions: by the wall's span
 # (`_wallSpan`, `_wallParts`: VᴴAV and r = P⊥AV), with the rounding by the
 # terms that A's products are summed of (`_termsRounding`). Beside rule
-# parts from the quadratic's own products (`_ruleRitzValues`).
-function _ritzValues(q::Quadratic{T}, w::AbstractVecOrMat
-                     )::NamedTuple where {T}
-    q.rules === nothing || return _ruleRitzValues(q, w)
-    span = _wallSpan(q, reshape(w, size(w, 1), :), nothing;
-                     normA = normBound(q), gram = false)
+# parts from the quadratic's own products (`_ruleRitzValues`). `normA`: a
+# bound of ‖A‖ that the caller holds, in `normBound`'s place.
+function _ritzValues(q::Quadratic{T}, w::AbstractVecOrMat;
+                     normA::Real = normBound(q))::NamedTuple where {T}
+    q.rules === nothing || return _ruleRitzValues(q, w; normA)
+    span = _wallSpan(q, reshape(w, size(w, 1), :), nothing; normA,
+                     gram = false)
     return _extended(real(T)) do
         V = first(columnQR(span.basis))
         parts = _wallParts(span, V, 0; eigen = false)

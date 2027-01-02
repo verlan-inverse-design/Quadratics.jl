@@ -692,9 +692,18 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                                   keptGram)
     end
     systems === nothing &&
-        return _definiteCheck(method, q, warmStart, rng, workspace)
+        return _definiteCheck(method, q, warmStart, rng, workspace;
+                              _givenKeyword(method, given)...)
     return _definiteCheck(method, q, warmStart, rng, workspace, systems)
 end
+
+# The quadratic as given as the keyword of the method that reads it beside
+# its solved form: ShiftInvertDavidson, whose closing takes its vector's
+# Rayleigh quotient and residual from it (`_storedRitz`,
+# src/rules/enclosure.jl).
+_givenKeyword(::EigenMethod, given::Quadratic)::NamedTuple = (;)
+_givenKeyword(::ShiftInvertDavidson, given::Quadratic)::NamedTuple =
+    (; given)
 
 function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
                              method::EigenMethod, warmStart, rng::AbstractRNG,

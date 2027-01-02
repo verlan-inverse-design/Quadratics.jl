@@ -33,10 +33,17 @@ end
 # A count at σ for a margin, certified where it is one: the shift at which
 # exactly one eigenvalue certainly lies below (σ, or just below it where a
 # rule block is singular there), or nothing. `search`'s margin becomes that.
+# Without rule parts the count of the bordered system is the certified one
+# as it is, and `search` takes the margin and whether it found several from
+# it here.
 function _marginAt!(search::_RuleSearch, systems::_ShiftedSystems,
                     σ)::Union{Nothing, Real}
     search.margin = nothing
-    _countBelow(systems, σ; search)
+    count = _countBelow(systems, σ; search)
+    if systems.rules === nothing
+        search.several = count.low > 1
+        count.low == count.high == 1 && (search.margin = σ)
+    end
     return search.margin
 end
 
@@ -136,10 +143,23 @@ _ritzResidual(ritz::NamedTuple, λ, normA)::Float64 =
     hypot(Float64(ritz.ρ), Float64(λ - first(ritz.θ))) / Float64(normA)
 
 # The Rayleigh quotient of w, its residual and their allowance for the
-# quadratic of `systems`, on the host, with the norms that they hold.
-_storedRitz(systems::_ShiftedSystems, w::AbstractVecOrMat)::NamedTuple =
-    _ruleRitzValues(_movedTo(eltype(systems.q)[], systems.q), _onHost(w);
-                    systems.normA, systems.rules.norms)
+# quadratic of `systems`, on the host: beside rule parts with the norms
+# that the systems hold; without them from `given`, the quadratic whose
+# solved form the systems' is, as it is stored (`_ritzValues`; a mixed
+# one's realification, whose rows are the solved form's): the solved
+# form's columns, on their bases, are right to ε of their terms, and the
+# bracket is asked for more (developer notes §6, "The span of the given
+# quadratic").
+function _storedRitz(systems::_ShiftedSystems, w::AbstractVecOrMat,
+                     given::Quadratic = systems.q)::NamedTuple
+    stored = systems.rules === nothing ? given : systems.q
+    _isOnDevice(stored) && (stored = _movedTo(eltype(stored)[], stored))
+    systems.rules === nothing ||
+        return _ruleRitzValues(stored, _onHost(w); systems.normA,
+                               systems.rules.norms)
+    return _ritzValues(_workingQuadratic(stored), _onHost(w);
+                       systems.normA)
+end
 
 # `_ritzValues` beside rule parts: the Rayleigh–Ritz values of A on the span
 # of w's columns, on the equalities' directions, the residual's norm off the
