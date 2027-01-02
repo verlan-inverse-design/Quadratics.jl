@@ -53,7 +53,10 @@ before changing any solver, and keep both documents in step with the code.
   directory's README says how).
 - A new section of the manual or the notes goes in the page of its chapter,
   which is split at a heading when `docs/checkMath.jl` says that its math is
-  over GitHub's budget (Style); the front page's contents list it.
+  over GitHub's budget (Style). A page is added, renamed or moved by its line
+  in the front page's contents, and `julia docs/pages.jl` then writes the
+  pages' navigation lines and, in the contents, each page's headings and
+  lead-ins: run it after adding a page, a heading or a bold lead-in.
 - Work not yet built is planned in one plan, `docs/plans/plan.md` and its
   pages (`docs/plans/plan/`), for this repository and subSetSum-playground
   (its items marked Q and P); once an item is built, its decisions move into
@@ -268,11 +271,12 @@ before changing any solver, and keep both documents in step with the code.
   `randomMixedData` with `hardMixedData` for mixed quadratics) and its
   reference (`denseHomogeneous`, or `denseMixed`).
 - `test/test_manual.jl` runs every example of the manual, in order through its
-  pages, so an example that stops running fails the tests, and checks with
-  `docs/checkMath.jl` that GitHub typesets the math of the manual and the
-  developer notes as written and that each of their pages is within its
-  budget; the values the manual's comments quote are checked by hand when it
-  changes, with
+  pages, so an example that stops running fails the tests; checks with
+  `docs/checkMath.jl` that GitHub typesets the math of the manual, the
+  developer notes and the plan as written and that each of their pages is
+  within its budget; and checks with `docs/pages.jl` that their pages are in
+  step with their front pages. The values the manual's comments quote are
+  checked by hand when it changes, with
   `docs/checkManual.jl`, which prints each value beside its comment.
 - The standard tier takes about 40 minutes on a desktop processor at four
   threads; in CI its four shards run side by side, 27 to 34 minutes of test

@@ -2,8 +2,9 @@
 # run as written: every ```julia block, in order through the chapters, in one
 # fresh module, without an error. Their values are checked by hand when the
 # manual is written; this keeps them running as the code changes. The math of
-# the manual and the developer notes is checked too, as GitHub typesets it
-# (docs/checkMath.jl).
+# the manual, the developer notes and the plan is checked too, as GitHub
+# typesets it (docs/checkMath.jl), and their pages against their front pages
+# (docs/pages.jl).
 
 docsChecker = Module(:MathCheck)
 Base.include(docsChecker, joinpath(@__DIR__, "..", "docs", "checkMath.jl"))
@@ -32,7 +33,8 @@ end
     # and no page over GitHub's budget of math.
     checker = docsChecker.CheckMath
     docs = joinpath(@__DIR__, "..", "docs")
-    for document in ("manual.md", "developer-notes.md"),
+    for document in ("manual.md", "developer-notes.md",
+                     joinpath("plans", "plan.md")),
         page in checker.pages(joinpath(docs, document))
 
         file = relpath(page, docs)
@@ -46,6 +48,23 @@ end
         cost <= checker.pageBudget ||
             @error "docs/$file: split the page, its math is over budget" cost
         @test cost <= checker.pageBudget
+    end
+end
+
+@testset "the documents' pages in step with their front pages" begin
+    # docs/pages.jl: every page's navigation lines, and the lines under it in
+    # the front page's contents, are what the contents' list of pages gives.
+    tool = Module(:PagesCheck)
+    Base.include(tool, joinpath(@__DIR__, "..", "docs", "pages.jl"))
+    docs = joinpath(@__DIR__, "..", "docs")
+    for document in ("manual.md", "developer-notes.md",
+                     joinpath("plans", "plan.md"))
+        stale = tool.Pages.refresh(joinpath(docs, document); write = false)
+        for file in stale
+            @error "docs/$(relpath(file, docs)) is out of step with the " *
+                   "contents of docs/$document: run `julia docs/pages.jl`"
+        end
+        @test isempty(stale)
     end
 end
 
