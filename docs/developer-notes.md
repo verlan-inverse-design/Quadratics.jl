@@ -12,19 +12,6 @@ The source is read in the order the module includes it, each layer on those befo
 Maximization convention throughout: the primal is maximized and the dual minimized.
 The formulas are written for real data; for complex data read $\mathbf{b}^{\intercal}\mathbf{x}$ in $q$ as $\mathrm{Re}(\mathbf{b}^{\dagger}\mathbf{x})$ and every transpose as a conjugate transpose (Quadratics supports both).
 
-1. The dual and its wall sources
-2. The quadratic type
-3. Blocks
-4. Placement and weighted sums
-5. The pointwise part
-6. Direct methods: solves, counts and the minimum eigenvalue
-7. Iterative methods: conjugate gradients and preconditioned Lanczos
-8. Linear algebra pipelines
-9. Performance, devices and reproducibility
-10. The Lagrangian
-11. Rule parts
-12. Planned: dense parts, lifting and the photonic Hessian
-
 ## Contents
 
 Under each page, its sections and the bold lead-ins of its paragraphs.
