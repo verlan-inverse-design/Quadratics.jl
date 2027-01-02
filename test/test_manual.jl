@@ -1,8 +1,8 @@
 # The examples of the manual (docs/manual.md) run as written: every ```julia
 # block, in order, in one fresh module, without an error. Their values are
 # checked by hand when the manual is written; this keeps them running as the
-# code changes. The inline math of the manual and the developer notes is
-# checked too, as GitHub typesets it (docs/checkMath.jl).
+# code changes. The math of the manual and the developer notes is checked too,
+# as GitHub typesets it (docs/checkMath.jl).
 
 @testset "the manual's examples run" begin
     manual = read(joinpath(@__DIR__, "..", "docs", "manual.md"), String)
@@ -22,13 +22,16 @@
     end
 end
 
-@testset "the docs' inline math as GitHub typesets it" begin
-    # docs/checkMath.jl: no span that GitHub would alter or leave untypeset.
+@testset "the docs' math as GitHub typesets it" begin
+    # docs/checkMath.jl: no formula that GitHub would alter or leave untypeset.
     checker = Module(:MathCheck)
     Base.include(checker, joinpath(@__DIR__, "..", "docs", "checkMath.jl"))
-    for file in ("manual.md", "developer-notes.md")
-        text = read(joinpath(@__DIR__, "..", "docs", file), String)
-        found = checker.CheckMath.findings(text)
+    docs = joinpath(@__DIR__, "..", "docs")
+    for document in ("manual.md", "developer-notes.md"),
+        page in checker.CheckMath.pages(joinpath(docs, document))
+
+        file = relpath(page, docs)
+        found = checker.CheckMath.findings(read(page, String))
         for f in found
             @error "docs/$file:$(f.line): $(f.reason)" f.span
         end
