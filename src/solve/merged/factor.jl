@@ -206,8 +206,9 @@ function _factorCore(form::NamedTuple, setup::_ColumnFactor, ::Type{T}
                  for (c, set) in enumerate(form.sets)]
         return _blockDiagonal(TW, first.(cores)), reduce(vcat, last.(cores))
     end
+    leftTo = eps(real(T)) * form.rounding
     W, f, _ = _extended(real(T)) do
-        _wideCore(T, form.R̃, form.β̃, form.C, form.left, form.rounding)
+        _wideCore(form.R̃, form.β̃, form.C, form.left, leftTo)
     end
     o = setup.order
     return W[o, o], f[o]

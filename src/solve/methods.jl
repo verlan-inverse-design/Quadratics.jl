@@ -9,7 +9,8 @@
     DirectSolve(T = Float64; smallDiagonal, smallPivot, coreTolerance,
                 singularTolerance, refinementSteps, pointwise, statusCounts,
                 ruleTolerance, ruleIterations, ruleRefinementSteps,
-                ruleSchurLimit, merged, amplification)
+                ruleSchurLimit, merged, amplification, raisedRows,
+                denseFirst, denseRows, heldTerms, heldEntries, extendedWork)
 
 The direct solve (developer notes §6). The core C is compressed to an
 invertible diagonal Λ₊; the coordinates whose diagonal entry is not small are
@@ -160,9 +161,12 @@ system.
   it sets groups aside as a border: all the columns of such a quadratic
   would be one factor over all its rows, where the block path's work is
   the sum of its chunks'), a diagonal without a positive entry beyond what
-  its dense solve takes, more than 256 rows to raise on more than 512 (the
-  small system of the raised rows is of their order, and its work their
-  number's cube), equalities beside columns whose basis gives no factor, a
+  its dense solve takes, more than `raisedRows` rows to raise (256) on
+  more than twice as many (the small system of the raised rows is of their
+  order, and its work their number's cube), equalities over parts that
+  would be apart without them beyond `heldTerms` and `heldEntries` (all
+  the columns of what they join would be one factor over all its rows),
+  equalities beside columns whose basis gives no factor, a
   small system that is singular, a point at whose diagonal the columns'
   factor loses a column (scales beyond the working precision), what the
   direct method refuses of rule
@@ -170,10 +174,11 @@ system.
   leave open: `:singular` is its own answer only where they certify an
   eigenvalue within the window, and otherwise the bordered systems decide
   (so with couplings, where its certified counts are its dense solve's in
-  twice the working precision: on more than the 256 directions that this
-  takes, beside a wall's span on more than 48, and where the diagonal lies
-  further below the norm than that precision resolves). A quadratic of at
-  most 48 directions whose solve names a wall's span is solved densely in
+  twice the working precision: on more than the `denseRows` directions
+  that this takes (256), beside a wall's span on more than `denseFirst`
+  (48), and where the diagonal lies further below the norm than that
+  precision resolves). A quadratic of at most `denseFirst` directions
+  whose solve names a wall's span is solved densely in
   that precision, the span unread, where its matrix's condition number
   allows (at most ε over 64 roundings of that precision: 2⁴⁸ in double
   precision). A wall's span beside rule parts is its alone:
@@ -216,6 +221,30 @@ system.
   equalities leave of the row, before the entry is raised; with rule
   parts, on what the step through the rule block's solves may amplify
   before a round is taken unasked. At least 2.
+- `raisedRows = 256`, `denseFirst = 48`, `denseRows = 256`,
+  `heldTerms = 2²⁴`, `heldEntries = 2`: the merged solve's limits, each a
+  cost and none a tolerance (developer notes §9, "The merged solve by its
+  sizes", has their measurements). `raisedRows`: the most rows that a
+  point raises, and half of the rows where that is fewer; beyond it the
+  dense solve takes the quadratic where it can, a quadratic of at most
+  twice as many rows is solved with as many raised as it takes, and any
+  other is declined. `denseFirst`: the most directions of a quadratic
+  that is solved densely in twice the working precision before anything
+  else, where it has as many columns as directions or its solve names a
+  wall's span. `denseRows`: the most directions that the dense solve
+  takes at all, as a solve and as a count taken again. `heldTerms` and
+  `heldEntries`: a quadratic held to equalities over parts that would be
+  apart without them is declined where the one factor of all its columns
+  would take more than `heldTerms` terms, its rows by the square of its
+  columns, and would hold more than `heldEntries` times the entries of
+  the parts' own factors. A setup is kept for another solve only by a
+  method of the same limits.
+- `extendedWork = 2²³`: the most multiplications of the solve of the
+  whole quadratic in an extended type that the hardware does not have,
+  which takes what the refinement, or the merged solve's rounds, leave
+  unsettled; beyond it the solution stays as they left it, with the
+  status `:unsettled`. (Float32's extended type is Float64, and its solve
+  is always taken.)
 
 The elimination is accurate unless the right-hand side forces cancellation
 between D⁻¹rhs and the factored correction: a right-hand side along a
@@ -230,11 +259,16 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
             ruleIterations = 1000, ruleRefinementSteps = 10,
             ruleSchurLimit = _RULE_SCHUR_LIMIT,
             smallPivot = 0.0, merged = false,
-            amplification = 16)::DirectSolve =
+            amplification = 16, raisedRows = _GUARD_LIMITS.raised,
+            denseFirst = _DENSE_FIRST, denseRows = _DENSE_ROWS,
+            heldTerms = _HELD_LIMITS.terms,
+            heldEntries = _HELD_LIMITS.entries,
+            extendedWork = _EXTENDED_WORK)::DirectSolve =
     DirectSolve(smallDiagonal, coreTolerance, singularTolerance,
                 refinementSteps, pointwise, statusCounts, ruleTolerance,
                 ruleIterations, ruleRefinementSteps, ruleSchurLimit,
-                smallPivot, merged, amplification)
+                smallPivot, merged, amplification, raisedRows, denseFirst,
+                denseRows, heldTerms, heldEntries, extendedWork)
 
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
@@ -425,7 +459,8 @@ ConjugateGradient(T::Type{<:Number} = Float64;
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
                 smallDiagonal, smallPivot, coreTolerance, pointwise,
                 ruleSchurLimit, merged, raisedRows, openReach,
-                clusterColumns)
+                clusterColumns, denseFirst, denseRows, heldTerms,
+                heldEntries)
 
 The direct eigenvalue method (developer notes §6): Haynsworth inertia counts,
 `count(σ)` the number of eigenvalues of A below the shift σ, from the same
@@ -495,11 +530,16 @@ shift beyond it having no point; `openReach = 2.5`, how far beside an
 eigenvalue the search counts once a count has stayed open, in the
 certificate's interval there (the two counts beside a settled quotient then
 fall just outside it); and `clusterColumns = 8`, the most columns of the
-block that encloses a cluster. What these points do not serve goes to the
-bordered systems, with their result: rule parts, a block plan's chunks, an
-element type beyond Float32, Float64 and their complex types, a quadratic
-without factor columns, one with couplings whose counts are not certified
-(as beyond 256 free rows), and columns that the merged solve declines.
+block that encloses a cluster. The merged solve's `denseFirst`, `denseRows`,
+`heldTerms` and `heldEntries` are options here as they are `DirectSolve`'s,
+for the counts taken densely, the points made one at a time (beside a
+wall's span or couplings, or for blocks that nothing joins, whose points
+raise as a merged solve's do) and what is declined. What these points do
+not serve goes to the bordered systems, with their result: rule parts, a
+block plan's chunks, an element type beyond Float32, Float64 and their
+complex types, a quadratic without factor columns, one with couplings
+whose counts are not certified (as beyond `denseRows` free rows), and
+columns that the merged solve declines.
 """
 function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      maxBisections = 2 * ceil(Int, log2(2 / tolerance)) + 100,
@@ -511,12 +551,15 @@ function DirectEigen(T::Type{<:Number} = Float64; tolerance = 4 * eps(real(T)),
                      smallPivot = 0.0, merged = false,
                      raisedRows = _EIGEN_LIMITS.raisedRows,
                      openReach = _EIGEN_LIMITS.openReach,
-                     clusterColumns = _EIGEN_LIMITS.clusterColumns
-                     )::DirectEigen
+                     clusterColumns = _EIGEN_LIMITS.clusterColumns,
+                     denseFirst = _DENSE_FIRST, denseRows = _DENSE_ROWS,
+                     heldTerms = _HELD_LIMITS.terms,
+                     heldEntries = _HELD_LIMITS.entries)::DirectEigen
     return DirectEigen(tolerance, maxBisections, inverseIterations,
                        smallDiagonal, coreTolerance, pointwise,
                        ruleSchurLimit, smallPivot, merged, raisedRows,
-                       openReach, clusterColumns)
+                       openReach, clusterColumns, denseFirst, denseRows,
+                       heldTerms, heldEntries)
 end
 
 """
@@ -643,7 +686,8 @@ PreconditionedLanczos(T::Type{<:Number} = Float64; blockSize = 2,
 """
     InertiaCount(T = Float64; above, singularTolerance, smallDiagonal,
                  smallPivot, coreTolerance, pointwise, ruleSchurLimit,
-                 merged, amplification)
+                 merged, amplification, raisedRows, denseFirst, denseRows,
+                 heldTerms, heldEntries)
 
 The definite check by inertia counts alone: the classification that
 [`DirectSolve`](@ref) makes for its status, without the solve, and the
@@ -686,7 +730,9 @@ bracket. A Lagrangian's slot that a merged method solved is checked from
 the `setup` of that solve where it serves, with no pass over the rows
 within the window, so that the check costs nothing beside the solve
 ([`definiteCheck!`](@ref)); without one the point is made for the check,
-with `amplification` (16) as `DirectSolve`'s. What these counts do not
+with `amplification` (16) and the merged solve's limits (`raisedRows`,
+`denseFirst`, `denseRows`, `heldTerms`, `heldEntries`) as `DirectSolve`'s,
+and a setup serves only a check of the same. What these counts do not
 decide goes to the bordered systems, with their result: rule parts, a
 block plan's chunks (the caller's, or the package's own with a border,
 as for the solve), an element type beyond Float32, Float64 and their
@@ -700,9 +746,13 @@ InertiaCount(T::Type{<:Number} = Float64; above = 0.0,
              pointwise = PointwiseFactorization(),
              ruleSchurLimit = _RULE_SCHUR_LIMIT,
              smallPivot = 0.0, merged = false,
-             amplification = 16)::InertiaCount =
+             amplification = 16, raisedRows = _GUARD_LIMITS.raised,
+             denseFirst = _DENSE_FIRST, denseRows = _DENSE_ROWS,
+             heldTerms = _HELD_LIMITS.terms,
+             heldEntries = _HELD_LIMITS.entries)::InertiaCount =
     InertiaCount(singularTolerance, smallDiagonal, coreTolerance, pointwise,
-                 ruleSchurLimit, smallPivot, above, merged, amplification)
+                 ruleSchurLimit, smallPivot, above, merged, amplification,
+                 raisedRows, denseFirst, denseRows, heldTerms, heldEntries)
 
 """
     withFields(method; changes...)

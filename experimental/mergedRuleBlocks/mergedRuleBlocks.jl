@@ -394,7 +394,7 @@ end
 function _raisedRowsBound(point::RuleBlockPoint{T, RealT, TW}, gap::Float64,
                           e::Float64)::Matrix{Float64} where {T, RealT, TW}
     (; bare, systems, factor, compressed, σᵦ, σ, δ, V, X, E, K) = point
-    uw = Quad._wideRoundoff(TW)
+    uw = Quad._boundRoundoff(TW)
     terms = bare.n + 8
     lengths(M::AbstractMatrix)::Vector{Float64} =
         [Float64(norm(view(M, :, j))) for j in axes(M, 2)]

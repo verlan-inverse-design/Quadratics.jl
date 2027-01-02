@@ -75,9 +75,13 @@ function _addTimes!(Y::AbstractMatrix{TE}, M::AbstractMatrix,
     end
     return Y
 end
-_addTimes!(Y::AbstractMatrix{Twice64}, M::AbstractMatrix{Float64},
-           X::Matrix{Twice64}) =
-    _addTwiceTimes!(Y, M isa Matrix{Float64} ? M : Matrix(M), X)
+function _addTimes!(Y::AbstractMatrix{Twice64}, M::AbstractMatrix{Float64},
+                    X::Matrix{Twice64})
+    # (A stored factor and its adjoint as they are stored, `multiply!`'s.)
+    stored = _storedFactor(M)
+    stored === nothing || return _addTwiceAdjoint!(Y, stored, X)
+    return _addTwiceTimes!(Y, _isStridedHost(M) ? M : Matrix(M), X)
+end
 function _addTimes!(Y::AbstractMatrix{Complex{Twice64}},
                     M::AbstractMatrix{<:Union{Float64, ComplexF64}},
                     X::Matrix{Complex{Twice64}})

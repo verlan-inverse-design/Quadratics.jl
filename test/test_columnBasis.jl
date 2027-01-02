@@ -611,6 +611,12 @@ end
     rng = Xoshiro(98)
     RealT = real(T)
     X = Quadratics._extendedType(T)
+    # What is the working precision's is read here, and made at it
+    # (`working`): within `_extended` a BigFloat's `eps` and its arithmetic
+    # are the extended precision's, as the package's callers know
+    # (`_decomposedForm`).
+    workingε, bits = eps(RealT), precision(BigFloat)
+    working(f) = RealT <: BigFloat ? setprecision(f, BigFloat, bits) : f()
     Quadratics._extended(RealT) do
         unit = eps(real(X))
         exact(A) = setprecision(() -> big.(A), BigFloat,
@@ -630,7 +636,7 @@ end
                                       (rand(rng, m) .< 0.6))
             end
             β̃ = X.(rnd(rng, T, r))
-            W, f, κ = Quadratics._wideCore(T, R̃, β̃, C, falses(r), 0)
+            W, f, κ = Quadratics._wideCore(R̃, β̃, C, falses(r), 0)
             Rb, Cb, βb = exact(R̃), exact(C), exact(β̃)
             terms = abs.(Rb) * abs.(Cb) * abs.(Rb)'
             along = abs.(Rb) * abs.(Cb) * abs.(βb)
@@ -670,7 +676,7 @@ end
                                           falses(length(own)))
                      for (own, C) in zip(columns, cores)]
             made = deepcopy(parts)
-            W, f, κ = Quadratics._summedCore(T, parts, weights, 0)
+            W, f, κ = Quadratics._summedCore(parts, weights, 0)
             Rb, βb = exact(R̃), exact(β̃)
             Cb, sizes = zero(exact(zeros(T, r, r))), zeros(BigFloat, r, r)
             for (own, C, α) in zip(columns, cores, weights)
@@ -692,17 +698,24 @@ end
             # which is beyond the extended precision's on a stiff term.
             # With the rounding as a term (`_roundingTerm`) the sum is the
             # stored core's, as `_wideCore` forms it whole; terms that are
-            # not those of the stored core are refused.
-            stored = zeros(T, r, r)
-            for (own, C, α) in zip(columns, cores, weights)
-                stored[own, own] .+= α .* C
+            # not those of the stored core are refused. The stored core is
+            # not written (for a BigFloat working type the extended type
+            # is its own, and the term's difference was taken in it: the
+            # nightly's extended tier, 2026-12-31).
+            stored = working() do
+                summed = zeros(T, r, r)
+                for (own, C, α) in zip(columns, cores, weights)
+                    summed[own, own] .+= α .* C
+                end
+                (summed + summed') / 2
             end
-            stored = (stored + stored') / 2
+            asStored = copy(stored)
             rounding = Quadratics._roundingTerm(T, R̃, β̃, stored, cores,
-                                                columns, weights)
-            W, f, κ = Quadratics._summedCore(T, [parts; rounding],
+                                                columns, weights, workingε)
+            @test stored == asStored
+            W, f, κ = Quadratics._summedCore([parts; rounding],
                                              [weights; 1], 0)
-            whole = Quadratics._wideCore(T, R̃, β̃, stored, falses(r), 0)
+            whole = Quadratics._wideCore(R̃, β̃, stored, falses(r), 0)
             Sb = exact(stored)
             @test W == W'
             @test all(abs.(exact(W) .- Rb * Sb * Rb') .<= 300 * unit .* terms)
@@ -713,11 +726,11 @@ end
                   300 * unit * dot(abs.(βb), sizes, abs.(βb))
             stale = [2 * weights[1]; weights[2:end]]
             @test_throws ArgumentError Quadratics._roundingTerm(
-                T, R̃, β̃, stored, cores, columns, stale)
+                T, R̃, β̃, stored, cores, columns, stale, workingε)
         end
         part = Quadratics._coreTerm(ones(X, 1, 2), X[3, 3],
                                     Matrix{T}(Diagonal(T[5, 7])), falses(2))
-        W, f, κ = Quadratics._summedCore(T, (part, part), (1, -1), 0)
+        W, f, κ = Quadratics._summedCore((part, part), (1, -1), 0)
         @test iszero(W) && iszero(f) && iszero(κ)
         # Two equal columns with opposite cores leave nothing, exactly.
         # With the second core a rounding off, what is left is two
@@ -725,14 +738,15 @@ end
         # where the second column left the basis, its coefficients right
         # to a rounding of that precision.
         equal = ones(X, 1, 2)
-        W, f, κ = Quadratics._wideCore(T, equal, X[3, 3],
+        W, f, κ = Quadratics._wideCore(equal, X[3, 3],
                                        Matrix{T}(Diagonal(T[5, -5])),
                                        falses(2), 0)
         @test iszero(W) && iszero(f) && iszero(κ)
-        off = Matrix{T}(Diagonal(T[5, -5 * (1 + 2 * eps(RealT))]))
-        kept = Quadratics._wideCore(T, equal, zeros(X, 2), off, falses(2), 1)
-        left = Quadratics._wideCore(T, equal, zeros(X, 2), off,
-                                    [false, true], 1)
+        off = Matrix{T}(Diagonal(T[5, -5 * (1 + 2 * workingε)]))
+        kept = Quadratics._wideCore(equal, zeros(X, 2), off, falses(2),
+                                    workingε)
+        left = Quadratics._wideCore(equal, zeros(X, 2), off, [false, true],
+                                    workingε)
         @test !iszero(first(kept)) && iszero(first(left))
     end
 end

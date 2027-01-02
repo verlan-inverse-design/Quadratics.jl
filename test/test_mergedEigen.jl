@@ -238,6 +238,19 @@ end
                           support = [1]),
         blockSizes = [m, m]))
     @test declined(coupled) && leftToBordered(coupled)
+    # Equalities over parts that would be apart without them, beyond a size
+    # (`_heldApart`): a point's making declines them at every shift, so the
+    # check is the bordered systems' before a count of the whole is taken,
+    # and to the bit. Fewer such blocks are the merged points'.
+    many, few = B.to(tiedBlocks(rng, T, 128)), B.to(tiedBlocks(rng, T, 32))
+    @test declined(many) && leftToBordered(many) && !declined(few)
+    points = Quadratics._eigenPoints(
+        Quadratics._workingQuadratic(many), DirectEigen(T; merged = true),
+        nothing, nothing)
+    @test Quadratics._mergedSearch(DirectEigen(T; merged = true), points,
+                                   Xoshiro(1)) === nothing
+    @test points.made == points.eliminations == points.denseCounts == 0
+    @test last.(points.declined) == [:parts]
     # Equalities that leave no direction are refused, as without it.
     none = B.to(Quadratic{T}(3; D = Diagonal(RealT[1, 2, 3]),
                              lowRank = Equalities(rnd(rng, T, 3, 3),

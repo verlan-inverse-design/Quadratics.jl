@@ -20,7 +20,8 @@
 # Nothing where the merged points do not serve, for the bordered systems to
 # take the check: what InertiaCount's check declines (an element type
 # beyond the machine's floats, rule parts, a block plan's chunks, a
-# quadratic beyond the direct methods' range); no factor columns, or a
+# quadratic beyond the direct methods' range, equalities over parts that
+# would be apart without them, beyond a size); no factor columns, or a
 # diagonal of zeros with nothing beside the columns, which the direct
 # methods read off without a search; A = 0, and equalities that leave no
 # direction, which they refuse; columns that have no factor; and a
@@ -76,6 +77,13 @@ function _mergedSearch(method::DirectEigen, points::_EigenPoints,
     # there a point to start the ladder from where none is made down there.
     lo, hi, known = _eigenBracket(q, normA)
     step(x)::RealT = max(finest(x), floatmin(RealT))
+    # (What a point's making declines by the quadratic's structure, it
+    # declines at every shift: equalities over parts that would be apart
+    # without them, `_heldApart`. The check is the bordered systems' then,
+    # before a count of the whole is taken in the wide type.)
+    lowest = _pointAt!(points, lo)
+    lowest === :parts && return nothing
+    taken[lo] = _countAt!(points, lowest, lo)
     if !_noneBelow(countAt(lo))
         far = -(1 + sqrt(eps(RealT))) * max(normA, dMax) - dMax
         _noneBelow(countAt(far)) || return nothing
@@ -259,11 +267,16 @@ function _eigenPoints(q::Quadratic{T}, method::DirectEigen, wall,
     # (No bound on a row's amplification: a solve has to keep a row's
     # digits, a search wants a count and a direction, and the bound's raises
     # are dense over the rows; developer notes §6, *The limits*.)
+    # (Its limits are the method's, but for the rows that a point made by
+    # itself may raise, which stay the merged solve's own: `raisedRows` is
+    # the limit of the points on one factor of the columns, `_pointAt!`.)
     counting = InertiaCount(T; merged = true, method.pointwise,
-                            amplification = Inf)
+                            amplification = Inf, method.denseFirst,
+                            method.denseRows, method.heldTerms,
+                            method.heldEntries)
     # (The points of shifted quadratics keep the last one in what is held,
     # `_mergedPoint`: a caller's own is for its solves' points.)
-    _sharesColumns(q, wall) ||
+    _sharesColumns(q, wall, _mergedLimits(counting)) ||
         return _EigenPoints(q, nothing, _HeldFactor(), wall, counting,
                             method)
     held = something(held, _HeldFactor())
@@ -285,13 +298,15 @@ end
 
 # Whether the points at all shifts are on one factor of the columns, each
 # at d − σ: not with a wall's span or couplings, for blocks that nothing
-# joins, or for a subspace so small that the dense solve takes it first
-# (`_mergedPoint`).
-function _sharesColumns(q::Quadratic, wall)::Bool
+# joins, for a subspace so small that the dense solve takes it first, or
+# for equalities over parts that would be apart without them, which a
+# point's making declines (`_mergedPoint`, `_heldApart`), by the merged
+# solve's `limits`.
+function _sharesColumns(q::Quadratic, wall, limits::NamedTuple)::Bool
     free = _directionCount(q)
     return wall === nothing && q.couplings === nothing &&
-           length(_solveComponents(q)) == 1 &&
-           !(free <= _DENSE_FIRST && free <= _storedColumns(q))
+           length(_solveComponents(q)) == 1 && !_heldApart(q, limits) &&
+           !(free <= limits.denseFirst && free <= _storedColumns(q))
 end
 
 # The columns' factor with the core, the force, the form and the diagonal,
@@ -409,7 +424,8 @@ function _shiftedPointCount(points::_EigenPoints, point, σ::Real
     RealT = real(eltype(shifted))
     by = RealT((1 + 1e-6) * _unitRoundoff(RealT) *
                maximum(abs, _rowsDiagonal(shifted)))
-    counted = _pointCounter(point, shifted; points.counting.amplification)
+    counted = _pointCounter(point, shifted; points.counting.amplification,
+                            limits = _mergedLimits(points.counting))
     low, high = counted(-by).low, counted(by).high
     return low <= high ? _Count(low, low, high) : nothing
 end
@@ -468,7 +484,7 @@ function _eliminatedCount(stacked::NamedTuple, σ::Real
     K[xs, ys] .= B[S, :]
     # (The sum's length, the shift, the quotient, the product and a complex
     # one's parts.)
-    E[ys, ys] .= (1 + 1e-6) * _γ(length(d) + 10, _wideRoundoff(TW)) .* sizes
+    E[ys, ys] .= (1 + 1e-6) * _γ(length(d) + 10, _boundRoundoff(TW)) .* sizes
     # Scaled by powers of two, which round nothing.
     unit(x)::Float64 = exp2(-round(log2(max(x, floatmin(Float64))) / 2))
     e = ones(m + k + s)
@@ -499,12 +515,12 @@ function _stackedColumns(q::Quadratic{T})::NamedTuple where {T}
 end
 
 # The count below σ by the dense solve in the wide type, on the host, for a
-# subspace of at most `_DENSE_ROWS` directions; nothing beyond, or where it
-# has no matrix.
+# subspace of at most the method's `denseRows` directions; nothing beyond,
+# or where it has no matrix.
 function _denseCount!(points::_EigenPoints, point, σ::Real
                       )::Union{Nothing, _Count}
     q = points.quadratic
-    _directionCount(q) <= _DENSE_ROWS || return nothing
+    _directionCount(q) <= points.counting.denseRows || return nothing
     if points.dense === nothing
         host = _isOnDevice(q) ? _movedTo(eltype(q)[], q) : q
         made = _densePoint(host; conditioned = false)

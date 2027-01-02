@@ -56,7 +56,8 @@ function _countedVerdict(method::InertiaCount, point,
     scale = _windowScale(working)
     iszero(scale) && return nothing
     counted, taken = _tallied(_pointCounter(
-        point, working; amplification = method.amplification))
+        point, working; amplification = method.amplification,
+        limits = _mergedLimits(method)))
     counts, status, bracket, negativeCount =
         _inertiaVerdict(counted, _countShifts(method, scale))
     status === :singular && !all(isfinite, bracket) && return nothing
@@ -69,13 +70,14 @@ end
 
 # What a direct definite check of the same quadratic starts from: the setup
 # itself for a check by the merged counts whose point would be the setup's
-# (the same factorization of the pointwise part and the same bound on a
-# row's amplification, as a bordered setup is shared for the same
-# compression), which reads that point (`_mergedCheck`), and nothing for
-# any other, which shares nothing with it.
+# (the same factorization of the pointwise part, the same bound on a row's
+# amplification and the same limits, as a bordered setup is shared for the
+# same compression), which reads that point (`_mergedCheck`), and nothing
+# for any other, which shares nothing with it.
 _setupCheckStart(setup::_MergedSetup, method::InertiaCount,
                  workspace::Workspace)::Union{Nothing, _MergedSetup} =
     method.merged && setup.method.pointwise == method.pointwise &&
-    setup.method.amplification == method.amplification ? setup : nothing
+    setup.method.amplification == method.amplification &&
+    _mergedLimits(setup.method) == _mergedLimits(method) ? setup : nothing
 _setupCheckStart(::_MergedSetup, method, workspace::Workspace)::Nothing =
     nothing

@@ -414,6 +414,50 @@ end
         JuliaBackend(), zeros(Twice64, 9, 2), A, zeros(Twice64, 4, 2), 1, 0)
 end
 
+DEBUGGING &&
+@testset "a stored factor's adjoint times columns in twice its precision" begin
+    # The adjoint of a factor that is stored by its columns is taken from
+    # the factor as it is, a block of its rows at a time
+    # (`_addTwiceAdjoint!`, developer notes §9): the bits are those of the
+    # adjoint laid out whole, for a view of the factor's rows and of the
+    # columns' too, with the rows in one block or in several, and for a
+    # factor without columns.
+    rng = Xoshiro(23)
+    wide(M) = Twice64.(M) .+ Twice64(1e-17) .* randn(rng, size(M))
+    words(M) = Quadratics._words.(M)
+    for (n, p) in ((5, 3), (700, 6), (3000, 48), (40, 0))
+        U, X = randn(rng, n + 7, p), wide(randn(rng, n + 9, 4))
+        C, rows = wide(randn(rng, p, 4)), 4:n+3
+        @test n > 40 ? n * p > Quadratics._ADJOINT_ENTRIES :
+                       n * p <= Quadratics._ADJOINT_ENTRIES
+        for (α, β) in ((1, 1), (-0.5, 0))
+            laidOut = multiply!(JuliaBackend(), copy(C),
+                                Matrix(view(U, rows, :)'), X[rows .+ 2, :],
+                                α, β)
+            for (factor, columns) in (
+                    (view(U, rows, :)', view(X, rows .+ 2, :)),
+                    (transpose(U[rows, :]), X[rows .+ 2, :]))
+                @test words(multiply!(JuliaBackend(), copy(C), factor,
+                                      columns, α, β)) == words(laidOut)
+            end
+        end
+    end
+    # A view of a factor's rows, and of the columns', is read as it is
+    # stored as well: the bits of the product with their copies, into a
+    # view of the rows written, as a group's product takes them.
+    U, X = randn(rng, 30, 5), wide(randn(rng, 9, 3))
+    out = wide(randn(rng, 20, 3))
+    for (α, β) in ((1, 1), (-1, 1), (-0.5, 0.25))
+        copied = multiply!(JuliaBackend(), out[5:16, :], U[4:15, :],
+                           X[3:7, :], α, β)
+        into = copy(out)
+        multiply!(JuliaBackend(), view(into, 5:16, :), view(U, 4:15, :),
+                  view(X, 3:7, :), α, β)
+        @test words(into[5:16, :]) == words(copied)
+        @test words(into[[1:4; 17:20], :]) == words(out[[1:4; 17:20], :])
+    end
+end
+
 @testset "a largest eigenvalue as a proven bound" begin
     # Past the order `_PROVEN_ORDER` a Gram matrix's norm is a bound on its
     # largest eigenvalue that a factorization proves, at most 64 p ε above
@@ -855,6 +899,39 @@ DEBUGGING &&
         @test hermitianInertia(JuliaBackend(), H) ==
               hermitianInertia(LapackBackend(), H)
     end
+end
+
+DEBUGGING &&
+@testset "the reference's Bunch–Kaufman takes separate blocks one by one: \
+          $T" for T in (Float64, ComplexF64, Twice64, BigFloat)
+    # A step works on the rows that its pivot reaches (developer notes §8),
+    # so a matrix of separate blocks is eliminated block by block: its d and
+    # s are the blocks' own, bit for bit, and its inertia their sum. (The
+    # blocks of even order are hollow, which takes 2 × 2 pivots.)
+    rng = Xoshiro(30)
+    blocks = map((1, 2, 5, 8, 3, 6)) do n
+        H = rnd(rng, T, n, n)
+        H = H + H'
+        iseven(n) && (H[diagind(H)] .= 0)
+        H
+    end
+    whole = Matrix(cat(blocks...; dims = (1, 2)))
+    d, s = Quadratics._bunchKaufmanBlocks(whole)
+    parts = map(Quadratics._bunchKaufmanBlocks, blocks)
+    @test d == reduce(vcat, first.(parts))
+    @test s == reduce(vcat, last.(parts))
+    @test any(!iszero, s)
+    @test hermitianInertia(JuliaBackend(), whole) ==
+          reduce(.+, hermitianInertia.(Ref(JuliaBackend()), blocks))
+    # With the blocks' rows interleaved the factors reproduce the matrix,
+    # PAPᵀ = LBLᴴ, and count as before.
+    p = randperm(rng, size(whole, 1))
+    mixed = whole[p, p]
+    F = Quadratics._factorLBLt(JuliaBackend(), mixed)
+    below = F.s[1:end-1]
+    B = diagm(0 => T.(F.d), -1 => below, 1 => conj.(below))
+    @test F.L * B * F.L' ≈ mixed[F.p, F.p] rtol = tolerance(T)
+    @test F.inertia == hermitianInertia(JuliaBackend(), whole)
 end
 
 DEBUGGING &&
