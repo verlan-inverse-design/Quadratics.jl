@@ -9,7 +9,9 @@
 # P − σ = T D_T Tᴴ at its shift (and factors P − σ anew unless the components
 # are all pairs), and the largest backward error of the factorizations is
 # reported. `systems` may come from an earlier call at the same quadratic
-# (`_ShiftedSystems(systems, method, workspace)`).
+# (`_ShiftedSystems(systems, method, workspace)`). Beside rule parts the
+# counts steer (`_RuleSearch`), and the eigenvalue and its bracket are taken
+# from the eigenvector (`_ruleEnclosure`).
 function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
                         workspace::Workspace,
                         systems::_ShiftedSystems =
@@ -41,9 +43,10 @@ function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
     # The count at 0, which bisection takes first when the bracket holds 0
     # and negativeCount reads at the end, is taken once.
     countAtZero = Ref{Union{Nothing, _Count}}(nothing)
-    below(σ)::_Count = !iszero(σ) ? _countBelow(systems, σ) :
+    search = systems.rules === nothing ? nothing : _RuleSearch{RealT}()
+    below(σ)::_Count = !iszero(σ) ? _countBelow(systems, σ; search) :
                        countAtZero[] !== nothing ? countAtZero[] :
-                       (countAtZero[] = _countBelow(systems, σ))
+                       (countAtZero[] = _countBelow(systems, σ; search))
     # The bracket is resolved when it is below tolerance·max(|λ|, d_max):
     # relative accuracy for λ, with the diagonal scale as the floor near zero.
     resolved(lo, hi)::Bool =
@@ -55,10 +58,11 @@ function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
     step = max(tolerance * systems.dMax, floatmin(RealT))
     lo = _widen(lo, -step, σ -> !_noneBelow(below(σ)))
     hi = _widen(hi, step, σ -> !_someBelow(below(σ)))
+    outer = lo
 
     if systems.fixed === nothing         # every count factors P − σ: accelerate
         lo, hi, bisections, start, settled =
-            _acceleratedBisection(systems, lo, hi, rng)
+            _acceleratedBisection(systems, lo, hi, rng; search)
     else
         # Bisection on the certified counts, closing on the shifts whose
         # counts are not certified where there are such (`_nextShift`).
@@ -77,23 +81,26 @@ function _definiteCheck(method::DirectEigen, q::Quadratic{T}, warmStart, rng,
     λ = (lo + hi) / 2
     # With count 0 at lo ≥ 0 no eigenvalue is negative (and P − σ need not be
     # factored at 0); where the count at 0 is not certified, the bracket
-    # says so where it can.
-    negativeCount = (systems.fixed === nothing && lo >= 0) ? 0 :
+    # says so where it can. (Beside rule parts: the enclosure's, below.)
+    negativeCount = (search !== nothing ||
+                     (systems.fixed === nothing && lo >= 0)) ? 0 :
                     _negativeCount(below(zero(RealT)), lo)
 
     projector = _equalityProjector(q)
     w, residual, products = _inverseIteration(systems, λ, lo, hi, rng; start,
                                               projector)
-    projector === nothing ||
-        return EigenResult(λ, w, residual, status, bisections, products,
-                           negativeCount, systems.factorizationError[],
-                           systems.coreRank[], (lo, hi),
-                           (; equalityError = _equalityError(
-                                  reshape(w, :, 1), projector, false)),
-                           systems.reformations[])
+    details = projector === nothing ? (;) :
+              (; equalityError = _equalityError(reshape(w, :, 1), projector,
+                                                false))
+    if search !== nothing
+        found = _ruleEnclosure(systems, search, w, lo, outer)
+        (; λ, residual, negativeCount) = found
+        lo, hi = found.bracket
+        details = (; found.enclosure, details...)
+    end
     return EigenResult(λ, w, residual, status, bisections, products,
                        negativeCount, systems.factorizationError[],
-                       systems.coreRank[], (lo, hi), (;),
+                       systems.coreRank[], (lo, hi), details,
                        systems.reformations[])
 end
 
@@ -207,10 +214,12 @@ const _QUOTIENT_LEAD = 8
 # the bracket below and above such shifts (`_nextShift`). Returns the
 # bracket, the number of counts, the last vector, a start for inverse
 # iteration, and whether the search settled (false where it ran out of
-# counts).
-function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
-                               rng)::Tuple{Real, Real, Int, AbstractMatrix,
-                                           Bool}
+# counts). `search`, beside rule parts: what the counts steer
+# (`_steeringCount!`).
+function _acceleratedBisection(systems::_ShiftedSystems, lo, hi, rng;
+                               search::Union{Nothing, _RuleSearch} = nothing
+                               )::Tuple{Real, Real, Int, AbstractMatrix,
+                                        Bool}
     (; q, method, workspace) = systems
     T, RealT = eltype(q), real(eltype(q))
     tolerance = RealT(method.tolerance)
@@ -228,13 +237,13 @@ function _acceleratedBisection(systems::_ShiftedSystems, lo, hi,
             _otherIterate(workspace, :rayleighIterate, w,
                           _shiftedEltype(structure, w)),
             structure, q, w, false, workspace)
-        return _tallied(systems, _inertiaCount(structure)), solve
+        return _tallied(systems, _inertiaCount(structure, σ, search)), solve
     end
     w = _randomBlock(rng, _prototype(q), T, q.n, 1)
     w ./= norm(w)
     return _acceleratedSearch(RealT, structureAt,
-                              σ -> _countBelow(systems, σ), resolution, lo,
-                              hi, w, method.maxBisections)
+                              σ -> _countBelow(systems, σ; search),
+                              resolution, lo, hi, w, method.maxBisections)
 end
 
 # The search of `_acceleratedBisection`, on the bracket [lo, hi] from the

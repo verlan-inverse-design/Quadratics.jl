@@ -757,6 +757,47 @@ end
                   plan = blockPlan(many; path = :whole))
     @test haskey(whole.details, :merged) && whole.status === :converged
     @test norm(whole.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
+    # Equalities over parts that would be apart without them. An equality
+    # joins the blocks of its support, and all the columns of what is
+    # joined are one factor over all its rows, where the bordered systems
+    # form their matrix block by block. Beyond a size the merged solve
+    # leaves such a quadratic to them (`_heldApart`: a factor of more than
+    # 2²⁴ terms, its rows by the square of its columns, that holds more
+    # than twice the entries of the parts' own), whatever the caller's
+    # plan says, and so does the definite check. Not so a few blocks; nor
+    # two parts alike or a large part with small ones tied to it, however
+    # large. An equality on one block beside blocks that are apart joins
+    # nothing: those blocks are the solve's own parts, each asked by
+    # itself (`_heldApart` is asked of blocks that are one set).
+    many, few = tiedBlocks(rng, T, 128), tiedBlocks(rng, T, 32)
+    @test Quadratics._heldApart(many) && !Quadratics._heldApart(few)
+    @test Quadratics._mergedSetup(merged, many) === :parts
+    bordered = solve(many; method = DirectSolve(T))
+    for plan in (nothing, blockPlan(many; path = :whole))
+        declined = solve(many; method = merged, plan)
+        @test !haskey(declined.details, :merged) && declined.x == bordered.x
+        @test declined.status === bordered.status === :converged
+    end
+    @test !haskey(definiteCheck(many; method = check).details, :merged)
+    taken = solve(few; method = merged)
+    @test haskey(taken.details, :merged) && taken.status === :converged
+    bordered = solve(few; method = DirectSolve(T))
+    @test norm(taken.x - bordered.x) <= 1e3 * ε(T) * norm(bordered.x)
+    @test haskey(definiteCheck(few; method = check).details, :merged)
+    @test Quadratics._heldApart(tiedBlocks(rng, T, 4; rows = 10_000, r = 6))
+    @test !Quadratics._heldApart(tiedBlocks(rng, T, 4; rows = 1000, r = 6))
+    @test !Quadratics._heldApart(tiedBlocks(rng, T, 2; rows = 100_000, r = 6))
+    lopsided = Quadratic{T}(
+        20_032; b = rnd(rng, T, 20_032), blockSizes = [20_000, 16, 16],
+        D = Diagonal(1 .+ rand(rng, 20_032)),
+        lowRank = [LowRank(rnd(rng, T, 20_000, 30), Matrix{T}(I, 30, 30);
+                           support = [1]);
+                   [LowRank(rnd(rng, T, 16, 2), Matrix{T}(I, 2, 2);
+                            support = [k]) for k in 2:3];
+                   Quadratics.Equalities(rnd(rng, T, 20_032, 1))])
+    @test !Quadratics._heldApart(lopsided)
+    own = solve(tiedBlocks(rng, T, 128; on = [1]); method = merged)
+    @test haskey(own.details, :merged) && own.status === :converged
     # The options are checked, and kept by what copies a method.
     @test_throws ArgumentError DirectSolve(T; amplification = 1)
     method = DirectSolve(T; merged = true, amplification = 32)
@@ -1824,6 +1865,21 @@ DEBUGGING &&
     x = copy(Array(moments(L, 1)[1]))
     solve!(L, 1; method = DirectSolve(T; statusCounts = false))
     @test Array(moments(L, 1)[1]) == x
+    # So are equalities over parts that would be apart without them, which
+    # a Lagrangian's plan keeps whole: the slot's quadratic is declined at
+    # each of its solves (`_heldApart`), and the results are the same.
+    L = Lagrangian(B.to(tiedBlocks(rng, T, 128)),
+                   (binaryFamily(T, 16; into = [2]),);
+                   multipliers = [real(T)(1 // 2)])
+    assemble!(L, 1)
+    @test Quadratics._heldApart(L.evalSlots[1].quadratic)
+    setup = SolveSetup()
+    stationary, _ = solve!(L, 1; method = merged, setup)
+    @test !haskey(stationary.details, :merged)
+    @test !(setup.setup isa Quadratics._MergedSetup)
+    x = copy(Array(moments(L, 1)[1]))
+    solve!(L, 1; method = DirectSolve(T; statusCounts = false))
+    @test Array(moments(L, 1)[1]) == x
 end
 
 DEBUGGING &&
@@ -2313,4 +2369,86 @@ DEBUGGING &&
                  solve(held(0); method = merged)
     @test haskey(low.details, :merged)
     @test isequal(Array(low.x), Array(level.x))
+end
+
+# The merged solve's limits are options of the direct methods (developer
+# notes §6, "The merged solve", *The limits*): each is read where its
+# default was, a kept setup serves only a method of the same limits, and a
+# copy of a method keeps them.
+@testset "the merged solve: its limits are options (CPU, Float64)" begin
+    T, rng = Float64, Xoshiro(97)
+    defaults = Quadratics._mergedLimits(nothing)
+    limits = (; raisedRows = 7, denseFirst = 3, denseRows = 9,
+              heldTerms = 1e3, heldEntries = 1.5)
+    for make in (DirectSolve, InertiaCount)
+        @test Quadratics._mergedLimits(make(T; merged = true)) == defaults
+        given = make(T; merged = true, limits...)
+        @test Quadratics._mergedLimits(given) == limits
+        @test Quadratics._mergedLimits(Quadratics._withoutMerged(given)) ==
+              limits
+        for name in keys(limits)
+            @test_throws ArgumentError make(T; NamedTuple{(name,)}((-1,))...)
+        end
+    end
+    eigen = DirectEigen(T; merged = true, limits...)
+    @test (eigen.raisedRows, eigen.denseFirst, eigen.denseRows,
+           eigen.heldTerms, eigen.heldEntries) == (7, 3, 9, 1e3, 1.5)
+    @test_throws ArgumentError DirectEigen(T; denseRows = -1)
+    @test DirectSolve(T; extendedWork = 5).extendedWork == 5
+    @test_throws ArgumentError DirectSolve(T; extendedWork = -1)
+    # A merged setup is another method's only with the same limits; the
+    # bordered systems' setup is made by none of them.
+    same(a, b)::Bool = Quadratics._sameSetup(a, b)
+    @test same(DirectSolve(T; merged = true), DirectSolve(T; merged = true))
+    @test !same(DirectSolve(T; merged = true),
+                DirectSolve(T; merged = true, denseRows = 9))
+    @test same(DirectSolve(T), DirectSolve(T; denseRows = 9))
+    details(q; options...) = solve(
+        q; method = DirectSolve(T; merged = true, options...)).details
+    taken(q; options...)::Bool = haskey(details(q; options...), :merged)
+    # `denseFirst`: a small quadratic whose solve names a wall's span is
+    # solved densely before anything else, and by the span's point where
+    # the limit is below its directions.
+    small = mergedProgramAt(rng, T, 24, 1e-6; families = 1, width = 2)
+    wall = T.(heldReference(small).vectors[:, 1:1])
+    beside(; options...) = solve(
+        small; wall, method = DirectSolve(T; merged = true, options...)
+    ).details.merged
+    @test beside().factor === :dense
+    @test beside(; denseFirst = 23).factor !== :dense
+    @test beside(; denseFirst = 23).span == 1
+    # `denseRows`: a diagonal without a positive entry is the dense solve's
+    # up to that many directions, and declined beyond.
+    bare = mergedProgram(rng, T, 60; nonpositive = collect(1:60))
+    @test details(bare).merged.factor === :dense
+    @test !taken(bare; denseRows = 59)
+    # `raisedRows`: with the dense solve out of reach, a point raises that
+    # many rows at the most on more than twice as many.
+    for (low, whether) in ((8, true), (9, false))
+        raising = mergedProgram(rng, T, 56; decades = 0, stiffness = 1,
+                                nonpositive = collect(1:low))
+        @test taken(raising)
+        @test taken(raising; raisedRows = 8, denseFirst = 0,
+                    denseRows = 0) == whether
+    end
+    # `heldTerms`, `heldEntries`: blocks tied by one equality are declined
+    # where the one factor is beyond both, and not where either allows it.
+    tied = tiedBlocks(rng, T, 32)
+    @test taken(tied)
+    @test !taken(tied; heldTerms = 0)
+    @test taken(tied; heldTerms = 0, heldEntries = Inf)
+    checked(; options...) = definiteCheck(
+        tied; method = InertiaCount(T; merged = true, options...)).details
+    @test haskey(checked(), :merged)
+    @test !haskey(checked(; heldTerms = 0), :merged)
+    # `extendedWork`: a solution that the rounds leave open is the extended
+    # type's, and stays open where that solve is beyond the limit.
+    q, _ = smallSolution(T, 4, 1, 79, 1)
+    handed = solve(q; method = DirectSolve(T; merged = true))
+    @test handed.status === :converged
+    @test handed.details.refinement.outcome === :extended
+    kept = solve(q; method = DirectSolve(T; merged = true, extendedWork = 0))
+    @test kept.status === :unsettled
+    @test !haskey(kept.details, :refinement) ||
+          kept.details.refinement.outcome !== :extended
 end

@@ -35,7 +35,10 @@ end
 # path's work is the sum of its chunks' and a border's of the border's
 # order. Blocks that nothing joins are no such case: they are the merged
 # solve's own parts (`_splitPoint`). Without a group that reaches two
-# blocks there is no border to offer, and no plan is made.
+# blocks there is no border to offer, and no plan is made. (Held to
+# equalities a quadratic has the whole path's plan whatever its structure:
+# equalities over parts that would be apart without them are declined
+# where the point is made, by the factor's own size, `_heldApart`.)
 function _mergedTakes(q::Quadratic, plan::Union{Nothing, BlockPlan})::Bool
     plan === nothing || return !_isChunked(plan)
     (q.rules === nothing && q.lowRank !== nothing &&
@@ -339,7 +342,8 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
     end
     if method.statusCounts
         counted, taken = _tallied(_pointCounter(
-            point, working; amplification = method.amplification))
+            point, working; amplification = method.amplification,
+            limits = _mergedLimits(method)))
         window = real(eltype(working))(method.singularTolerance) *
                  _windowScale(working)
         # (Each count once: the rule and the window's check ask the same.)
@@ -355,7 +359,8 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
         found = _pointCount(point)
         (found === nothing || found == 0) && return nothing, :converged, 0
     end
-    return _certainValue(_pointCounter(point, working)(0)), :converged, 0
+    counted = _pointCounter(point, working; limits = _mergedLimits(method))
+    return _certainValue(counted(0)), :converged, 0
 end
 # The count and the status at a point with rule parts whose count below
 # zero is `found`, by the direct solve's rule (`_solveStatus`) on counts

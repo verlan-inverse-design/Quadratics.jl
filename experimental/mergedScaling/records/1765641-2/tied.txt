@@ -1,0 +1,49 @@
+tied: 2 Julia threads, 1 of BLAS, the least of 3 calls, a kept workspace; load 0.33 0.26 0.16 1/1096 460762
+tied: 2 blocks of 10000 rows, 6 columns merged, one factor                0.008333 s      26.96 MiB  converged  merged  residual 1.2e-17
+tied: 2 blocks of 10000 rows, 6 columns merged, as it is                  0.007360 s      26.96 MiB  converged  merged  residual 1.2e-17
+tied: 2 blocks of 10000 rows, 6 columns bordered, whole path              0.001096 s       1.53 MiB  converged  other   residual 1.9e-17
+tied: 2 blocks of 10000 rows, 6 columns merged, the parts                 0.003397 s      10.26 MiB  converged  merged  residual 1.3e-17
+tied: 4 blocks of 10000 rows, 6 columns merged, one factor                0.032141 s      87.62 MiB  converged  merged  residual 1.1e-17
+tied: 4 blocks of 10000 rows, 6 columns merged, as it is                  0.002723 s       3.06 MiB  converged  other   residual 1.4e-17
+tied: 4 blocks of 10000 rows, 6 columns bordered, whole path              0.002699 s       3.05 MiB  converged  other   residual 1.4e-17
+tied: 4 blocks of 10000 rows, 6 columns merged, the parts                 0.007454 s      20.52 MiB  converged  merged  residual 1.4e-17
+tied: 8 blocks of 10000 rows, 6 columns merged, one factor                0.125527 s     310.29 MiB  converged  merged  residual 1.2e-17
+tied: 8 blocks of 10000 rows, 6 columns merged, as it is                  0.009152 s       6.20 MiB  converged  other   residual 1.8e-17
+tied: 8 blocks of 10000 rows, 6 columns bordered, whole path              0.004430 s       6.19 MiB  converged  other   residual 1.8e-17
+tied: 8 blocks of 10000 rows, 6 columns merged, the parts                 0.014105 s      41.02 MiB  converged  merged  residual 1.1e-17
+tied: 3 blocks of 2000 rows, 4 columns merged, one factor                0.001952 s       8.11 MiB  converged  merged  residual 1.4e-17
+tied: 3 blocks of 2000 rows, 4 columns merged, as it is                  0.001935 s       8.11 MiB  converged  merged  residual 1.4e-17
+tied: 3 blocks of 2000 rows, 4 columns bordered, whole path              0.000272 s       0.46 MiB  converged  other   residual 3.3e-17
+tied: 3 blocks of 2000 rows, 4 columns merged, the parts                 0.000873 s       2.40 MiB  converged  merged  residual 1.5e-17
+tied: 4 blocks of 1000 rows, 6 columns merged, one factor                0.002229 s       9.23 MiB  converged  merged  residual 2.1e-17
+tied: 4 blocks of 1000 rows, 6 columns merged, as it is                  0.002254 s       9.23 MiB  converged  merged  residual 2.1e-17
+tied: 4 blocks of 1000 rows, 6 columns bordered, whole path              0.000289 s       0.43 MiB  converged  other   residual 3.8e-17
+tied: 4 blocks of 1000 rows, 6 columns merged, the parts                 0.000910 s       2.30 MiB  converged  merged  residual 1.6e-17
+tied: 16 blocks of 256 rows, 4 columns merged, one factor                0.006443 s      23.70 MiB  converged  merged  residual 1.5e-17
+tied: 16 blocks of 256 rows, 4 columns merged, as it is                  0.000506 s       1.09 MiB  converged  other   residual 2.9e-17
+tied: 16 blocks of 256 rows, 4 columns bordered, whole path              0.000493 s       1.07 MiB  converged  other   residual 2.9e-17
+tied: 16 blocks of 256 rows, 4 columns merged, the parts                 0.001459 s       2.53 MiB  converged  merged  residual 1.6e-17
+tied: 8 blocks of 64 rows, 4 columns merged, one factor                0.000728 s       2.38 MiB  converged  merged  residual 1.6e-17
+tied: 8 blocks of 64 rows, 4 columns merged, as it is                  0.000734 s       2.38 MiB  converged  merged  residual 1.6e-17
+tied: 8 blocks of 64 rows, 4 columns bordered, whole path              0.000166 s       0.36 MiB  converged  other   residual 5.1e-17
+tied: 8 blocks of 64 rows, 4 columns merged, the parts                 0.000558 s       0.72 MiB  converged  merged  residual 1.6e-17
+tied: 32 blocks of 16 rows, 2 columns merged, one factor                0.001923 s       6.27 MiB  converged  merged  residual 1.9e-17
+tied: 32 blocks of 16 rows, 2 columns merged, as it is                  0.001922 s       6.27 MiB  converged  merged  residual 1.9e-17
+tied: 32 blocks of 16 rows, 2 columns bordered, whole path              0.000416 s       1.11 MiB  converged  other   residual 4.3e-17
+tied: 32 blocks of 16 rows, 2 columns merged, the parts                 0.001717 s       1.81 MiB  converged  merged  residual 1.7e-17
+tied: 64 blocks of 16 rows, 2 columns merged, one factor                0.007885 s      23.60 MiB  converged  merged  residual 1.9e-17
+tied: 64 blocks of 16 rows, 2 columns merged, as it is                  0.001169 s       3.15 MiB  converged  other   residual 4.3e-17
+tied: 64 blocks of 16 rows, 2 columns bordered, whole path              0.001151 s       3.06 MiB  converged  other   residual 4.3e-17
+tied: 64 blocks of 16 rows, 2 columns merged, the parts                 0.003427 s       3.64 MiB  converged  merged  residual 1.8e-17
+tied: 128 blocks of 16 rows, 2 columns merged, one factor                0.042691 s      92.16 MiB  converged  merged  residual 1.3e-17
+tied: 128 blocks of 16 rows, 2 columns merged, as it is                  0.003940 s       9.77 MiB  converged  other   residual 3.9e-17
+tied: 128 blocks of 16 rows, 2 columns bordered, whole path              0.003856 s       9.59 MiB  converged  other   residual 3.9e-17
+tied: 128 blocks of 16 rows, 2 columns merged, the parts                 0.006807 s       7.26 MiB  converged  merged  residual 1.4e-17
+tied: 256 blocks of 16 rows, 2 columns merged, one factor                0.272117 s     368.14 MiB  converged  merged  residual 1.5e-17
+tied: 256 blocks of 16 rows, 2 columns merged, as it is                  0.012434 s      33.59 MiB  converged  other   residual 3.3e-17
+tied: 256 blocks of 16 rows, 2 columns bordered, whole path              0.012355 s      33.27 MiB  converged  other   residual 3.3e-17
+tied: 256 blocks of 16 rows, 2 columns merged, the parts                 0.013560 s      14.53 MiB  converged  merged  residual 1.4e-17
+tied: 512 blocks of 16 rows, 2 columns merged, one factor                1.859271 s    1490.10 MiB  converged  merged  residual 1.2e-17
+tied: 512 blocks of 16 rows, 2 columns merged, as it is                  0.079219 s     124.66 MiB  converged  other   residual 3.0e-17
+tied: 512 blocks of 16 rows, 2 columns bordered, whole path              0.063586 s     123.92 MiB  converged  other   residual 3.0e-17
+tied: 512 blocks of 16 rows, 2 columns merged, the parts                 0.027898 s      29.42 MiB  converged  merged  residual 1.2e-17

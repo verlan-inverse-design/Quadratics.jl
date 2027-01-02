@@ -238,6 +238,19 @@ end
                           support = [1]),
         blockSizes = [m, m]))
     @test declined(coupled) && leftToBordered(coupled)
+    # Equalities over parts that would be apart without them, beyond a size
+    # (`_heldApart`): a point's making declines them at every shift, so the
+    # check is the bordered systems' before a count of the whole is taken,
+    # and to the bit. Fewer such blocks are the merged points'.
+    many, few = B.to(tiedBlocks(rng, T, 128)), B.to(tiedBlocks(rng, T, 32))
+    @test declined(many) && leftToBordered(many) && !declined(few)
+    points = Quadratics._eigenPoints(
+        Quadratics._workingQuadratic(many), DirectEigen(T; merged = true),
+        nothing, nothing)
+    @test Quadratics._mergedSearch(DirectEigen(T; merged = true), points,
+                                   Xoshiro(1)) === nothing
+    @test points.made == points.eliminations == points.denseCounts == 0
+    @test last.(points.declined) == [:parts]
     # Equalities that leave no direction are refused, as without it.
     none = B.to(Quadratic{T}(3; D = Diagonal(RealT[1, 2, 3]),
                              lowRank = Equalities(rnd(rng, T, 3, 3),
@@ -342,14 +355,14 @@ end
     single = Quadratics._enclosure(q, w; method = DirectEigen(
         T; merged = true, clusterColumns = 1))
     @test single.status === :open && λ <= single.hi
-    # No count is certified beside rule parts: the upper end alone, whose
-    # allowance holds the rounding of the rules' products, the working
-    # precision's.
+    # No margin is searched for beside rule parts: the upper end alone, with
+    # an allowance of the wide type's rounding at the norm's bound (the dense
+    # rule's products are had in it).
     host = ruleQuadratic(rng, T; first(RULE_SHAPES)..., shift = 6.0)
     w = definiteCheck(host; method = DirectEigen(T)).w
     above = Quadratics._enclosure(B.to(host), B.to(w))
     @test above.status === :open
-    @test above.allowance >= 8 * (host.n + 10) * eps(RealT) *
-                             Quadratics._rulesNormBound(host)
+    @test above.allowance >= 8 * (host.n + 10) *
+                             eps(real(extendedType(T))) * normBound(host)
     @test first(heldReference(host).values) <= above.hi
 end

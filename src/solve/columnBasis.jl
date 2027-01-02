@@ -1504,15 +1504,18 @@ end
 # are right to `rounding` of the working precision's (`_leftRounding`; the
 # columns kept and the remainders are what they are, as in
 # `_entryOnBasis`): cores that cancel exactly on a column that left leave
-# nothing of it.
+# nothing of it. That precision's ε is read before the extended one is
+# set, as `_entryOnBasis` reads its tolerance: within it a BigFloat's
+# `eps` is the extended precision's.
 function _decomposedForm(U′::AbstractMatrix{T}, R̃::Matrix, β̃::Vector,
                          C::AbstractMatrix,
                          left::AbstractVector{Bool} = falses(size(C, 1)),
                          rounding::Real = 0)::NamedTuple where {T}
     X = _extendedType(T)
+    leftTo = eps(real(T)) * rounding
     form, constant = _extended(real(T)) do
-        W, f, κ = _wideCore(T, convert(Matrix{X}, R̃), convert(Vector{X}, β̃),
-                            C, left, rounding)
+        W, f, κ = _wideCore(convert(Matrix{X}, R̃), convert(Vector{X}, β̃),
+                            C, left, leftTo)
         form = _completedSquare(U′, zeros(X, size(R̃, 1)), W, f, κ,
                                 _WIDE_SUM * eps(real(X)))
         form, κ - real(dot(X.(form.β), X.(form.C), X.(form.β)))
@@ -1525,18 +1528,20 @@ function _decomposedForm(U′::AbstractMatrix{T}, R̃::Matrix, β̃::Vector,
 end
 
 # W = R̃CR̃ᴴ, f = R̃Cβ̃ and κ = β̃ᴴCβ̃ of `_decomposedForm`, in the extended
-# type X of the working type T, in which R̃ and β̃ come: the core and the
-# force of a group on its unit columns before they are decomposed, by
-# themselves for a caller that takes them so (called where `_extended` has
-# set that precision). An entry of W or f is zero where `_decomposedForm`
-# says so. It is the sum of one term with the weight one (`_coreTerm`,
-# `_summedCore`): a caller whose core is a sum over terms with weights that
-# change from point to point makes the terms once and sums them at each
-# point.
-function _wideCore(::Type{T}, R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix,
-                   left::AbstractVector{Bool}, rounding::Real
-                   )::Tuple{Matrix{X}, Vector{X}, Real} where {T, X}
-    return _summedCore(T, (_coreTerm(R̃, β̃, C, left),), (true,), rounding)
+# type X, in which R̃ and β̃ come: the core and the force of a group on its
+# unit columns before they are decomposed, by themselves for a caller that
+# takes them so (called where `_extended` has set that precision). An entry
+# of W or f is zero where `_decomposedForm` says so, the coefficients of
+# the columns that left being right to `leftTo` of themselves: the working
+# type's ε times its `rounding`, which the caller reads before it sets the
+# extended precision. It is the sum of one term with the weight one
+# (`_coreTerm`, `_summedCore`): a caller whose core is a sum over terms
+# with weights that change from point to point makes the terms once and
+# sums them at each point.
+function _wideCore(R̃::Matrix{X}, β̃::Vector{X}, C::AbstractMatrix,
+                   left::AbstractVector{Bool}, leftTo::Real
+                   )::Tuple{Matrix{X}, Vector{X}, Real} where {X}
+    return _summedCore((_coreTerm(R̃, β̃, C, left),), (true,), leftTo)
 end
 
 # One term of a group's core on the group's unit columns: W = R̃CR̃ᴴ,
@@ -1608,11 +1613,11 @@ end
 # not written, so that they serve the next point. The sizes of an entry's
 # terms are the terms' own by |αₜ|, and the entry is zero where it is so
 # to the rounding of its sum, or to that of the coefficients of the
-# columns that left the basis, which are right to `rounding` of the working
-# type T's precision (`_decomposedForm`). A W of Hermitian terms with real
+# columns that left the basis, which are right to `leftTo` of themselves
+# (`_wideCore`, `_decomposedForm`). A W of Hermitian terms with real
 # weights is Hermitian to the bit.
-function _summedCore(::Type{T}, parts, weights, rounding::Real
-                     )::Tuple{Matrix, Vector, Real} where {T}
+function _summedCore(parts, weights, leftTo::Real
+                     )::Tuple{Matrix, Vector, Real}
     weighted = zip(parts, weights)
     W = sum(α .* part.W for (part, α) in weighted)
     f = sum(α .* part.f for (part, α) in weighted)
@@ -1623,7 +1628,7 @@ function _summedCore(::Type{T}, parts, weights, rounding::Real
     lostAlong = sum(abs(α) .* part.lostAlong for (part, α) in weighted)
     X, Size = eltype(W), eltype(terms)
     ofSum = Size(_WIDE_SUM * eps(real(X)))
-    ofLeft = Size(_LEFT_TO * eps(real(T)) * rounding)
+    ofLeft = Size(_LEFT_TO * leftTo)
     for b in axes(W, 2), a in axes(W, 1)
         _sizeIn(Size, W[a, b]) <= ofLeft * lost[a, b] + ofSum * terms[a, b] &&
             (W[a, b] = zero(X))
@@ -1647,17 +1652,19 @@ end
 # precision here), whose rounding of them is the extended type's of the
 # core's own, and the sizes of its terms, ε of the others', are left at
 # zero. An ArgumentError where C is further from the sum than a sum's
-# rounding: the terms or their weights are then not those that C was
-# summed from.
+# rounding, by `ε`, the working type's, which the caller reads before it
+# sets the extended precision (`_decomposedForm`): the terms or their
+# weights are then not those that C was summed from. C is not written.
 function _roundingTerm(::Type{T}, R̃::Matrix{X}, β̃::Vector{X},
-                       C::AbstractMatrix, cores, columns, weights
+                       C::AbstractMatrix, cores, columns, weights, ε::Real
                        )::_CoreTerm where {T, X}
-    rest, sizes = convert(Matrix{X}, C), zeros(real(T), size(C))
+    # (A copy: for a BigFloat working type X is C's own element type.)
+    rest, sizes = _copyAs(X, C), zeros(real(T), size(C))
     for (own, core, α) in zip(columns, cores, weights)
         view(rest, own, own) .-= α .* X.(core)
         view(sizes, own, own) .+= abs(α) .* abs.(core)
     end
-    bound = (length(cores) + 1) * eps(real(T))
+    bound = (length(cores) + 1) * ε
     all(_sizeIn.(real(T), rest) .<= bound .* sizes) ||
         throw(ArgumentError(
             "the group's core is not the sum of its terms by their weights " *
