@@ -303,6 +303,29 @@ function heldReference(q)
             n, m)
 end
 
+# The eigenvalues of A (on the equalities' directions) that a bracket is
+# held to: computed far above T's precision (`exactly`), since a bracket in
+# BigFloat is narrower than a reference at BigFloat's own precision is right.
+exactValues(qc, T) = exactly(() -> heldReference(qc).values, T)
+
+# What a check whose bracket comes from its vector says of λ_min (beside
+# rule parts, and ShiftInvertDavidson's without them), `values` the
+# eigenvalues of A (on the equalities' directions) in BigFloat: its bracket
+# holds the least and its λ, and where the lower end is the enclosure's it
+# is no wider than the allowance at both ends with the rounding of the ends
+# and the vector's part, which a residual of `residual`·‖A‖ leaves.
+function enclosureChecks(check, values, T; residual = 0)
+    lower, upper = check.bracket
+    (; enclosure) = check.details
+    scale = maximum(abs, values)
+    @test lower <= first(values) <= upper
+    @test lower <= check.λ <= upper
+    @test upper - check.λ <= 2 * enclosure.allowance + 2 * ε(T) * scale
+    enclosure.lower === :enclosed && @test upper - lower <=
+        8 * enclosure.allowance + (8 * ε(T) + residual) * scale
+    return enclosure
+end
+
 # The maximizer over S and the fields of W, by the saddle-point matrix.
 onS(ref) = (ref.K \ [ref.b; -ref.φ])[1:ref.n]
 fieldsOnS(ref, W) = (ref.K \ [big.(W); zeros(eltype(ref.K), ref.m,
