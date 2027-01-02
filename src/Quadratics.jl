@@ -57,6 +57,7 @@ include("types/direct.jl")           # the direct methods' state
 include("types/wall.jl")             # the wall's span
 include("types/columnBasis.jl")      # the columns' basis
 include("types/merged.jl")           # the merged solve's state
+include("types/mergedEigen.jl")      # and its least eigenvalue's
 include("types/iterative.jl")        # the state of the methods by products
 include("types/families.jl")         # constraint families
 include("types/barrierModel.jl")     # the barrier model
@@ -140,7 +141,8 @@ include("solve/shifts.jl")           # the structure at a count's shifts
 include("solve/borderCheck.jl")      # and its checks,
 include("solve/borderBounds.jl")     # a factored part's extremes by them,
 include("solve/wall.jl")             # and the wall's span eliminated
-include("solve/merged/span.jl")      # by the merged solve too
+include("solve/merged/span.jl")      # by the merged solve too,
+include("solve/merged/eigen.jl")     # and its least eigenvalue
 
 # The methods by products.
 include("solve/iterative/cg.jl")     # conjugate gradients,

@@ -1513,6 +1513,30 @@ DEBUGGING &&
     @test_throws ArgumentError definiteCheck(Quadratic(0; c = 1))
 end
 
+# (The battery is test/test_mergedEigen.jl.)
+@testset "direct definiteCheck by the merged points: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(45)
+    check(q, merged) = definiteCheck(q; method = DirectEigen(T; merged))
+    host = randomQuadratic(rng, T, 20)
+    λ, q = first(first(exactEigen(host))), B.to(host)
+    by, other = check(q, true), check(q, false)
+    @test haskey(by.details, :merged) && by.status === :converged
+    @test big(by.bracket[1]) <= λ <= big(by.bracket[2])
+    # (Not the brackets' overlap: the bordered one is to the rounding of its
+    # systems' formation, and can miss λ by a few ulps where this one holds
+    # it.)
+    @test within(by.λ, other.λ; rtol = tolerance(T))
+    @test B.name == "CPU" || by.w isa B.array
+    @test by.residual <= tolerance(T)
+    # Rule parts are left to the bordered systems, to the bit.
+    ruled = B.to(ruleQuadratic(rng, T; first(RULE_SHAPES)..., shift = 6.0))
+    by, other = check(ruled, true), check(ruled, false)
+    @test all(name -> sameStructure(getfield(by, name),
+                                    getfield(other, name)),
+              fieldnames(typeof(by)))
+end
+
 DEBUGGING &&
 @testset "direct definiteCheck: graded problems keep relative accuracy" begin
     # Subset sum at κ = 1: ‖ssᵀ‖ ≈ 2⁸⁴ against multipliers from 1e-6 to 1e6. A
