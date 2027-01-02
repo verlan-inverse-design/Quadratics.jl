@@ -100,6 +100,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - [The columns' complement in the package (2026-12-31)](developer-notes/09e-mergedSolve.md#the-columns-complement-in-the-package-2026-12-31)
     - [The held columns by the chunks (2027-01-01)](developer-notes/09e-mergedSolve.md#the-held-columns-by-the-chunks-2027-01-01)
     - [A count beside rule parts (2027-01-01)](developer-notes/09e-mergedSolve.md#a-count-beside-rule-parts-2027-01-01)
+    - [The shift-and-invert Davidson at a dual solve's checks (2027-01-02)](developer-notes/09e-mergedSolve.md#the-shift-and-invert-davidson-at-a-dual-solves-checks-2027-01-02)
     - [What the accuracy mends of the bordered solve cost and hold (2027-01-02)](developer-notes/09e-mergedSolve.md#what-the-accuracy-mends-of-the-bordered-solve-cost-and-hold-2027-01-02)
   - [9f. Levers measured and not taken](developer-notes/09f-levers.md)
     - [Levers measured and not taken, and what is open](developer-notes/09f-levers.md#levers-measured-and-not-taken-and-what-is-open): Where to look hardest
@@ -128,7 +129,7 @@ Under each page, its sections and the bold lead-ins of its paragraphs.
     - [Without a factorization: MINRES in the rule's place](developer-notes/11a-rules.md#without-a-factorization-minres-in-the-rules-place)
   - [11b. The minimum eigenvalue from products](developer-notes/11b-davidson.md)
     - [The minimum eigenvalue from products: the two-path Davidson method](developer-notes/11b-davidson.md#the-minimum-eigenvalue-from-products-the-two-path-davidson-method)
-    - [The minimum eigenvalue by shift-and-invert Davidson (2026-11-28)](developer-notes/11b-davidson.md#the-minimum-eigenvalue-by-shift-and-invert-davidson-2026-11-28): The shift · The border · Started by the two-path method · Factored, and without rule parts · Measurements · The plan's decision · The group's call
+    - [The minimum eigenvalue by shift-and-invert Davidson (2026-11-28)](developer-notes/11b-davidson.md#the-minimum-eigenvalue-by-shift-and-invert-davidson-2026-11-28): The shift · The border · Started by the two-path method · Factored, and without rule parts · The closing from the vector, equalities and the wall's span · Measurements · The plan's decision · The group's call
     - [Certifying from products: the filtered certificate (retired 2026-12-27)](developer-notes/11b-davidson.md#certifying-from-products-the-filtered-certificate-retired-2026-12-27): Retired
     - [Defaults by structure (2026-12-13)](developer-notes/11b-davidson.md#defaults-by-structure-2026-12-13)
     - [The iterative methods and the Lagrangian](developer-notes/11b-davidson.md#the-iterative-methods-and-the-lagrangian)
