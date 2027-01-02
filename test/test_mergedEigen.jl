@@ -355,14 +355,14 @@ end
     single = Quadratics._enclosure(q, w; method = DirectEigen(
         T; merged = true, clusterColumns = 1))
     @test single.status === :open && λ <= single.hi
-    # No count is certified beside rule parts: the upper end alone, whose
-    # allowance holds the rounding of the rules' products, the working
-    # precision's.
+    # No margin is searched for beside rule parts: the upper end alone, with
+    # an allowance of the wide type's rounding at the norm's bound (the dense
+    # rule's products are had in it).
     host = ruleQuadratic(rng, T; first(RULE_SHAPES)..., shift = 6.0)
     w = definiteCheck(host; method = DirectEigen(T)).w
     above = Quadratics._enclosure(B.to(host), B.to(w))
     @test above.status === :open
-    @test above.allowance >= 8 * (host.n + 10) * eps(RealT) *
-                             Quadratics._rulesNormBound(host)
+    @test above.allowance >= 8 * (host.n + 10) *
+                             eps(real(extendedType(T))) * normBound(host)
     @test first(heldReference(host).values) <= above.hi
 end

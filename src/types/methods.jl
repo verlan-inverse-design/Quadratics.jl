@@ -726,7 +726,12 @@ certificates:
   lower ≤ λ_min < upper to the rounding of the bordered systems' formation;
   around shifts whose counts cannot be certified, the bracket is wider than
   the tolerance (λ itself, twice, without a factored part; λ ∓ its
-  rounding without a diagonal, read off a small eigenproblem).
+  rounding without a diagonal, read off a small eigenproblem). Beside rule
+  parts: above, the Rayleigh quotient of `w` with an allowance for its
+  rounding, and below, Kato's and Temple's bound from `w`'s residual and
+  one certified count, or where no count finds the least eigenvalue alone,
+  a certified count of none (developer notes §6, "A count beside rule
+  parts"); λ is the quotient.
   `PreconditionedLanczos`: below, the shift of the confirming run, under
   which it found no eigenvalue, or the converged shift less the rounding of
   that run's Ritz values where that is lower (developer notes §7; −Inf
@@ -735,8 +740,9 @@ certificates:
   bottom Ritz value. `TwoPathDavidson`: (−Inf, λ). `InertiaCount`:
   ±singularTolerance·d_max, as its counts place λ_min, the upper one its
   option `above` where that is more.
-  `ShiftInvertDavidson`: above, λ; below, the count that closed it when
-  every rule has a factorization (or there are none), −Inf otherwise.
+  `ShiftInvertDavidson`: above, λ; below, the count that closed it without
+  rule parts, and −Inf with a rule that has no factorization; where every
+  rule has one, both ends as `DirectEigen`'s beside rule parts.
   `CertifiedDavidson`: above, the lower of its stages' λ; below, the better
   of their lower ends (the certificate's, where it ran: the split's, or the
   filtered certificate's λ/4, which holds except with its failure
@@ -763,7 +769,14 @@ certificates:
   products, the complement check's products and vector, and `fallback`.
   `DirectEigen` with `merged`: `merged`, what its points took (developer
   notes §6, "The least eigenvalue by merged points"), and with equalities
-  `equalityError`.
+  `equalityError`. Where a bracket beside rule parts comes from `w`
+  (`DirectEigen`, `ShiftInvertDavidson`): `enclosure`, its margin (the shift
+  below which one eigenvalue certainly lies, or nothing), the allowance,
+  what the lower end is (`:enclosed`; `:counted`, a shift below which a
+  certified count finds none; for `DirectEigen` `:bound`, minus the bound on
+  ‖A‖ where no such count was found, an estimate where a rule gives no
+  `operatorNormBound`; for `ShiftInvertDavidson` `:none`, where it is
+  −Inf), and for `DirectEigen` the number of certified counts.
 - `reformations`: as in [`SolveResult`](@ref), for the counts of the direct
   methods (`DirectEigen`, `InertiaCount`) and of `ShiftInvertDavidson`; 0
   for the others.
