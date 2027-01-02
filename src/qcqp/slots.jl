@@ -168,6 +168,17 @@ function solve!(L::Lagrangian, evalSlot::Integer; workspace::Integer = 1,
              _isMerged(method) && _isChunked(s.blockPlan) ? :chunks : nothing
     merged isa Symbol && _declinedSpan(s.quadratic, span, merged, "solve!")
     merged isa Tuple || (merged = nothing)
+    # So does the solve by products on the columns' complement, and what it
+    # declines goes on by the method without it.
+    if _takesComplement(method)
+        _checkRules(s.quadratic, "solve!")
+        merged = _complementSolves!(
+            s.x, Ŷ, s.quadratic, Ŵ, method, ws, storage; wall = span,
+            deflation = _checkDeflation(s.quadratic, deflation, "solve!"),
+            held = setup === nothing ? nothing : setup.factor)
+        merged isa Tuple || (merged = nothing)
+        method = _withoutComplement(method)
+    end
     q = merged === nothing ? _structural(L, s, setup) : s.quadratic
     if merged !== nothing
         stationary, fields, made = merged
@@ -421,7 +432,7 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
         _startVector(s, lastWall, "lastWall"),
         _startVector(s, ruleVector, "ruleVector")))
     systems = _keptSystems(_keptSetup(s, setup), method, ws, span)
-    # By the merged counts, of the slot's quadratic as it is assembled and
+    # By the merged points, of the slot's quadratic as it is assembled and
     # before any solved form: from the setup of the slot's merged solve
     # where the caller holds it and it serves, or a point made here on the
     # columns' factor that the caller keeps (`_mergedCheck`). What those
@@ -432,9 +443,11 @@ function definiteCheck!(L::Lagrangian, evalSlot::Integer;
                               systems isa _MergedSetup ? systems : nothing;
                               wall = span,
                               held = setup === nothing ? nothing :
-                                     setup.factor)
+                                     setup.factor,
+                              _startKeyword(method, rng)...)
         if result !== nothing
-            s.hasWall = false
+            result = _eigenvectorInto!(s.wall, result, s.quadratic)
+            s.hasWall = result.w !== nothing
             s.check = result
             s.definiteness = _definitenessLabel(result, method)
             return result
@@ -1214,6 +1227,23 @@ function _slotSolve!(Z::AbstractMatrix, L::Lagrangian, s::_EvalSlot,
         _checkSolution(s.quadratic, Z, G, "Y")
         _checkUnaliased(s.quadratic, G, Z)
         return _mergedColumns!(Z, merged, method, G, ws; correction)
+    end
+    # By products on the columns' complement, the same way. (A refinement's
+    # correction beside a span is the complement's part alone, which that
+    # form has no solve for: the elimination by products has.)
+    if _takesComplement(method)
+        through = here && !(correction && wall !== nothing) &&
+                  _takesColumns(s.quadratic, G) ?
+                  _complementSlotSetup(s, method, wall, deflation, ws, kept) :
+                  nothing
+        if through !== nothing
+            _checkSolution(s.quadratic, Z, G, "Y")
+            _checkUnaliased(s.quadratic, G, Z)
+            solved = Base.inferencebarrier(_complementSolve!)
+            return solved(Z, through, G, ws; method,
+                          countSetup = through !== _keptSetup(s, kept))
+        end
+        method = _withoutComplement(method)
     end
     q = _structural(L, s, kept)
     if here && wall !== nothing && method isa ConjugateGradient

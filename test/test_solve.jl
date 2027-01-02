@@ -1513,6 +1513,30 @@ DEBUGGING &&
     @test_throws ArgumentError definiteCheck(Quadratic(0; c = 1))
 end
 
+# (The battery is test/test_mergedEigen.jl.)
+@testset "direct definiteCheck by the merged points: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    rng = Xoshiro(45)
+    check(q, merged) = definiteCheck(q; method = DirectEigen(T; merged))
+    host = randomQuadratic(rng, T, 20)
+    λ, q = first(first(exactEigen(host))), B.to(host)
+    by, other = check(q, true), check(q, false)
+    @test haskey(by.details, :merged) && by.status === :converged
+    @test big(by.bracket[1]) <= λ <= big(by.bracket[2])
+    # (Not the brackets' overlap: the bordered one is to the rounding of its
+    # systems' formation, and can miss λ by a few ulps where this one holds
+    # it.)
+    @test within(by.λ, other.λ; rtol = tolerance(T))
+    @test B.name == "CPU" || by.w isa B.array
+    @test by.residual <= tolerance(T)
+    # Rule parts are left to the bordered systems, to the bit.
+    ruled = B.to(ruleQuadratic(rng, T; first(RULE_SHAPES)..., shift = 6.0))
+    by, other = check(ruled, true), check(ruled, false)
+    @test all(name -> sameStructure(getfield(by, name),
+                                    getfield(other, name)),
+              fieldnames(typeof(by)))
+end
+
 DEBUGGING &&
 @testset "direct definiteCheck: graded problems keep relative accuracy" begin
     # Subset sum at κ = 1: ‖ssᵀ‖ ≈ 2⁸⁴ against multipliers from 1e-6 to 1e6. A
@@ -1761,6 +1785,35 @@ DEBUGGING &&
                    method = ConjugateGradient(T; preconditioner = :none,
                                               maxIterations = 2))
     @test result.status === :maxIterations && result.iterations == 2
+end
+
+@testset "conjugate gradients off the columns: $(B.name), $T" for
+        B in BACKENDS, T in machineTypes(B)
+    # The option `complement` (developer notes §7, "The columns'
+    # complement"; its battery is test_complement.jl): beside a stiff core
+    # the solution to a few roundings, where without it the solve is
+    # `:converged` and off by orders; and what the form declines, here a
+    # quadratic without a column, solved as without the option, to the bit.
+    rng = Xoshiro(3200)
+    n = 20
+    d = real(T).(10.0 .^ (-4 .* rand(rng, n)))
+    host = Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d),
+                        lowRank = LowRank(rnd(rng, T, n, 2), rnd(rng, T, 2),
+                                          Matrix{T}(Diagonal([1e10, 1e3]))))
+    A, rhs = exactSystem(host)
+    reference = A \ rhs
+    today = ConjugateGradient(T)
+    asked = ConjugateGradient(T; complement = true)
+    plain, result = (solve(B.to(host); method) for method in (today, asked))
+    @test plain.status === result.status === :converged
+    @test relativeError(result.x, reference) <= 8ε(T)
+    @test relativeError(plain.x, reference) > 64ε(T)
+    @test result.details.complement.columns == 2
+    @test B.name == "CPU" || result.x isa B.array
+    bare = B.to(Quadratic{T}(n; b = rnd(rng, T, n), D = Diagonal(d)))
+    plain, result = (solve(bare; method) for method in (today, asked))
+    @test isequal(Array(result.x), Array(plain.x))
+    @test result.products == plain.products && result.details == plain.details
 end
 
 DEBUGGING &&

@@ -225,7 +225,7 @@ function definiteCheck(q::Quadratic;
     # (A check by the merged counts makes no solved form, as the merged
     # solve makes none: `_mergedCheckFirst`.)
     merged = _mergedCheckFirst(method, q, warmStart, plan, wall,
-                               "definiteCheck")
+                               rng, "definiteCheck")
     merged === nothing || return merged
     method = _withoutMerged(method)
     solved = _solvedForm(q)
@@ -254,12 +254,12 @@ function definiteCheck!(w::AbstractVector, q::Quadratic;
                         wall::Union{Nothing, AbstractVecOrMat} = nothing
                         )::EigenResult
     # (As `definiteCheck`: by the merged counts no solved form is made, and
-    # `w`, which such a check leaves untouched, is checked as below.)
+    # `w`, which InertiaCount leaves untouched, is checked as below.)
     if _isMerged(method)
         _checkEigenvector(w, q)
         merged = _mergedCheckFirst(method, q, warmStart, plan, wall,
-                                   "definiteCheck!")
-        merged === nothing || return merged
+                                   rng, "definiteCheck!")
+        merged === nothing || return _eigenvectorInto!(w, merged, q)
         method = _withoutMerged(method)
     end
     solved = _solvedForm(q)
@@ -462,27 +462,36 @@ _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
 _holdsEqualitiesBesideRules(method::DirectSolve)::Bool = method.merged
 
 # Whether a method is the direct solve by the merged solve, or the definite
-# check by its counts.
+# check by its counts or its points.
 _isMerged(method)::Bool =
-    method isa Union{DirectSolve, InertiaCount} && method.merged
+    method isa Union{DirectSolve, DirectEigen, InertiaCount} && method.merged
 
-# A definite check of q by the merged solve's counts before any solved form
-# is made (`_mergedCheck`, src/solve/merged/check.jl), for a method that
-# asks for it, with the call's own checks of the quadratic (the rules', the
-# equalities', and the wall's span on q as given, as the merged solve's).
-# Nothing otherwise and where those counts do not decide, for the call to
-# go on as every other; and for a warm start that the call would refuse,
-# which it then refuses (the counts read none).
+# A definite check of q by the merged solve's counts, or its points
+# (DirectEigen's), before any solved form is made (`_mergedCheck`,
+# src/solve/merged/check.jl and eigen.jl), for a method that asks for it,
+# with the call's own checks of the quadratic (the rules', the equalities',
+# and the wall's span on q as given, as the merged solve's). Nothing
+# otherwise and where they do not decide, for the call to go on as every
+# other; and for a warm start that the call would refuse, which it then
+# refuses (they read none).
 function _mergedCheckFirst(method::EigenMethod, q::Quadratic, warmStart,
                            plan::Union{Nothing, BlockPlan}, wall,
-                           operation::String)::Union{Nothing, EigenResult}
+                           rng::AbstractRNG, operation::String
+                           )::Union{Nothing, EigenResult}
     _isMerged(method) || return nothing
     (warmStart === nothing || size(warmStart, 1) == q.n) || return nothing
     _checkRules(q, operation)
     _checkEqualities(q, method, operation)
     span = get(_wallKeyword(q, method, wall, operation), :wall, nothing)
-    return _mergedCheck(method, q; wall = span, plan)
+    return _mergedCheck(method, q; wall = span, plan,
+                        _startKeyword(method, rng)...)
 end
+
+# The generator of a merged check's start as the keyword that the check
+# takes: DirectEigen's, whose search starts from a random vector, and none
+# for InertiaCount's, which has no vector.
+_startKeyword(method::EigenMethod, rng::AbstractRNG)::NamedTuple =
+    method isa DirectEigen ? (; rng) : (;)
 
 # A quadratic with equalities is solved or checked by a method that holds
 # them, or refused: no method treats it as the quadratic without them.
@@ -645,7 +654,7 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
     if _isMerged(method)
         merged = _mergedCheck(method, given,
                               systems isa _MergedSetup ? systems : nothing;
-                              wall, plan)
+                              wall, plan, _startKeyword(method, rng)...)
         merged === nothing || return merged
         method = _withoutMerged(method)
     end
@@ -695,6 +704,14 @@ function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
     result = _checkedDefiniteCheck(q, method, warmStart, rng, workspace,
                                    systems; plan, norms, keptGram, wall,
                                    given)
+    return _eigenvectorInto!(w, result, q)
+end
+
+# A check's result with its eigenvector, if it has one, written into the
+# caller's vector `w`, on w's device (with a warning where that is not the
+# quadratic's).
+function _eigenvectorInto!(w::AbstractVector, result::EigenResult,
+                           q::Quadratic)::EigenResult
     result.w === nothing && return result
     like = _deviceArray(q)
     like === nothing || _sameDevice(like, w) || _warnDeviceCopy(

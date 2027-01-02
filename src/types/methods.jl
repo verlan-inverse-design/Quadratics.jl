@@ -15,6 +15,23 @@ abstract type SolveMethod end
 # that keep a rule's reduced parameter proper (developer notes §11).
 const _RULE_SCHUR_LIMIT = 2048
 
+# The defaults of `DirectEigen`'s limits for its search on merged points
+# (src/solve/merged/eigen.jl; developer notes §6, "The least eigenvalue by
+# merged points", *The limits*).
+#   raisedRows: the most rows that a shift's point raises; beyond, the
+#     shift has no point. Their system is dense in the wide type: 2.3 s for
+#     900 rows, 0.6 s for 600. A search's shifts have at most p₊ + p entries
+#     of the diagonal below them, and no measured one came near it.
+#   openReach: how far beside an eigenvalue the search counts once a count
+#     has stayed open, in the certificate's interval there: 0.45 of the
+#     resolution (`_acceleratedSearch`) is then 1.125 of it, just outside
+#     what the certificate leaves open.
+#   clusterColumns: the most columns of the block that takes a cluster
+#     (`_enclosure`), a cost alone. Of 472 enclosures two took a block, of
+#     two columns, and three from another vector.
+const _EIGEN_LIMITS = (; raisedRows = 1024, openReach = 2.5,
+                       clusterColumns = 8)
+
 # The options of the direct solve. Constructor, defaults and documentation:
 # src/solve/methods.jl.
 struct DirectSolve <: SolveMethod
@@ -65,6 +82,23 @@ struct DirectSolve <: SolveMethod
     end
 end
 
+# The defaults of conjugate gradients' `complementRounds`,
+# `complementContraction` and `complementColumns` (src/solve/methods.jl).
+# `rounds`: the most rounds on the stored errors, by the prototype's
+# measurements, where 952 solves with the wall's span named settled within
+# three (experimental/complementProducts, table (a) of `measureWall.jl`).
+# `contraction`: what a run may leave of its right-hand side's solution,
+# where K's least curvature, as the runs before it met it, says that a
+# residual of √ε leaves more (`_innerTolerance`); set on the same instances
+# with a span turned by 0.1 (developer notes §9).
+# `columns`: the most columns that are held, since the set-up's time and
+# memory grow as their square for each row. With 128 a solve took at most
+# ten times as long as without the option where a third of the cores or more
+# are stiff, on 1024 to 16384 rows, on blocks or as one group; where none is
+# it takes 16 times as long or more from two columns on, and 70 to 330 times
+# at 128 (developer notes §9, "By the columns").
+const _COMPLEMENT_LIMITS = (; rounds = 3, contraction = 1 / 64, columns = 128)
+
 # The options of conjugate gradients. Constructor, defaults and
 # documentation: src/solve/methods.jl.
 struct ConjugateGradient <: SolveMethod
@@ -80,21 +114,46 @@ struct ConjugateGradient <: SolveMethod
     # src/solve/iterative/preconditioners.jl):
     # :none, :positive, :stiff, or how many.
     preconditionerColumns::Union{Symbol, Int}
+    # The solve on the complement of the quadratic's columns
+    # (src/solve/iterative/complement.jl): whether it goes that way, the
+    # mechanisms above taking what that form declines.
+    complement::Bool
+    # That form's limits: its rounds on the stored errors, what a run may
+    # leave of its solution, and the columns that it holds.
+    complementRounds::Int
+    complementContraction::Float64
+    complementColumns::Int
     function ConjugateGradient(tolerance::Real, maxIterations::Integer,
                                curvatureTolerance::Real,
                                preconditioner::Symbol,
                                pointwise::PointwiseFactorization,
                                stiffness::Real, coreTolerance::Real,
                                preconditionerColumns::Union{Symbol,
-                                                            Integer} = :none
+                                                            Integer} = :none,
+                               complement::Bool = false,
+                               complementRounds::Integer =
+                                   _COMPLEMENT_LIMITS.rounds,
+                               complementContraction::Real =
+                                   _COMPLEMENT_LIMITS.contraction,
+                               complementColumns::Integer =
+                                   _COMPLEMENT_LIMITS.columns
                                )::ConjugateGradient
         _checkNonnegative(; tolerance, maxIterations, curvatureTolerance,
-                          stiffness, coreTolerance)
+                          stiffness, coreTolerance, complementContraction,
+                          complementColumns)
         _checkPreconditioner(preconditioner; auto = true)
         _checkPreconditionerColumns(preconditionerColumns)
+        complementRounds >= 1 || throw(ArgumentError(
+            "complementRounds must be at least 1, since the first round's " *
+            "correction is the estimate that the status goes by; got " *
+            "$complementRounds"))
+        complementContraction <= 1 || throw(ArgumentError(
+            "complementContraction must be at most 1, the whole of a run's " *
+            "solution; got $complementContraction"))
         return new(tolerance, maxIterations, curvatureTolerance,
                    preconditioner, pointwise, stiffness, coreTolerance,
-                   preconditionerColumns)
+                   preconditionerColumns, complement, complementRounds,
+                   complementContraction, complementColumns)
     end
 end
 
@@ -106,9 +165,10 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
 - `x`: x⊛, or A⁻¹W for `solve(q, W)` (the shape of W).
 - `status`: `:converged`; `:unsettled` (direct: the terms of x cancel, and
   refining it did not settle it, `details` below; the merged solve: a
-  residual that its rounds leave above 16ε); `:notConcave` (direct: A
-  has an eigenvalue below −singularTolerance·d_max, so x is a stationary
-  point but not a maximizer);
+  residual that its rounds leave above 16ε; conjugate gradients on the
+  columns' complement: an estimate above their tolerance); `:notConcave`
+  (direct: A has an eigenvalue below −singularTolerance·d_max, so x is a
+  stationary point but not a maximizer);
   `:singular` (direct: an eigenvalue within singularTolerance·d_max of zero,
   or a breakdown, x then NaN; conjugate gradients: a right-hand side that is
   not finite, x then NaN); `:negativeCurvature` (a curvature below zero
@@ -168,7 +228,11 @@ The result of [`solve`](@ref) and [`solve!`](@ref), with its certificates:
   stiff columns they held (`stiffColumns`), the columns of the factored part
   in their preconditioner (`preconditionerColumns`), the wall's span
   (`wall`), and `preconditioner = :refused` where the preconditioner could
-  not be held to a quadratic's equalities ([`ConjugateGradient`](@ref)).
+  not be held to a quadratic's equalities ([`ConjugateGradient`](@ref));
+  and on the columns' complement `complement`: the `columns` held, how many
+  of them were `named`, the set-up's `products`, the least `rounds` kept
+  over the right-hand sides, and the largest `estimate` of the relative
+  error.
 
 With equalities the solve is the one on S = {x : Fᴴx + φ = 0}: `x` is the
 maximizer over S (for `solve(q, W)`, the fields Z(ZᴴAZ)⁻¹ZᴴW with Z a
@@ -212,18 +276,32 @@ struct DirectEigen <: EigenMethod
     pointwise::PointwiseFactorization
     ruleSchurLimit::Int                 # as DirectSolve's
     smallPivot::Float64                 # as DirectSolve's
+    # By the merged solve's points (src/solve/merged/eigen.jl), the bordered
+    # systems taking what they do not serve.
+    merged::Bool
+    # The limits of that search (`_EIGEN_LIMITS` has their defaults).
+    raisedRows::Int
+    openReach::Float64
+    clusterColumns::Int
     function DirectEigen(tolerance::Real, maxBisections::Integer,
                          inverseIterations::Integer, smallDiagonal::Real,
                          coreTolerance::Real,
                          pointwise::PointwiseFactorization,
                          ruleSchurLimit::Integer = _RULE_SCHUR_LIMIT,
-                         smallPivot::Real = 0.0)::DirectEigen
+                         smallPivot::Real = 0.0, merged::Bool = false,
+                         raisedRows::Integer = _EIGEN_LIMITS.raisedRows,
+                         openReach::Real = _EIGEN_LIMITS.openReach,
+                         clusterColumns::Integer =
+                             _EIGEN_LIMITS.clusterColumns)::DirectEigen
         _checkNonnegative(; tolerance, maxBisections, inverseIterations,
                           smallDiagonal, coreTolerance, ruleSchurLimit,
-                          smallPivot)
+                          smallPivot, raisedRows, openReach)
+        clusterColumns >= 1 || throw(ArgumentError(
+            "clusterColumns must be at least 1, got $clusterColumns"))
         return new(tolerance, maxBisections, inverseIterations,
                    smallDiagonal, coreTolerance, pointwise, ruleSchurLimit,
-                   smallPivot)
+                   smallPivot, merged, raisedRows, openReach,
+                   clusterColumns)
     end
 end
 
@@ -630,6 +708,9 @@ certificates:
   `wallComplement`, the span's rank, the complement's bracket (`ℓB`, `θB`),
   the span's Ritz value `θV`, the solves' status, residual, iterations and
   products, the complement check's products and vector, and `fallback`.
+  `DirectEigen` with `merged`: `merged`, what its points took (developer
+  notes §6, "The least eigenvalue by merged points"), and with equalities
+  `equalityError`.
 - `reformations`: as in [`SolveResult`](@ref), for the counts of the direct
   methods (`DirectEigen`, `InertiaCount`) and of `ShiftInvertDavidson`; 0
   for the others.

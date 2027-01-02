@@ -15,7 +15,10 @@
 # src/solve/wallProducts.jl.
 # `kept`: what a caller keeps of these solves' set-up from one call to the
 # next, `_CGKept`, made for this method, or nothing (kept.jl). `given`: the
-# quadratic whose solved form q is.)
+# quadratic whose solved form q is.
+# With the method's `complement` the solve is tried first on the complement
+# of all the columns, of the quadratic as given (complement.jl); what that
+# form declines goes on here by the method without the option.)
 function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  workspace::Workspace; deflation = nothing,
                  plan = nothing,
@@ -23,6 +26,15 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  wall = nothing,
                  kept::Union{Nothing, _CGKept} = nothing,
                  given::Quadratic = q)::SolveResult
+    if method.complement
+        x, Y = W === nothing ? (X, nothing) : (nothing, X)
+        through = held !== nothing ? :held :
+                  _complementSolves!(x, Y, given, W, method, workspace;
+                                     wall, deflation)
+        through isa Symbol ||
+            return something(through[1], through[2])
+        method = _withoutComplement(method)
+    end
     wall === nothing ||
         return _wallSolve!(X, _wallSetup(method, q, wall, workspace, plan;
                                          deflation, given),
@@ -51,6 +63,13 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      kept::Union{Nothing, _CGKept} = nothing,
                      given::Quadratic = q
                      )::Tuple{SolveResult, SolveResult}
+    if method.complement
+        through = held !== nothing ? :held :
+                  _complementSolves!(x, Y, given, W, method, workspace;
+                                     wall, deflation)
+        through isa Symbol || return through[1], through[2]
+        method = _withoutComplement(method)
+    end
     if wall !== nothing
         # One setup with the span for both (src/solve/wallProducts.jl).
         setup = _wallSetup(method, q, wall, workspace, plan; deflation,

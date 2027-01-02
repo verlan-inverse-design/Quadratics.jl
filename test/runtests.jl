@@ -95,6 +95,8 @@ const TEST_FILES = [
     "test_blockPlan.jl",       # block plans and the block path
     "test_columnBasis.jl",     # the factored part's columns' basis
     "test_mergedSolve.jl",     # the merged solve
+    "test_mergedEigen.jl",     # the least eigenvalue by its points
+    "test_complement.jl",      # conjugate gradients off the columns
     "test_lagrangianNeeds.jl", # in-place solves, sum plans, counts
     "test_lagrangian.jl",      # families and the Lagrangian
     "test_barrierModel.jl",    # the wall sources' barrier model
@@ -119,7 +121,8 @@ const TEST_FILES = [
 const DEBUGGING_FILES = [
     "test_pointwise.jl", "test_runs.jl", "test_blockPlan.jl",
     "test_lagrangianNeeds.jl", "test_rules.jl", "test_ruleSolve.jl",
-    "test_ruleParameter.jl", "test_equalities.jl", "test_setups.jl"]
+    "test_ruleParameter.jl", "test_equalities.jl", "test_setups.jl",
+    "test_mergedEigen.jl", "test_complement.jl"]
 @assert DEBUGGING_FILES ⊆ TEST_FILES
 unknown = setdiff(ARGS, TEST_FILES)
 isempty(unknown) || error("no test file named $(join(unknown, ", ")); the " *
