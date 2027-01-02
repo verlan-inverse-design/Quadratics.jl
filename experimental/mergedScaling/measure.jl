@@ -37,7 +37,7 @@
 #   dense    one block of n rows under k = n columns (SHARE=2 or 4 in the
 #            environment: n/2 or n/4), with 1, 8 and 40 right-hand sides:
 #            the merged solve with the dense point taken first and with the
-#            factored point (`_DENSE_FIRST` set above every n and to zero),
+#            factored point (`denseFirst` above every n and at zero),
 #            beside the bordered systems' whole path; then the dense point
 #            alone, its solves of the right-hand sides and its count's
 #            certificate at zero (`_pointCounter`). SIZE: the rows
@@ -262,16 +262,16 @@ const TIED = [(2, 10_000, 6), (4, 10_000, 6), (8, 10_000, 6), (3, 2000, 4),
 # the rows: the merged solve as it is, the bordered systems' whole path,
 # the merged solve of the blocks without the equality, its parts, and
 # last the merged solve with its one factor. (The one factor is measured
-# with the limits of `_heldApart` lifted, by defining the constant again,
-# which compiles again what reads it, as `denseStudy` sets its own; and
-# last, since its calls allocate the most by far, and what is measured
-# right after them waits on the collector.)
+# with the limits of `_heldApart` lifted, the method's `heldTerms` and
+# `heldEntries` at infinity; and last, since its calls allocate the most by
+# far, and what is measured right after them waits on the collector.)
 function tiedStudy(::Type{T}, K::Integer, rows::Integer,
                    r::Integer)::Nothing where {T}
     q = blocksQuadratic(T, K; rows, r, held = 1)
     label = @sprintf("tied: %d blocks of %d rows, %d columns", K, rows, r)
     method = Quad.DirectSolve(T; merged = true, refinementSteps = ROUNDS)
-    limits = Quad._HELD_LIMITS
+    lifted = Quad.DirectSolve(T; merged = true, refinementSteps = ROUNDS,
+                              heldTerms = Inf, heldEntries = Inf)
     function line(name::String, m::NamedTuple)::Nothing
         @printf("%-34s %-30s %11.6f s %10.2f MiB  %-10s %-7s residual %.1e\n",
                 label, name, m.seconds, m.mebibytes, m.status,
@@ -279,40 +279,35 @@ function tiedStudy(::Type{T}, K::Integer, rows::Integer,
         flush(stdout)
         return nothing
     end
-    solved(quadratic)::Function = let kept = Quad.Workspace()
-        _ -> Quad.solve(quadratic; method, workspace = kept)
-    end
+    solved(quadratic, method = method)::Function =
+        let kept = Quad.Workspace()
+            _ -> Quad.solve(quadratic; method, workspace = kept)
+        end
     line("merged, as it is", measured(solved(q), nothing))
     report(label, q; only = ["bordered, whole path"])
     line("merged, the parts",
          measured(solved(blocksQuadratic(T, K; rows, r)), nothing))
-    none = (; terms = typemax(Int), entries = typemax(Int))
-    Core.eval(Quad, :(const _HELD_LIMITS = $none))
-    line("merged, one factor",
-         Base.invokelatest(measured, solved(q), nothing))
-    Core.eval(Quad, :(const _HELD_LIMITS = $limits))
+    line("merged, one factor", measured(solved(q, lifted), nothing))
     return nothing
 end
 
 # The merged solve of q with the dense point first and with the factored
 # point, the bordered systems' beside them, and the dense point's parts.
-# (`_DENSE_FIRST` is set by defining the constant again, which compiles
-# again what reads it. With fewer stored columns than rows the dense point
-# is taken first by a method of `_storedColumns` for q's type that counts
-# the rows, deleted after.)
+# (By the method's `denseFirst`, above every size and at zero. With fewer
+# stored columns than rows the dense point is taken first by a method of
+# `_storedColumns` for q's type that counts the rows, deleted after.)
 function denseStudy(q::Quad.Quadratic{T}, W::Matrix{T})::Nothing where {T}
     label = @sprintf("dense: %d rows, %d columns, %d sides", q.n,
                      Quad._storedColumns(q), size(W, 2))
     fewer = Quad._storedColumns(q) < q.n
     for (name, first) in (("merged, dense first", typemax(Int)),
                           ("merged, factored", 0))
-        Core.eval(Quad, :(const _DENSE_FIRST = $first))
         fewer && first > 0 &&
             Core.eval(Quad, :(_storedColumns(::$(typeof(q)))::Int = $(q.n)))
         fewer && first == 0 && Base.invokelatest(
             () -> Base.delete_method(which(Quad._storedColumns,
                                            (typeof(q),))))
-        method = Quad.DirectSolve(T; merged = true)
+        method = Quad.DirectSolve(T; merged = true, denseFirst = first)
         kept = Quad.Workspace()
         m = Base.invokelatest(measured,
                               _ -> Quad.solve(q, W; method,
