@@ -258,12 +258,12 @@ end
           (ε(T) * maximum(abs, ref.values))^2 * 1e6
     @test ritz.ρ <= 1e3 * ε(T) * maximum(abs, ref.values)
     # Two eigenvalues 1e-8 apart and together: where no count finds one
-    # alone, the lower end is counted. `DirectEigen`'s search closes it to
-    # the method's resolution. `ShiftInvertDavidson`'s start is an
-    # eigenvector already where the two are together (block 3's entry is
-    # the least eigenvalue to the bit): the iteration adds no direction to
-    # it and ends before a closing count, on the count of its first shift,
-    # which `minimumMargin` places below the Ritz value, in every type.
+    # alone, the lower end is counted, and either method closes it to its
+    # resolution. `ShiftInvertDavidson`'s start is an eigenvector already
+    # where the two are together (block 3's entry is the least eigenvalue
+    # to the bit): its first solve adds no direction, and the pass after
+    # it takes the closing count, where the iteration used to end on the
+    # count of its first shift, `minimumMargin` below the Ritz value.
     for δ in (1e-8, 0.0)
         qc = closePair(rng, T; δ)
         q, values = B.to(qc), exactValues(qc, T)
@@ -271,11 +271,16 @@ end
             check = definiteCheck(q; method)
             enclosure = enclosureChecks(check, values, T)
             δ == 0 && @test enclosure.lower === :counted
-            onFirstShift = method isa ShiftInvertDavidson && δ == 0
-            reach = onFirstShift ? 2 * method.minimumMargin :
-                    1e6 * method.tolerance
             @test first(values) - first(check.bracket) <=
-                  reach * maximum(abs, values)
+                  1e6 * method.tolerance * maximum(abs, values)
+            # (The closing count's lower end: within the iteration's own
+            # resolution, which the first shift's margin is far beyond in
+            # double precision and wider.)
+            if method isa ShiftInvertDavidson && δ == 0
+                @test check.status === :converged
+                @test first(values) - first(check.bracket) <=
+                      8 * method.tolerance * maximum(abs, values)
+            end
         end
     end
 end
