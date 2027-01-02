@@ -206,28 +206,6 @@ function closePair(rng, T; m = 8, δ = 1e-8, κ = 0.0)
                             one(RealT), zeros(RealT, m))))
 end
 
-# The eigenvalues of A (on the equalities' directions) that a bracket is
-# held to: computed far above T's precision (`exactly`), since a bracket in
-# BigFloat is narrower than a reference at BigFloat's own precision is right.
-exactValues(qc, T) = exactly(() -> heldReference(qc).values, T)
-
-# What a check beside rule parts says of λ_min, `values` the eigenvalues of
-# A (on the equalities' directions) in BigFloat: its bracket holds the least
-# and its λ, and where the lower end is the enclosure's it is no wider than
-# the allowance at both ends with the rounding of the ends and the vector's
-# part, which a residual of `residual`·‖A‖ leaves.
-function enclosureChecks(check, values, T; residual = 0)
-    lower, upper = check.bracket
-    (; enclosure) = check.details
-    scale = maximum(abs, values)
-    @test lower <= first(values) <= upper
-    @test lower <= check.λ <= upper
-    @test upper - check.λ <= 2 * enclosure.allowance + 2 * ε(T) * scale
-    enclosure.lower === :enclosed && @test upper - lower <=
-        8 * enclosure.allowance + (8 * ε(T) + residual) * scale
-    return enclosure
-end
-
 @testset "the bracket beside rule parts holds λ_min: $(B.name), $T" for
         B in BACKENDS, T in B.eltypes
     rng = Xoshiro(504)
@@ -258,12 +236,12 @@ end
           (ε(T) * maximum(abs, ref.values))^2 * 1e6
     @test ritz.ρ <= 1e3 * ε(T) * maximum(abs, ref.values)
     # Two eigenvalues 1e-8 apart and together: where no count finds one
-    # alone, the lower end is counted. `DirectEigen`'s search closes it to
-    # the method's resolution. `ShiftInvertDavidson`'s start is an
-    # eigenvector already where the two are together (block 3's entry is
-    # the least eigenvalue to the bit): the iteration adds no direction to
-    # it and ends before a closing count, on the count of its first shift,
-    # which `minimumMargin` places below the Ritz value, in every type.
+    # alone, the lower end is counted, and either method closes it to its
+    # resolution. `ShiftInvertDavidson`'s start is an eigenvector already
+    # where the two are together (block 3's entry is the least eigenvalue
+    # to the bit): its first solve adds no direction, and the pass after
+    # it takes the closing count, where the iteration used to end on the
+    # count of its first shift, `minimumMargin` below the Ritz value.
     for δ in (1e-8, 0.0)
         qc = closePair(rng, T; δ)
         q, values = B.to(qc), exactValues(qc, T)
@@ -271,11 +249,16 @@ end
             check = definiteCheck(q; method)
             enclosure = enclosureChecks(check, values, T)
             δ == 0 && @test enclosure.lower === :counted
-            onFirstShift = method isa ShiftInvertDavidson && δ == 0
-            reach = onFirstShift ? 2 * method.minimumMargin :
-                    1e6 * method.tolerance
             @test first(values) - first(check.bracket) <=
-                  reach * maximum(abs, values)
+                  1e6 * method.tolerance * maximum(abs, values)
+            # (The closing count's lower end: within the iteration's own
+            # resolution, which the first shift's margin is far beyond in
+            # double precision and wider.)
+            if method isa ShiftInvertDavidson && δ == 0
+                @test check.status === :converged
+                @test first(values) - first(check.bracket) <=
+                      8 * method.tolerance * maximum(abs, values)
+            end
         end
     end
 end

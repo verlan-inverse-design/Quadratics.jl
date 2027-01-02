@@ -216,7 +216,9 @@ counts from the span's Rayleigh–Ritz value, and its vector is the
 eigenvector that the Schur complement gives, or the one its search found
 outside the span. [`WallComplement`](@ref) takes it too, by products: a
 check of A held to the span's complement and the span's Schur complement
-from solves there; the other methods ignore it.
+from solves there. [`ShiftInvertDavidson`](@ref) starts from it, the
+span's least Ritz vector beside the warm start, and eliminates nothing;
+the other methods ignore it.
 """
 function definiteCheck(q::Quadratic;
                        method::EigenMethod = _defaultEigenMethod(q),
@@ -443,6 +445,10 @@ _holdsEqualities(::Union{DirectSolve, DirectEigen, InertiaCount})::Bool = true
 # src/solve/restricted.jl.)
 _holdsEqualities(::Union{ConjugateGradient, PreconditionedLanczos,
                          SplitLanczos, CarriedSplit})::Bool = true
+# (The shift-and-invert Davidson: in the shifted systems that it shares with
+# the direct check, and beside rule parts through the restricted quadratic,
+# src/rules/shiftInvert.jl.)
+_holdsEqualities(::ShiftInvertDavidson)::Bool = true
 # (The check on the wall's complement, through its inner check; with the
 # wall's span, a quadratic with equalities of its own takes it on S:
 # src/wallComplement.jl.)
@@ -457,7 +463,8 @@ _holdsEqualities(method::WallComplement)::Bool =
 # columns.
 _holdsEqualitiesBesideRules(::Any)::Bool = false
 _holdsEqualitiesBesideRules(::Union{ConjugateGradient, PreconditionedLanczos,
-                                    SplitLanczos, CarriedSplit})::Bool = true
+                                    SplitLanczos, CarriedSplit,
+                                    ShiftInvertDavidson})::Bool = true
 _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
     _holdsEqualitiesBesideRules(method.inner)
 # (The merged solve has the equalities' columns in the border of the rule
@@ -560,7 +567,8 @@ end
 # The wall's span as the keyword a method takes (`_checkWall`): the direct
 # methods' (DirectSolve, DirectEigen, InertiaCount), conjugate gradients'
 # and the check on the wall's complement's (`WallComplement`), which
-# eliminate it, and none for the others, which ignore it.
+# eliminate it, the shift-and-invert Davidson's, which starts from it, and
+# none for the others, which ignore it.
 _wallKeyword(q::Quadratic, method, wall, operation::String)::NamedTuple =
     wall === nothing || !_takesWall(method) ? (;) :
     (; wall = _checkWall(q, wall, operation, method))
@@ -568,7 +576,7 @@ _wallKeyword(q::Quadratic, method, wall, operation::String)::NamedTuple =
 # Whether a method takes the wall's span (`wall`).
 _takesWall(method)::Bool =
     method isa Union{DirectSolve, DirectEigen, InertiaCount,
-                     ConjugateGradient, WallComplement}
+                     ConjugateGradient, WallComplement, ShiftInvertDavidson}
 
 # A deflation space for solve and solve! (`deflation`): nothing, or n rows,
 # on the quadratic's device (copied there, with a warning, from elsewhere),
@@ -692,9 +700,20 @@ function _checkedDefiniteCheck(q::Quadratic, method::EigenMethod, warmStart,
                                   keptGram)
     end
     systems === nothing &&
-        return _definiteCheck(method, q, warmStart, rng, workspace)
-    return _definiteCheck(method, q, warmStart, rng, workspace, systems)
+        return _definiteCheck(method, q, warmStart, rng, workspace;
+                              _givenKeyword(method, given, wall)...)
+    return _definiteCheck(method, q, warmStart, rng, workspace, systems;
+                          _givenKeyword(method, given, wall)...)
 end
+
+# The quadratic as given and the wall's span as the keywords of the method
+# that reads them beside the solved form: ShiftInvertDavidson, whose
+# closing takes its vector's Rayleigh quotient and residual from the first
+# (`_storedRitz`, src/rules/enclosure.jl) and whose start takes the least
+# Ritz vector of the second (`_spanStart`, src/rules/shiftInvert.jl).
+_givenKeyword(::EigenMethod, given::Quadratic, wall)::NamedTuple = (;)
+_givenKeyword(::ShiftInvertDavidson, given::Quadratic, wall)::NamedTuple =
+    (; given, wall)
 
 function _definiteCheckInto!(w::AbstractVector, q::Quadratic,
                              method::EigenMethod, warmStart, rng::AbstractRNG,

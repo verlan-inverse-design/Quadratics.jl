@@ -334,8 +334,10 @@ end
     end
     # The solves and the checks of the quadratic's own parts hold them,
     # the direct ones in their bordered systems and the iterative ones
-    # through the restricted quadratic (below); the methods made for rule
-    # parts do not, and refuse.
+    # through the restricted quadratic (below), and so does the
+    # shift-and-invert Davidson, in the shifted systems that it shares with
+    # the direct check; the two-path Davidson, made for rule parts, does
+    # not, and refuses.
     for method in (DirectSolve(T), ConjugateGradient(T))
         @test Quadratics._holdsEqualities(method)
     end
@@ -343,7 +345,10 @@ end
                    SplitLanczos(T), CarriedSplit(SplitLanczos(T), nothing, 0))
         @test Quadratics._holdsEqualities(method)
     end
-    for method in (TwoPathDavidson(T), ShiftInvertDavidson(T))
+    @test Quadratics._holdsEqualities(ShiftInvertDavidson(T))
+    @test definiteCheck(held; method = ShiftInvertDavidson(T)).status ===
+          :converged
+    for method in (TwoPathDavidson(T),)
         @test !Quadratics._holdsEqualities(method)
         @test refused(() -> definiteCheck(held; method))
         @test refused(() -> definiteCheck!(x, held; method))
@@ -1797,6 +1802,70 @@ end
     end
 end
 
+@testset "equalities: the shift-and-invert Davidson on S \
+          ($(B.name), $T)" for B in BACKENDS, T in precisionTypes(B)
+    # Without rule parts the method holds the equalities in the shifted
+    # systems that it shares with the direct check (developer notes §11,
+    # "Equalities and the wall's span"): its counts and solves are those of
+    # A on S's directions, and the iteration is kept on them. Its bracket
+    # is the enclosure's from its vector, read from the stored parts on the
+    # directions, so that it holds the eigenvalue of the stored parts and
+    # not only to the rounding of a count.
+    rng = Xoshiro(8131)
+    RealT = real(T)
+    cold = ShiftInvertDavidson(T; startMethod = nothing)
+    for structure in (:none, :pairs, :chain), pinned in (true, false)
+        held, _ = definiteOnS(rng, T; structure, pinned)
+        held = B.to(held)
+        ref = exactly(() -> heldReference(held), T)
+        (; A, F, Z, values) = ref
+        scale = normBound(held)
+        direct = definiteCheck(held; method = DirectEigen(T))
+        for method in (ShiftInvertDavidson(T), cold)
+            check = definiteCheck(held; method)
+            @test check.status === :converged && check.λ isa RealT
+            @test abs(check.λ - values[1]) <= 1e3 * ε(T) * scale
+            @test sign(check.λ) == sign(values[1]) == sign(direct.λ)
+            # The bracket, from the vector: it holds the eigenvalue of the
+            # stored parts as it is, and is no wider than its allowance.
+            enclosure = enclosureChecks(check, values, T)
+            @test enclosure.lower === :enclosed
+            @test check.negativeCount === (pinned ? 0 : nothing)
+            # The vector: a unit direction of S, an eigenvector of the
+            # restriction to the method's tolerance, as its residual says.
+            @test B.name == "CPU" || check.w isa B.array
+            w = big.(Array(check.w))
+            @test within(Float64(norm(w)), 1.0; rtol = 10 * ε(T))
+            @test maximum(abs, F' * w) <=
+                  100 * ε(T) * maximum(abs.(F)' * abs.(w))
+            @test check.details.equalityError <=
+                  100 * ε(T) * Float64(maximum(abs.(F)' * abs.(w)))
+            projected = Float64(norm(Z' * (A * w .- check.λ .* w)))
+            @test projected <= 10 * method.tolerance * scale
+            @test check.residual <= 10 * method.tolerance
+        end
+        # From a warm start off S's directions, from the span of a wall
+        # whose columns are off them too, and into the caller's vector.
+        start = B.to(T.(ref.vectors[:, 1:1]) .+ rnd(rng, T, held.n, 1) ./ 20)
+        warm = definiteCheck(held; method = cold, warmStart = start)
+        @test warm.status === :converged
+        enclosureChecks(warm, values, T)
+        wall = B.to(hcat(T.(ref.vectors[:, 1:1]) .+
+                         rnd(rng, T, held.n, 1) ./ 20,
+                         rnd(rng, T, held.n, 1)))
+        w! = similar(direct.w)
+        spanned = definiteCheck!(w!, held; method = cold, wall)
+        @test spanned.status === :converged &&
+              isequal(Array(w!), Array(spanned.w))
+        enclosureChecks(spanned, values, T)
+        # A span that holds the eigenvector starts the iteration converged:
+        # one shift, whose solve the closing takes.
+        exact = B.to(hcat(T.(ref.vectors[:, 1:1]), rnd(rng, T, held.n, 1)))
+        @test definiteCheck(held; method = cold,
+                            wall = exact).details.shifts == 1
+    end
+end
+
 # Two isolated coordinates of equal diagonal μ below the rest, and an
 # equality along their difference: on S's directions the bottom eigenvalue
 # is μ exactly, at their sum, so a Lanczos check's shift meets the two
@@ -2016,6 +2085,18 @@ end
         # products' rounding: its search ends at the rounding of its
         # matrices (`_schurBound`).
         @test values[1] - split.bracket[1] <= 1e3 * ε(T) * scale
+        # The shift-and-invert Davidson, on the restricted quadratic as
+        # they are: λ_min of A on S in its bracket, its vector a direction
+        # of S.
+        davidson = definiteCheck(q; method = ShiftInvertDavidson(T))
+        @test davidson.status === :converged &&
+              abs(davidson.λ - values[1]) <=
+              10 * ShiftInvertDavidson(T).tolerance * scale
+        @test davidson.bracket[1] - 1e3 * ε(T) * scale <= values[1] <=
+              davidson.bracket[2] + 1e3 * ε(T) * scale
+        w = big.(Array(davidson.w))
+        @test maximum(abs, F' * w) <=
+              100 * ε(T) * maximum(abs.(F)' * abs.(w))
         # The direct methods, whose systems of rule parts do not hold the
         # columns, refuse by name.
         @test_throws "the Lanczos checks hold them" solve(

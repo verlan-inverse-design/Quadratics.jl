@@ -765,8 +765,7 @@ function _wallParts(span::_WallSpan, V::Matrix{TE}, μ::Real;
     (; host, normA, byTerms, complement) = span
     RE = real(TE)
     AV = applyA!(zeros(TE, size(V)...), host, V) .- RE(μ) .* V
-    St = V' * AV
-    St = hermitianPart(St)
+    St = hermitianPart(_wideGram(V, AV))
     r = _ontoEqualities!(copy(AV), complement, false)
     n, held = size(V, 1), size(complement.gram, 1)
     unit = 8 * (n + held + 10) * eps(RE)
@@ -777,6 +776,15 @@ function _wallParts(span::_WallSpan, V::Matrix{TE}, μ::Real;
     λ, rotations = eigen ? _recordedEigenvalues(St) : (nothing, nothing)
     return (; λ, rotations, ρ² = sum(abs2, r), allowance, S = St, V, r)
 end
+
+# VᴴX for a span's columns V and columns X, both in the extended precision:
+# in twice Float64's precision, real or complex, by the sums of three words,
+# rounded once (`multiply!` of an adjoint in it, src/linalg/julia.jl;
+# developer notes §9, "A Gram matrix in twice the precision"), and by the
+# type's own product otherwise.
+(_wideGram(V::Matrix{TE}, X::Matrix{TE})::Matrix{TE}) where {
+        TE<:Union{Twice64, Complex{Twice64}}} = multiply(V', X)
+_wideGram(V::Matrix, X::Matrix)::Matrix = V' * X
 
 # S̃'s eigenvalues and eigenvectors, of the parts of `_wallSchur`: the
 # vectors accumulated from the rotations that gave the values, as
@@ -1217,9 +1225,8 @@ end
 # whose least eigenvalue a check's search starts from.
 function _spanGram(host::Quadratic{T}, basis::Matrix)::Matrix where {T}
     return _extended(real(T)) do
-        ZAZ = basis' * applyA!(zeros(eltype(basis), size(basis)...), host,
-                               basis)
-        hermitianPart(ZAZ)
+        hermitianPart(_wideGram(basis, applyA!(
+            zeros(eltype(basis), size(basis)...), host, basis)))
     end
 end
 

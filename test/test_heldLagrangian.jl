@@ -1233,23 +1233,35 @@ DEBUGGING &&
     _, families = levelOne(rng, T, Float64.(1:n), 14.0; l = 2.0, u = 5.0)
     λ = [1.5, 0.3, 0.2, 0.4, 0.1, 0.05]
     held = B.to(objective)
-    # At construction: the methods made for rule parts hold none; the
-    # quadratic's own do, the direct ones and the iterative ones.
+    # At construction: the two-path Davidson, made for rule parts, holds
+    # none; the quadratic's own methods do, the direct ones, the iterative
+    # ones and the shift-and-invert Davidson.
     @test refused(() -> Lagrangian(held, families; multipliers = λ,
                                    eigenMethod = TwoPathDavidson(T)))
-    @test refused(() -> Lagrangian(held, families; multipliers = λ,
-                                   eigenMethod = ShiftInvertDavidson(T)))
     for options in ((; eigenMethod = InertiaCount(T)),
                     (; solveMethod = ConjugateGradient(T)),
                     (; eigenMethod = PreconditionedLanczos(T)),
-                    (; eigenMethod = SplitLanczos(T)))
+                    (; eigenMethod = SplitLanczos(T)),
+                    (; eigenMethod = ShiftInvertDavidson(T)))
         @test Lagrangian(held, families; multipliers = λ, options...) isa
               Lagrangian
     end
     # At a slot: a method given to one call.
     solved!(L, 1)
-    definiteCheck!(L, 1)
+    direct = definiteCheck!(L, 1)
     @test refused(() -> definiteCheck!(L, 1; method = TwoPathDavidson(T)))
+    # The shift-and-invert Davidson at the slot, on S: the direct check's
+    # eigenvalue, each in the other's bracket to the direct one's
+    # resolution, and the same label.
+    davidson = definiteCheck!(L, 1; method = ShiftInvertDavidson(
+        T; startMethod = nothing))
+    reach = 1e3 * ε(T) * normBound(quadratic(L, 1))
+    @test davidson.status === :converged &&
+          direct.bracket[1] - reach <= davidson.λ <= direct.bracket[2] + reach
+    @test davidson.bracket[1] - reach <= direct.λ <=
+          davidson.bracket[2] + reach
+    @test haskey(davidson.details, :equalityError)
+    davidson.bracket[1] > 0 && @test definiteness(L, 1) === :verified
     solved!(L, 1)
     definiteCheck!(L, 1)
     @test certificates(L, 1; refine = true).refined

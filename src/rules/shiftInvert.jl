@@ -61,28 +61,55 @@ promises, |θ₁ − σ|/(θ₂ − σ), is at most `reshift`.
 and the residual is measured against it. Without a factorization of every
 rule, products certify nothing below: `bracket` is (−Inf, λ), as for
 `TwoPathDavidson`. With one (or without rule parts) every shift counts the
-eigenvalues below it, and once the residual meets the tolerance a closing
-count at λ − δ, δ from Kato and Temple's bound 4‖r‖²/(θ₂ − λ) (or ‖r‖ if
-that count finds an eigenvalue; only margins within the resolution
-tolerance·max(|λ|, d_max) are tried), certifies the bracket (λ − δ, λ);
-beside rule parts, a count just above λ that finds exactly one eigenvalue
-comes first, and where there is one the bracket is enclosed from the
-vector and its residual (developer notes §6, "A count beside rule parts").
-A count that finds an eigenvalue below λ − δ for every margin means the
-iteration missed the minimum, and it carries on below it, bisecting the
-counted bracket. A count that is not certified decides neither: while none
-has found an eigenvalue, the margin steps up tenfold to the resolution, and
-where no count up to it is certified the iteration ends, the bracket's
-lower end the last certified count's. In this regime λ is the Rayleigh
-quotient σ + Re(yᴴu)/‖y‖² of one more exact solve (A − σ)y = u, which a
-product would round at ε‖A‖, and the iteration closes only once θ₁ has
-settled to the resolution. Converged or not, the bracket is the counts':
-below, the highest shift with no eigenvalue below it; above, the smaller of
-λ and the lowest shift with one. Beside rule parts the upper end is the
-vector's Rayleigh quotient, which is λ, with an allowance for its rounding,
-the shifts' counts steer only, and the lower end is counted again where
-one of them gave it.
+eigenvalues below it, and the iteration closes once the residual meets the
+tolerance and θ₁ has settled to the resolution tolerance·max(|λ|, d_max).
+The vector is then that of one more exact solve (A − σ)y = u, and the
+bracket comes from it (developer notes §6, "A count beside rule parts"):
+its Rayleigh quotient θ and its residual ρ are read from the quadratic as
+stored, in twice the working precision, a certified count finds exactly
+one eigenvalue below a margin β above θ, no more than `gapFraction` of the
+gap to the second Ritz value, and Kato's and Temple's bound encloses
+λ_min in [θ − ρ²/(β − θ), θ], each end moved outward by the allowance for
+θ's and ρ's rounding; λ is θ. The enclosure needs no count next to λ_min,
+where a count is least certain, and its ends are as near as the stored
+parts say, not as a count resolves. Where no margin serves (the least
+eigenvalue in a cluster closer than a margin resolves, or counts that are
+not certified), closing counts below λ decide: at λ − δ, δ from Kato and
+Temple's bound 4‖r‖²/(θ₂ − λ) (or ‖r‖ if that count finds an eigenvalue;
+only margins within the resolution are tried), the first that finds no
+eigenvalue is the lower end. A count that finds an eigenvalue below λ − δ
+for every margin means the iteration missed the minimum, and it carries on
+below it, bisecting the counted bracket. A count that is not certified
+decides neither: while none has found an eigenvalue, the margin steps up
+tenfold to the resolution, and where no count up to it is certified the
+iteration ends, the bracket's lower end the last certified count's.
+Converged or not, the bracket is certified: below, the enclosure's end or
+the highest shift with a certified count of none, −Inf where there is
+neither; above, the vector's Rayleigh quotient on the stored parts with
+its allowance, and without rule parts the lowest shift below which a count
+found an eigenvalue where that is lower. Beside rule parts the shifts'
+counts steer only, and the lower end is counted again where one of them
+gave it. `details.enclosure` says which it is.
 `negativeCount` is 0 when the lower end is above zero, otherwise `nothing`.
+
+A quadratic held to equalities ([`Equalities`](@ref)) is checked on the
+directions of S. Without rule parts the shifted systems hold the
+equalities' columns, as `DirectEigen`'s do, so that the counts and the
+solves are those of A on the directions, and the iteration is kept on
+them: its start, its products and each solve's result are taken onto
+them, the bracket is read from the stored parts there, and
+`details.equalityError` is ‖Fᴴw‖∞ of the vector, as the direct check
+reports it. Beside rule parts the check runs on the restricted quadratic
+(developer notes §7, "Equalities by products"), as the Lanczos checks do,
+and is this method's there.
+
+`wall`, the wall's span of [`definiteCheck`](@ref), starts the iteration:
+the least Ritz vector of the span, on the directions of S, joins the warm
+start, at the span's K products with A. Where the quadratic stands at a
+wall the span holds most of the least eigenvector. The span is not
+eliminated, as the direct methods eliminate it: the bracket comes from the
+vector and one count in the gap above λ_min, so the counts and the
+certificate are those of the check without the span.
 
 Defaults, with ε = `eps(real(T))`: `tolerance = ε^(2/3)` (on ‖Aw − λw‖/‖A‖),
 `maxIterations = 200` (outer iterations), `blockSize = 2`, `basisSize = 30`
@@ -136,17 +163,48 @@ ShiftInvertDavidson(T::Type{<:Number} = Float64;
                         coreTolerance, pointwise, startMethod, ruleSchurLimit,
                         smallPivot)
 
+# `given`: the quadratic whose solved form q is, which the closing's
+# bracket is read from (`_storedRitz`). `wall`: the wall's span (n × K,
+# checked: `_checkWall`), whose least Ritz vector starts the iteration
+# beside the warm start (`_spanStart`); the span is not eliminated.
+# `restricted`: the restricted quadratic of a q held to equalities beside
+# rule parts, where a caller keeps it (a Lagrangian's evaluation slot).
 function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
-                        warmStart, rng,
-                        workspace::Workspace)::EigenResult where {T}
+                        warmStart, rng, workspace::Workspace,
+                        restricted::Union{Nothing, _Restricted} = nothing;
+                        given::Quadratic = q,
+                        wall::Union{Nothing, AbstractMatrix} = nothing
+                        )::EigenResult where {T}
+    # Held to equalities beside rule parts: on the restricted quadratic
+    # (src/solve/restricted.jl), as the methods by products hold them, since
+    # the coupled systems do not hold the equalities' columns. That check
+    # comes back here with the restricted quadratic for q, which has none,
+    # and with the span's vector in its start.
+    if q.rules !== nothing && _hasEqualities(q)
+        start, spanProducts = _spanStart(q, warmStart, wall,
+                                         _equalityProjector(q))
+        held = _heldCheck(method, q, start, rng, workspace, restricted)
+        return _withCounts(held, 0, spanProducts)
+    end
     RealT = real(T)
     systems = _ShiftedSystems(q, method, workspace)
+    # Held to equalities without rule parts: the shifted systems hold the
+    # equalities' columns, as DirectEigen's do, so that their counts and
+    # solves are those of A on the directions of S (developer notes §6,
+    # "Equalities"), and the iteration stays on the directions: its basis,
+    # its products and with them the residuals are taken onto them
+    # (`projector`, nothing without equalities).
+    projector = _equalityProjector(q)
+    product(X)::AbstractMatrix =
+        _ontoEqualities!(applyA(q, X), projector, false)
     normA = systems.normA
     target = RealT(method.tolerance) * normA       # in the problem's precision
     scale = systems.dMax
     # The rounding of a Rayleigh quotient and of a count near λ.
     rounding(λ) = 10 * eps(RealT) * max(abs(λ), scale)
     cost = _ShiftInvertCost()
+    warmStart, spanProducts = _spanStart(q, warmStart, wall, projector)
+    cost.products += spanProducts
 
     # Started by another method: its vector alone starts the basis, so that
     # the first margin is its residual rather than a gap to a random vector.
@@ -172,16 +230,18 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         warmStart, blockSize = start.w, 1
         ruleVector = get(start.details, :ruleVector, nothing)
     end
-    V = _shiftInvertStart(q, blockSize, warmStart, rng)
-    AV = applyA(q, V)
+    V = _shiftInvertStart(q, blockSize, warmStart, rng, projector)
+    AV = product(V)
     cost.products += size(V, 2)
     shift = nothing                     # the current shift and its systems
     lower, upper = RealT(-Inf), RealT(Inf)   # the counts' bracket
     # Beside rule parts the shifts' counts steer: `steered` is the highest
-    # lower end that only such a count gave, and `enclosed` the bracket from
-    # the converged vector.
-    steered, enclosed = RealT(-Inf), nothing
+    # lower end that only such a count gave. `enclosed` is the bracket from
+    # the converged vector, and `ritz` that vector's Rayleigh quotient and
+    # residual on the quadratic as stored, from which it comes.
+    steered, enclosed, ritz = RealT(-Inf), nothing, nothing
     marginFactor = one(RealT)           # doubled where a shift failed
+    stalled = false                     # the last pass added no direction
     # After a closing count found an eigenvalue below the iteration's, the
     # next direction solves from a random right-hand side below it, and the
     # shifts bisect the counted bracket from DirectEigen's lower bound.
@@ -214,7 +274,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         # an eigenvalue lies below the iteration's.
         if rnorm <= target && θ[1] < upper && settled
             # Confirmed with a fresh product, which the reported λ uses.
-            Au = applyA(q, u)
+            Au = product(u)
             cost.products += 1
             fresh = true
             λ = _rayleighQuotient(u, Au)
@@ -233,20 +293,19 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                     (shift = _shiftSystems(systems, method, _shiftTarget(
                         method, θ, rnorm, scale, marginFactor), cost))
                 closing = _structuredQuotient(shift, q, u, systems.workspace,
-                                              cost)
+                                              cost, projector)
                 if closing !== nothing
                     u, λ = closing
-                    Au = applyA(q, u)
+                    Au = product(u)
                     cost.products += 1
                     rnorm = RealT(norm(Au .- λ .* u))
                 end
                 θ₂ = length(θ) >= 2 ? θ[2] : RealT(Inf)
-                # Beside rule parts the bracket from u, where a margin
-                # serves.
-                systems.rules === nothing ||
-                    (enclosed = _davidsonEnclosure(
-                        systems, method, u, θ₂, resolve(λ),
-                        maximum(shift.system.errors; init = 0.0), cost))
+                # The bracket from u, where a margin serves.
+                ritz = _storedRitz(systems, u, given)
+                enclosed = _davidsonEnclosure(systems, method, ritz, θ₂,
+                                              resolve(λ),
+                                              _solveError(shift.system), cost)
                 if enclosed !== nothing
                     status = :converged
                     break
@@ -262,8 +321,8 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                     break
                 end
                 # A missed eigenvalue below λ − ‖r‖ (upper is now below
-                # θ₁): carry on below it.
-                shift, explore = nothing, true
+                # θ₁): carry on below it, to another vector.
+                shift, explore, ritz = nothing, true, nothing
             end
         end
 
@@ -308,19 +367,33 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
             shift = nothing
             continue
         end
+        # (A held system's solution lies on the directions, to its rounding.)
+        _ontoEqualities!(t, projector, false)
         if size(V, 2) + 1 > method.basisSize
             keep = _onDeviceOf(V, C[:, 1:min(method.restartSize, size(C, 2))])
             V, AV = multiply(V, keep), multiply(AV, keep)
         end
         added = size(V, 2)
-        V, AV = _appendDirections(q, V, AV, t, cost)
+        V, AV = _appendDirections(q, V, AV, t, cost, projector)
         if size(V, 2) == added
-            status = :stagnated
-            break
+            # No direction added, so θ₁ cannot move, which is what the
+            # closing waits for: where the counts close and the residual
+            # meets the tolerance, one more pass takes the closing (a start
+            # that is an eigenvector already ends here at its first pass).
+            # Anywhere else, and after that pass, the iteration has
+            # stagnated.
+            closes = shift.counted && rnorm <= target && θ[1] < upper
+            if stalled || !closes || iterations == method.maxIterations
+                status = :stagnated
+                break
+            end
+            stalled = true
+            continue
         end
+        stalled = false
     end
     if !fresh
-        Au = applyA(q, u)
+        Au = product(u)
         cost.products += 1
         λ = _rayleighQuotient(u, Au)
     end
@@ -328,19 +401,29 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     status === :stagnated && residual <= method.tolerance &&
         (status = :converged)
     # The counts certify their bracket converged or not; λ bounds λ_min
-    # above as a Rayleigh quotient, and so does a count above zero. Beside
-    # rule parts that count, the bracket is the enclosure's, or the upper end
-    # is its and the lower one a certified count's (`_davidsonEnds`).
+    # above as a Rayleigh quotient, and so does a count above zero. Where
+    # the solves count, the bracket is the enclosure's, or the upper end is
+    # the quotient's on the quadratic as stored and the lower one a
+    # certified count's (`_davidsonEnds`).
+    above = upper                       # the counts' upper end
     upper, bounds = min(RealT(λ), upper), (;)
-    if systems.rules !== nothing && (enclosed !== nothing || cost.counts > 0)
-        enclosed === nothing && (enclosed = _davidsonEnds(
-            systems, u, lower, lower == steered, cost))
+    if enclosed !== nothing || cost.counts > 0
+        if enclosed === nothing
+            ritz === nothing && (ritz = _storedRitz(systems, u, given))
+            enclosed = _davidsonEnds(systems, ritz, lower, above,
+                                     lower == steered, cost)
+        end
         (; λ, residual) = enclosed
         lower, upper = enclosed.bracket
         bounds = (; enclosed.enclosure)
     end
     negativeCount = lower >= 0 ? 0 : nothing
     coreRank = systems.coreRank[] >= 0 ? systems.coreRank[] : nothing
+    # (Held to equalities: what the vector is off them, as the direct check
+    # and the checks on the restricted quadratic report it.)
+    projector === nothing ||
+        (bounds = (; bounds...,
+                   equalityError = _equalityError(u, projector, false)))
     return EigenResult(λ, vec(u), residual, status, iterations,
                        cost.products, negativeCount,
                        systems.factorizationError[], coreRank,
@@ -381,11 +464,15 @@ end
 
 # The start: the warm start, each rule's witnesses on its block's rows, and
 # random vectors, to the block size, orthonormal (a larger warm start is
-# kept whole, up to n).
-function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart,
-                           rng)::AbstractMatrix where {T}
+# kept whole, up to n). With `projector`, that of q's equalities, on the
+# directions of S (`_heldStart`), to the block size or as many as there
+# are directions.
+function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart, rng,
+                           projector = nothing)::AbstractMatrix where {T}
     proto = _prototype(q)
-    target = min(blockSize, q.n)
+    target = min(blockSize, _directionCount(q))
+    projector === nothing ||
+        return _heldStart(q, target, warmStart, rng, projector)
     X = warmStart === nothing ? _zerosLike(proto, T, q.n, 0) :
         _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
     for term in something(q.rules, ())
@@ -398,6 +485,61 @@ function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart,
         X = hcat(X, _orthonormalize(_projectOut(embedded, X)))
     end
     return _randomFill(X, rng, proto, T, q.n, target)
+end
+
+# The start on the directions of q's equalities (`projector`): the warm
+# start's columns taken onto them, and random vectors, orthonormal on the
+# directions (`_orthonormalAgainst` within the projection), `target` columns
+# or as many as five draws give (as `_randomFill`). A warm column that the
+# equalities' columns span names no direction of S and is left out, as
+# `_wallBasis` judges a span's: what the projection leaves of it is at
+# most `_dependenceThreshold` of its length, which is its rounding.
+function _heldStart(q::Quadratic{T}, target::Integer, warmStart, rng,
+                    projector::EqualityProjector)::AbstractMatrix where {T}
+    proto = _prototype(q)
+    onto = _ontoDirections(projector)
+    X = _zerosLike(proto, T, q.n, 0)
+    if warmStart !== nothing
+        W = _copyAs(T, _asMatrix(warmStart))
+        given = _columnNorms(W)
+        named = findall(_columnNorms(onto(W)) .>
+                        _dependenceThreshold(real(T)) .* given)
+        X = _orthonormalAgainst(X, W[:, named], onto)
+    end
+    for attempt in 1:5
+        size(X, 2) >= target && break
+        drawn = _randomBlock(rng, proto, T, q.n, target - size(X, 2))
+        X = hcat(X, _orthonormalAgainst(X, drawn, onto))
+    end
+    return X
+end
+
+# The projection onto the directions of a quadratic's equalities as a
+# function of a block of columns, in place (`_orthonormalAgainst`'s `onto`);
+# the identity without equalities.
+_ontoDirections(::Nothing)::Function = identity
+_ontoDirections(projector::EqualityProjector)::Function =
+    X -> _ontoEqualities!(X, projector, false)
+
+# The warm start with the least Ritz vector of the wall's span beside it,
+# and the products with A that it took (the span's K columns'); the warm
+# start itself, as a matrix, without a span. Where the quadratic stands at a
+# wall, the span that a caller's solve eliminated holds most of the least
+# eigenvector (the walled search starts from the span's Ritz value,
+# `_wallCheck`), and with it the iteration took a third fewer shifts at the
+# dual solves' checks (developer notes §9). On the directions of q's
+# equalities (`projector`), on which the span's basis is taken
+# (`_wallBasis`, which refuses columns that are not independent there).
+function _spanStart(q::Quadratic{T}, warmStart, wall,
+                    projector)::Tuple{Union{Nothing, AbstractMatrix},
+                                      Int} where {T}
+    warm = warmStart === nothing ? nothing : _asMatrix(warmStart)
+    wall === nothing && return warm, 0
+    Z = _wallBasis(q, wall, projector)
+    θ, Y = _rayleighRitz(Z, _ontoEqualities!(applyA(q, Z), projector, false))
+    least = multiply(Z, _onDeviceOf(Z, Y[:, 1:1]))
+    return warm === nothing ? least : hcat(_copyAs(T, warm), least),
+           size(Z, 2)
 end
 
 # The closing count of the counted regime: the bracket (λ − δ, λ) for the
@@ -446,25 +588,25 @@ function _closingCount(systems::_ShiftedSystems, λ::RealT, rnorm::RealT,
     return found ? :missed : :undecided, lower, upper
 end
 
-# The bracket of λ_min beside rule parts from the converged unit column u
-# (developer notes §6, "A count beside rule parts"), with λ its Rayleigh
-# quotient θ: from a certified count that finds exactly one eigenvalue below
-# a margin β above θ. The margins go up from the least that serves
+# The bracket of λ_min from the converged unit column (developer notes §6,
+# "A count beside rule parts"), of which `ritz` holds the Rayleigh quotient
+# θ, which is λ, and the residual on the quadratic as stored
+# (`_storedRitz`): from a certified count that finds exactly one eigenvalue
+# below a margin β above θ. The margins go up from the least that serves
 # (`_CLOSING_MARGIN`): where Kato's and Temple's term ρ²/(β − θ) is an
 # eighth of a rounding of max(|θ|, d_max), and no less than a multiple of
 # what the rules' factorizations may be off by, `error` at the iteration's
-# last shift; then eightfold where a count is open. None is more than the
-# method's fraction of the gap to the second Ritz value θ₂. Nothing where a
-# count certainly finds more than one (a cluster within the margin), where
-# no margin serves, or where the lower end is farther below θ than the
-# resolution `resolve` beyond the allowance: the closing counts then decide
-# (`_closingCount`).
+# last shift (zero without rule parts); then eightfold where a count is
+# open. None is more than the method's fraction of the gap to the second
+# Ritz value θ₂. Nothing where a count certainly finds more than one (a
+# cluster within the margin), where no margin serves, or where the lower end
+# is farther below θ than the resolution `resolve` beyond the allowance: the
+# closing counts then decide (`_closingCount`).
 function _davidsonEnclosure(systems::_ShiftedSystems,
-                            method::ShiftInvertDavidson, u::AbstractMatrix,
+                            method::ShiftInvertDavidson, ritz::NamedTuple,
                             θ₂::RealT, resolve::RealT, error::Real,
                             cost::_ShiftInvertCost
                             )::Union{Nothing, NamedTuple} where {RealT}
-    ritz = _storedRitz(systems, u)
     λ, allowance = RealT(first(ritz.θ)), RealT(ritz.allowance)
     scale = max(abs(λ), systems.dMax)
     (; multiple, growth, tries) = _CLOSING_MARGIN
@@ -494,18 +636,23 @@ end
 # before.
 const _CLOSING_MARGIN = (; multiple = 256, growth = 8, tries = 4)
 
-# The bracket of λ_min beside rule parts where no enclosure closed the
-# iteration, from its last unit column u: above, u's Rayleigh quotient with
-# its allowance; below, `lower`, which is certified by a count here where
-# only a count that steers gave it (`steering`), and moved outward where
-# that count does not find it (`_countedEnd`), to −Inf where none does: the
-# lower end is then of no kind (:none).
-function _davidsonEnds(systems::_ShiftedSystems, u::AbstractMatrix,
-                       lower::RealT, steering::Bool,
+# The bracket of λ_min where no enclosure closed the iteration, from its
+# last unit column, of which `ritz` holds the Rayleigh quotient on the
+# quadratic as stored (`_storedRitz`): above, that quotient with its
+# allowance, and without rule parts `above` where that is lower, the lowest
+# shift below which a count of the iteration found an eigenvalue (beside
+# rule parts those counts steer and bound nothing); below, `lower`, which
+# beside rule parts is certified by a count here where only a count that
+# steers gave it (`steered`), and moved outward where that count does not
+# find it (`_countedEnd`), to −Inf where none does: the lower end is then of
+# no kind (:none).
+function _davidsonEnds(systems::_ShiftedSystems, ritz::NamedTuple,
+                       lower::RealT, above::RealT, steered::Bool,
                        cost::_ShiftInvertCost)::NamedTuple where {RealT}
-    ritz = _storedRitz(systems, u)
     λ = RealT(first(ritz.θ))
     upper = last(_enclosedEnds(ritz, nothing, RealT))
+    steering = steered && systems.rules !== nothing
+    systems.rules === nothing && (upper = min(upper, above))
     if steering && isfinite(lower)
         search = _RuleSearch{RealT}()
         step = _COUNTED_END.multiple * _shiftNudge(systems, λ)
@@ -526,14 +673,25 @@ _davidsonBracket(systems::_ShiftedSystems, ritz::NamedTuple, λ,
      enclosure = (; margin, allowance = Float64(ritz.allowance),
                   lower = by))
 
+# What the rules' factorizations of a shift's system may be off by (the
+# largest of its blocks' errors), and zero for a bordered system, which has
+# no rule block.
+_solveError(system::_CoupledSystem)::Float64 =
+    maximum(system.errors; init = 0.0)
+_solveError(::_BorderedSystem)::Float64 = 0.0
+
 # The unit vector y/‖y‖ and its Rayleigh quotient σ + Re(yᴴu)/‖y‖² for
 # (A − σ)y = u, solved exactly at the shift (the counted regime), without a
-# product with A; nothing where the solve fails.
+# product with A; nothing where the solve fails. Held to equalities
+# (`projector`), u and y lie on the directions of S and the solve is the
+# held system's, P(A − σ)y = u, for which the quotient is the same: yᴴu is
+# yᴴ(A − σ)y there.
 function _structuredQuotient(shift::NamedTuple, q::Quadratic, u::AbstractMatrix,
-                             workspace::Workspace,
-                             cost::_ShiftInvertCost)::Union{Nothing, Tuple}
+                             workspace::Workspace, cost::_ShiftInvertCost,
+                             projector = nothing)::Union{Nothing, Tuple}
     y = _shiftInvertSolve(shift, q, u, workspace, cost)
     y === nothing && return nothing
+    _ontoEqualities!(y, projector, false)
     RealT = real(eltype(u))
     ν = RealT(norm(y))
     (isfinite(ν) && ν > 0) || return nothing
@@ -732,17 +890,21 @@ end
 
 # V and AV with the directions t appended, orthonormal against V (none when
 # they depend on it numerically: the step has stagnated), and their products
-# counted.
+# counted. Where q is held to equalities (`projector`), orthonormal on their
+# directions, so that a basis that spans them all takes no column more
+# (developer notes §11, "Equalities and the wall's span"), and the products
+# taken onto them.
 function _appendDirections(q::Quadratic, V::AbstractMatrix, AV::AbstractMatrix,
-                           t::AbstractMatrix,
-                           cost::_ShiftInvertCost)::Tuple
+                           t::AbstractMatrix, cost::_ShiftInvertCost,
+                           projector = nothing)::Tuple
     # Its further passes: none at the default tolerances; in Float32
     # below its resolution one on 54 to 70% of the expansions, never two
     # (developer notes §11).
-    new = _orthonormalAgainst(V, t)
+    new = _orthonormalAgainst(V, t, _ontoDirections(projector))
     size(new, 2) == 0 && return V, AV
     cost.products += size(new, 2)
-    return hcat(V, new), hcat(AV, applyA(q, new))
+    return hcat(V, new),
+           hcat(AV, _ontoEqualities!(applyA(q, new), projector, false))
 end
 
 # The Ritz vector u = Vc and its product Au = (AV)c, scaled to a unit u: a

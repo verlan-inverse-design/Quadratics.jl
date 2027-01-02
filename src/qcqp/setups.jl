@@ -317,13 +317,17 @@ _slotProjector(L::Lagrangian, s::_EvalSlot
 # reset (`assemble!`, `_invalidate!`), so that the slot's solves, checks
 # and solves for a caller's right-hand sides share it; their results are
 # those of one formed for each (with rule parts too, which the restricted
-# quadratic keeps). Nothing without equalities and for another method.
+# quadratic keeps). Nothing without equalities and for another method; and
+# for the shift-and-invert Davidson without rule parts, which holds the
+# equalities in its shifted systems.
 function _slotRestricted(L::Lagrangian, s::_EvalSlot,
                          method)::Union{Nothing, _Restricted}
     method isa Union{ConjugateGradient, PreconditionedLanczos, SplitLanczos,
-                     CarriedSplit, WallComplement} || return nothing
+                     CarriedSplit, WallComplement, ShiftInvertDavidson} ||
+        return nothing
     q = _structural(s)
     _hasEqualities(q) || return nothing
+    (method isa ShiftInvertDavidson && q.rules === nothing) && return nothing
     s.restricted === nothing &&
         (s.restricted = _restricted(q, _slotProjector(L, s)))
     return s.restricted

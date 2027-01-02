@@ -34,11 +34,19 @@ end
 
 # The directions X orthonormalized against a basis V with orthonormal
 # columns, for the Davidson methods' expansions: fewer columns than X has,
-# or none, where they depend on V numerically (`_reprojected`).
-function _orthonormalAgainst(V::AbstractMatrix,
-                             X::AbstractMatrix)::AbstractMatrix
-    return _reprojected(V, _orthonormalize(_projectOut(_copyAs(eltype(V), X),
-                                                       V)))
+# or none, where they depend on V numerically (`_reprojected`). `onto`: an
+# orthogonal projection, in place, whose range holds V's columns (that onto
+# the directions of a quadratic's equalities, for a basis kept on them),
+# applied after every projection off V and before the columns are scaled:
+# the result is then orthonormal in that range. What a projection off V
+# leaves of a direction that depends on V is its rounding, which lies
+# outside the range as much as inside it, and where V spans the range
+# nothing inside it is left: scaled up without `onto`, such a remainder
+# becomes a unit column outside the range, orthogonal to V, and is kept.
+function _orthonormalAgainst(V::AbstractMatrix, X::AbstractMatrix,
+                             onto::Function = identity)::AbstractMatrix
+    return _reprojected(V, _orthonormalize(onto(_projectOut(
+        _copyAs(eltype(V), X), V))), onto)
 end
 
 # The block `new`, projected off the orthonormal columns V and then
@@ -54,9 +62,11 @@ end
 # orthonormal, and a Ritz value from VᴴAV is then no Rayleigh quotient
 # (developer notes §11, and §7, "The run's blocks, against the basis"). A
 # block that was orthogonal already costs the one product Vᴴ·new and is
-# returned as it is.
-function _reprojected(V::AbstractMatrix,
-                      new::AbstractMatrix)::AbstractMatrix
+# returned as it is. `onto`, as for `_orthonormalAgainst`: within its
+# range, where a column left in V's span is one that V's span takes whole,
+# so that the rule above drops it.
+function _reprojected(V::AbstractMatrix, new::AbstractMatrix,
+                      onto::Function = identity)::AbstractMatrix
     threshold = _dependenceThreshold(real(eltype(V)))
     for pass in 1:3
         size(new, 2) == 0 && break
@@ -64,7 +74,7 @@ function _reprojected(V::AbstractMatrix,
         maximum(abs, overlaps; init = zero(threshold)) <= threshold && break
         pass == 3 && return new[:, findall(<=(threshold), vec(maximum(
             abs, overlaps; dims = 1)))]
-        new = _orthonormalize(_projectOut(new, V))
+        new = _orthonormalize(onto(_projectOut(new, V)))
     end
     return new
 end
