@@ -239,7 +239,9 @@ DirectSolve(T::Type{<:Number} = Float64; smallDiagonal = sqrt(eps(real(T))),
 """
     ConjugateGradient(T = Float64; tolerance, maxIterations,
                       curvatureTolerance, preconditioner, pointwise,
-                      stiffness, coreTolerance, preconditionerColumns)
+                      stiffness, coreTolerance, preconditionerColumns,
+                      complement, complementRounds, complementContraction,
+                      complementColumns)
 
 Preconditioned conjugate gradients on A x = rhs, each column of the
 right-hand side run independently, with one product with A for all columns
@@ -261,6 +263,8 @@ per iteration (developer notes §7). Four outcomes, not two (and
   preconditioner does not resolve (its rᴴM⁻¹r not positive).
 - `:maxIterations`: ambiguous. A is near the wall or badly conditioned, not
   proven indefinite; the caller decides.
+
+(With `complement`, below, also `:unsettled`.)
 
 Defaults for the precision of `T` (ε = `eps(real(T))`):
 
@@ -325,6 +329,62 @@ Defaults for the precision of `T` (ε = `eps(real(T))`):
   It is made for the quadratic without its equalities, at every solve (a
   Lagrangian's slot keeps it with its solve's `SolveSetup`); `:none` for
   `preconditioner`, and rule parts, take none.
+- `complement = false`: whether the solve goes by the complement of all of
+  A's columns (developer notes §7, "The columns' complement"). Every column
+  is held, the equalities', the factor groups' and, as columns of a zero
+  core, the wall's span (`wall`) and the directions to deflate
+  (`deflation`): with V an orthonormal basis of them on the equalities'
+  directions, H = VᴴAV is formed and factored in twice the working
+  precision, the iteration runs on its Schur complement
+  K = Π(𝒫 − BH⁻¹Bᴴ)Π, B = ΠAV, 𝒫 the quadratic without its factor groups
+  and Π the projector off the columns, in which there is no core, and
+  rounds on the errors of the quadratic as stored, formed in twice the
+  working precision, refine the solution. Its accuracy then does not
+  depend on the cores (rule parts' products enter in the working
+  precision). `tolerance` is here the estimate of the solution's relative
+  error, the last correction's length over the solution's (or what its run
+  may have left, where that is more), up to which it is `:converged`, and
+  `:unsettled` beyond; each run of the iteration stops at a residual of √ε
+  (or of `tolerance` where that is looser, and of less where K is nearly
+  singular) or after `maxIterations`, and the right-hand sides are solved
+  one by one. A negative eigenvalue of H is a negative curvature of A.
+  `stiffness`, `coreTolerance` and `preconditionerColumns` are not read. For n
+  rows and k columns in all, the set-up takes about 2k products with the
+  quadratic's parts, of the order of nk² operations and k³ in the wide type; a
+  product of K and the way back take of the order of nk beside the pointwise
+  part's; and the memory is some ten arrays of n × k and a few of k × k.
+  Columns of blocks that nothing joins are laid out on all the rows, so that K
+  blocks of r columns cost as k = Kr dense ones. The result's
+  `details.complement` says what it took ([`SolveResult`](@ref)). The solves
+  above take, as without the option, what this form declines: a quadratic
+  without a column to hold, or with more than `complementColumns`, an
+  element type beyond the machine's floats,
+  right-hand sides or named columns of a wider type than the quadratic's, on a
+  device couplings or rule parts, equalities that depend on each other, and a
+  block H that is not finite or singular.
+  The columns are taken out before the complement, so that what a wall's
+  span misses of the wall's direction is left in K: a poor span costs
+  iterations. A wall that K has within the working precision of its norm,
+  as one at 1e-14·‖A‖ without a span, is not resolved: the solve is then
+  `:unsettled` or `:unresolvedCurvature`, or `:converged` at the accuracy
+  that `details.complement.estimate` says, which may be far above ε under
+  the default tolerance.
+- `complementRounds = 3`: with `complement`, the most rounds on the errors
+  of the quadratic as stored, at least 1, since the first round's correction
+  is the estimate that the status goes by. 952 solves with a wall's span
+  settled within three (developer notes §9).
+- `complementContraction = 1/64`: with `complement`, the part of its own
+  solution that a run of the iteration may leave after the first, between 0
+  (every such run to ε) and 1, by the least curvature of K that the runs
+  before it met; where √ε leaves less, a run stops there. Set on walls at
+  1e-14·‖A‖ with a span turned by 0.1, where runs stopped at √ε lost up to
+  four digits (developer notes §7, "The columns' complement").
+- `complementColumns = 128`: with `complement`, the most columns that it
+  holds, the equalities' and the named ones with them, each counted as often
+  as it is given; a quadratic with more is solved as without the option. Up
+  to 128 a solve takes at most about ten times as long as without it where a
+  third of the cores or more are stiff, and 16 to 330 times where none is
+  (developer notes §9, "The columns' complement in the package").
 
 On a quadratic held to equalities ([`Equalities`](@ref), or the complement
 of a wall's span) the iteration runs on the restricted quadratic, whose
@@ -350,10 +410,16 @@ ConjugateGradient(T::Type{<:Number} = Float64;
                   pointwise = PointwiseFactorization(),
                   stiffness = inv(sqrt(eps(real(T)))),
                   coreTolerance = 100 * eps(real(T)),
-                  preconditionerColumns = :none)::ConjugateGradient =
+                  preconditionerColumns = :none,
+                  complement = false,
+                  complementRounds = _COMPLEMENT_LIMITS.rounds,
+                  complementContraction = _COMPLEMENT_LIMITS.contraction,
+                  complementColumns = _COMPLEMENT_LIMITS.columns
+                  )::ConjugateGradient =
     ConjugateGradient(tolerance, maxIterations, curvatureTolerance,
                       preconditioner, pointwise, stiffness, coreTolerance,
-                      preconditionerColumns)
+                      preconditionerColumns, complement, complementRounds,
+                      complementContraction, complementColumns)
 
 """
     DirectEigen(T = Float64; tolerance, maxBisections, inverseIterations,
@@ -745,3 +811,8 @@ _withoutMerged(method::InertiaCount)::InertiaCount =
 _withoutMerged(method::DirectEigen)::DirectEigen =
     method.merged ? _withFields(method; merged = false) : method
 _withoutMerged(method::EigenMethod)::EigenMethod = method
+
+# Conjugate gradients without the columns' complement, for what that form
+# has declined: with `complement = false` and every other option as it is.
+_withoutComplement(method::ConjugateGradient)::ConjugateGradient =
+    method.complement ? _withFields(method; complement = false) : method

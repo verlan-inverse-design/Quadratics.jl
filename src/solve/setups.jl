@@ -1,7 +1,7 @@
 # What a solve's setup answers. A setup is what every right-hand side of a
 # solve at one quadratic shares, made once: `solve` makes one and uses it,
 # and a caller that solves again keeps it (`SolveSetup`, and a Lagrangian's
-# evaluation slots, src/qcqp/setups.jl). There are five, each with its
+# evaluation slots, src/qcqp/setups.jl). There are six, each with its
 # methods in its own file:
 #
 #     _DirectSetup    the whole quadratic     src/solve/direct/solve.jl
@@ -13,6 +13,8 @@
 #                     wall's span eliminated
 #     _CGKept         conjugate gradients'    src/solve/iterative/kept.jl
 #                     set-up, kept
+#     _ComplementSetup  theirs on the       src/solve/iterative/
+#                     columns' complement   complement.jl
 #
 # The first four also hold `status` and `negativeCount`: what the counts
 # taken when the setup was made say of A (`_solveStatus`; the merged

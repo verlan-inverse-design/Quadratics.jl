@@ -25,16 +25,16 @@ _cgKept(method::ConjugateGradient, storage::Workspace,
 # Whether a kept set-up serves a solve by `method`: what the set-up reads
 # of the method is the same (the tolerance and the iterations' limit are
 # the iteration's alone).
-function _servesCG(kept::_CGKept, method::ConjugateGradient)::Bool
-    a = kept.method
-    return a.preconditioner === method.preconditioner &&
-           a.pointwise == method.pointwise &&
-           a.stiffness == method.stiffness &&
-           a.coreTolerance == method.coreTolerance &&
-           a.preconditionerColumns === method.preconditionerColumns &&
-           a.curvatureTolerance == method.curvatureTolerance
-end
+_servesCG(kept::_CGKept, method::ConjugateGradient)::Bool =
+    _sharesCGSetup(kept.method, method)
 _servesCG(kept, method)::Bool = false
+_sharesCGSetup(a::ConjugateGradient, b::ConjugateGradient)::Bool =
+    a.preconditioner === b.preconditioner &&
+    a.pointwise == b.pointwise &&
+    a.stiffness == b.stiffness &&
+    a.coreTolerance == b.coreTolerance &&
+    a.preconditionerColumns === b.preconditionerColumns &&
+    a.curvatureTolerance == b.curvatureTolerance
 _sameDirections(a, b)::Bool =
     a === nothing ? b === nothing :
     b !== nothing && size(a) == size(b) && isequal(a, b)

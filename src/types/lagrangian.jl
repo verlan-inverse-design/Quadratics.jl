@@ -14,7 +14,8 @@ partition and bordered system (each chunk's on the block path), and with
 `wall` those of the quadratic with the span eliminated, the span and its
 Schur complement, by a direct method or by conjugate gradients; and
 without a span what conjugate gradients' solves share, the stiff columns'
-coarse system and the preconditioner's set-up. The
+coarse system and the preconditioner's set-up, or on the columns'
+complement (`ConjugateGradient`'s `complement`) all of theirs. The
 operations that reuse a solve then take it by their keyword `setup`:
 `solve!(Z, L, evalSlot, G)`, [`definiteCheck!`](@ref) and
 [`certificates`](@ref), and the recombinations of the wall sources by
@@ -50,12 +51,12 @@ makes what it needs.
 mutable struct SolveSetup
     const workspace::Workspace           # the setup's arrays
     setup::Union{Nothing, _DirectSetup, _ChunkedSetup, _WallSetup, _CGKept,
-                 _MergedSetup}
+                 _MergedSetup, _ComplementSetup}
     # The quadratic the setup was made for and the count of its slot's
     # assemblies then (`_EvalSlot`'s `assembly`): the setup serves while
     # both are the slot's (`_keptSetup`, src/qcqp/setups.jl). The slot's
-    # solved form, and for a merged setup, which makes none, the slot's
-    # quadratic itself.
+    # solved form, and for a setup that makes none (`_isOfGiven`) the
+    # slot's quadratic itself.
     quadratic::Union{Nothing, Quadratic}
     assembly::Int
     # Valid while its copies match the quadratic's groups, whatever happens
