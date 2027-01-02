@@ -43,9 +43,9 @@ jobs:
       matrix:
         version: ['1.10', '1']   # the compat floor and the current release
         # The extended tier in eight shards, each a job of its own under
-        # GitHub's six-hour limit for one; the standard tier in three, so
-        # that a push waits for its slowest third (.github/shard.sh).
-        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E", "F", "G", "H"]' || '["1", "2", "3"]') }}
+        # GitHub's six-hour limit for one; the standard tier in four, so
+        # that a push waits for its slowest quarter (.github/shard.sh).
+        shard: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["A", "B", "C", "D", "E", "F", "G", "H"]' || '["1", "2", "3", "4"]') }}
     env:
       QUADRATICS_BUILD_FAER: 'true'  # faer is tested here: fail without cargo
     steps:
