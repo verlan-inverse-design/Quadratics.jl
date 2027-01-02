@@ -342,7 +342,8 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
     end
     if method.statusCounts
         counted, taken = _tallied(_pointCounter(
-            point, working; amplification = method.amplification))
+            point, working; amplification = method.amplification,
+            limits = _mergedLimits(method)))
         window = real(eltype(working))(method.singularTolerance) *
                  _windowScale(working)
         # (Each count once: the rule and the window's check ask the same.)
@@ -358,7 +359,8 @@ function _mergedStatus(point, working::Quadratic, method::DirectSolve;
         found = _pointCount(point)
         (found === nothing || found == 0) && return nothing, :converged, 0
     end
-    return _certainValue(_pointCounter(point, working)(0)), :converged, 0
+    counted = _pointCounter(point, working; limits = _mergedLimits(method))
+    return _certainValue(counted(0)), :converged, 0
 end
 # The count and the status at a point with rule parts whose count below
 # zero is `found`, by the direct solve's rule (`_solveStatus`) on counts

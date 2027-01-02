@@ -132,6 +132,7 @@
 # systems' 0.24). Near a wall the matrix's condition number is what the
 # wall's distance makes it: beyond the dense solve's limit on it the
 # span's point is the solve, as above those rows.
+# (The defaults of the direct methods' `denseFirst` and `denseRows`.)
 const _DENSE_FIRST = 48
 const _DENSE_ROWS = 256
 
@@ -192,10 +193,11 @@ function _mergedPoint(q::Quadratic{T};
             return _ruleSpanPoint(q, wall; amplification, method)
         return _rulePoint(q; held, amplification, method)
     end
-    _heldApart(q) && return :parts
+    limits = _mergedLimits(method)
+    _heldApart(q, limits) && return :parts
     free = _directionCount(q)
     stored = _storedColumns(q)
-    if 0 < free <= _DENSE_FIRST && (free <= stored || wall !== nothing)
+    if 0 < free <= limits.denseFirst && (free <= stored || wall !== nothing)
         # (A quadratic on a device with a wall's span is on the host here.)
         point = _isOnDevice(q) ? _hostPoint(q, _densePoint) :
                 _densePoint(q; wall, amplification, method)
@@ -214,21 +216,22 @@ function _mergedPoint(q::Quadratic{T};
         _overRows(q, pointwise.factor.d)
     pointwise === nothing || (setup = _inFactorBasis(setup, pointwise))
     point = _factoredPoint(setup, d, W, f; amplification, from, form,
-                           pointwise)
+                           pointwise,
+                           most = min(length(d) ÷ 2, limits.raisedRows))
     densely()::Union{Nothing, Symbol, _DensePoint, _HostPoint} =
         _isOnDevice(q) ? _hostPoint(q, _densePoint) : _densePoint(q)
     if point === :dense
-        point = free <= _DENSE_ROWS ? densely() : nothing
+        point = free <= limits.denseRows ? densely() : nothing
         # (Where the dense solve does not take it: the factored form with
         # as many rows raised as it takes, while the rows are few enough
         # for that to cost little, twice the limit on the raised rows; and
         # beyond them the merged solve declines, :raised, since the raised
         # rows' systems grow with the cube of their number.)
         point === nothing &&
-            (point = q.n <= 2 * _GUARD_LIMITS.raised ?
+            (point = q.n <= 2 * limits.raisedRows ?
                      _factoredPoint(setup, d, W, f; amplification, from,
                                     form, pointwise, most = q.n) : :raised)
-    elseif point === :unsupported && 0 < free <= _DENSE_ROWS
+    elseif point === :unsupported && 0 < free <= limits.denseRows
         # (No entry of the diagonal is positive: nothing to factor about.)
         point = something(densely(), :unsupported)
     end
@@ -282,6 +285,7 @@ end
 # rows by all its columns. By measurement (`_heldApart`): the largest
 # power of two under the shapes measured at 12 and 13 times the bordered
 # systems' time, and the ratio that two parts alike do not reach.
+# (The defaults of the direct methods' `heldTerms` and `heldEntries`.)
 const _HELD_LIMITS = (; terms = 2^24, entries = 2)
 
 # Whether q, whose blocks are one set (`_solveComponents`), is held to
@@ -312,12 +316,13 @@ const _HELD_LIMITS = (; terms = 2^24, entries = 2)
 # merged logic with the equalities in their border (developer notes §9,
 # "The merged solve by its sizes", *What is open*). The structure alone is
 # read, so that the answer is the same wherever q's arrays are.
-function _heldApart(q::Quadratic)::Bool
+function _heldApart(q::Quadratic,
+                    limits::NamedTuple = _mergedLimits(nothing))::Bool
     _hasEqualities(q) || return false
     groups = q.lowRank
     ranks = [size(group.U, 2) for group in groups]
     entries = Float64(q.n) * sum(ranks)
-    entries * sum(ranks) > _HELD_LIMITS.terms || return false
+    entries * sum(ranks) > limits.heldTerms || return false
     supports = _groupSupports(q)
     sets, loose = _blockComponents(
         q, [group.hard ? Int[] : support
@@ -343,8 +348,21 @@ function _heldApart(q::Quadratic)::Bool
         end
     end
     apart = sum(Float64(rows[c]) * columns[c] for c in eachindex(sets))
-    return entries > _HELD_LIMITS.entries * apart
+    return entries > limits.heldEntries * apart
 end
+
+# The merged solve's limits as a method gives them, its options
+# `raisedRows`, `denseFirst`, `denseRows`, `heldTerms` and `heldEntries`
+# (`DirectEigen`'s `raisedRows` is its search's own, of the points on one
+# factor of the columns: `_eigenPoints`); and their defaults where a caller
+# names no method.
+_mergedLimits(method::Union{DirectSolve, InertiaCount})::NamedTuple =
+    (; method.raisedRows, method.denseFirst, method.denseRows,
+     method.heldTerms, method.heldEntries)
+_mergedLimits(::Nothing)::NamedTuple =
+    (; raisedRows = _GUARD_LIMITS.raised, denseFirst = _DENSE_FIRST,
+     denseRows = _DENSE_ROWS, heldTerms = Float64(_HELD_LIMITS.terms),
+     heldEntries = Float64(_HELD_LIMITS.entries))
 
 # The point of a quadratic whose blocks fall into the sets `parts`: each
 # set's own quadratic (the other blocks at zero, which they are for it)

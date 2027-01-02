@@ -22,17 +22,20 @@ end
 # below its least entry, and nothing is computed); the point's own
 # certificate (`_countModel`, `_modelCount`); and where that leaves the
 # count open, the quadratic formed densely in the wide type where its
-# subspace is small enough (`_DENSE_ROWS`), or for a shift the point at the
-# shifted diagonal (`_shiftedCount`). `amplification`: the bound of a point
-# made for a shift.
+# subspace is small enough (the limits' `denseRows`), or for a shift the
+# point at the shifted diagonal (`_shiftedCount`). `amplification`: the
+# bound of a point made for a shift; `limits`: the merged solve's, as the
+# caller's method has them (`_mergedLimits`).
 function _pointCounter(point::_FactoredPoint, q::Quadratic;
-                       amplification::Real = 16)::Function
+                       amplification::Real = 16,
+                       limits::NamedTuple = _mergedLimits(nothing)
+                       )::Function
     q = _workingQuadratic(q)
     free = _directionCount(q)
     floor = _definiteFloor(point, q)
     model, dense = Ref{Any}(missing), Ref{Any}(missing)
     function densely(σ::Real)::Union{Nothing, _Count}
-        free <= _DENSE_ROWS || return nothing
+        free <= limits.denseRows || return nothing
         if dense[] === missing
             host = _isOnDevice(q) ? _movedTo(eltype(q)[], q) : q
             made = _densePoint(host; conditioned = false)
@@ -53,7 +56,8 @@ function _pointCounter(point::_FactoredPoint, q::Quadratic;
         further === nothing ||
             (further = _Count(further.value, further.low, further.high, 1))
         further === nothing && !iszero(σ) &&
-            (further = _shiftedCount(point, σ; amplification))
+            (further = _shiftedCount(point, σ; amplification,
+                                     limits.raisedRows))
         return something(further, found, open)
     end
     return counted
@@ -296,12 +300,14 @@ _hasCountModel(point::_FactoredPoint)::Bool =
 # rounding of its own size, over its entry of D̂). Nothing where no point is
 # made there or its certificate says none.
 function _shiftedCount(point::_FactoredPoint{T, RealT}, σ::Real;
-                       amplification::Real = 16
+                       amplification::Real = 16,
+                       raisedRows::Integer = _GUARD_LIMITS.raised
                        )::Union{Nothing, _Count} where {T, RealT}
     point.pointwise === nothing || return nothing
     shifted = point.d .- RealT(σ)
     at = _factoredPoint(point.setup, shifted, point.small.W, point.f;
-                        amplification, form = point.form)
+                        amplification, form = point.form,
+                        most = min(length(shifted) ÷ 2, raisedRows))
     at isa Symbol && return nothing
     rounding = _unitRoundoff(RealT) * (1 + 1e-6) *
                Float64(maximum(abs.(shifted) ./ at.d̂))

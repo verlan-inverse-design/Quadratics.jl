@@ -423,10 +423,12 @@ _sameSetup(a::DirectSolve, b::DirectSolve)::Bool =
     a.ruleIterations == b.ruleIterations &&
     a.ruleSchurLimit == b.ruleSchurLimit &&
     a.merged == b.merged &&
-    # (A merged setup's point is made by these two as well, its rule point
-    # keeping the method of its solves; a bordered setup by neither.)
+    # (A merged setup's point is made by these as well, the merged solve's
+    # limits among them, its rule point keeping the method of its solves; a
+    # bordered setup by none of them.)
     (!a.merged || (a.amplification == b.amplification &&
-                   a.ruleRefinementSteps == b.ruleRefinementSteps))
+                   a.ruleRefinementSteps == b.ruleRefinementSteps &&
+                   _mergedLimits(a) == _mergedLimits(b)))
 # (A setup of conjugate gradients with the span, kept by a method `a`,
 # serves a method `b` of the same preconditioner and deflation whose
 # tolerance is no tighter: the span's own solve is as accurate as b asks.)
