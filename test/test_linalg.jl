@@ -458,6 +458,75 @@ DEBUGGING &&
     end
 end
 
+DEBUGGING &&
+@testset "a Gram matrix of columns in twice the precision" begin
+    # VᴴX for V and X both in twice the working precision is the sums of V's
+    # two words with X, in the same three words and rounded once
+    # (`_addTwiceAdjoint!`, developer notes §9, "A Gram matrix in twice the
+    # precision"): within a unit of 2⁻¹⁰⁶ of |V|ᵀ|X|, for columns whose
+    # terms cancel in it (what a projection leaves beside V's span), for
+    # views of the rows, with α and β, with the rows in one block or in
+    # several, and into an array that is V's own; for complex columns by
+    # their real and imaginary parts, within √2 units. An adjoint that the
+    # sums do not take goes by the backend's loops.
+    rng = Xoshiro(24)
+    unit = big(2.0)^-106
+    wide(M) = Twice64.(M) .+ Twice64(1e-17) .* randn(rng, size(M))
+    off(got, exact, terms) = maximum(abs.(big.(got) .- exact) ./ terms) / unit
+    for (n, K) in ((21, 14), (81, 12), (700, 6), (3000, 2))
+        V, X = wide(randn(rng, n + 3, K)), wide(randn(rng, n + 3, K + 1))
+        X .-= V * (Twice64.(Float64.(V' * X)) ./ Twice64(n))
+        C = wide(randn(rng, K, K + 1))
+        @test (n > 100) == (n * K > Quadratics._ADJOINT_ENTRIES)
+        for (rowsV, rowsX) in ((1:n+3, 1:n+3), (2:n+1, 3:n+2)),
+            (α, β) in ((1, 0), (-0.5, 0.25))
+            Vr, Xr = view(V, rowsV, :), view(X, rowsX, :)
+            exact = α .* (big.(Vr)' * big.(Xr)) .+ β .* big.(C)
+            terms = abs.(big.(Vr))' * abs.(big.(Xr)) .+ abs.(big.(C))
+            into = iszero(β) ? fill(Twice64(NaN), size(C)) : copy(C)
+            got = multiply!(JuliaBackend(), into, Vr', Xr, α, β)
+            @test got === into
+            @test off(got, exact, terms) <= 1
+            @test multiply!(JuliaBackend(), copy(C), transpose(Matrix(Vr)),
+                            Matrix(Xr), α, β) == got
+        end
+        @test multiply(V', X) == multiply!(JuliaBackend(), copy(C), V', X,
+                                           1, 0)
+    end
+    # Complex columns: each part of the product is two products of real
+    # parts in the same three words, for the adjoint and for the transpose.
+    wideComplex(n, k) =
+        complex.(wide(randn(rng, n, k)), wide(randn(rng, n, k)))
+    for (n, K) in ((21, 14), (700, 6)), op in (adjoint, transpose)
+        V, X = wideComplex(n, K), wideComplex(n, K + 1)
+        C = wideComplex(K, K + 1)
+        for (α, β) in ((1, 0), (-0.5, 0.25))
+            exact = α .* (op(big.(V)) * big.(X)) .+ β .* big.(C)
+            terms = abs.(big.(V))' * abs.(big.(X)) .+ abs.(big.(C))
+            into = iszero(β) ? fill(Complex{Twice64}(NaN), size(C)) : copy(C)
+            got = multiply!(JuliaBackend(), into, op(V), X, α, β)
+            @test got === into
+            @test off(got, exact, terms) <= 1.5
+            @test multiply!(JuliaBackend(), copy(C), op(view(V, 1:n, :)),
+                            view(X, 1:n, :), α, β) == got
+        end
+    end
+    # Into V's own array, which is read before it is written.
+    V, X = wide(randn(rng, 5, 5)), wide(randn(rng, 5, 5))
+    apart = multiply!(JuliaBackend(), zeros(Twice64, 5, 5), V', X, 1, 0)
+    @test multiply!(JuliaBackend(), V, copy(V)', X, 1, 0) == apart
+    V = wide(randn(rng, 5, 5))
+    apart = multiply!(JuliaBackend(), zeros(Twice64, 5, 5), V', X, 1, 0)
+    @test multiply!(JuliaBackend(), V, V', X, 1, 0) == apart
+    # More rows of the adjoint than the sums take in one piece: the loops.
+    p = Quadratics._TWICE_ROWS + 1
+    V, X = wide(randn(rng, 2, p)), wide(randn(rng, 2, 1))
+    @test multiply!(JuliaBackend(), zeros(Twice64, p, 1), V', X, 1, 0) ==
+          multiply!(JuliaBackend(), zeros(Twice64, p, 1), Matrix(V'), X, 1, 0)
+    @test_throws DimensionMismatch multiply!(
+        JuliaBackend(), zeros(Twice64, 5, 2), V', zeros(Twice64, 3, 2), 1, 0)
+end
+
 @testset "a largest eigenvalue as a proven bound" begin
     # Past the order `_PROVEN_ORDER` a Gram matrix's norm is a bound on its
     # largest eigenvalue that a factorization proves, at most 64 p ε above
