@@ -206,6 +206,11 @@ function closePair(rng, T; m = 8, δ = 1e-8, κ = 0.0)
                             one(RealT), zeros(RealT, m))))
 end
 
+# The eigenvalues of A (on the equalities' directions) that a bracket is
+# held to: computed far above T's precision (`exactly`), since a bracket in
+# BigFloat is narrower than a reference at BigFloat's own precision is right.
+exactValues(qc, T) = exactly(() -> heldReference(qc).values, T)
+
 # What a check beside rule parts says of λ_min, `values` the eigenvalues of
 # A (on the equalities' directions) in BigFloat: its bracket holds the least
 # and its λ, and where the lower end is the enclosure's it is no wider than
@@ -229,7 +234,7 @@ end
     methods = (DirectEigen(T), ShiftInvertDavidson(T))
     for shape in RULE_SHAPES, shift in (0.0, 8.0)
         qc = ruleQuadratic(rng, T; shape..., shift)
-        q, values = B.to(qc), heldReference(qc).values
+        q, values = B.to(qc), exactValues(qc, T)
         for method in methods
             check = definiteCheck(q; method)
             @test check.status === :converged
@@ -246,23 +251,31 @@ end
     # beside rule parts: the Ritz values of a vector at hand.
     qc = ruleQuadratic(rng, T; extra = sizes ->
         [Equalities(rnd(rng, T, sum(sizes), 2), rnd(rng, T, 2))])
-    ref = heldReference(qc)
+    ref = exactly(() -> heldReference(qc), T)
     w = T.(ref.vectors[:, 1])
     ritz = Quadratics._ritzValues(qc, w)
     @test abs(only(ritz.θ) - first(ref.values)) <= ritz.allowance +
           (ε(T) * maximum(abs, ref.values))^2 * 1e6
     @test ritz.ρ <= 1e3 * ε(T) * maximum(abs, ref.values)
     # Two eigenvalues 1e-8 apart and together: where no count finds one
-    # alone, the lower end is counted.
+    # alone, the lower end is counted. `DirectEigen`'s search closes it to
+    # the method's resolution. `ShiftInvertDavidson`'s start is an
+    # eigenvector already where the two are together (block 3's entry is
+    # the least eigenvalue to the bit): the iteration adds no direction to
+    # it and ends before a closing count, on the count of its first shift,
+    # which `minimumMargin` places below the Ritz value, in every type.
     for δ in (1e-8, 0.0)
         qc = closePair(rng, T; δ)
-        q, values = B.to(qc), heldReference(qc).values
+        q, values = B.to(qc), exactValues(qc, T)
         for method in methods
             check = definiteCheck(q; method)
             enclosure = enclosureChecks(check, values, T)
             δ == 0 && @test enclosure.lower === :counted
+            onFirstShift = method isa ShiftInvertDavidson && δ == 0
+            reach = onFirstShift ? 2 * method.minimumMargin :
+                    1e6 * method.tolerance
             @test first(values) - first(check.bracket) <=
-                  1e6 * method.tolerance * maximum(abs, values)
+                  reach * maximum(abs, values)
         end
     end
 end
@@ -275,11 +288,11 @@ end
     # and a count there is one just below σ. (The factor group leaves them
     # alone; it gives the block a column to solve for, where the
     # factorization finds itself singular.)
-    r = RealT(-1.3)
-    d = exactly(T) do
-        first(d for d in (RealT(0.1) * (1 + RealT(k) / 64) for k in 0:63)
-              if big(r) + big(d) < big(r + d))
-    end
+    # (r and d with every digit of their type, so that the sum rounds in a
+    # wide type as well, at the working precision; the sum itself exactly.)
+    r = RealT(-13) / 10
+    d = first(d for d in (RealT(1) / 10 * (1 + RealT(k) / 64) for k in 0:63)
+              if exactly(() -> big(r) + big(d), T) < big(r + d))
     σ = r + d
     R = Matrix{T}(Diagonal(RealT[r, r, 0.5, 0.75]))
     qc = Quadratic{T}(7; D = RealT[d, d, 0, 0, 1e3, 2e3, 3e3],
@@ -309,7 +322,7 @@ end
     # within the norm's bound is certain.
     qc, _ = reportingRule(ruleQuadratic(Xoshiro(506), T;
                                         first(RULE_SHAPES)...); error = 1.0)
-    q, values = B.to(qc), heldReference(qc).values
+    q, values = B.to(qc), exactValues(qc, T)
     check = definiteCheck(q; method = DirectEigen(T))
     @test check.details.enclosure.lower === :bound
     @test check.details.enclosure.margin === nothing
@@ -326,7 +339,7 @@ end
     rng = Xoshiro(505)
     for shape in RULE_SHAPES[1:3], shift in (0.0, 8.0)
         qc, made = reportingRule(ruleQuadratic(rng, T; shape..., shift))
-        q, values = B.to(qc), heldReference(qc).values
+        q, values = B.to(qc), exactValues(qc, T)
         empty!(made)
         check = definiteCheck(q; method = DirectEigen(T))
         # The search steers by counts that take the rule as exact (a search

@@ -148,12 +148,15 @@ _storedRitz(systems::_ShiftedSystems, w::AbstractVecOrMat)::NamedTuple =
 # products in it where they can be had, `_wideProducts`, and in the working
 # precision otherwise). The allowance is one sum's rounding, as the wall's
 # parts take it (`_wallParts`): in the wide type at ‖A‖'s bound, and where a
-# rule's products are the working precision's, in that at the rule parts'.
+# rule's products are the working precision's, in that at the rule parts'
+# (its ε taken outside the wide computations: BigFloat's is that of the
+# precision in force).
 function _ruleRitzValues(q::Quadratic{T}, w::AbstractVecOrMat;
                          normA::Real = normBound(q), norms = nothing
                          )::NamedTuple where {T}
     own = _ownEqualities(q)
     none, bare = zeros(T, q.n), _explicitPart(q)
+    working = eps(real(T))
     return _extended(real(T)) do
         X = extendedType(T).(reshape(w, q.n, :))
         V = first(columnQR(_onOwn(own, X)))
@@ -164,7 +167,7 @@ function _ruleRitzValues(q::Quadratic{T}, w::AbstractVecOrMat;
         terms = 8 * (q.n + (own === nothing ? 0 : size(own.gram, 1)) + 10)
         allowance = terms * eps(real(eltype(V))) * normA
         all(term -> _wideProducts(term.rule), q.rules) || (allowance +=
-            terms * eps(real(T)) * _rulesNormBound(q; norms))
+            terms * working * _rulesNormBound(q; norms))
         (; θ = sort(hermitianEigenvalues(JuliaBackend(), S)),
          ρ = norm(AV .- multiply(V, S)), allowance = allowance * size(V, 2))
     end
