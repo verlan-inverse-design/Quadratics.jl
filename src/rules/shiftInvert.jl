@@ -182,6 +182,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     # the converged vector.
     steered, enclosed = RealT(-Inf), nothing
     marginFactor = one(RealT)           # doubled where a shift failed
+    stalled = false                     # the last pass added no direction
     # After a closing count found an eigenvalue below the iteration's, the
     # next direction solves from a random right-hand side below it, and the
     # shifts bisect the counted bracket from DirectEigen's lower bound.
@@ -315,9 +316,21 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         added = size(V, 2)
         V, AV = _appendDirections(q, V, AV, t, cost)
         if size(V, 2) == added
-            status = :stagnated
-            break
+            # No direction added, so θ₁ cannot move, which is what the
+            # closing waits for: where the counts close and the residual
+            # meets the tolerance, one more pass takes the closing (a start
+            # that is an eigenvector already ends here at its first pass).
+            # Anywhere else, and after that pass, the iteration has
+            # stagnated.
+            closes = shift.counted && rnorm <= target && θ[1] < upper
+            if stalled || !closes || iterations == method.maxIterations
+                status = :stagnated
+                break
+            end
+            stalled = true
+            continue
         end
+        stalled = false
     end
     if !fresh
         Au = applyA(q, u)
