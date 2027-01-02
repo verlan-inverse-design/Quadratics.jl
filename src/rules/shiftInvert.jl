@@ -137,12 +137,30 @@ ShiftInvertDavidson(T::Type{<:Number} = Float64;
                         smallPivot)
 
 # `given`: the quadratic whose solved form q is, which the closing's
-# bracket is read from (`_storedRitz`).
+# bracket is read from (`_storedRitz`). `restricted`: the restricted
+# quadratic of a q held to equalities beside rule parts, where a caller
+# keeps it (a Lagrangian's evaluation slot).
 function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
-                        warmStart, rng, workspace::Workspace;
+                        warmStart, rng, workspace::Workspace,
+                        restricted::Union{Nothing, _Restricted} = nothing;
                         given::Quadratic = q)::EigenResult where {T}
+    # Held to equalities beside rule parts: on the restricted quadratic
+    # (src/solve/restricted.jl), as the methods by products hold them, since
+    # the coupled systems do not hold the equalities' columns. That check
+    # comes back here with the restricted quadratic for q, which has none.
+    q.rules !== nothing && _hasEqualities(q) &&
+        return _heldCheck(method, q, warmStart, rng, workspace, restricted)
     RealT = real(T)
     systems = _ShiftedSystems(q, method, workspace)
+    # Held to equalities without rule parts: the shifted systems hold the
+    # equalities' columns, as DirectEigen's do, so that their counts and
+    # solves are those of A on the directions of S (developer notes §6,
+    # "Equalities"), and the iteration stays on the directions: its basis,
+    # its products and with them the residuals are taken onto them
+    # (`projector`, nothing without equalities).
+    projector = _equalityProjector(q)
+    product(X)::AbstractMatrix =
+        _ontoEqualities!(applyA(q, X), projector, false)
     normA = systems.normA
     target = RealT(method.tolerance) * normA       # in the problem's precision
     scale = systems.dMax
@@ -174,8 +192,8 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         warmStart, blockSize = start.w, 1
         ruleVector = get(start.details, :ruleVector, nothing)
     end
-    V = _shiftInvertStart(q, blockSize, warmStart, rng)
-    AV = applyA(q, V)
+    V = _shiftInvertStart(q, blockSize, warmStart, rng, projector)
+    AV = product(V)
     cost.products += size(V, 2)
     shift = nothing                     # the current shift and its systems
     lower, upper = RealT(-Inf), RealT(Inf)   # the counts' bracket
@@ -218,7 +236,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         # an eigenvalue lies below the iteration's.
         if rnorm <= target && θ[1] < upper && settled
             # Confirmed with a fresh product, which the reported λ uses.
-            Au = applyA(q, u)
+            Au = product(u)
             cost.products += 1
             fresh = true
             λ = _rayleighQuotient(u, Au)
@@ -237,10 +255,10 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                     (shift = _shiftSystems(systems, method, _shiftTarget(
                         method, θ, rnorm, scale, marginFactor), cost))
                 closing = _structuredQuotient(shift, q, u, systems.workspace,
-                                              cost)
+                                              cost, projector)
                 if closing !== nothing
                     u, λ = closing
-                    Au = applyA(q, u)
+                    Au = product(u)
                     cost.products += 1
                     rnorm = RealT(norm(Au .- λ .* u))
                 end
@@ -311,12 +329,14 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
             shift = nothing
             continue
         end
+        # (A held system's solution lies on the directions, to its rounding.)
+        _ontoEqualities!(t, projector, false)
         if size(V, 2) + 1 > method.basisSize
             keep = _onDeviceOf(V, C[:, 1:min(method.restartSize, size(C, 2))])
             V, AV = multiply(V, keep), multiply(AV, keep)
         end
         added = size(V, 2)
-        V, AV = _appendDirections(q, V, AV, t, cost)
+        V, AV = _appendDirections(q, V, AV, t, cost, projector)
         if size(V, 2) == added
             # No direction added, so θ₁ cannot move, which is what the
             # closing waits for: where the counts close and the residual
@@ -335,7 +355,7 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
         stalled = false
     end
     if !fresh
-        Au = applyA(q, u)
+        Au = product(u)
         cost.products += 1
         λ = _rayleighQuotient(u, Au)
     end
@@ -361,6 +381,11 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     end
     negativeCount = lower >= 0 ? 0 : nothing
     coreRank = systems.coreRank[] >= 0 ? systems.coreRank[] : nothing
+    # (Held to equalities: what the vector is off them, as the direct check
+    # and the checks on the restricted quadratic report it.)
+    projector === nothing ||
+        (bounds = (; bounds...,
+                   equalityError = _equalityError(u, projector, false)))
     return EigenResult(λ, vec(u), residual, status, iterations,
                        cost.products, negativeCount,
                        systems.factorizationError[], coreRank,
@@ -401,13 +426,27 @@ end
 
 # The start: the warm start, each rule's witnesses on its block's rows, and
 # random vectors, to the block size, orthonormal (a larger warm start is
-# kept whole, up to n).
-function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart,
-                           rng)::AbstractMatrix where {T}
+# kept whole, up to n). With `projector`, that of q's equalities, the warm
+# start's part on the directions of S and random vectors taken onto them,
+# to the block size or as many as there are directions.
+function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart, rng,
+                           projector = nothing)::AbstractMatrix where {T}
     proto = _prototype(q)
-    target = min(blockSize, q.n)
+    target = min(blockSize, _directionCount(q))
     X = warmStart === nothing ? _zerosLike(proto, T, q.n, 0) :
-        _orthonormalize(_copyAs(T, _asMatrix(warmStart)))
+        _orthonormalize(_ontoEqualities!(_copyAs(T, _asMatrix(warmStart)),
+                                         projector, false))
+    if projector !== nothing
+        # (As `_randomFill`, each fill taken onto the directions first.)
+        for attempt in 1:5
+            size(X, 2) >= target && break
+            drawn = _ontoEqualities!(
+                _randomBlock(rng, proto, T, q.n, target - size(X, 2)),
+                projector, false)
+            X = hcat(X, _orthonormalize(_projectOut(drawn, X)))
+        end
+        return X
+    end
     for term in something(q.rules, ())
         size(X, 2) >= target && break
         length(term.blocks) == 1 || continue    # a rule's witnesses: one field
@@ -560,12 +599,16 @@ _solveError(::_BorderedSystem)::Float64 = 0.0
 
 # The unit vector y/‖y‖ and its Rayleigh quotient σ + Re(yᴴu)/‖y‖² for
 # (A − σ)y = u, solved exactly at the shift (the counted regime), without a
-# product with A; nothing where the solve fails.
+# product with A; nothing where the solve fails. Held to equalities
+# (`projector`), u and y lie on the directions of S and the solve is the
+# held system's, P(A − σ)y = u, for which the quotient is the same: yᴴu is
+# yᴴ(A − σ)y there.
 function _structuredQuotient(shift::NamedTuple, q::Quadratic, u::AbstractMatrix,
-                             workspace::Workspace,
-                             cost::_ShiftInvertCost)::Union{Nothing, Tuple}
+                             workspace::Workspace, cost::_ShiftInvertCost,
+                             projector = nothing)::Union{Nothing, Tuple}
     y = _shiftInvertSolve(shift, q, u, workspace, cost)
     y === nothing && return nothing
+    _ontoEqualities!(y, projector, false)
     RealT = real(eltype(u))
     ν = RealT(norm(y))
     (isfinite(ν) && ν > 0) || return nothing
@@ -764,17 +807,19 @@ end
 
 # V and AV with the directions t appended, orthonormal against V (none when
 # they depend on it numerically: the step has stagnated), and their products
-# counted.
+# counted, taken onto the directions of q's equalities where it is held to
+# some (`projector`).
 function _appendDirections(q::Quadratic, V::AbstractMatrix, AV::AbstractMatrix,
-                           t::AbstractMatrix,
-                           cost::_ShiftInvertCost)::Tuple
+                           t::AbstractMatrix, cost::_ShiftInvertCost,
+                           projector = nothing)::Tuple
     # Its further passes: none at the default tolerances; in Float32
     # below its resolution one on 54 to 70% of the expansions, never two
     # (developer notes §11).
     new = _orthonormalAgainst(V, t)
     size(new, 2) == 0 && return V, AV
     cost.products += size(new, 2)
-    return hcat(V, new), hcat(AV, applyA(q, new))
+    return hcat(V, new),
+           hcat(AV, _ontoEqualities!(applyA(q, new), projector, false))
 end
 
 # The Ritz vector u = Vc and its product Au = (AV)c, scaled to a unit u: a

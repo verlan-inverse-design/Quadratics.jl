@@ -443,6 +443,10 @@ _holdsEqualities(::Union{DirectSolve, DirectEigen, InertiaCount})::Bool = true
 # src/solve/restricted.jl.)
 _holdsEqualities(::Union{ConjugateGradient, PreconditionedLanczos,
                          SplitLanczos, CarriedSplit})::Bool = true
+# (The shift-and-invert Davidson: in the shifted systems that it shares with
+# the direct check, and beside rule parts through the restricted quadratic,
+# src/rules/shiftInvert.jl.)
+_holdsEqualities(::ShiftInvertDavidson)::Bool = true
 # (The check on the wall's complement, through its inner check; with the
 # wall's span, a quadratic with equalities of its own takes it on S:
 # src/wallComplement.jl.)
@@ -457,7 +461,8 @@ _holdsEqualities(method::WallComplement)::Bool =
 # columns.
 _holdsEqualitiesBesideRules(::Any)::Bool = false
 _holdsEqualitiesBesideRules(::Union{ConjugateGradient, PreconditionedLanczos,
-                                    SplitLanczos, CarriedSplit})::Bool = true
+                                    SplitLanczos, CarriedSplit,
+                                    ShiftInvertDavidson})::Bool = true
 _holdsEqualitiesBesideRules(method::WallComplement)::Bool =
     _holdsEqualitiesBesideRules(method.inner)
 # (The merged solve has the equalities' columns in the border of the rule
