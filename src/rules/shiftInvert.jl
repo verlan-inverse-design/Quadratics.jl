@@ -137,19 +137,28 @@ ShiftInvertDavidson(T::Type{<:Number} = Float64;
                         smallPivot)
 
 # `given`: the quadratic whose solved form q is, which the closing's
-# bracket is read from (`_storedRitz`). `restricted`: the restricted
-# quadratic of a q held to equalities beside rule parts, where a caller
-# keeps it (a Lagrangian's evaluation slot).
+# bracket is read from (`_storedRitz`). `wall`: the wall's span (n × K,
+# checked: `_checkWall`), whose least Ritz vector starts the iteration
+# beside the warm start (`_spanStart`); the span is not eliminated.
+# `restricted`: the restricted quadratic of a q held to equalities beside
+# rule parts, where a caller keeps it (a Lagrangian's evaluation slot).
 function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
                         warmStart, rng, workspace::Workspace,
                         restricted::Union{Nothing, _Restricted} = nothing;
-                        given::Quadratic = q)::EigenResult where {T}
+                        given::Quadratic = q,
+                        wall::Union{Nothing, AbstractMatrix} = nothing
+                        )::EigenResult where {T}
     # Held to equalities beside rule parts: on the restricted quadratic
     # (src/solve/restricted.jl), as the methods by products hold them, since
     # the coupled systems do not hold the equalities' columns. That check
-    # comes back here with the restricted quadratic for q, which has none.
-    q.rules !== nothing && _hasEqualities(q) &&
-        return _heldCheck(method, q, warmStart, rng, workspace, restricted)
+    # comes back here with the restricted quadratic for q, which has none,
+    # and with the span's vector in its start.
+    if q.rules !== nothing && _hasEqualities(q)
+        start, spanProducts = _spanStart(q, warmStart, wall,
+                                         _equalityProjector(q))
+        held = _heldCheck(method, q, start, rng, workspace, restricted)
+        return _withCounts(held, 0, spanProducts)
+    end
     RealT = real(T)
     systems = _ShiftedSystems(q, method, workspace)
     # Held to equalities without rule parts: the shifted systems hold the
@@ -167,6 +176,8 @@ function _definiteCheck(method::ShiftInvertDavidson, q::Quadratic{T},
     # The rounding of a Rayleigh quotient and of a count near λ.
     rounding(λ) = 10 * eps(RealT) * max(abs(λ), scale)
     cost = _ShiftInvertCost()
+    warmStart, spanProducts = _spanStart(q, warmStart, wall, projector)
+    cost.products += spanProducts
 
     # Started by another method: its vector alone starts the basis, so that
     # the first margin is its residual rather than a gap to a random vector.
@@ -457,6 +468,27 @@ function _shiftInvertStart(q::Quadratic{T}, blockSize, warmStart, rng,
         X = hcat(X, _orthonormalize(_projectOut(embedded, X)))
     end
     return _randomFill(X, rng, proto, T, q.n, target)
+end
+
+# The warm start with the least Ritz vector of the wall's span beside it,
+# and the products with A that it took (the span's K columns'); the warm
+# start itself, as a matrix, without a span. Where the quadratic stands at a
+# wall, the span that a caller's solve eliminated holds most of the least
+# eigenvector (the walled search starts from the span's Ritz value,
+# `_wallCheck`), and with it the iteration took a third fewer shifts at the
+# dual solves' checks (developer notes §9). On the directions of q's
+# equalities (`projector`), on which the span's basis is taken
+# (`_wallBasis`, which refuses columns that are not independent there).
+function _spanStart(q::Quadratic{T}, warmStart, wall,
+                    projector)::Tuple{Union{Nothing, AbstractMatrix},
+                                      Int} where {T}
+    warm = warmStart === nothing ? nothing : _asMatrix(warmStart)
+    wall === nothing && return warm, 0
+    Z = _wallBasis(q, wall, projector)
+    θ, Y = _rayleighRitz(Z, _ontoEqualities!(applyA(q, Z), projector, false))
+    least = multiply(Z, _onDeviceOf(Z, Y[:, 1:1]))
+    return warm === nothing ? least : hcat(_copyAs(T, warm), least),
+           size(Z, 2)
 end
 
 # The closing count of the counted regime: the bracket (λ − δ, λ) for the
