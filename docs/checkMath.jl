@@ -20,7 +20,11 @@
 # emphasis or a link's text (*… $`…`$*), and the code form's opening then pairs
 # with the paragraph's next `$ and swallows what lies between; something after
 # the span, if only a period, mends it. A $ closing a plain span right before a
-# backtick is read as the opening of a code form. GitHub's page script refuses
+# backtick is read as the opening of a code form, and the code form ends on the
+# line where it opens. Inside a list item GitHub shows a fenced math block as
+# code as soon as an item of the list holds inline math, so a displayed formula
+# there is the code form in display style on a line of its own
+# ($`\displaystyle …`$). GitHub's page script refuses
 # a formula that holds one of a few macros (`refusedMacros`), and typesets only
 # so much math on a page (`pageBudget`), so a long document is split into pages
 # at its headings. test/test_manual.jl runs this check on the manual and the
@@ -131,6 +135,9 @@ function findings(text::AbstractString)::Vector{NamedTuple}
     found = NamedTuple[]
     for s in formulas(text)
         reason = macroTrouble(s)
+        if reason === nothing && s.form === :fenced
+            reason = fenceTrouble(text, s)
+        end
         if reason === nothing && s.form in (:inline, :code)
             reason = delimiterTrouble(text, s)
         end
@@ -250,12 +257,24 @@ function macroTrouble(s::NamedTuple)::Union{String, Nothing}
     return nothing
 end
 
+# Why GitHub would show a fenced math block as code: in a list item (an
+# indented fence) it does, where an item of the list holds inline math.
+function fenceTrouble(text::AbstractString,
+                      s::NamedTuple)::Union{String, Nothing}
+    text[s.first] == ' ' &&
+        return "a fenced math block in a list item, which GitHub shows as " *
+               "code beside inline math"
+    return nothing
+end
+
 # Why GitHub would not see a span's delimiters where they stand.
 function delimiterTrouble(text::AbstractString,
                           s::NamedTuple)::Union{String, Nothing}
     before = s.first > firstindex(text) ? text[prevind(text, s.first)] : '\n'
     closing = s.form === :code ? nextind(text, s.last) : s.last
     after = closing < lastindex(text) ? text[nextind(text, closing)] : '\n'
+    s.form === :code && '\n' in s.content &&
+        return "a code form over two lines"
     isspace(before) || before in "([`*" ||
         return "a \$ after '$before' opens no math"
     (isletter(after) || isdigit(after)) &&

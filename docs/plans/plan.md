@@ -22,9 +22,9 @@ The seven plans read in git (§8); what they held that was built is in the notes
 **The name.** The Shor bound is level one: the plain Lagrange dual of the QCQP, which photonic duality bounds already are. The climb above it is the **multiplier hierarchy**: its lifted constraints promote each constraint's Lagrange multiplier from a number to a low-degree polynomial in the field.
 
 - Write $`q_{j}(\mathbf x) = \tilde{\mathbf x}^{\dagger}\tilde{\mathbf A}_{j}\tilde{\mathbf x}`$ homogeneously, $\tilde{\mathbf x} = (1, \mathbf x)$, and lift with moment columns $`\tilde{\mathbf y}^{c} = b_{c}(\mathbf x)\,\tilde{\mathbf x}`$, where $\mathbf b = (1, \mathbf x^{\dagger}\mathbf w_{1}, \dots, \mathbf x^{\dagger}\mathbf w_{m})$ for chosen directions $\mathbf w_{1}, \dots, \mathbf w_{m}$. So $\tilde{\mathbf y}^{0} = \tilde{\mathbf x}$, and the field part of $\tilde{\mathbf y}^{c}$ is $\mathbf y^{w_{c}} = \mathbf x(\mathbf x^{\dagger}\mathbf w_{c})$, the moment matrix applied to the direction. The multipliers of $q_{j}$'s lifted copies form a Hermitian matrix $\boldsymbol\Psi_{j}$ of order $m + 1$, and at lifted points
-  ```math
-    \sum_{c,c'}(\boldsymbol\Psi_{j})_{cc'}\,\tilde{\mathbf y}^{c\dagger}\tilde{\mathbf A}_{j}\tilde{\mathbf y}^{c'} = p_{j}(\mathbf x)\,q_{j}(\mathbf x),\qquad p_{j} = \mathbf b^{\dagger}\boldsymbol\Psi_{j}\mathbf b ,
-  ```
+
+  $`\displaystyle \sum_{c,c'}(\boldsymbol\Psi_{j})_{cc'}\,\tilde{\mathbf y}^{c\dagger}\tilde{\mathbf A}_{j}\tilde{\mathbf y}^{c'} = p_{j}(\mathbf x)\,q_{j}(\mathbf x),\qquad p_{j} = \mathbf b^{\dagger}\boldsymbol\Psi_{j}\mathbf b ,`$
+
   so $\boldsymbol\Psi_{j}$ is the Gram matrix of $q_{j}$'s polynomial multiplier in the basis $\mathbf b$.
 - At $m = 0$, $\boldsymbol\Psi_{j}$ is the scalar multiplier and the bound is Shor's. The scattering constraints are equalities, so $\boldsymbol\Psi_{j}$ may be any Hermitian matrix; an inequality would need $\boldsymbol\Psi_{j}\succeq 0$, a sum-of-squares multiplier.
 - Verlan's solution-weighted constraints (its eqs. (12)–(13)) are entries of this sum: $`f^{w}_{j} = (\mathbf x^{\dagger}\mathbf w)q_{j}`$, $`f^{w}_{*j} = (\mathbf w^{\dagger}\mathbf x)q_{j}`$ and $`s^{wv}_{j} = (\mathbf x^{\dagger}\mathbf w)(\mathbf v^{\dagger}\mathbf x)q_{j}`$ are the $`(0, w)`$, $`(w, 0)`$ and $`(v, w)`$ pairings, the $`(c, c')`$ pairing being $`\tilde{\mathbf y}^{c\dagger}\tilde{\mathbf A}_{j}\tilde{\mathbf y}^{c'}`$. Moment columns carry Hermitian moments only, so all of them are proper.

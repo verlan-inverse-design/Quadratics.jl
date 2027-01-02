@@ -119,9 +119,7 @@ Three readings, each already in the package:
 - *An equality as a factor group whose core is infinite.* $`(\mathbf{M} + \tau\mathbf{F}\mathbf{F}^{\dagger})^{-1} = \mathbf{M}^{-1} - \tilde{\mathbf{F}}(\tau^{-1}\mathbf{I} + \tilde{\mathbf{G}})^{-1}\tilde{\mathbf{F}}^{\dagger}`$ tends to it as $\tau\to\infty$: the compression's way of holding `Equalities`, a core whose reciprocal is zero.
 - *The saddle-point system.* $`\mathbf{g} = (\mathbf{P}\mathbf{M}\mathbf{P})^{+}\mathbf{r}`$ solves
 
-  ```math
-  \begin{bmatrix}\mathbf{M} & \mathbf{F}\\ \mathbf{F}^{\dagger} & \mathbf{0}\end{bmatrix}\begin{bmatrix}\mathbf{g}\\ \mathbf{v}\end{bmatrix} = \begin{bmatrix}\mathbf{r}\\ \mathbf{0}\end{bmatrix},
-  ```
+  $`\displaystyle \begin{bmatrix}\mathbf{M} & \mathbf{F}\\ \mathbf{F}^{\dagger} & \mathbf{0}\end{bmatrix}\begin{bmatrix}\mathbf{g}\\ \mathbf{v}\end{bmatrix} = \begin{bmatrix}\mathbf{r}\\ \mathbf{0}\end{bmatrix},`$
 
   the constraint preconditioner of [KGW00]; and conjugate gradients on $`\mathbf{A}_{\mathcal{S}}`$ with $`\mathbf{M}_{\mathcal{S}}`$ are, in exact arithmetic, the projected preconditioned conjugate gradients of Gould, Hribar and Nocedal ([GHN01], Algorithm 2.2 with the projection (3.10)).
 
@@ -227,9 +225,7 @@ For $k$ vectors $\mathbf{Q}$ that span the lower edge there are two tools, and t
 - *Deflation* (§7, "Deflating a caller's space"; [SYEG00]) needs $\mathbf{Y}$ and $\mathbf{E}$ of the current operator, $k$ products at every operator: its coarse solve is part of the answer.
 - *A limited-memory preconditioner* [GST11],
 
-  ```math
-  \mathbf{H} = \big(\mathbf{I} - \mathbf{Q}\mathbf{E}^{-1}\mathbf{Y}^{\dagger}\big)\mathbf{M}_{\mathcal{S}}^{-1}\big(\mathbf{I} - \mathbf{Y}\mathbf{E}^{-1}\mathbf{Q}^{\dagger}\big) + \mathbf{Q}\mathbf{E}^{-1}\mathbf{Q}^{\dagger},
-  ```
+  $`\displaystyle \mathbf{H} = \big(\mathbf{I} - \mathbf{Q}\mathbf{E}^{-1}\mathbf{Y}^{\dagger}\big)\mathbf{M}_{\mathcal{S}}^{-1}\big(\mathbf{I} - \mathbf{Y}\mathbf{E}^{-1}\mathbf{Q}^{\dagger}\big) + \mathbf{Q}\mathbf{E}^{-1}\mathbf{Q}^{\dagger},`$
 
   is Hermitian positive definite for any pairs $(\mathbf{Q}, \mathbf{Y})$ with $\mathbf{E}\succ 0$. Pairs kept from an earlier operator are still a preconditioner, the earlier operator's, where a deflation by them would solve the wrong coarse system. A memory carried along a dual solve costs no product.
 
