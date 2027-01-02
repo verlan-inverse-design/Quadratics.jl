@@ -2,11 +2,14 @@
 # iteration on the block of active columns, the iteration with a deflation
 # space of a caller's directions, and their stops and certificates. The
 # set-up and its preconditioners are in preconditioners.jl, what a caller
-# keeps of a set-up in kept.jl, and the stiff columns held as equalities in
-# stiff.jl.
+# keeps of a set-up in kept.jl, the stiff columns held as equalities in
+# stiff.jl, and the solves that hold columns chunk by chunk in chunked.jl.
 
-# (A block plan is the direct methods', which conjugate gradients take only
-# for ‖A‖, normBound's factored term by its chunks, `_cgSetup`. A quadratic
+# (A block plan is the direct methods', which conjugate gradients take for
+# ‖A‖, normBound's factored term by its chunks, `_cgSetup`, and where they
+# hold columns, the stiff ones or with `complement` every one: then the
+# solve goes by the chunks of the plan given, or of the structure's own
+# without one, where nothing joins them, `split` (chunked.jl). A quadratic
 # held to equalities is solved through its restricted quadratic,
 # src/solve/restricted.jl, which comes back here as `held` with that
 # quadratic for q where the method holds its preconditioner to the
@@ -26,8 +29,15 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
                  wall = nothing,
                  kept::Union{Nothing, _CGKept} = nothing,
                  given::Quadratic = q)::SolveResult
+    split = all(isnothing, (deflation, held, wall, kept))
     if method.complement
         x, Y = W === nothing ? (X, nothing) : (nothing, X)
+        chunks = split ? _productChunks(q, given, plan) : nothing
+        if chunks !== nothing
+            solved = _chunkedSolves!(x, Y, chunks, method, q, W, workspace)
+            return something(solved[1], solved[2])
+        end
+        split = false                      # asked, and there are none
         through = held !== nothing ? :held :
                   _complementSolves!(x, Y, given, W, method, workspace;
                                      wall, deflation)
@@ -42,8 +52,15 @@ function _solve!(method::ConjugateGradient, q::Quadratic, X, W,
     _hasEqualities(q) &&
         return _heldSolve!(method, q, X, W, workspace; deflation, kept, given)
     # The stiff columns are held as equalities (`_stiffHeld`).
-    stiff, made = held === nothing ? _keptStiff!(kept, method, q, plan) :
-                                     (nothing, false)
+    stiff, made = held === nothing ?
+                  _keptStiff!(kept, method, q, plan; split, given) :
+                  (nothing, false)
+    if stiff !== nothing && haskey(stiff, :chunks)
+        x, Y = W === nothing ? (X, nothing) : (nothing, X)
+        solved = _chunkedSolves!(x, Y, stiff.chunks, method, q, W, workspace;
+                                 stiff.normA)
+        return something(solved[1], solved[2])
+    end
     stiff === nothing ||
         return _stiffHeldSolve!(X, stiff, method, q, W, workspace;
                                 deflation, countSetup = made,
@@ -63,7 +80,12 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
                      kept::Union{Nothing, _CGKept} = nothing,
                      given::Quadratic = q
                      )::Tuple{SolveResult, SolveResult}
+    split = all(isnothing, (deflation, held, wall, kept))
     if method.complement
+        chunks = split ? _productChunks(q, given, plan) : nothing
+        chunks === nothing ||
+            return _chunkedSolves!(x, Y, chunks, method, q, W, workspace)
+        split = false                      # asked, and there are none
         through = held !== nothing ? :held :
                   _complementSolves!(x, Y, given, W, method, workspace;
                                      wall, deflation)
@@ -81,8 +103,12 @@ function _solveBoth!(method::ConjugateGradient, q::Quadratic, x, Y, W,
     _hasEqualities(q) &&
         return _heldSolveBoth!(method, q, x, Y, W, workspace; deflation,
                                kept, given)
-    stiff, made = held === nothing ? _keptStiff!(kept, method, q, plan) :
-                                     (nothing, false)
+    stiff, made = held === nothing ?
+                  _keptStiff!(kept, method, q, plan; split, given) :
+                  (nothing, false)
+    stiff !== nothing && haskey(stiff, :chunks) &&
+        return _chunkedSolves!(x, Y, stiff.chunks, method, q, W, workspace;
+                               stiff.normA)
     if stiff !== nothing
         inner = _innerKept!(kept)
         return _stiffHeldSolve!(x, stiff, method, q, nothing, workspace;

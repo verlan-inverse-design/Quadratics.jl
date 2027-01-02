@@ -173,6 +173,17 @@ end
 _ComplementTaken(products::Int)::_ComplementTaken =
     _ComplementTaken(0, products, :converged, nothing, Inf, 0.0)
 
+# The chunks of a quadratic for a solve by products that holds its columns
+# chunk by chunk (src/solve/iterative/chunked.jl): the plan, of several
+# chunks and no border, and each chunk's quadratic with its linear part, of
+# the solved form and of the quadratic as given (the same vector where they
+# are one quadratic).
+struct _ProductChunks
+    plan::BlockPlan
+    solved::Vector{Quadratic}
+    given::Vector{Quadratic}
+end
+
 # Internal: preconditioned Lanczos.
 
 # The congruence F of one Lanczos run at the shift σ: x = F x̃ and

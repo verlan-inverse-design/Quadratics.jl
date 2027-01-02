@@ -18,20 +18,21 @@
 # parts; `(; refused)` when ZᴴZ is singular to coreTolerance all the same or
 # not finite.
 # `gram`: the Gram matrix of q's factor groups, stacked (`_stackedGram`),
-# from a caller that holds it, or nothing.
+# from a caller that holds it, or nothing. `tested`: that the caller has run
+# the test by groups (`_noneStiff`) and found a stiff column.
 function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
-                       normA::Real, gram::Union{Nothing, Matrix} = nothing
+                       normA::Real, gram::Union{Nothing, Matrix} = nothing;
+                       tested::Bool = false
                        )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
     (isfinite(method.stiffness) && q.lowRank !== nothing &&
      q.rules === nothing) || return nothing
-    pointwiseNorm = _pointwiseNorm(q)
-    dScale = pointwiseNorm > 0 ? pointwiseNorm : RealT(normA)
+    dScale = _stiffScale(q, normA)
     # Whether any column is stiff is read first from the groups compressed
     # each on its own (`_noneStiff`), which form no Gram matrix of every
     # group's columns stacked: most solves have none, and stop here. (A
     # caller's Gram matrix is that matrix already, and serves below.)
-    gram === nothing && _noneStiff(method, q, normA, dScale) &&
+    gram === nothing && !tested && _noneStiff(method, q, normA, dScale) &&
         return nothing
     # The compression with the scales given, the caller's bound on ‖A‖ and
     # the test's d_max: it decides nothing by them (each decision is
@@ -94,6 +95,13 @@ function _stiffColumns(method::ConjugateGradient, q::Quadratic{T},
     return (; Z = length(held) == length(soft) ? U : U[:, _indexSet(U, held)],
             gramZ, βZ = βZ[held], core = C[held, held], c = c[held],
             compressed, stiff, offsets)
+end
+
+# The scale d_scale of the stiff test: the pointwise part's, or ‖A‖ where
+# there is none.
+function _stiffScale(q::Quadratic{T}, normA::Real)::real(T) where {T}
+    pointwiseNorm = _pointwiseNorm(q)
+    return pointwiseNorm > 0 ? pointwiseNorm : real(T)(normA)
 end
 
 # Whether no column of q's factor groups is stiff by `_stiffColumns`' test,
@@ -213,10 +221,16 @@ end
 # the solve is made in double instead (`(; refused)`, with ‖A‖ and the
 # projector; `_stiffHeldSolve!`). `gram`, the Gram matrix of q's factor
 # groups from a caller that keeps it (`_keptGram!`), spares forming it for
-# ‖A‖ and for the columns as given.
+# ‖A‖ and for the columns as given. With `split`, from a solve that nothing
+# keeps on every row at once, and a stiff column found, the quadratic's
+# chunks with ‖A‖ instead, before anything over every row is formed, where
+# it falls into several (`_productChunks`; `given`, the quadratic whose
+# solved form q is, for theirs): each holds its own stiff columns
+# (`_chunkedSolves!`).
 function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
                     plan::Union{Nothing, BlockPlan}; projector = nothing,
-                    gram::Union{Nothing, _KeptGram} = nothing
+                    gram::Union{Nothing, _KeptGram} = nothing,
+                    split::Bool = false, given::Quadratic = q
                     )::Union{Nothing, NamedTuple} where {T}
     RealT = real(T)
     (isfinite(method.stiffness) && q.rules === nothing && !isMixed(q)) ||
@@ -249,8 +263,16 @@ function _stiffHeld(method::ConjugateGradient, q::Quadratic{T},
     else
         bare, projector, hard = q, nothing, LowRank[]
         normA = RealT(_cgNorm(q, plan, gram))
+        if split
+            (q.lowRank === nothing ||
+             _noneStiff(method, q, normA, _stiffScale(q, normA))) &&
+                return nothing
+            chunks = _productChunks(q, given, plan)
+            chunks === nothing || return (; chunks, normA)
+        end
         stiff = _stiffColumns(method, bare, normA,
-                              gram === nothing ? nothing : gram.gram)
+                              gram === nothing ? nothing : gram.gram;
+                              tested = split)
     end
     stiff === nothing && return nothing
     refused = _extendedType(RealT) === Float64 ?

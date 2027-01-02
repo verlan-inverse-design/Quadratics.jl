@@ -206,15 +206,23 @@ end
 # The quadratic of a chunk at this call: the template's structure with q's
 # values on the chunk, sharing q's arrays (the groups' U, β and C, the
 # couplings' ξ) and gathering its diagonal. Without linear part, offsets or
-# constant: the solves take their right-hand sides from q. A chunk with a
+# constant: the solves take their right-hand sides from q. With `linear`, for
+# a chunk that is solved as a quadratic of its own, with q's linear part and
+# the diagonal's offsets on its rows (`_partQuadratic`,
+# src/solve/merged/solve.jl, which adds them to the quadratic made here;
+# `covered`, the blocks of q's diagonal parts, from a caller with many
+# chunks), still without constant. A chunk with a
 # lens (that of a mixed quadratic's plan, q its realification) is the
 # complex quadratic whose realification it is where it is proper and q's
 # values on it have the realified form exactly (`_properChunk`), and
 # otherwise takes the structure of its phase-normalized pairs where the
 # diagonal holds them and its complex couplings are realified exactly
 # (developer notes §6, "Mixed chunks").
-function _chunkQuadratic(q::Quadratic{T},
-                         chunk::_PlanChunk)::Quadratic where {T}
+function _chunkQuadratic(q::Quadratic{T}, chunk::_PlanChunk;
+                         linear::Bool = false,
+                         covered = linear ? _offsetBlocks(q) : nothing
+                         )::Quadratic where {T}
+    linear && return _partQuadratic(q, chunk, covered)
     lens = chunk.lens
     lens === nothing || lens.complex === nothing ||
         !_isRealifiedChunk(q, chunk) || return _properChunk(q, chunk)
