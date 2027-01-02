@@ -20,8 +20,9 @@ Quad.certificates(L, 1)                    # the certified D(λ), R, λᵀe, ‖
 ```
 
 The manual (`docs/manual.md`, its chapters in `docs/manual/`) describes the
-interface, and the developer notes (`docs/developer-notes.md`) the design and
-the measurements behind it. The package grew out of the
+interface, and the developer notes (`docs/developer-notes.md`, their pages in
+`docs/developer-notes/`) the design and the measurements behind it. The
+package grew out of the
 [subSetSum-playground](https://github.com/verlan-inverse-design/subSetSum-playground)
 repository, where subset sum is the model problem and where the package's
 harnesses and experiments (bit-identity, benchmarks, the photonic toy) live,

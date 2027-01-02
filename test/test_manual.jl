@@ -29,8 +29,7 @@ end
 
 @testset "the docs' math as GitHub typesets it" begin
     # docs/checkMath.jl: no formula that GitHub would alter or leave untypeset,
-    # and no page of the manual over GitHub's budget of math (the notes are
-    # one page over it until they are split).
+    # and no page over GitHub's budget of math.
     checker = docsChecker.CheckMath
     docs = joinpath(@__DIR__, "..", "docs")
     for document in ("manual.md", "developer-notes.md"),
@@ -43,7 +42,6 @@ end
             @error "docs/$file:$(f.line): $(f.reason)" f.span
         end
         @test isempty(found)
-        document == "manual.md" || continue
         cost = checker.cost(text)
         cost <= checker.pageBudget ||
             @error "docs/$file: split the page, its math is over budget" cost
