@@ -152,6 +152,7 @@ include("solve/iterative/stiff.jl")  # the stiff columns held,
 include("solve/iterative/lanczos.jl") # preconditioned Lanczos,
 include("solve/restricted.jl")       # equalities by products,
 include("solve/wallProducts.jl")     # the wall's span by products,
+include("solve/iterative/complement.jl") # the columns' complement,
 include("splitCertificate.jl")       # the split certificate of λ_min
 include("wallComplement.jl")         # and the check on the wall's complement
 

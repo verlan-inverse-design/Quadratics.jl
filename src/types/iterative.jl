@@ -116,6 +116,63 @@ mutable struct _CGKept
     inner::Union{Nothing, _CGKept}
 end
 
+# Conjugate gradients on the columns' complement (`complement` of
+# `ConjugateGradient`; src/solve/iterative/complement.jl, whose head has the
+# notation): what the right-hand sides of a solve share. `quadratic`: the
+# one solved (a mixed one's realification); `bare`: 𝒫, it without its
+# factor groups; `p`: the equalities among the held columns, the first
+# ones; `named`: how many columns the caller's span and directions gave;
+# `own`: the equalities in the wide type (`_factorEqualities`), or nothing;
+# `columns`: the held columns [F′ Q_U] in that shape; B = ΠAV with its
+# adjoint on the host (nothing on a device); H = VᴴAV with its LU
+# factorization F, both in the wide type, and its count of `negative`
+# eigenvalues; `restricted`: K's restricted quadratic, and `iteration`,
+# conjugate gradients' set-up on it, both nothing where there is nothing to
+# iterate on; `projector`: that of the equalities in the working precision,
+# for the certificates; `wall`, `deflation`: the columns as they were
+# named, or nothing; `products`: what the set-up took. (The restricted
+# quadratic and the iteration's set-up have their types when they are
+# made, from the parts of the quadratic, and the functions that take a
+# set-up are called behind `Base.inferencebarrier`.)
+struct _ComplementSetup{TQ<:Quadratic, TP<:Quadratic, TO, TE<:NamedTuple,
+                        TB<:AbstractMatrix, TA, TW<:Number, TF, TR, TI, TJ}
+    method::ConjugateGradient
+    quadratic::TQ
+    bare::TP
+    p::Int
+    named::Int
+    own::TO
+    columns::TE
+    B::TB
+    Bt::TA
+    H::Matrix{TW}
+    F::TF
+    negative::Int
+    restricted::TR
+    iteration::TI
+    projector::TJ
+    normA::Float64
+    wall::Union{Nothing, AbstractMatrix}
+    deflation::Union{Nothing, AbstractMatrix}
+    products::Int
+end
+
+# What the inner solves of one such solve took, how the last of them ended,
+# and a direction of negative curvature of A's that one met, or nothing;
+# and of the column at hand the least curvature of K that its runs met, and
+# the length that the last of them may have left of its solution
+# (`_throughColumns`).
+mutable struct _ComplementTaken
+    iterations::Int
+    products::Int
+    status::Symbol
+    direction::Union{Nothing, AbstractVector}
+    curvature::Float64
+    left::Float64
+end
+_ComplementTaken(products::Int)::_ComplementTaken =
+    _ComplementTaken(0, products, :converged, nothing, Inf, 0.0)
+
 # Internal: preconditioned Lanczos.
 
 # The congruence F of one Lanczos run at the shift σ: x = F x̃ and
