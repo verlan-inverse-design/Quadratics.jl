@@ -5202,6 +5202,7 @@ The solves of §7, "Held columns by the chunks", at `236d4e1`, against the commi
 - **Where no column is stiff** the solve without the option gives the same products, allocation and error, and its times differ by the machine's noise.
 - **With `complement`, soft programs of more than 128 columns are slower than they were**: the form declined them and now takes every chunk, 5 times as long at 1024 blocks and 9 at 4096 on one thread, for errors of $10^{-16}$ where they were $3\times 10^{-12}$.
 - **Four threads** take the stiff solve of 1024 blocks from 0.083 to 0.042 s and do little for the others.
+- **The tests** (the batteries "by the chunks" of `test/test_solve.jl` and `test/test_complement.jl`, in the debugging tier, and one compact check in the standard tier): `test_solve.jl` 8720 of 8720 on faer with Julia 1.13.5 and with 1.10.14, `test_complement.jl` 1295 of 1295 on both and on LAPACK with 1.13.5. On LAPACK `test_solve.jl` has one failure of 8536, which is not of this change: a Lanczos run asked for a tolerance of $10^{-16}$ ends `:stagnated` at $8.3\times 10^{-16}$ with this processor's OpenBLAS, 400 times of 400 at `c257fa7` as here. On a GPU the solves by chunks have not been run.
 
 ### Levers measured and not taken, and what is open
 
