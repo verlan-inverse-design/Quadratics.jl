@@ -176,7 +176,11 @@ before changing any solver, and keep both documents in step with the code.
   and `>` are `\lt` and `\gt`, and an opening `$` follows a space or `(`, a
   closing one comes before no letter or digit, nor a backtick, nor the star or
   underscore that ends emphasis around the span, nor the end of a link's
-  text. GitHub refuses a few macros (`\mathrm`, not `\operatorname`) and
+  text; the code form stays on one line. A displayed formula is a fenced
+  `math` block, except inside a list item, where GitHub shows the block as
+  code as soon as the list holds inline math: there it is the code form in
+  display style on a line of its own, `` $`\displaystyle …`$ ``.
+  GitHub refuses a few macros (`\mathrm`, not `\operatorname`) and
   typesets 2000 units of math on a page, a formula costing 1 and 1 more for
   each `{` in it: a page over that budget is split at a heading.
   `docs/checkMath.jl` lists every formula GitHub would not typeset as written
